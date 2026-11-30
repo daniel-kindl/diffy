@@ -9,7 +9,8 @@ import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQu
 import "monaco-editor/editor/contrib/clipboard/browser/clipboard.js";
 import "monaco-editor/editor/contrib/contextmenu/browser/contextmenu.js";
 import "monaco-editor/editor/contrib/readOnlyMessage/browser/contribution.js";
-import { decorations, nextHunkLine, type Hunk, type LineDecoration } from "./hunks";
+import { asHex, buildTheme } from "./monacoTheme";
+import { decorations, gaps, nextHunkLine, type Hunk, type LineDecoration } from "./hunks";
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import { changeStarts, collapseUnchanged, lineLabel, nextStart, unifiedLines } from "./unified";
@@ -58,9 +59,29 @@ function toMonaco(ds: LineDecoration[]): monaco.editor.IModelDeltaDecoration[] {
   }));
 }
 
-/** Follow the app theme: Monaco has its own light and dark themes. */
+/**
+ * Follow the app theme. The syntax colors come from a theme that is built from
+ * the line backgrounds of the CSS tokens, so each color has enough contrast on
+ * every line (monacoTheme.ts). Call it after the theme attribute is set, so the
+ * tokens have their value for the new theme.
+ */
 export function setEditorTheme(dark: boolean): void {
-  monaco.editor.setTheme(dark ? "vs-dark" : "vs");
+  const css = getComputedStyle(document.documentElement);
+  const plain = asHex(css.getPropertyValue("--s-surface")) ?? (dark ? "#111827" : "#ffffff");
+  // A token that is not a plain color (forced colors) falls back to the surface.
+  const read = (name: string) => asHex(css.getPropertyValue(name)) ?? plain;
+  const name = dark ? "diffy-dark" : "diffy-light";
+  monaco.editor.defineTheme(
+    name,
+    buildTheme(dark, {
+      plain,
+      added: read("--c-line-added-bg"),
+      removed: read("--c-line-removed-bg"),
+      modified: read("--c-line-modified-bg"),
+      collapsed: read("--c-line-collapsed-bg"),
+    }),
+  );
+  monaco.editor.setTheme(name);
 }
 
 export interface ComparisonView {
@@ -86,6 +107,29 @@ export function showComparison(
   const d = decorations(hunks);
   const l = left.createDecorationsCollection(toMonaco(d.left));
   const r = right.createDecorationsCollection(toMonaco(d.right));
+  // Blank space on the shorter side of each hunk, so unchanged lines are at the
+  // same height on both sides (C-05).
+  for (const g of gaps(hunks)) {
+    (g.side === "base" ? left : right).changeViewZones((accessor) => {
+      const node = document.createElement("div");
+      node.className = "diffy-gap";
+      accessor.addZone({ afterLineNumber: g.afterLine, heightInLines: g.lines, domNode: node });
+    });
+  }
+  // The two editors scroll together. The flag stops one from calling the other back.
+  let syncing = false;
+  const follow = (
+    from: monaco.editor.IStandaloneCodeEditor,
+    to: monaco.editor.IStandaloneCodeEditor,
+  ) =>
+    from.onDidScrollChange((e) => {
+      if (!e.scrollTopChanged || syncing) return;
+      syncing = true;
+      to.setScrollTop(e.scrollTop);
+      syncing = false;
+    });
+  const syncLeft = follow(left, right);
+  const syncRight = follow(right, left);
   let active = right;
   left.onDidFocusEditorText(() => (active = left));
   right.onDidFocusEditorText(() => (active = right));
@@ -127,6 +171,8 @@ export function showComparison(
     },
     dispose() {
       document.removeEventListener("keydown", onKey);
+      syncLeft.dispose();
+      syncRight.dispose();
       l.clear();
       r.clear();
       left.dispose();
