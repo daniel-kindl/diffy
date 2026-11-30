@@ -288,8 +288,11 @@ pub fn resolve_finding(
 }
 
 #[tauri::command]
-pub fn findings_markdown(state: tauri::State<'_, Repository>) -> Result<String, String> {
-    with_repo(&state, |r| markdown(r, None))
+pub fn findings_markdown(
+    state: tauri::State<'_, Repository>,
+    selected_ids: Option<Vec<u64>>,
+) -> Result<String, String> {
+    with_repo(&state, |r| markdown(r, selected_ids.as_deref()))
 }
 
 #[cfg(test)]
@@ -378,9 +381,12 @@ mod tests {
         set_resolved(&state, b, true).unwrap();
         let md = markdown(&state, None).unwrap();
         assert!(md.contains("check this") && md.contains("`a.txt:2-3`") && !md.contains("second"));
-        assert!(markdown(&state, Some(&[b])).unwrap().contains("second"));
+        let selected = markdown(&state, Some(&[b])).unwrap();
+        assert!(selected.contains("second") && !selected.contains("check this"));
+        let both = markdown(&state, Some(&[a, b])).unwrap();
+        assert!(both.contains("check this") && both.contains("second"));
+        assert_eq!(markdown(&state, Some(&[])).unwrap(), "");
         assert!(set_resolved(&state, 999, true).is_err());
-        let _ = a;
     }
 
     #[test]

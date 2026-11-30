@@ -51,6 +51,8 @@ For a side, you can select a legacy encoding. A byte order mark sets UTF-8 or UT
 
 Tab always moves the focus, so there is no keyboard trap.
 
+In a Git review, select the findings you want and click **Copy selected findings as Markdown**. To copy all unresolved findings instead, click **Copy unresolved findings as Markdown**.
+
 ## Known limitations
 
 - Syntax highlighting is not active. No Monaco grammar is bundled yet.

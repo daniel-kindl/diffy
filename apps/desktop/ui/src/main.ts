@@ -6,6 +6,7 @@ import { nextPreference, parsePreference, resolveTheme, type ThemePreference } f
 import { LEGACY_ENCODINGS } from "./encodings";
 import { scrollToRestore, viewKey, type ViewMemory } from "./viewMemory";
 import type { Hunk } from "./hunks";
+import { copyFindingMarkdown } from "./findingCopy";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
 function report(message: string): void {
@@ -226,6 +227,7 @@ themeButton?.addEventListener("click", () => {
 listen("diffy-changed", () => {
   load().then(show).catch(fail);
   refreshListing();
+  renderFindings([]);
   refreshFindings();
 }).catch(fail);
 
@@ -247,6 +249,7 @@ const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
 const addButton = document.getElementById("f-add") as HTMLButtonElement | null;
 const findingsList = document.getElementById("findings");
+const copySelectedButton = document.querySelector<HTMLButtonElement>("#copy-selected-findings");
 const reviewStatus = document.getElementById("review-status");
 let selectedPath: string | undefined;
 
@@ -261,12 +264,32 @@ function selectFile(path: string): void {
   if (addButton) addButton.disabled = false;
 }
 
+function selectedFindingIds(): number[] {
+  const checked = findingsList?.querySelectorAll<HTMLInputElement>(
+    'input[type="checkbox"]:checked',
+  );
+  return Array.from(checked ?? [], (input) => Number(input.value));
+}
+
+function updateSelectedCopy(): void {
+  if (copySelectedButton) copySelectedButton.disabled = selectedFindingIds().length === 0;
+}
+
 function renderFindings(findings: Finding[]): void {
   if (!findingsList) return;
   findingsList.replaceChildren(
     ...findings.map((f) => {
       const li = document.createElement("li");
-      li.textContent = `${f.resolved ? "Resolved: " : ""}${f.severity} ${f.category} ${f.path}:${String(f.start_line)}-${String(f.end_line)} ${f.notes} `;
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = String(f.id);
+      checkbox.addEventListener("change", updateSelectedCopy);
+      label.append(
+        checkbox,
+        ` ${f.resolved ? "Resolved: " : ""}${f.severity} ${f.category} ${f.path}:${String(f.start_line)}-${String(f.end_line)} ${f.notes} `,
+      );
+      li.append(label);
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.textContent = f.resolved ? "Reopen" : "Resolve";
@@ -279,17 +302,23 @@ function renderFindings(findings: Finding[]): void {
       return li;
     }),
   );
+  updateSelectedCopy();
 }
 
+let findingsRequest = 0;
+
 function refreshFindings(): void {
+  const request = ++findingsRequest;
   invoke<Finding[]>("review_findings")
     .then((f) => {
+      if (request !== findingsRequest) return;
       if (review) review.hidden = false;
       renderFindings(f);
     })
-    .catch((e: unknown) => {
-      // No repository is open: the review panel stays hidden.
-      void e;
+    .catch(() => {
+      if (request !== findingsRequest) return;
+      if (review) review.hidden = true;
+      renderFindings([]);
     });
 }
 
@@ -326,18 +355,23 @@ document.getElementById("finding-form")?.addEventListener("submit", (event) => {
     .catch((e: unknown) => say(String(e)));
 });
 
-document.getElementById("copy-findings")?.addEventListener("click", () => {
-  invoke<string>("findings_markdown")
-    .then(async (text) => {
-      try {
-        await navigator.clipboard.writeText(text);
-        say(text === "" ? "No unresolved findings." : "Copied to the clipboard.");
-      } catch {
-        // The clipboard may be blocked: show the text so it can be copied by hand.
-        say(text === "" ? "No unresolved findings." : text);
-      }
-    })
+function copyFindings(selectedIds: number[] | null): void {
+  copyFindingMarkdown(
+    () => invoke<string>("findings_markdown", { selectedIds }),
+    (text) => navigator.clipboard.writeText(text),
+    selectedIds === null ? "No unresolved findings." : "No selected findings.",
+  )
+    .then(say)
     .catch((e: unknown) => say(String(e)));
+}
+
+copySelectedButton?.addEventListener("click", () => {
+  const selectedIds = selectedFindingIds();
+  if (selectedIds.length > 0) copyFindings(selectedIds);
+});
+
+document.getElementById("copy-findings")?.addEventListener("click", () => {
+  copyFindings(null);
 });
 
 refreshFindings();

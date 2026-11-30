@@ -150,6 +150,11 @@ input:focus-visible {
 }
 .explorer #findings li {
   margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.explorer #review-status {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .explorer h2 {
