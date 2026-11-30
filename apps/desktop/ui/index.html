@@ -60,10 +60,24 @@
           <button type="submit" id="f-add" disabled>Add finding</button>
         </form>
         <ul id="findings"></ul>
-        <button id="copy-selected-findings" type="button" disabled>
+        <p id="copy-selected-help">Select one or more findings to enable selected copy.</p>
+        <button
+          id="copy-selected-findings"
+          type="button"
+          aria-describedby="copy-selected-help"
+          disabled
+        >
           Copy selected findings as Markdown
         </button>
-        <button id="copy-findings" type="button">Copy unresolved findings as Markdown</button>
+        <button id="copy-findings" type="button" disabled>
+          Copy unresolved findings as Markdown
+        </button>
+        <button id="retry-findings" type="button" hidden>Retry loading findings</button>
+        <div id="manual-copy" hidden>
+          <p id="manual-copy-help">Clipboard access failed. Copy this Markdown manually.</p>
+          <label for="manual-copy-text">Markdown to copy</label>
+          <textarea id="manual-copy-text" aria-describedby="manual-copy-help" rows="8" readonly></textarea>
+        </div>
         <p id="review-status" role="status"></p>
       </section>
     </nav>
