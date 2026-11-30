@@ -53,6 +53,8 @@ Tab always moves the focus, so there is no keyboard trap.
 
 In a Git review, select the findings you want and click **Copy selected findings as Markdown**. To copy all unresolved findings instead, click **Copy unresolved findings as Markdown**.
 
+If clipboard access is blocked, Diffy shows the Markdown in a selectable field for manual copying.
+
 ## Known limitations
 
 - Syntax highlighting is not active. No Monaco grammar is bundled yet.
