@@ -2,9 +2,8 @@
 // loader: the grammar is a separate chunk that the page loads only when a file
 // of that language is shown. The editor core does not grow by the grammars.
 //
-// This set covers the languages of languageOf (language.ts) that Monaco has a
-// basic grammar for. JSON, TypeScript and JavaScript get a basic tokenizer
-// here, not the language services of Monaco (those are not bundled).
+// TypeScript and JavaScript use basic tokenizers, with no language service
+// workers. JSON has no basic tokenizer in this bundle and stays plain text.
 import "monaco-editor/languages/definitions/rust/register";
 import "monaco-editor/languages/definitions/typescript/register";
 import "monaco-editor/languages/definitions/javascript/register";
