@@ -53,9 +53,9 @@ For a side, you can select a legacy encoding. A byte order mark sets UTF-8 or UT
 
 Tab always moves the focus, so there is no keyboard trap.
 
-## Known limitations
+Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 
-- Syntax highlighting is not active. No Monaco grammar is bundled yet.
+## Known limitations
 - `git difftool` passes two paths, so it should work with `diffy <local> <remote>`. This has not been tested.
 - To compare files or folders outside a repository, open them from the command line. There is no file dialog yet.
 - The AppImage is about 113 MB and is not signed. It has no updater and no release channel yet.

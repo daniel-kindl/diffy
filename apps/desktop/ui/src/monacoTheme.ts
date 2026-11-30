@@ -29,6 +29,11 @@ const BASE_LIGHT: Record<string, string> = {
   predefined: "#795e26",
   delimiter: "#000000",
   operator: "#000000",
+  invalid: "#cd3131",
+  constant: "#dd0000",
+  annotation: "#808080",
+  metatag: "#e00000",
+  key: "#863b00",
 };
 
 const BASE_DARK: Record<string, string> = {
@@ -46,14 +51,19 @@ const BASE_DARK: Record<string, string> = {
   predefined: "#dcdcaa",
   delimiter: "#d4d4d4",
   operator: "#d4d4d4",
+  invalid: "#f44747",
+  constant: "#569cd6",
+  annotation: "#cc6666",
+  metatag: "#dd6a6f",
+  key: "#9cdcfe",
 };
 
 export const MIN_CONTRAST = 4.5;
 
 export interface ThemeData {
   base: "vs" | "vs-dark";
-  inherit: true;
-  rules: { token: string; foreground: string }[];
+  inherit: false;
+  rules: { token: string; foreground?: string; fontStyle?: string }[];
   colors: Record<string, string>;
 }
 
@@ -64,16 +74,35 @@ export function buildTheme(dark: boolean, bg: LineBackgrounds): ThemeData {
   const towards = dark ? "white" : "black";
   const fix = (c: string) => ensureContrast(c, all, MIN_CONTRAST, towards);
   const base = dark ? BASE_DARK : BASE_LIGHT;
+  const brackets = dark ? ["#ffd700", "#da70d6", "#179fff"] : ["#0431fa", "#319331", "#7b3814"];
+  const bracketColors = Object.fromEntries(
+    [...brackets, ...brackets].map((color, i) => [
+      `editorBracketHighlight.foreground${i + 1}`,
+      fix(color),
+    ]),
+  );
   return {
     base: dark ? "vs-dark" : "vs",
-    inherit: true,
-    rules: Object.entries(base).map(([token, color]) => ({
-      token,
-      foreground: strip(fix(color)),
-    })),
+    // A more specific inherited rule such as string.sql would bypass the
+    // corrected color of its parent token. Keep only checked text colors.
+    inherit: false,
+    rules: [
+      ...Object.entries(base).map(([token, color]) => ({ token, foreground: strip(fix(color)) })),
+      { token: "emphasis", fontStyle: "italic" },
+      { token: "strong", fontStyle: "bold" },
+    ],
     colors: {
       "editor.background": bg.plain,
       "editor.foreground": fix(dark ? "#d4d4d4" : "#000000"),
+      // Retain these non-token defaults from the two standalone base themes.
+      "editor.inactiveSelectionBackground": dark ? "#3a3d41" : "#e5ebf1",
+      "editor.selectionHighlightBackground": dark ? "#add6ff26" : "#add6ff4d",
+      "editorIndentGuide.background1": dark ? "#404040" : "#d3d3d3",
+      "editorIndentGuide.activeBackground1": dark ? "#707070" : "#939393",
+      // Bracket colorization is separate from the token rules. Retain the
+      // original three-color cycle and correct it as well.
+      ...bracketColors,
+      "editorBracketHighlight.unexpectedBracket.foreground": fix("#ff1212"),
       // The line numbers are text too. The gutter marks are drawn by our CSS.
       "editorLineNumber.foreground": fix(dark ? "#858585" : "#237893"),
       "editorLineNumber.activeForeground": fix(dark ? "#c6c6c6" : "#0b216f"),
