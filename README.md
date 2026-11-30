@@ -35,6 +35,8 @@ The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 
 - `diffy <left> <right>` compares two files, or two folders.
 - `diffy <repo-path>` opens a Git repository and lists its changed files. Select a file to compare it with `HEAD`.
+- Select **Paste text** to compare two text inputs without opening files. Select a changed file again
+  to mark it as reviewed or add a finding.
 - `diffy --help` and `diffy --version` print the usage and the version.
 
 Diffy only reads. It does not change a file or a repository.
@@ -55,7 +57,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
 ## Known limitations
 - `git difftool` passes two paths, so it should work with `diffy <local> <remote>`. This has not been tested.
-- A comparison opens only from the command line. There is no file dialog and no paste input yet.
+- To compare files or folders outside a repository, open them from the command line. There is no file dialog yet.
 - The AppImage is about 113 MB and is not signed. It has no updater and no release channel yet.
 - The window has been built and started on Linux only. The Windows build compiles in CI, and nobody has run it.
 - The canonical diff matches `git diff --histogram`. On a large file with many scattered changes this algorithm is slow. See [the benchmarks](docs/benchmarks.md).

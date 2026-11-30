@@ -1,0 +1,295 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { invoke, render, listen } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  render: vi.fn(),
+  listen: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen }));
+vi.mock("./editor", () => ({
+  setEditorTheme: vi.fn(),
+  showComparison: render,
+  showUnified: vi.fn(),
+}));
+
+class FixtureElement extends EventTarget {
+  value = "";
+  textContent = "";
+  open = false;
+  disabled = false;
+  dataset = { side: "left" };
+  children: FixtureElement[] = [];
+  showModal() {
+    this.open = true;
+  }
+  close() {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  }
+  click() {
+    if (!this.disabled) this.dispatchEvent(new Event("click"));
+  }
+  focus() {}
+  append(element: FixtureElement) {
+    this.children.push(element);
+  }
+  replaceChildren(...children: FixtureElement[]) {
+    this.children = children;
+  }
+}
+
+const ids = [
+  "swap",
+  "enc-left",
+  "left",
+  "right",
+  "status",
+  "explorer",
+  "files",
+  "selected",
+  "mark-reviewed",
+  "f-add",
+  "finding-form",
+  "paste",
+  "paste-open",
+  "paste-compare",
+  "paste-cancel",
+  "paste-form",
+  "paste-base",
+  "paste-head",
+  "paste-status",
+] as const;
+const elements = new Map<string, FixtureElement>();
+function element(id: (typeof ids)[number]) {
+  const entry = elements.get(id);
+  if (!entry) throw Error(`missing test element ${id}`);
+  return entry;
+}
+function file(index: number) {
+  const entry = element("files").children[index]?.children[0];
+  if (!entry) throw Error("missing test file");
+  return entry;
+}
+function submitPaste() {
+  element("paste-form").dispatchEvent(new Event("submit", { cancelable: true }));
+}
+function comparison(label: string) {
+  const side = {
+    label,
+    encoding: "UTF-8",
+    encoding_override: label === "pasted" ? null : "",
+    first_error: null,
+  };
+  return { hunks: [], sides: [side, side], base: "base", head: "head" };
+}
+
+beforeEach(async () => {
+  vi.resetModules();
+  for (const id of ids) elements.set(id, new FixtureElement());
+  element("mark-reviewed").disabled = true;
+  element("f-add").disabled = true;
+  vi.stubGlobal("window", {
+    addEventListener: vi.fn(),
+    localStorage: { getItem: vi.fn() },
+    matchMedia: () => ({ matches: false, addEventListener: vi.fn() }),
+  });
+  vi.stubGlobal("Option", FixtureElement);
+  vi.stubGlobal("document", {
+    addEventListener: vi.fn(),
+    getElementById: (id: string) => elements.get(id),
+    querySelectorAll: (query: string) =>
+      query === "select[data-side]" ? [element("enc-left")] : [],
+    createElement: () => new FixtureElement(),
+    documentElement: { removeAttribute: vi.fn() },
+  });
+  listen.mockResolvedValue(() => undefined);
+  render.mockReturnValue({ dispose: vi.fn(), scrollTop: () => 0, setScrollTop: vi.fn() });
+  invoke.mockImplementation(async (command: string, input?: { path: string }) => {
+    switch (command) {
+      case "current_comparison":
+        return comparison("initial");
+      case "open_repository_file":
+        return comparison(input?.path ?? "");
+      case "open_text":
+        return comparison("pasted");
+      case "repository_files":
+        return {
+          files: ["old.rs", "next.rs"].map((path) => ({ path, status: "modified" })),
+          total: 2,
+          hidden: 0,
+          generated: 0,
+        };
+      default:
+        return [];
+    }
+  });
+  await import("./main");
+  await vi.waitFor(() => expect(element("files").children).toHaveLength(2));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+describe("paste comparison", () => {
+  it("cannot review the prior repo file after displaying pasted text", async () => {
+    file(0).click();
+    await vi.waitFor(() => expect(element("mark-reviewed").disabled).toBe(false));
+    element("paste-open").click();
+    submitPaste();
+
+    await vi.waitFor(() => expect(element("status").textContent).toContain("pasted"));
+    expect(element("mark-reviewed").disabled).toBe(true);
+    expect(element("f-add").disabled).toBe(true);
+    element("mark-reviewed").click();
+    element("finding-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(invoke).not.toHaveBeenCalledWith("mark_file_reviewed", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("add_review_finding", expect.anything());
+
+    file(1).click();
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: next.rs"));
+    expect(element("mark-reviewed").disabled).toBe(false);
+    element("mark-reviewed").click();
+    expect(invoke).toHaveBeenCalledWith("mark_file_reviewed", { path: "next.rs" });
+  });
+
+  it("keeps the modal open while comparing, ignores duplicate submissions, and clears inputs when closed", async () => {
+    const baseline = invoke.getMockImplementation();
+    let resolve: (value: unknown) => void = () => {};
+    const waiting = new Promise((done) => {
+      resolve = done;
+    });
+    invoke.mockImplementation((command, ...args) =>
+      command === "open_text" ? waiting : baseline?.(command, ...args),
+    );
+    element("paste-open").click();
+    element("paste-base").value = "private base";
+    element("paste-head").value = "private head";
+    submitPaste();
+    submitPaste();
+    const cancel = new Event("cancel", { cancelable: true });
+    element("paste").dispatchEvent(cancel);
+    element("paste-cancel").click();
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(element("paste").open).toBe(true);
+    expect(invoke.mock.calls.filter(([command]) => command === "open_text")).toHaveLength(1);
+
+    resolve(comparison("pasted"));
+    await vi.waitFor(() => expect(element("paste").open).toBe(false));
+    expect(element("paste-base").value).toBe("");
+    expect(element("paste-head").value).toBe("");
+  });
+
+  it("preserves the displayed repo file and lets the user correct failed input", async () => {
+    file(0).click();
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
+    const baseline = invoke.getMockImplementation();
+    invoke.mockImplementation((command, ...args) =>
+      command === "open_text"
+        ? Promise.reject(Error("invalid input"))
+        : baseline?.(command, ...args),
+    );
+    element("paste-open").click();
+    element("paste-base").value = "edit me";
+    submitPaste();
+
+    await vi.waitFor(() => expect(element("paste-status").textContent).toContain("invalid input"));
+    expect(element("paste").open).toBe(true);
+    expect(element("paste-compare").disabled).toBe(false);
+    expect(element("paste-base").value).toBe("edit me");
+    expect(element("status").textContent).toContain("old.rs");
+    expect(element("mark-reviewed").disabled).toBe(false);
+
+    element("paste-cancel").click();
+    expect(element("paste-base").value).toBe("");
+  });
+});
+
+function deferComparison(command: string) {
+  const baseline = invoke.getMockImplementation();
+  let done: (value: ReturnType<typeof comparison>) => void = () => {};
+  const pending = new Promise<ReturnType<typeof comparison>>((resolve) => {
+    done = resolve;
+  });
+  invoke.mockImplementation((name, ...args) =>
+    name === command ? pending : baseline?.(name, ...args),
+  );
+  return async (label: string) => {
+    done(comparison(label));
+    await pending;
+  };
+}
+
+function forwardComparison() {
+  const callback = listen.mock.calls[0]?.[1] as (() => void) | undefined;
+  if (!callback) throw Error("missing forward event listener");
+  callback();
+}
+
+describe("comparison ordering", () => {
+  it("waits for the swap reply before opening a different repo file", async () => {
+    element("paste-open").click();
+    submitPaste();
+    await vi.waitFor(() => expect(element("paste").open).toBe(false));
+
+    const finishSwap = deferComparison("swap_sides");
+    element("swap").click();
+    file(1).click();
+    expect(invoke).not.toHaveBeenCalledWith("open_repository_file", { path: "next.rs" });
+    expect(element("paste-open").disabled).toBe(true);
+    await finishSwap("swapped paste");
+    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
+    file(1).click();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("next.rs"));
+    expect(element("selected").textContent).toBe("Selected: next.rs");
+  });
+
+  it("blocks a paste while an earlier encoding change is still pending", async () => {
+    const input = element("enc-left");
+    expect(input.disabled).toBe(false);
+    const finishEncoding = deferComparison("select_encoding");
+    input.value = "windows-1252";
+    input.dispatchEvent(new Event("change"));
+    expect(invoke).toHaveBeenCalledWith("select_encoding", {
+      side: "left",
+      label: "windows-1252",
+    });
+    element("paste-open").click();
+    submitPaste();
+    expect(invoke).not.toHaveBeenCalledWith("open_text", expect.anything());
+
+    await finishEncoding("encoded");
+    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
+    element("paste-open").click();
+    submitPaste();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("pasted"));
+    expect(input.disabled).toBe(true);
+  });
+
+  it("does not show a late forwarded snapshot over a new paste", async () => {
+    const finishLoad = deferComparison("current_comparison");
+    forwardComparison();
+    element("paste-open").click();
+    submitPaste();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("pasted"));
+
+    await finishLoad("earlier snapshot");
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(element("status").textContent).toContain("pasted");
+    expect(element("mark-reviewed").disabled).toBe(true);
+  });
+
+  it("reads the settled Rust comparison when forwarding arrives during a mutation", async () => {
+    const finishSwap = deferComparison("swap_sides");
+    invoke.mockClear();
+    element("swap").click();
+    forwardComparison();
+    expect(invoke).not.toHaveBeenCalledWith("current_comparison");
+
+    await finishSwap("swapped old comparison");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("current_comparison"));
+    await vi.waitFor(() => expect(element("status").textContent).toContain("initial"));
+  });
+});

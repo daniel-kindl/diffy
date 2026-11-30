@@ -26,6 +26,7 @@ window.addEventListener("unhandledrejection", (e) => {
 interface Side {
   label: string;
   encoding: string;
+  encoding_override: string | null;
   first_error: number | null;
 }
 
@@ -60,6 +61,10 @@ let memory: ViewMemory | undefined;
 let last: Comparison | undefined;
 let unifiedMode = false;
 let collapseMode = true;
+let comparisonChangePending = false;
+let refreshAfterChange = false;
+let readRevision = 0;
+let pasteBusy = false;
 
 function show(c: Comparison): void {
   if (!left || !right) return;
@@ -70,6 +75,7 @@ function show(c: Comparison): void {
   if (status) {
     status.textContent = `${describe(c.sides[0], "Base")} ↔ ${describe(c.sides[1], "Head")}`;
   }
+  updateComparisonControls();
   const unified = document.getElementById("unified");
   const app = document.getElementById("app");
   const path = c.sides[1]?.label ?? "";
@@ -99,31 +105,84 @@ function fail(e: unknown): void {
   if (status) status.textContent = `Diffy could not load the comparison: ${String(e)}`;
 }
 
-for (const select of document.querySelectorAll<HTMLSelectElement>("select[data-side]")) {
+const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
+const swap = document.getElementById("swap") as HTMLButtonElement | null;
+
+function updateComparisonControls(): void {
+  if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
+  if (swap) swap.disabled = comparisonChangePending;
+  updateReviewControls();
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#files button")) {
+    button.disabled = comparisonChangePending;
+  }
+  for (const select of encodingSelectors) {
+    const side = last?.sides[select.dataset["side"] === "left" ? 0 : 1];
+    select.disabled = comparisonChangePending || side?.encoding_override == null;
+    select.value = side?.encoding_override ?? "";
+  }
+}
+
+function refreshComparison(): void {
+  if (comparisonChangePending) {
+    refreshAfterChange = true;
+    return;
+  }
+  const revision = ++readRevision;
+  load()
+    .then((c) => {
+      if (revision === readRevision) show(c);
+    })
+    .catch((e: unknown) => {
+      if (revision === readRevision) fail(e);
+    });
+}
+
+// The renderer and Rust must agree on which comparison a control changes.
+// Do not send a second write before the first reply. A forwarded input may
+// meanwhile replace Rust's snapshot; in that case read it again after the write.
+function changeComparison<T extends Comparison | null>(
+  change: () => Promise<T>,
+  accept: (c: T) => void,
+  reject: (e: unknown) => void = fail,
+  complete: () => void = () => {},
+): void {
+  if (comparisonChangePending) return;
+  comparisonChangePending = true;
+  readRevision++;
+  updateComparisonControls();
+  change()
+    .then(accept)
+    .catch(reject)
+    .finally(() => {
+      comparisonChangePending = false;
+      if (refreshAfterChange) {
+        refreshAfterChange = false;
+        selectFile(undefined);
+        refreshComparison();
+      }
+      updateComparisonControls();
+      complete();
+    });
+}
+
+function showIfPresent(c: Comparison | null): void {
+  if (c && !refreshAfterChange) show(c);
+}
+
+for (const select of encodingSelectors) {
   for (const { label, name } of LEGACY_ENCODINGS) {
     select.append(new Option(name, label));
   }
   select.addEventListener("change", () => {
-    invoke<Comparison | null>("select_encoding", {
-      side: select.dataset["side"],
-      label: select.value,
-    })
-      .then((c) => c && show(c))
-      .catch(fail);
+    const input = { side: select.dataset["side"], label: select.value };
+    changeComparison(() => invoke<Comparison | null>("select_encoding", input), showIfPresent);
   });
 }
-
-document.getElementById("swap")?.addEventListener("click", () => {
-  // The encodings go with their inputs, so the selectors swap too.
-  const l = document.querySelector<HTMLSelectElement>("#enc-left");
-  const r = document.querySelector<HTMLSelectElement>("#enc-right");
-  if (l && r) [l.value, r.value] = [r.value, l.value];
-  invoke<Comparison | null>("swap_sides")
-    .then((c) => c && show(c))
-    .catch(fail);
+swap?.addEventListener("click", () => {
+  changeComparison(() => invoke<Comparison | null>("swap_sides"), showIfPresent);
 });
 
-load().then(show).catch(fail);
+refreshComparison();
 
 interface FileEntry {
   path: string;
@@ -162,11 +221,18 @@ function renderListing(l: Listing): void {
         button.classList.add("reviewed");
         button.setAttribute("aria-label", `${f.path}, reviewed`);
       }
+      button.disabled = comparisonChangePending;
       button.addEventListener("click", () => {
-        selectFile(f.path);
-        invoke<Comparison | null>("open_repository_file", { path: f.path })
-          .then((c) => c && show(c))
-          .catch(fail);
+        if (comparisonChangePending) return;
+        selectFile(undefined);
+        changeComparison(
+          () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
+          (c) => {
+            if (!c || refreshAfterChange) return;
+            show(c);
+            selectFile(f.path);
+          },
+        );
       });
       li.append(button);
       return li;
@@ -224,7 +290,8 @@ themeButton?.addEventListener("click", () => {
 // A second `diffy` forwards its input to this window. Rust reads it into a
 // snapshot first, so the event only says "look again".
 listen("diffy-changed", () => {
-  load().then(show).catch(fail);
+  selectFile(undefined);
+  refreshComparison();
   refreshListing();
   refreshFindings();
 }).catch(fail);
@@ -254,11 +321,16 @@ function say(message: string): void {
   if (reviewStatus) reviewStatus.textContent = message;
 }
 
-function selectFile(path: string): void {
+function selectFile(path: string | undefined): void {
   selectedPath = path;
-  if (selected) selected.textContent = `Selected: ${path}`;
-  if (markButton) markButton.disabled = false;
-  if (addButton) addButton.disabled = false;
+  if (selected) selected.textContent = path === undefined ? "Select a file." : `Selected: ${path}`;
+  updateReviewControls();
+}
+
+function updateReviewControls(): void {
+  const disabled = selectedPath === undefined || comparisonChangePending;
+  if (markButton) markButton.disabled = disabled;
+  if (addButton) addButton.disabled = disabled;
 }
 
 function renderFindings(findings: Finding[]): void {
@@ -294,7 +366,7 @@ function refreshFindings(): void {
 }
 
 markButton?.addEventListener("click", () => {
-  if (!selectedPath) return;
+  if (!selectedPath || comparisonChangePending) return;
   invoke("mark_file_reviewed", { path: selectedPath })
     .then(() => {
       say("Marked as reviewed.");
@@ -305,7 +377,7 @@ markButton?.addEventListener("click", () => {
 
 document.getElementById("finding-form")?.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!selectedPath) return;
+  if (!selectedPath || comparisonChangePending) return;
   const value = (id: string): string =>
     (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement).value;
   invoke("add_review_finding", {
@@ -357,4 +429,65 @@ document.getElementById("collapse-mode")?.addEventListener("click", (event) => {
   (event.currentTarget as HTMLElement).textContent =
     `Context: ${collapseMode ? "collapsed" : "all lines"}`;
   if (last) show(last);
+});
+
+// Compare two pasted texts (C-02). Rust keeps them as the current comparison, so
+// the swap works as for files. The texts are plain strings: no file is named.
+const pasteDialog = document.getElementById("paste") as HTMLDialogElement | null;
+const pasteOpen = document.getElementById("paste-open") as HTMLButtonElement | null;
+const pasteBase = document.getElementById("paste-base") as HTMLTextAreaElement | null;
+const pasteHead = document.getElementById("paste-head") as HTMLTextAreaElement | null;
+const pasteCompare = document.getElementById("paste-compare") as HTMLButtonElement | null;
+const pasteCancel = document.getElementById("paste-cancel") as HTMLButtonElement | null;
+const pasteStatus = document.getElementById("paste-status");
+
+function setPasteBusy(busy: boolean): void {
+  pasteBusy = busy;
+  if (pasteCompare) pasteCompare.disabled = busy;
+  if (pasteCancel) pasteCancel.disabled = busy;
+  if (pasteBase) pasteBase.readOnly = busy;
+  if (pasteHead) pasteHead.readOnly = busy;
+}
+
+pasteOpen?.addEventListener("click", () => {
+  if (comparisonChangePending || pasteBusy || pasteDialog?.open) return;
+  if (pasteStatus) pasteStatus.textContent = "";
+  pasteDialog?.showModal();
+  pasteBase?.focus();
+});
+pasteCancel?.addEventListener("click", () => {
+  if (!pasteBusy) pasteDialog?.close();
+});
+pasteDialog?.addEventListener("cancel", (event) => {
+  if (pasteBusy) event.preventDefault();
+});
+pasteDialog?.addEventListener("close", () => {
+  if (pasteBase) pasteBase.value = "";
+  if (pasteHead) pasteHead.value = "";
+  pasteOpen?.focus();
+});
+document.getElementById("paste-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!pasteDialog?.open || pasteBusy || comparisonChangePending) return;
+  setPasteBusy(true);
+  if (pasteStatus) pasteStatus.textContent = "Comparing text…";
+  changeComparison(
+    () =>
+      invoke<Comparison>("open_text", {
+        input: { base: pasteBase?.value ?? "", head: pasteHead?.value ?? "" },
+      }),
+    (c) => {
+      selectFile(undefined);
+      showIfPresent(c);
+      pasteDialog.close();
+    },
+    (e) => {
+      if (pasteStatus) pasteStatus.textContent = String(e);
+    },
+    () => {
+      setPasteBusy(false);
+      if (pasteDialog.open) pasteCompare?.focus();
+      else pasteOpen?.focus();
+    },
+  );
 });
