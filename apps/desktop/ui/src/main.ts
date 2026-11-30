@@ -227,6 +227,7 @@ themeButton?.addEventListener("click", () => {
 listen("diffy-changed", () => {
   load().then(show).catch(fail);
   refreshListing();
+  reviewContext++;
   reviewKey = null;
   renderFindings([]);
   say("");
@@ -265,6 +266,7 @@ const copySelectedButton = document.querySelector<HTMLButtonElement>("#copy-sele
 const reviewStatus = document.getElementById("review-status");
 let selectedPath: string | undefined;
 let reviewKey: number | null = null;
+let reviewContext = 0;
 
 function say(message: string): void {
   if (reviewStatus) reviewStatus.textContent = message;
@@ -371,13 +373,21 @@ document.getElementById("finding-form")?.addEventListener("submit", (event) => {
 });
 
 function copyFindings(selection: FindingSelection | null): void {
+  const context = reviewContext;
+  const key = reviewKey;
+  const isCurrent = () => context === reviewContext && key === reviewKey;
   copyFindingMarkdown(
     () => invoke<string>("findings_markdown", { selection }),
     (text) => navigator.clipboard.writeText(text),
     selection === null ? "No unresolved findings." : "No selected findings.",
+    isCurrent,
   )
-    .then(say)
-    .catch((e: unknown) => say(String(e)));
+    .then((status) => {
+      if (status !== undefined && isCurrent()) say(status);
+    })
+    .catch((e: unknown) => {
+      if (isCurrent()) say(String(e));
+    });
 }
 
 copySelectedButton?.addEventListener("click", () => {

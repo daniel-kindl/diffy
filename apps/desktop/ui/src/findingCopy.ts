@@ -3,13 +3,15 @@ export async function copyFindingMarkdown(
   read: () => Promise<string>,
   write: (text: string) => Promise<void>,
   empty: string,
-): Promise<string> {
+  isCurrent: () => boolean,
+): Promise<string | undefined> {
   const text = await read();
+  if (!isCurrent()) return undefined;
   if (text === "") return empty;
   try {
     await write(text);
-    return "Copied to the clipboard.";
+    return isCurrent() ? "Copied to the clipboard." : undefined;
   } catch {
-    return text;
+    return isCurrent() ? text : undefined;
   }
 }
