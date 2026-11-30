@@ -1,22 +1,17 @@
-export type FindingCopyResult =
-  | { kind: "empty"; message: string }
-  | { kind: "copied"; message: string }
-  | { kind: "manual"; markdown: string };
-
-/** Copy current Markdown, or return an explicit result for the current review. */
+/** Return a status message, or the Markdown when it needs manual copy. */
 export async function copyFindingMarkdown(
   read: () => Promise<string>,
   write: (text: string) => Promise<void>,
   empty: string,
   isCurrent: () => boolean,
-): Promise<FindingCopyResult | undefined> {
+): Promise<string | undefined> {
   const text = await read();
   if (!isCurrent()) return undefined;
-  if (text === "") return { kind: "empty", message: empty };
+  if (text === "") return empty;
   try {
     await write(text);
-    return isCurrent() ? { kind: "copied", message: "Copied to the clipboard." } : undefined;
+    return isCurrent() ? "Copied to the clipboard." : undefined;
   } catch {
-    return isCurrent() ? { kind: "manual", markdown: text } : undefined;
+    return isCurrent() ? text : undefined;
   }
 }

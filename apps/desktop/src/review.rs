@@ -283,24 +283,15 @@ pub struct ReviewFindings {
 #[serde(deny_unknown_fields)]
 pub struct FindingSelection {
     review_key: u64,
-    ids: Option<Vec<u64>>,
+    ids: Vec<u64>,
 }
 
 #[tauri::command]
-pub fn review_findings(
-    state: tauri::State<'_, Repository>,
-) -> Result<Option<ReviewFindings>, String> {
-    let guard = state
-        .0
-        .lock()
-        .map_err(|_| "the repository is locked".to_owned())?;
-    let Some(repo) = guard.as_ref() else {
-        return Ok(None);
-    };
-    findings(repo).map(|findings| {
-        Some(ReviewFindings {
-            review_key: repo.review_key,
-            findings,
+pub fn review_findings(state: tauri::State<'_, Repository>) -> Result<ReviewFindings, String> {
+    with_repo(&state, |r| {
+        Ok(ReviewFindings {
+            review_key: r.review_key,
+            findings: findings(r)?,
         })
     })
 }
@@ -314,19 +305,21 @@ pub fn resolve_finding(
     with_repo(&state, |r| set_resolved(r, id, resolved))
 }
 
-fn export_markdown(r: &RepoState, selection: &FindingSelection) -> Result<String, String> {
-    if selection.review_key != r.review_key {
-        return Err("The selected findings are no longer in the current review.".into());
-    }
-    markdown(r, selection.ids.as_deref())
+fn export_markdown(r: &RepoState, selection: Option<&FindingSelection>) -> Result<String, String> {
+    let selected = match selection {
+        Some(s) if s.review_key == r.review_key => Some(s.ids.as_slice()),
+        Some(_) => return Err("The selected findings are no longer in the current review.".into()),
+        None => None,
+    };
+    markdown(r, selected)
 }
 
 #[tauri::command]
 pub fn findings_markdown(
     state: tauri::State<'_, Repository>,
-    selection: FindingSelection,
+    selection: Option<FindingSelection>,
 ) -> Result<String, String> {
-    with_repo(&state, |r| export_markdown(r, &selection))
+    with_repo(&state, |r| export_markdown(r, selection.as_ref()))
 }
 
 #[cfg(test)]
@@ -434,22 +427,13 @@ mod tests {
         assert_eq!(first_id, second_id, "finding IDs are local to a review");
         let selection = FindingSelection {
             review_key: first.review_key,
-            ids: Some(vec![first_id]),
+            ids: vec![first_id],
         };
-        let selected = export_markdown(&first, &selection).unwrap();
+        let selected = export_markdown(&first, Some(&selection)).unwrap();
         assert!(selected.contains("check this"));
-        assert!(export_markdown(&second, &selection).is_err());
-        let unresolved_from_first = FindingSelection {
-            review_key: first.review_key,
-            ids: None,
-        };
-        assert!(export_markdown(&second, &unresolved_from_first).is_err());
-        let unresolved_from_second = FindingSelection {
-            review_key: second.review_key,
-            ids: None,
-        };
+        assert!(export_markdown(&second, Some(&selection)).is_err());
         assert!(
-            export_markdown(&second, &unresolved_from_second)
+            export_markdown(&second, None)
                 .unwrap()
                 .contains("only in the second review")
         );

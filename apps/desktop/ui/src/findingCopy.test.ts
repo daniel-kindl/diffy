@@ -26,7 +26,7 @@ describe("copyFindingMarkdown", () => {
       () => true,
     );
     expect(write).toHaveBeenCalledExactlyOnceWith(markdown);
-    expect(status).toEqual({ kind: "copied", message: "Copied to the clipboard." });
+    expect(status).toBe("Copied to the clipboard.");
   });
 
   it("preserves clipboard contents if there is nothing to export", async () => {
@@ -38,7 +38,7 @@ describe("copyFindingMarkdown", () => {
         "No selected findings.",
         () => true,
       ),
-    ).toEqual({ kind: "empty", message: "No selected findings." });
+    ).toBe("No selected findings.");
     expect(write).not.toHaveBeenCalled();
   });
 
@@ -91,6 +91,6 @@ describe("copyFindingMarkdown", () => {
         "No selected findings.",
         () => true,
       ),
-    ).toEqual({ kind: "manual", markdown });
+    ).toBe(markdown);
   });
 });
