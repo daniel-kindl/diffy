@@ -50,21 +50,40 @@ describe.each(["light", "dark"] as const)("the %s Monaco theme", (name) => {
   const all = Object.values(bg);
   const theme = buildTheme(name === "dark", bg);
 
-  it("uses the app surface as the editor background and inherits the Monaco base", () => {
+  it("uses the app surface without inheriting unchecked Monaco token rules", () => {
     expect(theme.colors["editor.background"]).toBe(bg.plain);
     expect(theme.base).toBe(name === "dark" ? "vs-dark" : "vs");
-    expect(theme.inherit).toBe(true);
+    expect(theme.inherit).toBe(false);
   });
 
   it("gives every syntax color at least 4.5:1 on each line background", () => {
     expect(theme.rules.length).toBeGreaterThan(10);
     for (const rule of theme.rules) {
+      if (!rule.foreground) continue;
       for (const b of all) {
         expect(contrast(`#${rule.foreground}`, b), `${rule.token} on ${b}`).toBeGreaterThanOrEqual(
           MIN_CONTRAST,
         );
       }
     }
+  });
+
+  it("contrast-checks every bracket depth and an unexpected bracket", () => {
+    const keys = Array.from({ length: 6 }, (_, i) => `editorBracketHighlight.foreground${i + 1}`);
+    keys.push("editorBracketHighlight.unexpectedBracket.foreground");
+    for (const key of keys) {
+      const color = theme.colors[key];
+      expect(color, key).toMatch(/^#[0-9a-f]{6}$/i);
+      for (const b of all) {
+        expect(contrast(color ?? "", b), `${key} on ${b}`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+      }
+    }
+    expect(new Set(keys.slice(0, 3).map((key) => theme.colors[key])).size).toBe(3);
+  });
+
+  it("retains the Markdown emphasis rules", () => {
+    expect(theme.rules).toContainEqual({ token: "emphasis", fontStyle: "italic" });
+    expect(theme.rules).toContainEqual({ token: "strong", fontStyle: "bold" });
   });
 
   it("gives the text and the line numbers at least 4.5:1 too", () => {
