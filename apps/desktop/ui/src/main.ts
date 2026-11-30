@@ -262,7 +262,9 @@ const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
 const addButton = document.getElementById("f-add") as HTMLButtonElement | null;
 const findingsList = document.getElementById("findings");
-const copySelectedButton = document.querySelector<HTMLButtonElement>("#copy-selected-findings");
+const copySelectedButton = document.getElementById(
+  "copy-selected-findings",
+) as HTMLButtonElement | null;
 const reviewStatus = document.getElementById("review-status");
 let selectedPath: string | undefined;
 let reviewKey: number | null = null;
