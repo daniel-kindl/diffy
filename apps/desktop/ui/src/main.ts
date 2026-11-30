@@ -227,7 +227,9 @@ themeButton?.addEventListener("click", () => {
 listen("diffy-changed", () => {
   load().then(show).catch(fail);
   refreshListing();
+  reviewKey = null;
   renderFindings([]);
+  say("");
   refreshFindings();
 }).catch(fail);
 
@@ -244,6 +246,16 @@ interface Finding {
   resolved: boolean;
 }
 
+interface ReviewFindings {
+  review_key: number;
+  findings: Finding[];
+}
+
+interface FindingSelection {
+  review_key: number;
+  ids: number[];
+}
+
 const review = document.getElementById("review");
 const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
@@ -252,6 +264,7 @@ const findingsList = document.getElementById("findings");
 const copySelectedButton = document.querySelector<HTMLButtonElement>("#copy-selected-findings");
 const reviewStatus = document.getElementById("review-status");
 let selectedPath: string | undefined;
+let reviewKey: number | null = null;
 
 function say(message: string): void {
   if (reviewStatus) reviewStatus.textContent = message;
@@ -309,15 +322,17 @@ let findingsRequest = 0;
 
 function refreshFindings(): void {
   const request = ++findingsRequest;
-  invoke<Finding[]>("review_findings")
-    .then((f) => {
+  invoke<ReviewFindings>("review_findings")
+    .then(({ review_key, findings }) => {
       if (request !== findingsRequest) return;
+      reviewKey = review_key;
       if (review) review.hidden = false;
-      renderFindings(f);
+      renderFindings(findings);
     })
     .catch(() => {
       if (request !== findingsRequest) return;
       if (review) review.hidden = true;
+      reviewKey = null;
       renderFindings([]);
     });
 }
@@ -355,19 +370,19 @@ document.getElementById("finding-form")?.addEventListener("submit", (event) => {
     .catch((e: unknown) => say(String(e)));
 });
 
-function copyFindings(selectedIds: number[] | null): void {
+function copyFindings(selection: FindingSelection | null): void {
   copyFindingMarkdown(
-    () => invoke<string>("findings_markdown", { selectedIds }),
+    () => invoke<string>("findings_markdown", { selection }),
     (text) => navigator.clipboard.writeText(text),
-    selectedIds === null ? "No unresolved findings." : "No selected findings.",
+    selection === null ? "No unresolved findings." : "No selected findings.",
   )
     .then(say)
     .catch((e: unknown) => say(String(e)));
 }
 
 copySelectedButton?.addEventListener("click", () => {
-  const selectedIds = selectedFindingIds();
-  if (selectedIds.length > 0) copyFindings(selectedIds);
+  const ids = selectedFindingIds();
+  if (reviewKey !== null && ids.length > 0) copyFindings({ review_key: reviewKey, ids });
 });
 
 document.getElementById("copy-findings")?.addEventListener("click", () => {

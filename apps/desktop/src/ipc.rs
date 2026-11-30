@@ -10,6 +10,7 @@ use diffy_review::explorer::{self, ChangedFile, Filter, GeneratedRules, Status};
 use encoding_rs::Encoding;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The most bytes of one side that a command accepts.
 pub const MAX_SIDE_BYTES: usize = 64 * 1024 * 1024;
@@ -197,6 +198,8 @@ pub fn swap_sides(state: tauri::State<'_, Open>) -> Result<Option<Comparison>, S
 /// The repository of a `diffy <repo-path>` start. Rust owns it. The frontend
 /// names a file only by its path inside the repository, and Rust checks it.
 pub struct RepoState {
+    /// A process-local identity that distinguishes reviews with overlapping finding IDs.
+    pub review_key: u64,
     /// The path to reopen. A gix repository is not `Send`, so each command
     /// opens it again, isolated.
     pub root: std::path::PathBuf,
@@ -207,6 +210,7 @@ pub struct RepoState {
 
 impl RepoState {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
+        static NEXT_REVIEW_KEY: AtomicU64 = AtomicU64::new(0);
         let repo = Repo::discover(path).map_err(|e| e.to_string())?;
         let files = repo
             .worktree_status()
@@ -232,6 +236,7 @@ impl RepoState {
             })
             .collect();
         Ok(Self {
+            review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
             root: path.to_owned(),
             files,
             db: None,

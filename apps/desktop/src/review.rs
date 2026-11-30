@@ -273,9 +273,27 @@ pub fn add_review_finding(
     with_repo(&state, |r| add_finding(r, &input))
 }
 
+#[derive(Serialize)]
+pub struct ReviewFindings {
+    review_key: u64,
+    findings: Vec<FindingDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindingSelection {
+    review_key: u64,
+    ids: Vec<u64>,
+}
+
 #[tauri::command]
-pub fn review_findings(state: tauri::State<'_, Repository>) -> Result<Vec<FindingDto>, String> {
-    with_repo(&state, findings)
+pub fn review_findings(state: tauri::State<'_, Repository>) -> Result<ReviewFindings, String> {
+    with_repo(&state, |r| {
+        Ok(ReviewFindings {
+            review_key: r.review_key,
+            findings: findings(r)?,
+        })
+    })
 }
 
 #[tauri::command]
@@ -287,12 +305,21 @@ pub fn resolve_finding(
     with_repo(&state, |r| set_resolved(r, id, resolved))
 }
 
+fn export_markdown(r: &RepoState, selection: Option<&FindingSelection>) -> Result<String, String> {
+    let selected = match selection {
+        Some(s) if s.review_key == r.review_key => Some(s.ids.as_slice()),
+        Some(_) => return Err("The selected findings are no longer in the current review.".into()),
+        None => None,
+    };
+    markdown(r, selected)
+}
+
 #[tauri::command]
 pub fn findings_markdown(
     state: tauri::State<'_, Repository>,
-    selected_ids: Option<Vec<u64>>,
+    selection: Option<FindingSelection>,
 ) -> Result<String, String> {
-    with_repo(&state, |r| markdown(r, selected_ids.as_deref()))
+    with_repo(&state, |r| export_markdown(r, selection.as_ref()))
 }
 
 #[cfg(test)]
@@ -387,6 +414,29 @@ mod tests {
         assert!(both.contains("check this") && both.contains("second"));
         assert_eq!(markdown(&state, Some(&[])).unwrap(), "");
         assert!(set_resolved(&state, 999, true).is_err());
+    }
+
+    #[test]
+    fn selected_export_rejects_a_finding_id_from_another_review() {
+        let (_first_dir, _first_db, first) = fixture();
+        let (_second_dir, _second_db, second) = fixture();
+        let first_id = add_finding(&first, &input("a.txt")).unwrap();
+        let mut other = input("a.txt");
+        other.notes = "only in the second review".into();
+        let second_id = add_finding(&second, &other).unwrap();
+        assert_eq!(first_id, second_id, "finding IDs are local to a review");
+        let selection = FindingSelection {
+            review_key: first.review_key,
+            ids: vec![first_id],
+        };
+        let selected = export_markdown(&first, Some(&selection)).unwrap();
+        assert!(selected.contains("check this"));
+        assert!(export_markdown(&second, Some(&selection)).is_err());
+        assert!(
+            export_markdown(&second, None)
+                .unwrap()
+                .contains("only in the second review")
+        );
     }
 
     #[test]
