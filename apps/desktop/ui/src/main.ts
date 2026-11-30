@@ -266,19 +266,13 @@ const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
 const addButton = document.getElementById("f-add") as HTMLButtonElement | null;
 const findingsList = document.getElementById("findings");
-const copySelectedElement = document.getElementById("copy-selected-findings");
-const copySelectedButton =
-  copySelectedElement instanceof HTMLButtonElement ? copySelectedElement : null;
-const copyAllElement = document.getElementById("copy-findings");
-const copyAllButton = copyAllElement instanceof HTMLButtonElement ? copyAllElement : null;
-const retryFindingsElement = document.getElementById("retry-findings");
-const retryFindingsButton =
-  retryFindingsElement instanceof HTMLButtonElement ? retryFindingsElement : null;
-const manualCopyElement = document.getElementById("manual-copy");
-const manualCopy = manualCopyElement instanceof HTMLDivElement ? manualCopyElement : null;
-const manualCopyTextElement = document.getElementById("manual-copy-text");
-const manualCopyText =
-  manualCopyTextElement instanceof HTMLTextAreaElement ? manualCopyTextElement : null;
+const copySelectedButton = document.getElementById(
+  "copy-selected-findings",
+) as HTMLButtonElement | null;
+const copyAllButton = document.getElementById("copy-findings") as HTMLButtonElement | null;
+const retryFindingsButton = document.getElementById("retry-findings") as HTMLButtonElement | null;
+const manualCopy = document.getElementById("manual-copy") as HTMLDivElement | null;
+const manualCopyText = document.getElementById("manual-copy-text") as HTMLTextAreaElement | null;
 const reviewStatus = document.getElementById("review-status");
 let selectedPath: string | undefined;
 let reviewKey: number | null = null;
