@@ -12,7 +12,13 @@ body {
   background: var(--s-surface);
   color: var(--s-text);
 }
+body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
 .bar {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -21,7 +27,7 @@ body {
   font:
     13px system-ui,
     sans-serif;
-  height: 32px;
+  min-height: 32px;
   box-sizing: border-box;
   background: var(--c-bar-bg);
   color: var(--c-bar-fg);
@@ -37,8 +43,7 @@ body {
 }
 .app {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  height: calc(100vh - 32px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .app > section {
   min-width: 0;
@@ -88,12 +93,17 @@ input:focus-visible {
   color: var(--c-mark-modified);
 }
 
+/* Monaco disables forced color adjustment. Let the system color the comparisons. */
+@media (forced-colors: active) {
+  .monaco-editor {
+    forced-color-adjust: auto !important;
+  }
+}
+
 .explorer {
-  position: fixed;
-  top: 32px;
-  bottom: 0;
-  left: 0;
-  width: 260px;
+  grid-row: 2;
+  grid-column: 1;
+  width: min(260px, 50vw);
   overflow: auto;
   box-sizing: border-box;
   padding: 4px 8px;
@@ -104,8 +114,11 @@ input:focus-visible {
   color: var(--c-explorer-fg);
   border-right: 1px solid var(--c-bar-border);
 }
-.explorer:not([hidden]) ~ .app {
-  margin-left: 260px;
+.app,
+.unified {
+  grid-row: 2;
+  grid-column: 2;
+  min-height: 0;
 }
 .explorer ul {
   list-style: none;
@@ -190,13 +203,6 @@ input:focus-visible {
   content: "\2713  ";
 }
 
-.unified {
-  height: calc(100vh - 32px);
-}
-.explorer:not([hidden]) ~ .unified:not([hidden]) {
-  margin-left: 260px;
-}
-
 /* Blank space that aligns the two sides: a quiet hatch, not a change. */
 .diffy-gap {
   background-image: repeating-linear-gradient(
@@ -206,4 +212,58 @@ input:focus-visible {
     color-mix(in srgb, var(--s-border) 35%, transparent) 6px,
     color-mix(in srgb, var(--s-border) 35%, transparent) 7px
   );
+}
+
+dialog {
+  box-sizing: border-box;
+  width: min(38rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  color: var(--s-text);
+  background: var(--s-surface);
+  border: 1px solid var(--s-border);
+  font:
+    13px system-ui,
+    sans-serif;
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+dialog label {
+  display: block;
+  margin: 8px 0;
+}
+dialog textarea {
+  display: block;
+  width: 100%;
+  max-height: 24vh;
+  box-sizing: border-box;
+  font:
+    13px "Cascadia Mono",
+    Consolas,
+    monospace;
+  color: var(--s-text);
+  background: var(--s-surface);
+  border: 1px solid var(--s-border);
+}
+dialog button {
+  font: inherit;
+  color: var(--c-explorer-fg);
+  background: var(--s-surface-raised);
+  border: 1px solid var(--s-border);
+  border-radius: 3px;
+  padding: 2px 12px;
+  cursor: pointer;
+}
+
+.bar button:disabled,
+dialog button:disabled {
+  cursor: default;
+  color: var(--s-text-muted);
+}
+@media (forced-colors: active) {
+  .bar button:disabled,
+  dialog button:disabled {
+    color: GrayText;
+  }
 }
