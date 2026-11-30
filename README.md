@@ -53,6 +53,10 @@ For a side, you can select a legacy encoding. A byte order mark sets UTF-8 or UT
 
 Tab always moves the focus, so there is no keyboard trap.
 
+In a Git review, select the findings you want and click **Copy selected findings as Markdown**. To copy all unresolved findings instead, click **Copy unresolved findings as Markdown**.
+
+If clipboard access is blocked, Diffy shows the Markdown in a selectable field for manual copying.
+
 Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 
 ## Known limitations

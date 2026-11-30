@@ -37,8 +37,9 @@ STUB = """
       { path: "src/lib.rs", status: "added", generated: false, reviewed: false },
       { path: "README.md", status: "modified", generated: false, reviewed: false } ],
       total: 4, hidden: 1, generated: 1 },
-    review_findings: [ { id: 0, path: "src/main.rs", start_line: 3, end_line: 3, severity: "major",
-      category: "correctness", notes: "b changed to 3: is that intended?", resolved: false } ],
+    review_findings: { review_key: 0, findings: [ { id: 0, path: "src/main.rs",
+      start_line: 3, end_line: 3, severity: "major", category: "correctness",
+      notes: "b changed to 3: is that intended?", resolved: false } ] },
   };
   window.__TAURI_INTERNALS__ = {
     // Keep the callbacks, so a test can fire an event: window.__fire().

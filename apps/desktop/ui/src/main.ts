@@ -6,6 +6,8 @@ import { nextPreference, parsePreference, resolveTheme, type ThemePreference } f
 import { LEGACY_ENCODINGS } from "./encodings";
 import { scrollToRestore, viewKey, type ViewMemory } from "./viewMemory";
 import type { Hunk } from "./hunks";
+import { copyFindingMarkdown } from "./findingCopy";
+import { selectedIdsForRefresh } from "./findingSelection";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
 function report(message: string): void {
@@ -293,6 +295,13 @@ listen("diffy-changed", () => {
   selectFile(undefined);
   refreshComparison();
   refreshListing();
+  reviewContext++;
+  reviewKey = null;
+  renderFindings([]);
+  updateSelectedCopy();
+  if (retryFindingsButton) retryFindingsButton.hidden = true;
+  if (manualCopy) manualCopy.hidden = true;
+  say("");
   refreshFindings();
 }).catch(fail);
 
@@ -309,13 +318,32 @@ interface Finding {
   resolved: boolean;
 }
 
+interface ReviewFindings {
+  review_key: number;
+  findings: Finding[];
+}
+
+interface FindingSelection {
+  review_key: number;
+  ids: number[] | null;
+}
+
 const review = document.getElementById("review");
 const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
 const addButton = document.getElementById("f-add") as HTMLButtonElement | null;
 const findingsList = document.getElementById("findings");
+const copySelectedButton = document.getElementById(
+  "copy-selected-findings",
+) as HTMLButtonElement | null;
+const copyAllButton = document.getElementById("copy-findings") as HTMLButtonElement | null;
+const retryFindingsButton = document.getElementById("retry-findings") as HTMLButtonElement | null;
+const manualCopy = document.getElementById("manual-copy") as HTMLDivElement | null;
+const manualCopyText = document.getElementById("manual-copy-text") as HTMLTextAreaElement | null;
 const reviewStatus = document.getElementById("review-status");
 let selectedPath: string | undefined;
+let reviewKey: number | null = null;
+let reviewContext = 0;
 
 function say(message: string): void {
   if (reviewStatus) reviewStatus.textContent = message;
@@ -333,12 +361,44 @@ function updateReviewControls(): void {
   if (addButton) addButton.disabled = disabled;
 }
 
-function renderFindings(findings: Finding[]): void {
+function selectedFindingIds(): number[] {
+  const checked = findingsList?.querySelectorAll<HTMLInputElement>(
+    'input[type="checkbox"]:checked',
+  );
+  return Array.from(checked ?? [], (input) => Number(input.value));
+}
+
+function updateSelectedCopy(): void {
+  if (copySelectedButton) {
+    copySelectedButton.disabled = reviewKey === null || selectedFindingIds().length === 0;
+  }
+  if (copyAllButton) copyAllButton.disabled = reviewKey === null;
+}
+
+function renderFindings(findings: Finding[], preserveSelection = false): void {
   if (!findingsList) return;
+  const selectedIds = new Set(
+    preserveSelection
+      ? selectedIdsForRefresh(
+          findings.map((finding) => finding.id),
+          selectedFindingIds(),
+        )
+      : [],
+  );
   findingsList.replaceChildren(
     ...findings.map((f) => {
       const li = document.createElement("li");
-      li.textContent = `${f.resolved ? "Resolved: " : ""}${f.severity} ${f.category} ${f.path}:${String(f.start_line)}-${String(f.end_line)} ${f.notes} `;
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = String(f.id);
+      checkbox.checked = selectedIds.has(f.id);
+      checkbox.addEventListener("change", updateSelectedCopy);
+      label.append(
+        checkbox,
+        ` ${f.resolved ? "Resolved: " : ""}${f.severity} ${f.category} ${f.path}:${String(f.start_line)}-${String(f.end_line)} ${f.notes} `,
+      );
+      li.append(label);
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.textContent = f.resolved ? "Reopen" : "Resolve";
@@ -351,19 +411,46 @@ function renderFindings(findings: Finding[]): void {
       return li;
     }),
   );
+  updateSelectedCopy();
 }
 
+let findingsRequest = 0;
+
 function refreshFindings(): void {
-  invoke<Finding[]>("review_findings")
-    .then((f) => {
+  const request = ++findingsRequest;
+  const previousReviewKey = reviewKey;
+  invoke<ReviewFindings | null>("review_findings")
+    .then((result) => {
+      if (request !== findingsRequest) return;
+      if (result === null) {
+        reviewKey = null;
+        if (review) review.hidden = true;
+        renderFindings([]);
+        if (retryFindingsButton) retryFindingsButton.hidden = true;
+        say("");
+        return;
+      }
+      const { review_key, findings } = result;
+      reviewKey = review_key;
       if (review) review.hidden = false;
-      renderFindings(f);
+      renderFindings(findings, previousReviewKey === review_key);
+      if (retryFindingsButton) retryFindingsButton.hidden = true;
+      if (manualCopy) manualCopy.hidden = true;
+      if (manualCopyText) manualCopyText.value = "";
+      say("");
     })
     .catch((e: unknown) => {
-      // No repository is open: the review panel stays hidden.
-      void e;
+      if (request !== findingsRequest) return;
+      if (review) review.hidden = false;
+      say(`Could not load review findings: ${String(e)}. Retry to try again.`);
+      if (retryFindingsButton) retryFindingsButton.hidden = false;
     });
 }
+
+retryFindingsButton?.addEventListener("click", () => {
+  if (retryFindingsButton) retryFindingsButton.hidden = true;
+  refreshFindings();
+});
 
 markButton?.addEventListener("click", () => {
   if (!selectedPath || comparisonChangePending) return;
@@ -398,18 +485,42 @@ document.getElementById("finding-form")?.addEventListener("submit", (event) => {
     .catch((e: unknown) => say(String(e)));
 });
 
-document.getElementById("copy-findings")?.addEventListener("click", () => {
-  invoke<string>("findings_markdown")
-    .then(async (text) => {
-      try {
-        await navigator.clipboard.writeText(text);
-        say(text === "" ? "No unresolved findings." : "Copied to the clipboard.");
-      } catch {
-        // The clipboard may be blocked: show the text so it can be copied by hand.
-        say(text === "" ? "No unresolved findings." : text);
+function copyFindings(ids: number[] | null): void {
+  if (reviewKey === null) return;
+  const context = reviewContext;
+  const key = reviewKey;
+  const isCurrent = () => context === reviewContext && key === reviewKey;
+  const selection: FindingSelection = { review_key: key, ids };
+  copyFindingMarkdown(
+    () => invoke<string>("findings_markdown", { selection }),
+    (text) => navigator.clipboard.writeText(text),
+    ids === null ? "No unresolved findings." : "No selected findings.",
+    isCurrent,
+  )
+    .then((result) => {
+      if (result === undefined || !isCurrent()) return;
+      if (result.kind === "manual") {
+        if (manualCopy) manualCopy.hidden = false;
+        if (manualCopyText) manualCopyText.value = result.markdown;
+        say("Clipboard access failed. Copy the Markdown shown below manually.");
+      } else {
+        if (manualCopy) manualCopy.hidden = true;
+        if (manualCopyText) manualCopyText.value = "";
+        say(result.message);
       }
     })
-    .catch((e: unknown) => say(String(e)));
+    .catch((e: unknown) => {
+      if (isCurrent()) say(String(e));
+    });
+}
+
+copySelectedButton?.addEventListener("click", () => {
+  const ids = selectedFindingIds();
+  if (reviewKey !== null && ids.length > 0) copyFindings(ids);
+});
+
+copyAllButton?.addEventListener("click", () => {
+  copyFindings(null);
 });
 
 refreshFindings();

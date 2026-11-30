@@ -273,9 +273,36 @@ pub fn add_review_finding(
     with_repo(&state, |r| add_finding(r, &input))
 }
 
+#[derive(Serialize)]
+pub struct ReviewFindings {
+    review_key: u64,
+    findings: Vec<FindingDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindingSelection {
+    review_key: u64,
+    ids: Option<Vec<u64>>,
+}
+
 #[tauri::command]
-pub fn review_findings(state: tauri::State<'_, Repository>) -> Result<Vec<FindingDto>, String> {
-    with_repo(&state, findings)
+pub fn review_findings(
+    state: tauri::State<'_, Repository>,
+) -> Result<Option<ReviewFindings>, String> {
+    let guard = state
+        .0
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    let Some(repo) = guard.as_ref() else {
+        return Ok(None);
+    };
+    findings(repo).map(|findings| {
+        Some(ReviewFindings {
+            review_key: repo.review_key,
+            findings,
+        })
+    })
 }
 
 #[tauri::command]
@@ -287,9 +314,19 @@ pub fn resolve_finding(
     with_repo(&state, |r| set_resolved(r, id, resolved))
 }
 
+fn export_markdown(r: &RepoState, selection: &FindingSelection) -> Result<String, String> {
+    if selection.review_key != r.review_key {
+        return Err("The selected findings are no longer in the current review.".into());
+    }
+    markdown(r, selection.ids.as_deref())
+}
+
 #[tauri::command]
-pub fn findings_markdown(state: tauri::State<'_, Repository>) -> Result<String, String> {
-    with_repo(&state, |r| markdown(r, None))
+pub fn findings_markdown(
+    state: tauri::State<'_, Repository>,
+    selection: FindingSelection,
+) -> Result<String, String> {
+    with_repo(&state, |r| export_markdown(r, &selection))
 }
 
 #[cfg(test)]
@@ -378,9 +415,44 @@ mod tests {
         set_resolved(&state, b, true).unwrap();
         let md = markdown(&state, None).unwrap();
         assert!(md.contains("check this") && md.contains("`a.txt:2-3`") && !md.contains("second"));
-        assert!(markdown(&state, Some(&[b])).unwrap().contains("second"));
+        let selected = markdown(&state, Some(&[b])).unwrap();
+        assert!(selected.contains("second") && !selected.contains("check this"));
+        let both = markdown(&state, Some(&[a, b])).unwrap();
+        assert!(both.contains("check this") && both.contains("second"));
+        assert_eq!(markdown(&state, Some(&[])).unwrap(), "");
         assert!(set_resolved(&state, 999, true).is_err());
-        let _ = a;
+    }
+
+    #[test]
+    fn selected_export_rejects_a_finding_id_from_another_review() {
+        let (_first_dir, _first_db, first) = fixture();
+        let (_second_dir, _second_db, second) = fixture();
+        let first_id = add_finding(&first, &input("a.txt")).unwrap();
+        let mut other = input("a.txt");
+        other.notes = "only in the second review".into();
+        let second_id = add_finding(&second, &other).unwrap();
+        assert_eq!(first_id, second_id, "finding IDs are local to a review");
+        let selection = FindingSelection {
+            review_key: first.review_key,
+            ids: Some(vec![first_id]),
+        };
+        let selected = export_markdown(&first, &selection).unwrap();
+        assert!(selected.contains("check this"));
+        assert!(export_markdown(&second, &selection).is_err());
+        let unresolved_from_first = FindingSelection {
+            review_key: first.review_key,
+            ids: None,
+        };
+        assert!(export_markdown(&second, &unresolved_from_first).is_err());
+        let unresolved_from_second = FindingSelection {
+            review_key: second.review_key,
+            ids: None,
+        };
+        assert!(
+            export_markdown(&second, &unresolved_from_second)
+                .unwrap()
+                .contains("only in the second review")
+        );
     }
 
     #[test]

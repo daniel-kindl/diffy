@@ -163,6 +163,11 @@ input:focus-visible {
 }
 .explorer #findings li {
   margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.explorer #review-status {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .explorer h2 {
@@ -184,6 +189,12 @@ input:focus-visible {
 }
 .explorer textarea {
   width: 100%;
+}
+.explorer #manual-copy {
+  margin: 8px 0;
+}
+.explorer #manual-copy textarea {
+  display: block;
 }
 .explorer input[type="number"] {
   width: 5em;

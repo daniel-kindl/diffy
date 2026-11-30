@@ -10,6 +10,7 @@ use diffy_review::explorer::{self, ChangedFile, Filter, GeneratedRules, Status};
 use encoding_rs::Encoding;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The most bytes of one side that a command accepts.
 pub const MAX_SIDE_BYTES: usize = 64 * 1024 * 1024;
@@ -218,6 +219,8 @@ pub fn swap_sides(state: tauri::State<'_, Open>) -> Result<Option<Comparison>, S
 /// The repository of a `diffy <repo-path>` start. Rust owns it. The frontend
 /// names a file only by its path inside the repository, and Rust checks it.
 pub struct RepoState {
+    /// A process-local identity that distinguishes reviews with overlapping finding IDs.
+    pub review_key: u64,
     /// The path to reopen. A gix repository is not `Send`, so each command
     /// opens it again, isolated.
     pub root: std::path::PathBuf,
@@ -228,7 +231,11 @@ pub struct RepoState {
 
 impl RepoState {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
-        let repo = Repo::discover(path).map_err(|e| e.to_string())?;
+        static NEXT_REVIEW_KEY: AtomicU64 = AtomicU64::new(0);
+        let root = path
+            .canonicalize()
+            .map_err(|e| format!("cannot resolve repository path {}: {e}", path.display()))?;
+        let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
         let files = repo
             .worktree_status()
             .map_err(|e| e.to_string())?
@@ -253,7 +260,8 @@ impl RepoState {
             })
             .collect();
         Ok(Self {
-            root: path.to_owned(),
+            review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
+            root,
             files,
             db: None,
         })
@@ -280,6 +288,47 @@ impl RepoState {
             ),
             Snapshot::new(diffy_comparison::Source::File(path.to_owned()), head),
         ))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod repo_path_tests {
+    use super::RepoState;
+    use std::os::unix::fs::symlink;
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn repository_state_keeps_the_canonical_path_if_a_symlink_moves() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        git(&first, &["init", "-q", "-b", "main"]);
+        git(&second, &["init", "-q", "-b", "main"]);
+
+        let alias = temp.path().join("active");
+        symlink(&first, &alias).unwrap();
+        let state = RepoState::open(&alias).unwrap();
+
+        std::fs::remove_file(&alias).unwrap();
+        symlink(&second, &alias).unwrap();
+
+        assert_eq!(state.root, first.canonicalize().unwrap());
+        assert_ne!(state.root, alias.canonicalize().unwrap());
     }
 }
 
