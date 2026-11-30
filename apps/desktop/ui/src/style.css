@@ -88,6 +88,13 @@ input:focus-visible {
   color: var(--c-mark-modified);
 }
 
+/* Monaco disables forced color adjustment. Let the system color the comparisons. */
+@media (forced-colors: active) {
+  .monaco-editor {
+    forced-color-adjust: auto !important;
+  }
+}
+
 .explorer {
   position: fixed;
   top: 32px;

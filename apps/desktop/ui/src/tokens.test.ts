@@ -74,6 +74,12 @@ describe("token structure", () => {
     }
   });
 
+  it("lets the system adjust Monaco comparison colors only in forced colors mode", () => {
+    expect(style).toMatch(
+      /@media \(forced-colors: active\)\s*\{[^}]*\.monaco-editor\s*\{[^}]*forced-color-adjust: auto !important;/,
+    );
+  });
+
   it("forced colors drop the line backgrounds, so the gutter marks carry the meaning", () => {
     const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
     expect(forced).toContain("--c-line-added-bg: transparent");
