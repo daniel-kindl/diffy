@@ -267,3 +267,101 @@ fn a_missing_revision_is_an_error_with_a_message() {
     assert!(!err.to_string().is_empty());
     assert!(repo.read_file("nope", "a.txt").is_err());
 }
+
+/// What `git check-attr` says for `linguist-generated`: set, unset, a value or
+/// unspecified, as `Some(true)`, `Some(false)` or `None`.
+fn oracle_generated(dir: &Path, path: &str) -> Option<bool> {
+    let out = git(dir, &["check-attr", "linguist-generated", "--", path]);
+    let value = out.rsplit(": ").next().unwrap().to_owned();
+    match value.as_str() {
+        "set" | "true" => Some(true),
+        "unset" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+#[test]
+fn linguist_generated_matches_git_check_attr() {
+    let d = fixture();
+    fs::create_dir(d.path().join("sub")).unwrap();
+    fs::write(
+        d.path().join(".gitattributes"),
+        "*.dat linguist-generated\n\
+         a.txt -linguist-generated\n\
+         new.txt linguist-generated=false\n\
+         added.txt linguist-generated=true\n\
+         *.lock linguist-generated=maybe\n",
+    )
+    .unwrap();
+    // A nested file overrides the root file for its own folder.
+    fs::write(
+        d.path().join("sub/.gitattributes"),
+        "*.dat -linguist-generated\n",
+    )
+    .unwrap();
+    fs::write(d.path().join("sub/x.dat"), "x").unwrap();
+    fs::write(d.path().join("Cargo.lock"), "x").unwrap();
+    let paths: Vec<String> = [
+        "bin.dat",
+        "a.txt",
+        "new.txt",
+        "added.txt",
+        "sub/x.dat",
+        "Cargo.lock",
+        "other.rs",
+    ]
+    .map(String::from)
+    .to_vec();
+    let repo = Repo::discover(d.path()).unwrap();
+    let got = repo.linguist_generated(&paths).unwrap();
+    for p in &paths {
+        assert_eq!(got[p], oracle_generated(d.path(), p), "{p}");
+    }
+}
+
+#[test]
+fn reading_the_attributes_runs_no_filter_and_changes_nothing() {
+    let d = fixture();
+    let marker = d.path().join("filter-ran");
+    let cfg = d.path().join(".git/config");
+    let mut text = fs::read_to_string(&cfg).unwrap();
+    text.push_str(&format!(
+        "[filter \"evil\"]\n\tclean = touch {0}\n\tsmudge = touch {0}\n",
+        // A backslash starts an escape in a Git config value.
+        marker.display().to_string().replace('\\', "/")
+    ));
+    fs::write(&cfg, text).unwrap();
+    fs::write(
+        d.path().join(".gitattributes"),
+        "*.txt filter=evil linguist-generated\n",
+    )
+    .unwrap();
+    let snapshot = fs::read(d.path().join(".git/index")).unwrap();
+    let repo = Repo::discover(d.path()).unwrap();
+    let got = repo.linguist_generated(&["a.txt".to_owned()]).unwrap();
+    assert_eq!(got["a.txt"], Some(true));
+    assert!(!marker.exists(), "a filter command ran");
+    assert_eq!(fs::read(d.path().join(".git/index")).unwrap(), snapshot);
+}
+
+#[test]
+fn a_symlinked_or_oversized_attribute_file_is_refused() {
+    let d = fixture();
+    let repo = Repo::discover(d.path()).unwrap();
+    let attrs = d.path().join(".gitattributes");
+    // Too large: more than 4 MiB of lines.
+    fs::write(&attrs, "x linguist-generated\n".repeat(250_000)).unwrap();
+    assert!(repo.linguist_generated(&["a.txt".into()]).is_err());
+    // A nested file is checked too, for a path in that folder.
+    fs::remove_file(&attrs).unwrap();
+    fs::create_dir(d.path().join("sub")).unwrap();
+    fs::write(d.path().join("secret"), "*.txt linguist-generated\n").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.path().join("secret"), d.path().join("sub/.gitattributes"))
+            .unwrap();
+        assert!(repo.linguist_generated(&["sub/a.txt".into()]).is_err());
+        // A path elsewhere is not affected by the nested file.
+        assert!(repo.linguist_generated(&["a.txt".into()]).is_ok());
+    }
+}
