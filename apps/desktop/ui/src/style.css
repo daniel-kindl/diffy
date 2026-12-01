@@ -298,3 +298,16 @@ dialog button:disabled {
 .diffy-intra-added {
   text-decoration-color: var(--c-mark-added);
 }
+
+/* Text for assistive technology only: not seen, still read. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

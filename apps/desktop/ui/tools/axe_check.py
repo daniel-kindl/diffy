@@ -1,0 +1,108 @@
+"""Run axe-core on the page in WebKit and print the accessibility violations.
+
+It uses the stub backend of stub.py, like screenshot.py, so it checks the page
+(its markup, its styles and its Monaco editors) and not the Rust commands. The
+page is checked in the light and in the dark theme. axe-core is the version in
+package.json (a dev dependency).
+
+Needs PyGObject with GTK 3 and WebKit2 4.1, and a display (X11 or XWayland).
+
+    npm install
+    npm run build
+    (cd dist && python3 -m http.server 8765 --bind 127.0.0.1) &
+    DISPLAY=:0 GDK_BACKEND=x11 python3 tools/axe_check.py http://127.0.0.1:8765/
+
+It prints each violation with its impact and its elements, and exits with 1
+when a violation of any impact is found, otherwise 0. A rule that axe cannot
+decide (an "incomplete" result, for example a contrast over a background
+image) is listed but does not fail the run.
+"""
+import gi, sys, json, os
+gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1')
+from gi.repository import Gtk, WebKit2, GLib
+from stub import make_stub
+
+URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
+HERE = os.path.dirname(os.path.abspath(__file__))
+AXE = open(os.path.join(HERE, "..", "node_modules", "axe-core", "axe.min.js")).read()
+THEMES = ["light", "dark"]
+# The states that are checked: the page as it opens, the folded section of the
+# patterns open, and each dialog open (a modal dialog hides the rest of the page).
+STATES = [
+    ("page", ""),
+    ("patterns open", "document.querySelector('details').open = true;"),
+    ("go to line dialog", "document.getElementById('goto').showModal();"),
+    ("rename dialog", "document.getElementById('rename').showModal();"),
+    ("paste dialog", "document.getElementById('paste').showModal();"),
+    ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
+]
+all_results = {}
+
+
+def check(theme, state, setup, done):
+    win = Gtk.OffscreenWindow()
+    win.set_default_size(1280, 720)
+    ucm = WebKit2.UserContentManager()
+    ucm.add_script(WebKit2.UserScript(make_stub(theme), WebKit2.UserContentInjectedFrames.ALL_FRAMES, WebKit2.UserScriptInjectionTime.START, None, None))
+    view = WebKit2.WebView.new_with_user_content_manager(ucm)
+    win.add(view)
+    win.show_all()
+    view.load_uri(URL)
+
+    def run_axe():
+        # axe runs in the page and keeps its result in a global, read next.
+        code = setup + AXE + """
+;(async () => { try {
+  const r = await axe.run(document, { resultTypes: ['violations', 'incomplete'] });
+  const slim = (list) => list.map(v => ({ id: v.id, impact: v.impact, help: v.help,
+    nodes: v.nodes.slice(0, 5).map(n => ({ target: n.target.join(' '), summary: (n.failureSummary || '').split('\\n').slice(0, 3).join(' | ') })) }));
+  window.__axe = JSON.stringify({ violations: slim(r.violations), incomplete: slim(r.incomplete) });
+} catch (e) { window.__axe = JSON.stringify({ error: String(e) }); } })();
+"""
+        view.run_javascript(code, None, None)
+        GLib.timeout_add(8000, read)
+        return False
+
+    def read():
+        def got(v, res):
+            value = v.run_javascript_finish(res).get_js_value().to_string()
+            all_results[f"{theme}, {state}"] = json.loads(value) if value and value != "undefined" else {"error": "axe did not finish"}
+            win.destroy()
+            done()
+        view.run_javascript("window.__axe", None, got)
+        return False
+
+    GLib.timeout_add(4000, run_axe)
+
+
+def run_all(i=0):
+    cases = [(t, name, setup) for t in THEMES for name, setup in STATES]
+    if i == len(cases):
+        report()
+        return
+    theme, name, setup = cases[i]
+    check(theme, name, setup, lambda: run_all(i + 1))
+
+
+def report():
+    failed = False
+    for theme, r in all_results.items():
+        print(f"== {theme}")
+        if "error" in r:
+            print("ERROR", r["error"]); failed = True
+            continue
+        for v in r["violations"]:
+            failed = True
+            print(f"VIOLATION [{v['impact']}] {v['id']}: {v['help']}")
+            for n in v["nodes"]:
+                print(f"    {n['target']}  ({n['summary']})")
+        for v in r["incomplete"]:
+            print(f"incomplete {v['id']}: {v['help']} ({len(v['nodes'])} element(s))")
+        if not r["violations"]:
+            print("no violations")
+    sys.exit(1 if failed else 0)
+
+
+GLib.timeout_add(500, lambda: (run_all(), False)[1])
+GLib.timeout_add(400000, lambda: (print("FAIL timed out"), sys.exit(1)))
+Gtk.main()
