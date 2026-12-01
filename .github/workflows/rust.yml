@@ -55,8 +55,8 @@ jobs:
   # The line coverage gates of Q21. cargo-llvm-cov runs the tests once and then
   # reports twice: the domain crates need 90 percent of lines, and the adapters
   # and the desktop app need 75 percent. The vendored gix-imara-diff copy is not
-  # Diffy's own code and is left out of both. The job has a fixed tool version,
-  # no secret and no write permission.
+  # Diffy's own code and is left out of both. The job has a tool that is fixed by
+  # version and SHA-256, no secret and no write permission.
   coverage:
     name: coverage
     runs-on: ubuntu-22.04
@@ -75,8 +75,17 @@ jobs:
       - name: Install the stable Rust toolchain with the LLVM tools
         run: rustup toolchain install stable --profile minimal --component llvm-tools-preview
 
+      # The binary is fixed by version and SHA-256, as the tools of validate.yml are.
       - name: Install cargo-llvm-cov
-        run: cargo install cargo-llvm-cov --version 0.9.1 --locked
+        env:
+          LLVM_COV_VERSION: 0.9.1
+          LLVM_COV_SHA256: b3f68e625481fed9b16444174f3fa5ebcdbde4a1878803a35eabe2dcefcdc41a
+        run: |
+          ARCHIVE="$RUNNER_TEMP/cargo-llvm-cov.tar.gz"
+          curl -fsSL -o "$ARCHIVE" "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$LLVM_COV_SHA256  $ARCHIVE" | sha256sum --check --strict
+          mkdir -p "$HOME/.cargo/bin"
+          tar -xzf "$ARCHIVE" -C "$HOME/.cargo/bin" cargo-llvm-cov
 
       - name: Run the tests with coverage
         run: cargo llvm-cov --workspace --locked --no-report
