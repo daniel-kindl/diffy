@@ -4,10 +4,10 @@ name: mutation
 # small ways and checks that a test fails. A change that no test catches is a
 # missed mutant: the run reports it and keeps the report, and it does not fail the
 # job, because the first runs will find many. It does not tag, release or publish.
-# The run is cut into 8 shards that run side by side, because one mutant at a time
-# (565 of them) would not fit in a job. A pull request that changes this file runs
-# one small shard (1 of 40), as a smoke test of the whole path and a measure of the
-# time of a mutant: the full run takes too long for a pull request.
+# A pull request that changes this file runs one small shard (1 of 40, 15 mutants),
+# as a smoke test of the whole path. The full run is 565 mutants. The shard took
+# about 2 seconds for each mutant, so the full run is expected to take about 20
+# minutes. It is not cut into shards: each shard would install the tool again.
 
 on:
   schedule:
@@ -27,17 +27,12 @@ concurrency:
 
 jobs:
   mutants:
-    name: mutants (shard ${{ matrix.shard }})
+    name: mutants (ubuntu-22.04)
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        # A pull request runs a single job: the smoke shard below.
-        shard: ${{ github.event_name == 'pull_request' && fromJSON('[0]') || fromJSON('[0, 1, 2, 3, 4, 5, 6, 7]') }}
+    timeout-minutes: 120
     env:
-      # A pull request runs one small shard. The nightly run runs 1/8 of the mutants.
-      SHARD: ${{ github.event_name == 'pull_request' && '0/40' || format('{0}/8', matrix.shard) }}
+      # A pull request runs one small shard. The nightly run runs all the mutants.
+      SHARD_ARGS: ${{ github.event_name == 'pull_request' && '--shard 0/40' || '' }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,9 +53,9 @@ jobs:
       - name: Run the mutants
         run: |
           code=0
-          cargo mutants -p diffy-comparison -p diffy-review --shard "$SHARD" --timeout-multiplier 3 --no-shuffle || code=$?
+          cargo mutants -p diffy-comparison -p diffy-review $SHARD_ARGS --timeout-multiplier 3 --no-shuffle || code=$?
           if [ "$code" -eq 2 ] || [ "$code" -eq 3 ]; then
-            echo "::warning::cargo-mutants exit code $code in shard $SHARD: read the report in the artifact"
+            echo "::warning::cargo-mutants exit code $code ($SHARD_ARGS): read the report in the artifact"
             code=0
           fi
           exit "$code"
@@ -69,7 +64,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutants-report-${{ github.event_name == 'pull_request' && 'smoke' || matrix.shard }}
+          name: ${{ github.event_name == 'pull_request' && 'mutants-report-smoke' || 'mutants-report' }}
           path: mutants.out
           if-no-files-found: ignore
           retention-days: 14
