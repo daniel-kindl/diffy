@@ -1,6 +1,7 @@
 mod cli;
 mod ipc;
 mod review;
+mod sessions;
 
 /// Turn a launch request into the state to show. It reads the inputs into
 /// snapshots, so the caller can return at once (Q74).
@@ -99,6 +100,21 @@ fn attach_db(app: &tauri::AppHandle, repo: &mut ipc::RepoState) {
     }
 }
 
+/// Tell the saved sessions where the database is. Without a data folder the
+/// session controls report the reason.
+fn set_session_db(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Ok(dir) = app.path().app_data_dir() else {
+        return;
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if let Ok(mut db) = app.state::<sessions::Db>().0.lock() {
+        *db = Some(dir.join("diffy.db"));
+    }
+}
+
 /// A second `diffy` forwards its arguments and its working folder here. The
 /// inputs are read into snapshots before this returns, because on Windows a
 /// second instance loses its input after 10 s (Q74, Q75). The helper cannot
@@ -143,6 +159,7 @@ fn run_app(launch: cli::Launch) {
         }))
         .manage(ipc::Open::default())
         .manage(ipc::Repository::default())
+        .manage(sessions::Db::default())
         .setup(move |app| {
             use tauri::Manager;
             // Read the inputs into snapshots now (Q74). A bad input is an error.
@@ -156,6 +173,7 @@ fn run_app(launch: cli::Launch) {
             if let Ok(mut open) = app.state::<ipc::Open>().0.lock() {
                 *open = start.session;
             }
+            set_session_db(app.handle());
             if let Ok(mut repo) = app.state::<ipc::Repository>().0.lock() {
                 *repo = start.repository.map(|mut r| {
                     attach_db(app.handle(), &mut r);
@@ -165,6 +183,9 @@ fn run_app(launch: cli::Launch) {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            sessions::save_session,
+            sessions::list_sessions,
+            sessions::restore_session,
             ipc::compare_text,
             ipc::open_text,
             ipc::report_ui_error,

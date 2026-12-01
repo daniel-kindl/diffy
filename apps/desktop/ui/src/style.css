@@ -41,6 +41,14 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.session-status {
+  /* A full line of its own that wraps, so a long message is not cut. */
+  margin: 0;
+  flex: 1 0 100%;
+}
+.session-status:empty {
+  display: none;
+}
 .app {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

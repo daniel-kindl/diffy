@@ -8,6 +8,7 @@ import { scrollToRestore, viewKey, type ViewMemory } from "./viewMemory";
 import type { Hunk } from "./hunks";
 import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
+import { describeRestore, sessionName, type Restore } from "./sessionText";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
 function report(message: string): void {
@@ -142,7 +143,7 @@ function refreshComparison(): void {
 // The renderer and Rust must agree on which comparison a control changes.
 // Do not send a second write before the first reply. A forwarded input may
 // meanwhile replace Rust's snapshot; in that case read it again after the write.
-function changeComparison<T extends Comparison | null>(
+function changeComparison<T>(
   change: () => Promise<T>,
   accept: (c: T) => void,
   reject: (e: unknown) => void = fail,
@@ -525,15 +526,81 @@ copyAllButton?.addEventListener("click", () => {
 
 refreshFindings();
 
-document.getElementById("view-mode")?.addEventListener("click", (event) => {
-  unifiedMode = !unifiedMode;
-  (event.currentTarget as HTMLElement).textContent =
-    `View: ${unifiedMode ? "unified" : "side by side"}`;
+function setViewMode(unified: boolean, redraw = true): void {
+  unifiedMode = unified;
+  const button = document.getElementById("view-mode");
+  if (button) button.textContent = `View: ${unifiedMode ? "unified" : "side by side"}`;
   // The context control applies to the unified view only.
   const collapseButton = document.getElementById("collapse-mode");
   if (collapseButton) collapseButton.hidden = !unifiedMode;
-  if (last) show(last);
+  if (redraw && last) show(last);
+}
+
+document.getElementById("view-mode")?.addEventListener("click", () => {
+  setViewMode(!unifiedMode);
 });
+
+// Saved sessions (C-08): Rust reads the paths of the open files and the files
+// again on restore. The page sends a name and a view, and an id.
+interface SavedEntry {
+  id: number;
+  name: string;
+}
+
+const saveSessionButton = document.getElementById("save-session") as HTMLButtonElement | null;
+const sessionSelect = document.getElementById("sessions") as HTMLSelectElement | null;
+const restoreSessionButton = document.getElementById("restore-session") as HTMLButtonElement | null;
+const sessionStatus = document.getElementById("session-status");
+
+function saySession(message: string): void {
+  if (sessionStatus) sessionStatus.textContent = message;
+}
+
+function refreshSessions(select?: number): void {
+  invoke<SavedEntry[]>("list_sessions")
+    .then((entries) => {
+      if (!sessionSelect || !restoreSessionButton) return;
+      sessionSelect.replaceChildren(...entries.map((e) => new Option(e.name, String(e.id))));
+      if (select !== undefined) sessionSelect.value = String(select);
+      sessionSelect.disabled = entries.length === 0;
+      restoreSessionButton.disabled = entries.length === 0;
+    })
+    .catch((e: unknown) => {
+      // No data folder: the controls stay off and the reason is shown once.
+      saySession(String(e));
+    });
+}
+
+saveSessionButton?.addEventListener("click", () => {
+  const [base, head] = last?.sides ?? [];
+  if (!base || !head) return;
+  const name = sessionName(base.label, head.label, new Date());
+  invoke<number>("save_session", { input: { name, view: unifiedMode ? "unified" : "side" } })
+    .then((id) => {
+      saySession(`Saved: ${name}`);
+      refreshSessions(id);
+    })
+    .catch((e: unknown) => saySession(`The session was not saved: ${String(e)}`));
+});
+
+restoreSessionButton?.addEventListener("click", () => {
+  const id = Number(sessionSelect?.value);
+  if (!Number.isInteger(id)) return;
+  changeComparison(
+    () => invoke<Restore>("restore_session", { id }),
+    (r) => {
+      saySession(describeRestore(r));
+      if (!r.restored) return;
+      selectFile(undefined);
+      // The refresh below draws the restored files in the restored view.
+      setViewMode(r.view === "unified", false);
+      refreshComparison();
+    },
+    (e) => saySession(`The session was not restored: ${String(e)}`),
+  );
+});
+
+refreshSessions();
 
 document.getElementById("collapse-mode")?.addEventListener("click", (event) => {
   collapseMode = !collapseMode;
