@@ -1,0 +1,80 @@
+name: appimage
+
+# Builds the Ubuntu 22.04 AppImage of the app (Q19) and keeps it as an artifact for
+# 7 days. It does not tag, release, publish or sign. The Tauri configuration has the
+# bundle turned off, so the build turns on the AppImage target for this run only.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "apps/desktop/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/appimage.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/appimage.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appimage-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  appimage:
+    name: appimage (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the packages that the Tauri build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config libfuse2 file xdg-utils
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Install the UI dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci
+
+      # The Tauri CLI runs the UI build (beforeBuildCommand) in this folder and
+      # finds apps/desktop/tauri.conf.json above it. The linuxdeploy tool of the
+      # bundler runs without FUSE.
+      - name: Build the AppImage
+        working-directory: apps/desktop/ui
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]}}'
+
+      - name: List the AppImage
+        run: ls -l target/release/bundle/appimage/
+
+      - name: Keep the AppImage as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diffy-appimage
+          path: target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
