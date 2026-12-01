@@ -7,19 +7,58 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - Run `cargo bench -p diffy-comparison --bench canonical`. Set `DIFFY_BENCH_RUNS` to change the number of runs. The default is 5.
 - The inputs are synthetic and deterministic. Each line has 80 bytes of hexadecimal digits. The changed lines are spread evenly.
 - Each case prints one JSON line.
-- The line has the median and the maximum time of the canonical diff.
-- It also has the time of the anchor mapping (one run), the number of hunks and mapped anchors, and the peak resident memory (`VmHWM`, Linux only).
+- The line has the median, the 95th percentile and the maximum time of the canonical diff.
+- The percentile uses the nearest rank. With 5 runs it is the maximum.
+- It also has the time of the anchor mapping (one run) and the number of hunks and mapped anchors.
+- It ends with the peak resident memory (`VmHWM`, Linux only).
+- The change list of 1,000 files has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_`.
+- It builds a repository with 1,000 files in 50 folders and changes each file.
+- It runs 10 times and times three steps.
+- The steps are the open of the repository (the Git status and the attributes), the listing with the reviewed marks, and the review overview.
+- It prints one JSON line with the 95th percentile of each step.
 - The reference hardware is the Fedora host (Q38, Q56). A run on other hardware shows relative changes only.
 
 ## Result on the reference host
 
 The host has an AMD Ryzen 5 3600 and runs in the `rust-dev` container. The build is the release profile.
 
-| Case | Hunks | Canonical diff (median) | Anchor mapping | Peak memory |
+All rows come from one run on 2026-12-01. The file cache was not controlled. The 10,000 changed lines case took 1,282 ms in an earlier run. That is 4 percent less than now. Read a figure as correct to a few percent.
+
+| Case | Hunks | Canonical diff (median, p95) | Anchor mapping | Peak memory |
 |---|---|---|---|---|
-| 1 MB, 100 changes | 100 | 2.3 ms | 6.7 ms | 9.6 MB |
-| 100,000 lines, 10,000 changed lines | 10,000 | 1,282 ms | 1,320 ms | 60 MB |
-| 50 MB, 1,000 changes | 1,000 | 791 ms | 1,162 ms | 400 MB |
+| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 6.5 ms | 9 MiB |
+| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 1,374 ms | 59 MiB |
+| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 207 ms | 95 MiB |
+| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 1,171 ms | 412 MiB |
+
+- With 5 runs the p95 is the maximum of the runs.
+- The time is the canonical diff only. It does not include the file read or the page.
+- The peak memory is the high-water mark of the process. It never goes down, so a row includes the earlier cases. The cases run from the smallest peak to the largest.
+
+The 1,000-file change list was timed with 10 runs. The p95 is the maximum of them. The three steps add up to about 42 ms.
+
+| Step | p95 |
+|---|---|
+| Open the repository (Git status and attributes) | 17.3 ms |
+| List the files with the reviewed marks | 1.4 ms |
+| Review overview (reads every changed file) | 23.3 ms |
+
+The listing step is short because the test marks no file as reviewed. With marks, it reads and hashes each marked file, as the overview does.
+
+### The targets of spec section 18
+
+| Target | Result on the reference host | Status |
+|---|---|---|
+| 1 MB diff, p95 under 250 ms | 2.4 ms | Met |
+| 10 MB diff, p95 under 3 s | 154 ms | Met |
+| 1,000-file change list, p95 under 3 s | 17.3 ms, 1.4 ms and 23.3 ms for the three steps | Met |
+| 50 MB stress input and 10,000 changed lines (record memory and time) | 800 ms and 412 MiB; 1,358 ms and 59 MiB | Recorded |
+| Cold launch, p95 under 2 s | Not measured | Needs the app window |
+| 60 FPS normal scrolling | Measured in the prototype on Windows and Fedora (Q54, Q59). Not measured in the app | Prototype only |
+| Cancel acknowledgement under 250 ms | Measured in the prototype (Q46): met for the line counts, missed for the open of a 50 MB file. Not measured in the app | Prototype only |
+| Typical settled live refresh under 500 ms | Not measured. The watcher settles after 300 ms of quiet, which is not the refresh time | Not measured |
+
+The change list time covers only what Rust does. The page then builds the folder tree and the Monaco editors, and that time is not measured.
 
 The 10,000 changed lines case is slower than the 36 ms that Q65 measured for its own pair. The shapes differ. This input is 100,000 unique lines with a changed line every 10 lines.
 
@@ -28,6 +67,10 @@ The time is in the histogram algorithm, not in the postprocessing: the histogram
 Git 2.55.0 with `git diff --no-index --histogram -U0` takes 4.0 s on the same two files, and `--patience` takes 0.08 s. So the canonical diff is about three times faster than Git on this shape. The cost comes from the histogram algorithm that ADR 0002 requires, and it is not a defect of the copy.
 
 A target of spec section 18 for this shape needs an owner decision on whether the canonical diff may change the algorithm for such inputs. A change would break the parity with Git.
+
+## Known limitation
+
+The owner accepts a cancel time of up to 450 ms for a file of 50 MB or more (Q66). The release notes list it as a known limitation. The canonical diff of such a file takes about 0.8 s (the table above). The 250 ms target stays for each other cancel. A timing of a cancel in the app is still open: issue 153 tracks it.
 
 ## Not measured yet
 

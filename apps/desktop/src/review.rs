@@ -471,6 +471,74 @@ mod tests {
         assert!(reviewed_paths(&state).unwrap().is_empty());
     }
 
+    /// The timing of the change list of a repository with 1,000 changed files
+    /// (spec section 18: p95 under 3 s). It is not part of the normal run:
+    /// `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_`
+    #[test]
+    #[ignore = "a timing, run it in release mode"]
+    fn perf_a_thousand_changed_files() {
+        use std::time::Instant;
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        for i in 0..1000 {
+            let dir = d.path().join(format!("dir{}", i % 50));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join(format!("f{i}.txt")),
+                "one\ntwo\nthree\n".repeat(50),
+            )
+            .unwrap();
+        }
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "first"]);
+        for i in 0..1000 {
+            let path = d
+                .path()
+                .join(format!("dir{}", i % 50))
+                .join(format!("f{i}.txt"));
+            fs::write(path, "one\nTWO\nthree\n".repeat(50)).unwrap();
+        }
+        let db = tempfile::tempdir().unwrap();
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+        let (mut open_ms, mut list_ms, mut overview_ms) = (vec![], vec![], vec![]);
+        for _ in 0..10 {
+            let t = Instant::now();
+            let mut state = RepoState::open(d.path()).unwrap();
+            open_ms.push(ms(t));
+            state.db = Some(db.path().join("diffy.db"));
+            assert_eq!(state.files.len(), 1000);
+            let t = Instant::now();
+            let reviewed = reviewed_paths(&state).unwrap();
+            let listing = crate::ipc::list_files(
+                &state.files,
+                &reviewed,
+                &crate::ipc::ListInput {
+                    search: String::new(),
+                    show_generated: false,
+                    generated_globs: Vec::new(),
+                    status: None,
+                    reviewed: None,
+                },
+            )
+            .unwrap();
+            list_ms.push(ms(t));
+            assert_eq!(listing.total, 1000);
+            let t = Instant::now();
+            overview_of(&state).unwrap();
+            overview_ms.push(ms(t));
+        }
+        let p95 = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[(v.len() * 95).div_ceil(100) - 1]
+        };
+        println!(
+            "{{\"case\":\"1000_changed_files\",\"runs\":10,\"open_ms_p95\":{:.1},\"list_ms_p95\":{:.1},\"overview_ms_p95\":{:.1}}}",
+            p95(&mut open_ms),
+            p95(&mut list_ms),
+            p95(&mut overview_ms)
+        );
+    }
+
     #[test]
     fn the_overview_counts_progress_findings_and_anchors_that_no_longer_fit() {
         let (d, _db, state) = fixture();
