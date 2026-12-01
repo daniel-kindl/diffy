@@ -14,9 +14,26 @@ import { asHex, buildTheme } from "./monacoTheme";
 import { decorations, gaps, nextHunkLine, type Hunk, type LineDecoration } from "./hunks";
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
-import { collapseSideBySide } from "./collapse";
+import { collapseSideBySide, markerHiding, rowOf } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
 import { changeStarts, collapseUnchanged, lineLabel, nextStart, unifiedLines } from "./unified";
+
+/**
+ * The result of a go to line. "hidden" means the line is inside a folded run
+ * that the view cannot open by itself (the unified view). "outside" means the
+ * side has no such line.
+ */
+export type GoToResult = "ok" | "hidden" | "outside";
+
+let goToLineHandler: ((side: "left" | "right") => void) | undefined;
+
+/**
+ * The page asks for the line number. Monaco's own go to line counts rows, which
+ * differ from the shown numbers when unchanged runs are folded.
+ */
+export function onGoToLine(handler: (side: "left" | "right") => void): void {
+  goToLineHandler = handler;
+}
 
 export const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
 
@@ -133,6 +150,8 @@ export interface ComparisonView {
   setScrollTop(top: number): void;
   /** Mark the changed words or characters inside the changed lines. */
   setIntraline(marks: readonly LineMarks[]): void;
+  /** Go to a line by its shown number. A folded run that hides it is opened. */
+  goToLine(side: "left" | "right", line: number): GoToResult;
   dispose(): void;
 }
 
@@ -152,9 +171,18 @@ export function showComparison(
 ): ComparisonView {
   const expanded = new Set<number>();
   let marks: readonly LineMarks[] = [];
+  let lastCollapsed: ReturnType<typeof collapseSideBySide> | undefined;
   let current = build();
+  function rebuild(run: number): void {
+    const top = current.scrollTop();
+    expanded.add(run);
+    current.dispose();
+    current = build();
+    current.setScrollTop(top);
+  }
   function build(): ComparisonView {
     const c = collapse ? collapseSideBySide(base, head, hunks, undefined, expanded) : undefined;
+    lastCollapsed = c;
     const view = buildEditors(
       leftEl,
       rightEl,
@@ -167,11 +195,7 @@ export function showComparison(
         // Rebuild after the event handler returns, then put the cursor on the
         // first row of the expanded run and keep the focus and the scroll.
         requestAnimationFrame(() => {
-          const top = current.scrollTop();
-          expanded.add(run);
-          current.dispose();
-          current = build();
-          current.setScrollTop(top);
+          rebuild(run);
           const editor = side === "left" ? current.left : current.right;
           editor.setPosition({ lineNumber: line, column: 1 });
           editor.focus();
@@ -193,6 +217,17 @@ export function showComparison(
     setIntraline: (m: readonly LineMarks[]) => {
       marks = m;
       current.setIntraline(m);
+    },
+    goToLine(side: "left" | "right", line: number): GoToResult {
+      const first = current.goToLine(side, line);
+      if (first !== "hidden") return first;
+      // Open the folded run that hides the line, then go to it.
+      const marker = lastCollapsed
+        ? markerHiding(lastCollapsed.markers, side === "left" ? "base" : "head", line)
+        : undefined;
+      if (!marker) return "outside";
+      rebuild(marker.run);
+      return current.goToLine(side, line);
     },
     dispose: () => current.dispose(),
   };
@@ -296,10 +331,7 @@ function buildEditors(
         void active.getAction("actions.find")?.run();
         break;
       case "goToLine":
-        // Monaco counts rows, not the shown numbers, so it is off while rows are folded.
-        if (!collapsed || collapsed.markers.length === 0) {
-          void active.getAction("editor.action.gotoLine")?.run();
-        }
+        goToLineHandler?.(active === left ? "left" : "right");
         break;
       case "switchSide":
         (active === left ? right : left).focus();
@@ -326,6 +358,22 @@ function buildEditors(
       intraLeft.set(markDecorations(marks, "base", baseNumbers));
       intraRight.set(markDecorations(marks, "head", headNumbers));
     },
+    goToLine(side: "left" | "right", line: number): GoToResult {
+      const editor = side === "left" ? left : right;
+      const row = rowOf(side === "left" ? baseNumbers : headNumbers, line);
+      if (row === undefined) {
+        const hidden = markerHiding(
+          collapsed?.markers ?? [],
+          side === "left" ? "base" : "head",
+          line,
+        );
+        return hidden ? "hidden" : "outside";
+      }
+      editor.revealLineInCenter(row);
+      editor.setPosition({ lineNumber: row, column: 1 });
+      editor.focus();
+      return "ok";
+    },
     dispose() {
       intraLeft.clear();
       intraRight.clear();
@@ -347,6 +395,8 @@ export interface UnifiedView {
   scrollTop(): number;
   setScrollTop(top: number): void;
   setIntraline(marks: readonly LineMarks[]): void;
+  /** Go to a head line number. Only the head side has numbers in this view. */
+  goToLine(side: "left" | "right", line: number): GoToResult;
   dispose(): void;
 }
 
@@ -414,7 +464,7 @@ export function showUnified(
         void editor.getAction("actions.find")?.run();
         break;
       case "goToLine":
-        void editor.getAction("editor.action.gotoLine")?.run();
+        goToLineHandler?.("right");
         break;
       case "switchSide":
         break;
@@ -426,6 +476,14 @@ export function showUnified(
     editor,
     scrollTop: () => editor.getScrollTop(),
     setScrollTop: (top: number) => editor.setScrollTop(top),
+    goToLine(_side: "left" | "right", line: number): GoToResult {
+      const row = lines.findIndex((l) => l.head === line) + 1;
+      if (row === 0) return all.some((l) => l.head === line) ? "hidden" : "outside";
+      editor.revealLineInCenter(row);
+      editor.setPosition({ lineNumber: row, column: 1 });
+      editor.focus();
+      return "ok";
+    },
     setIntraline(marks: readonly LineMarks[]) {
       // A removed row has a base number, an added row a head number.
       intra.set([

@@ -1,7 +1,7 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { setEditorTheme, showComparison, showUnified } from "./editor";
+import { onGoToLine, setEditorTheme, showComparison, showUnified, type GoToResult } from "./editor";
 import { nextPreference, parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { LEGACY_ENCODINGS } from "./encodings";
 import { scrollToRestore, viewKey, type ViewMemory } from "./viewMemory";
@@ -10,6 +10,7 @@ import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
+import { describeGoTo, parseLine, sideName } from "./goTo";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
@@ -67,6 +68,7 @@ let view:
       scrollTop(): number;
       setScrollTop(top: number): void;
       setIntraline(marks: readonly LineMarks[]): void;
+      goToLine(side: "left" | "right", line: number): GoToResult;
     }
   | undefined;
 let memory: ViewMemory | undefined;
@@ -793,4 +795,48 @@ document.getElementById("paste-form")?.addEventListener("submit", (event) => {
       else pasteOpen?.focus();
     },
   );
+});
+
+// Go to a line by the number that the view shows (C-06). Monaco's own control
+// counts rows, which differ from the shown numbers when unchanged runs are folded.
+const gotoDialog = document.getElementById("goto") as HTMLDialogElement | null;
+const gotoForm = document.getElementById("goto-form") as HTMLFormElement | null;
+const gotoInput = document.getElementById("goto-line") as HTMLInputElement | null;
+const gotoStatus = document.getElementById("goto-status");
+const gotoTitle = document.getElementById("goto-title");
+const gotoCancel = document.getElementById("goto-cancel");
+let gotoSide: "left" | "right" = "right";
+
+onGoToLine((side) => {
+  if (!gotoDialog || gotoDialog.open || !view) return;
+  gotoSide = side;
+  // The unified view has only head numbers to go by.
+  const name = unifiedMode ? "head" : sideName(side);
+  if (gotoTitle) gotoTitle.textContent = `Go to line (${name} side)`;
+  if (gotoStatus) gotoStatus.textContent = "";
+  if (gotoInput) gotoInput.value = "";
+  gotoDialog.showModal();
+  gotoInput?.focus();
+});
+
+gotoCancel?.addEventListener("click", () => gotoDialog?.close());
+gotoForm?.addEventListener("submit", (event) => {
+  // Keep the dialog open until the line is found, so a message can show.
+  event.preventDefault();
+  const line = parseLine(gotoInput?.value ?? "");
+  if (line === undefined) {
+    if (gotoStatus) gotoStatus.textContent = "Enter a whole number of 1 or more.";
+    gotoInput?.focus();
+    return;
+  }
+  const result = view?.goToLine(gotoSide, line) ?? "outside";
+  const message = describeGoTo(result, line, unifiedMode ? "right" : gotoSide);
+  if (message === undefined) {
+    gotoDialog?.close();
+    // The dialog gives the focus back to the page; the editor takes it again.
+    view?.goToLine(gotoSide, line);
+  } else {
+    if (gotoStatus) gotoStatus.textContent = message;
+    gotoInput?.focus();
+  }
 });

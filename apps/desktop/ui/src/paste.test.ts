@@ -8,6 +8,7 @@ const { invoke, render, listen } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("./editor", () => ({
+  onGoToLine: vi.fn(),
   setEditorTheme: vi.fn(),
   showComparison: render,
   showUnified: vi.fn(),
