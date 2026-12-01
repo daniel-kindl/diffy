@@ -89,12 +89,15 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(5);
+    // The peak memory is the high-water mark of the process, and it never goes
+    // down. The cases run from the smallest peak to the largest, so the peak of
+    // each row is the peak of that case.
     let small = text(1 << 20, 80, 1);
     run("1mb_100_changes", &small, &edit(&small, 100), runs);
-    let ten = text(10 << 20, 80, 4);
-    run("10mb_1000_changes", &ten, &edit(&ten, 1_000), runs);
     let lines = text(100_000 * 80, 80, 2);
     run("10000_changed_lines", &lines, &edit(&lines, 10_000), runs);
+    let ten = text(10 << 20, 80, 4);
+    run("10mb_1000_changes", &ten, &edit(&ten, 1_000), runs);
     let big = text(50 << 20, 80, 3);
     run("50mb_1000_changes", &big, &edit(&big, 1_000), runs);
 }

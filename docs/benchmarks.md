@@ -22,27 +22,41 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 
 The host has an AMD Ryzen 5 3600 and runs in the `rust-dev` container. The build is the release profile.
 
-| Case | Hunks | Canonical diff (median) | Anchor mapping | Peak memory |
-|---|---|---|---|---|
-| 1 MB, 100 changes | 100 | 2.3 ms | 6.5 ms | 9.6 MB |
-| 10 MB, 1,000 changes | 1,000 | 154 ms | 216 ms | 81 MB |
-| 100,000 lines, 10,000 changed lines | 10,000 | 1,282 ms to 1,341 ms | 1,320 ms to 1,366 ms | 60 MB to 83 MB |
-| 50 MB, 1,000 changes | 1,000 | 791 ms | 1,162 ms | 400 MB |
+All rows come from one run on 2026-12-01. The file cache was not controlled. The 10,000 changed lines case took 1,282 ms in an earlier run. That is 4 percent less than now. Read a figure as correct to a few percent.
 
-The 10 MB case and the 1,000 file change list were measured on 2026-12-01, with a release build, on a warm file cache. The 10,000 changed lines case ran again on that day, which is why its row shows a range.
+| Case | Hunks | Canonical diff (median, p95) | Anchor mapping | Peak memory |
+|---|---|---|---|---|
+| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 6.5 ms | 9 MiB |
+| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 1,374 ms | 59 MiB |
+| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 207 ms | 95 MiB |
+| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 1,171 ms | 412 MiB |
+
+- With 5 runs the p95 is the maximum of the runs.
+- The time is the canonical diff only. It does not include the file read or the page.
+- The peak memory is the high-water mark of the process. It never goes down, so a row includes the earlier cases. The cases run from the smallest peak to the largest.
+
+The 1,000-file change list was timed with 10 runs. The p95 is the maximum of them. The three steps add up to about 42 ms.
+
+| Step | p95 |
+|---|---|
+| Open the repository (Git status and attributes) | 17.3 ms |
+| List the files with the reviewed marks | 1.4 ms |
+| Review overview (reads every changed file) | 23.3 ms |
+
+The listing step is short because the test marks no file as reviewed. With marks, it reads and hashes each marked file, as the overview does.
 
 ### The targets of spec section 18
 
 | Target | Result on the reference host | Status |
 |---|---|---|
 | 1 MB diff, p95 under 250 ms | 2.4 ms | Met |
-| 10 MB diff, p95 under 3 s | 156 ms | Met |
-| 1,000-file change list, p95 under 3 s | open 17.3 ms, listing 1.4 ms, overview 23.3 ms | Met |
-| 50 MB stress input and 10,000 changed lines (record memory and time) | 802 ms and 422 MB; 1,342 ms and 83 MB | Recorded |
+| 10 MB diff, p95 under 3 s | 154 ms | Met |
+| 1,000-file change list, p95 under 3 s | 17.3 ms, 1.4 ms and 23.3 ms for the three steps | Met |
+| 50 MB stress input and 10,000 changed lines (record memory and time) | 800 ms and 412 MiB; 1,358 ms and 59 MiB | Recorded |
 | Cold launch, p95 under 2 s | Not measured | Needs the app window |
-| 60 FPS normal scrolling | Not measured | Needs the app window |
-| Cancel acknowledgement under 250 ms | Not measured | See the known limitation |
-| Typical settled live refresh under 500 ms | Not measured | The watcher settles after 300 ms of quiet; the refresh time is not measured |
+| 60 FPS normal scrolling | Measured in the prototype on Windows and Fedora (Q54, Q59). Not measured in the app | Prototype only |
+| Cancel acknowledgement under 250 ms | Measured in the prototype (Q46): met for the line counts, missed for the open of a 50 MB file. Not measured in the app | Prototype only |
+| Typical settled live refresh under 500 ms | Not measured. The watcher settles after 300 ms of quiet, which is not the refresh time | Not measured |
 
 The change list time covers only what Rust does. The page then builds the folder tree and the Monaco editors, and that time is not measured.
 
@@ -56,7 +70,7 @@ A target of spec section 18 for this shape needs an owner decision on whether th
 
 ## Known limitation
 
-The owner accepts a cancel time of up to 450 ms for a file of 50 MB or more as a known limitation (Q66). The canonical diff of such a file takes about 0.8 s (the table above). No timing of a cancel is recorded yet: issue 138 still needs it, and the 250 ms target for smaller files is not measured either.
+The owner accepts a cancel time of up to 450 ms for a file of 50 MB or more (Q66). The release notes list it as a known limitation. The canonical diff of such a file takes about 0.8 s (the table above). The 250 ms target stays for each other cancel. A timing of a cancel in the app is still open: issue 153 tracks it.
 
 ## Not measured yet
 
