@@ -220,4 +220,68 @@ mod tests {
             w.join().unwrap();
         }
     }
+
+    /// Run real `git difftool` with a command that records its arguments, then
+    /// give what git passed to the parser and the file reader. It shows that
+    /// `diffy "$LOCAL" "$REMOTE"` gets two readable files: the committed text on
+    /// the left and the worktree text on the right (C-09).
+    #[cfg(unix)]
+    #[test]
+    fn git_difftool_passes_two_files_that_diffy_reads() {
+        let d = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(d.path())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(d.path().join("a.txt"), "one\ntwo\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        fs::write(d.path().join("a.txt"), "one\nTWO\n").unwrap();
+        // The command copies the files that git gives it, as Diffy does before it
+        // returns: git removes its temporary files when the command exits.
+        let out = d.path().join("seen");
+        fs::create_dir(&out).unwrap();
+        let script = d.path().join("record.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$1\" \"$2\" > {0}/args\ncp \"$1\" {0}/left\ncp \"$2\" {0}/right\n",
+                out.display()
+            ),
+        )
+        .unwrap();
+        git(&[
+            "difftool",
+            "--no-prompt",
+            "-x",
+            // Quoted, because git runs the command through the shell.
+            &format!("sh '{}'", script.display()),
+        ]);
+        let args: Vec<String> = fs::read_to_string(out.join("args"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(args.len(), 2, "git passes the local and the remote path");
+        // The copies are the files the command saw: the parser and the reader work on them.
+        let copy = |n: &str| out.join(n).display().to_string();
+        let launch = parse(&[copy("left"), copy("right")], d.path()).unwrap();
+        let Launch::Files { left, right } = launch else {
+            panic!("two files are a comparison of files");
+        };
+        let (l, r) = read_snapshots(&left, &right).unwrap();
+        assert_eq!((l.raw(), r.raw()), (&b"one\ntwo\n"[..], &b"one\nTWO\n"[..]));
+    }
 }
