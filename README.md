@@ -60,7 +60,15 @@ If clipboard access is blocked, Diffy shows the Markdown in a selectable field f
 Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 
 ## Known limitations
-- `git difftool` passes two paths, so it should work with `diffy <local> <remote>`. This has not been tested.
+- `git difftool` passes two paths, so it works with `diffy <local> <remote>`. Set it up once:
+
+  ```sh
+  git config --global diff.tool diffy
+  git config --global difftool.diffy.cmd 'diffy "$LOCAL" "$REMOTE"'
+  git config --global difftool.prompt false
+  ```
+
+  A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. The test has not been run with the app itself. `git difftool` waits for the command of each file, so it may wait while the first Diffy window is open.
 - To compare files or folders outside a repository, open them from the command line. There is no file dialog yet.
 - The AppImage is about 113 MB and is not signed. It has no updater and no release channel yet.
 - The window has been built and started on Linux only. The Windows build compiles in CI, and nobody has run it.
