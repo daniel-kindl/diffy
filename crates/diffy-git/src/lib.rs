@@ -11,6 +11,56 @@ use gix::object::tree::diff::Change as TreeChange;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// How often a read of a file that keeps changing is tried before it fails.
+const STABLE_READ_ATTEMPTS: u32 = 3;
+
+/// The part of the metadata that a write changes, and whether the path is a
+/// regular file.
+fn stamp(path: &Path) -> std::io::Result<(u64, Option<std::time::SystemTime>, bool)> {
+    let m = std::fs::metadata(path)?;
+    Ok((m.len(), m.modified().ok(), m.is_file()))
+}
+
+/// Read a file as one consistent snapshot (L-03), as far as the metadata can
+/// tell. The size and the modification time are the same before and after the
+/// read, and the bytes have that size. A file that changed during the read is
+/// read again, a few times, and then the read fails with a message, so a
+/// half-written file does not become a snapshot. A change that keeps the size and
+/// the time (a coarse clock) is not seen.
+///
+/// A path that is not a regular file (a pipe from `<(command)`, a device), and a
+/// file that reports the size 0 (`/proc` files), have no size to check against.
+/// They are read once, as before, because a second read of a pipe gives nothing.
+pub fn read_stable(path: &Path) -> std::io::Result<Vec<u8>> {
+    read_stable_with(path, STABLE_READ_ATTEMPTS, |p| std::fs::read(p))
+}
+
+fn read_stable_with(
+    path: &Path,
+    attempts: u32,
+    mut read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
+) -> std::io::Result<Vec<u8>> {
+    for attempt in 0..attempts {
+        let before = stamp(path)?;
+        if !before.2 || before.0 == 0 {
+            return read(path);
+        }
+        let bytes = read(path)?;
+        let after = stamp(path)?;
+        if before == after && bytes.len() as u64 == before.0 {
+            return Ok(bytes);
+        }
+        if attempt + 1 < attempts {
+            // A writer is at work: give it a moment.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    Err(std::io::Error::other(format!(
+        "{} changed while it was read",
+        path.display()
+    )))
+}
+
 #[derive(Debug)]
 pub struct GitError(pub String);
 
@@ -269,7 +319,7 @@ impl Repo {
         match full.canonicalize() {
             Ok(real) if real.starts_with(&root) => {
                 if real.is_file() {
-                    std::fs::read(real).map(Some).map_err(err)
+                    read_stable(&real).map(Some).map_err(err)
                 } else {
                     Ok(None)
                 }
@@ -395,4 +445,122 @@ fn entry(map: &mut BTreeMap<String, WorktreeEntry>, path: String) -> &mut Worktr
         unstaged: None,
         untracked: false,
     })
+}
+
+#[cfg(test)]
+mod stable_read_tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_file_is_read_once() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("f.txt");
+        std::fs::write(&p, "hello\n").unwrap();
+        let mut reads = 0;
+        let bytes = read_stable_with(&p, 3, |p| {
+            reads += 1;
+            std::fs::read(p)
+        })
+        .unwrap();
+        assert_eq!((bytes.as_slice(), reads), (&b"hello\n"[..], 1));
+        assert_eq!(read_stable(&p).unwrap(), b"hello\n");
+    }
+
+    #[test]
+    fn a_file_that_changes_during_a_read_is_read_again() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("f.txt");
+        std::fs::write(&p, "one\n").unwrap();
+        let mut reads = 0;
+        let bytes = read_stable_with(&p, 3, |p| {
+            reads += 1;
+            let bytes = std::fs::read(p)?;
+            if reads == 1 {
+                // A writer changes the file after the first read, to a new size.
+                std::fs::write(p, "two lines\nmore\n")?;
+            }
+            Ok(bytes)
+        })
+        .unwrap();
+        assert_eq!(reads, 2);
+        assert_eq!(bytes, b"two lines\nmore\n");
+    }
+
+    #[test]
+    fn a_file_that_never_settles_fails_with_a_message() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("f.txt");
+        std::fs::write(&p, "x").unwrap();
+        let mut size = 1;
+        let e = read_stable_with(&p, 3, |p| {
+            let bytes = std::fs::read(p)?;
+            size += 1;
+            std::fs::write(p, "x".repeat(size))?;
+            Ok(bytes)
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains("changed while it was read"), "{e}");
+    }
+
+    #[test]
+    fn a_read_that_returns_fewer_bytes_than_the_size_is_not_stable() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("f.txt");
+        std::fs::write(&p, "abcdef").unwrap();
+        // A reader that gets a torn result (3 of 6 bytes) every time must fail.
+        let e = read_stable_with(&p, 2, |_| Ok(b"abc".to_vec())).unwrap_err();
+        assert!(e.to_string().contains("changed while it was read"));
+    }
+
+    #[test]
+    fn an_empty_file_is_read_once_and_is_empty() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("empty");
+        std::fs::write(&p, "").unwrap();
+        let mut reads = 0;
+        let bytes = read_stable_with(&p, 3, |p| {
+            reads += 1;
+            std::fs::read(p)
+        })
+        .unwrap();
+        assert_eq!((bytes.len(), reads), (0, 1));
+    }
+
+    /// `diffy <(git show a:f) <(git show b:f)` gives a pipe. It reports the size
+    /// 0 and can be read once: a retry would read nothing and give an empty file.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_read_once_with_all_its_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let fifo = d.path().join("pipe");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let writer = {
+            let fifo = fifo.clone();
+            std::thread::spawn(move || std::fs::write(fifo, "from a pipe\n").unwrap())
+        };
+        assert_eq!(read_stable(&fifo).unwrap(), b"from a pipe\n");
+        writer.join().unwrap();
+    }
+
+    /// A `/proc` file reports the size 0 and has a real content: it must not be
+    /// refused as "changed while it was read".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_that_reports_size_zero_is_read_without_a_stability_error() {
+        let bytes = read_stable(Path::new("/proc/self/status")).unwrap();
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error_of_the_metadata_not_a_retry() {
+        let d = tempfile::tempdir().unwrap();
+        let e = read_stable(&d.path().join("none")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
 }

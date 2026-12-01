@@ -97,7 +97,7 @@ pub fn read_snapshots(left: &Path, right: &Path) -> std::io::Result<(Snapshot, S
     let read = |p: &Path| -> std::io::Result<Snapshot> {
         Ok(Snapshot::new(
             Source::File(p.display().to_string()),
-            std::fs::read(p)?,
+            diffy_git::read_stable(p)?,
         ))
     };
     Ok((read(left)?, read(right)?))
@@ -191,5 +191,33 @@ mod tests {
         let (l, r) = read_snapshots(&d.path().join("a.txt"), &d.path().join("b.txt")).unwrap();
         assert_eq!((l.raw(), r.raw()), (&b"a\n"[..], &b"b\n"[..]));
         assert_eq!(fs::read(d.path().join("a.txt")).unwrap(), b"a\n");
+    }
+
+    /// `diffy <(git show a:f) <(git show b:f)` passes two pipes. Each must give
+    /// its whole content, not an empty file.
+    #[cfg(unix)]
+    #[test]
+    fn two_pipes_are_read_with_their_content() {
+        let d = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        let mut writers = Vec::new();
+        for (name, text) in [("left", "one\n"), ("right", "two\n")] {
+            let fifo = d.path().join(name);
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(&fifo)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let f = fifo.clone();
+            writers.push(std::thread::spawn(move || std::fs::write(f, text).unwrap()));
+            paths.push(fifo);
+        }
+        let (l, r) = read_snapshots(&paths[0], &paths[1]).unwrap();
+        assert_eq!((l.raw(), r.raw()), (&b"one\n"[..], &b"two\n"[..]));
+        for w in writers {
+            w.join().unwrap();
+        }
     }
 }
