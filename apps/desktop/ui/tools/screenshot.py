@@ -33,6 +33,7 @@ STUB = """
       hunks: [ { base: {start: 19, end: 20}, head: {start: 19, end: 20} },
                { base: {start: 33, end: 33}, head: {start: 33, end: 34} } ] },
     list_sessions: [{ id: 2, name: 'main.rs ↔ main.rs (2026-12-01 16:40)' }, { id: 1, name: 'old.rs ↔ new.rs (2026-11-30 09:00)' }],
+    live_status: { status: 'live', paused: false, waiting: false, error: null },
     save_session: 3,
     delete_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false },
@@ -53,6 +54,7 @@ STUB = """
     unregisterCallback: () => {},
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
+      if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
       if (cmd === 'select_whitespace') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.whitespace = args.mode;

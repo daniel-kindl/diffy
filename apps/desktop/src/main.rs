@@ -1,6 +1,7 @@
 mod cli;
 mod intraline;
 mod ipc;
+mod live;
 mod review;
 mod sessions;
 
@@ -139,7 +140,11 @@ fn forward(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
                 (start.repository, app.state::<ipc::Repository>().0.lock())
             {
                 attach_db(app, &mut r);
+                let root = r.root.clone();
                 *repo = Some(r);
+                drop(repo);
+                // A new repository is watched, and the old one is not.
+                live::start(app, root);
             }
             let _ = app.emit("diffy-changed", ());
         }
@@ -161,6 +166,7 @@ fn run_app(launch: cli::Launch) {
         .manage(ipc::Open::default())
         .manage(ipc::Repository::default())
         .manage(sessions::Db::default())
+        .manage(live::Live::default())
         .setup(move |app| {
             use tauri::Manager;
             // Read the inputs into snapshots now (Q74). A bad input is an error.
@@ -181,10 +187,21 @@ fn run_app(launch: cli::Launch) {
                     r
                 });
             }
+            let root = app
+                .state::<ipc::Repository>()
+                .0
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|r| r.root.clone()));
+            if let Some(root) = root {
+                live::start(app.handle(), root);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             intraline::intraline_marks,
+            live::live_status,
+            live::set_live_paused,
             sessions::save_session,
             sessions::list_sessions,
             sessions::delete_session,

@@ -140,4 +140,26 @@ fn an_idle_queue_asks_for_a_periodic_reconcile() {
         Duration::from_millis(100),
     );
     assert!(b.overflow && b.paths.is_empty());
+    assert!(
+        b.idle,
+        "an idle reconcile says so, to tell it from a lost event"
+    );
+}
+
+#[test]
+fn a_full_queue_is_an_overflow_that_is_not_idle() {
+    let q = CoalescingQueue::new(2);
+    for i in 0..5 {
+        q.push(PathBuf::from(format!("f{i}")));
+    }
+    let b = q.take_settled(
+        Duration::from_millis(20),
+        Duration::from_secs(1),
+        Duration::from_secs(5),
+    );
+    assert!(b.overflow, "events were dropped");
+    assert!(
+        !b.idle,
+        "a lost event must not look like the calm reconcile"
+    );
 }

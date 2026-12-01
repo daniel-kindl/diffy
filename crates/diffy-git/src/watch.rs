@@ -27,6 +27,9 @@ pub struct Batch {
     pub paths: Vec<PathBuf>,
     /// The queue was full. Rescan the whole repository.
     pub overflow: bool,
+    /// Nothing happened for the calm period: this batch is only the periodic
+    /// reconcile, not a sign that an event was lost.
+    pub idle: bool,
 }
 
 /// A bounded queue that coalesces repeated paths.
@@ -71,6 +74,7 @@ impl CoalescingQueue {
         let batch = Batch {
             paths: std::mem::take(&mut s.paths).into_iter().collect(),
             overflow: s.overflow,
+            idle: false,
         };
         s.overflow = false;
         batch
@@ -96,6 +100,7 @@ impl CoalescingQueue {
                 return Batch {
                     paths: Vec::new(),
                     overflow: true,
+                    idle: true,
                 };
             }
             s = cv.wait_timeout(s, idle_end - now).unwrap().0;
@@ -112,6 +117,7 @@ impl CoalescingQueue {
         let batch = Batch {
             paths: std::mem::take(&mut s.paths).into_iter().collect(),
             overflow: s.overflow,
+            idle: false,
         };
         s.overflow = false;
         batch
