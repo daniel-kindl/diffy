@@ -9,6 +9,7 @@ import type { Hunk } from "./hunks";
 import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
+import { Confirm } from "./confirm";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
@@ -165,6 +166,7 @@ function updateComparisonControls(): void {
   if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
   if (swap) swap.disabled = comparisonChangePending;
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
+  updateDeleteButton();
   if (restoreSessionButton && sessionSelect) {
     restoreSessionButton.disabled = comparisonChangePending || sessionSelect.options.length === 0;
   }
@@ -611,8 +613,8 @@ function saySession(message: string): void {
   if (sessionStatus) sessionStatus.textContent = message;
 }
 
-function refreshSessions(select?: number): void {
-  invoke<SavedEntry[]>("list_sessions")
+function refreshSessions(select?: number): Promise<void> {
+  return invoke<SavedEntry[]>("list_sessions")
     .then((entries) => {
       if (!sessionSelect || !restoreSessionButton) return;
       sessionSelect.replaceChildren(...entries.map((e) => new Option(e.name, String(e.id))));
@@ -620,7 +622,6 @@ function refreshSessions(select?: number): void {
       sessionSelect.disabled = entries.length === 0;
       restoreSessionButton.disabled = entries.length === 0;
       disarmDelete();
-      if (deleteSessionButton) deleteSessionButton.disabled = entries.length === 0;
     })
     .catch((e: unknown) => {
       // No data folder: the controls stay off and the reason is shown once.
@@ -628,34 +629,67 @@ function refreshSessions(select?: number): void {
     });
 }
 
-// A delete needs a second click on the same session. The first click arms it,
-// and a change of the selection or a few seconds disarm it. A dialog is not
-// used, because the window may not show one.
+// A delete needs a second click on the same session, after a short pause
+// (confirm.ts). A dialog is not used, because the window may not show one. The
+// message line says what the button is waiting for, because a screen reader
+// does not announce a new name on the focused button.
+const deleteConfirm = new Confirm();
 let deleteTimer: number | undefined;
+let deleting = false;
 
-function disarmDelete(): void {
-  window.clearTimeout(deleteTimer);
-  deleteTimer = undefined;
-  if (deleteSessionButton) deleteSessionButton.textContent = "Delete session";
+function updateDeleteButton(): void {
+  if (!deleteSessionButton || !sessionSelect) return;
+  deleteSessionButton.disabled =
+    deleting || comparisonChangePending || sessionSelect.options.length === 0;
+  deleteSessionButton.textContent =
+    deleteConfirm.armedId === undefined ? "Delete session" : "Click again to delete";
 }
 
-sessionSelect?.addEventListener("change", disarmDelete);
+function disarmDelete(announce = false): void {
+  window.clearTimeout(deleteTimer);
+  deleteTimer = undefined;
+  const wasArmed = deleteConfirm.armedId !== undefined;
+  deleteConfirm.disarm();
+  updateDeleteButton();
+  if (announce && wasArmed) saySession("Delete cancelled.");
+}
+
+sessionSelect?.addEventListener("change", () => {
+  disarmDelete(true);
+});
 deleteSessionButton?.addEventListener("click", () => {
   const id = Number(sessionSelect?.value);
-  if (!Number.isInteger(id)) return;
-  if (deleteTimer === undefined) {
-    deleteSessionButton.textContent = "Click again to delete";
-    deleteTimer = window.setTimeout(disarmDelete, 4000);
+  if (!Number.isInteger(id) || deleting) return;
+  const press = deleteConfirm.press(id, performance.now());
+  if (press === "ignore") return;
+  const name = sessionSelect?.selectedOptions[0]?.text ?? "";
+  if (press === "arm") {
+    window.clearTimeout(deleteTimer);
+    deleteTimer = window.setTimeout(() => {
+      disarmDelete(true);
+    }, 4000);
+    updateDeleteButton();
+    saySession(`Press Delete session again to delete: ${name}`);
     return;
   }
   disarmDelete();
-  const name = sessionSelect?.selectedOptions[0]?.text ?? "";
+  deleting = true;
+  updateDeleteButton();
   invoke("delete_session", { id })
     .then(() => {
       saySession(`Deleted: ${name}`);
-      refreshSessions();
+      return refreshSessions();
     })
-    .catch((e: unknown) => saySession(`The session was not deleted: ${String(e)}`));
+    .catch((e: unknown) => {
+      saySession(`The session was not deleted: ${String(e)}`);
+      return refreshSessions();
+    })
+    .finally(() => {
+      deleting = false;
+      updateDeleteButton();
+      // A disabled button loses the focus: put it on the list instead.
+      if (deleteSessionButton?.disabled) sessionSelect?.focus();
+    });
 });
 
 saveSessionButton?.addEventListener("click", () => {
