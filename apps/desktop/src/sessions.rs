@@ -85,6 +85,14 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
     sessions::save(&connect(db)?, &saved).map_err(|e| e.to_string())
 }
 
+pub fn delete_in(db: &Path, id: i64) -> Result<(), String> {
+    if sessions::delete(&connect(db)?, id).map_err(|e| e.to_string())? {
+        Ok(())
+    } else {
+        Err("there is no such saved session".to_owned())
+    }
+}
+
 pub fn list_in(db: &Path) -> Result<Vec<SessionEntry>, String> {
     Ok(sessions::list(&connect(db)?)
         .map_err(|e| e.to_string())?
@@ -173,6 +181,11 @@ pub fn save_session(
 #[tauri::command]
 pub fn list_sessions(db: tauri::State<'_, Db>) -> Result<Vec<SessionEntry>, String> {
     list_in(&db_path(&db)?)
+}
+
+#[tauri::command]
+pub fn delete_session(db: tauri::State<'_, Db>, id: i64) -> Result<(), String> {
+    delete_in(&db_path(&db)?, id)
 }
 
 #[tauri::command]
@@ -321,6 +334,19 @@ mod tests {
             Some("windows-1252")
         );
         assert_eq!(c.sides[1].encoding_override.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_deleted_session_is_gone_from_the_list_and_its_files_stay() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let keep = save_open(&open, &db, "keep").unwrap();
+        let gone = save_open(&open, &db, "gone").unwrap();
+        delete_in(&db, gone).unwrap();
+        let names: Vec<_> = list_in(&db).unwrap().into_iter().map(|e| e.id).collect();
+        assert_eq!(names, vec![keep]);
+        assert!(delete_in(&db, gone).is_err());
+        assert!(d.path().join("a.txt").exists() && d.path().join("b.txt").exists());
     }
 
     #[test]

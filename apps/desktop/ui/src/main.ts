@@ -604,6 +604,7 @@ interface SavedEntry {
 const saveSessionButton = document.getElementById("save-session") as HTMLButtonElement | null;
 const sessionSelect = document.getElementById("sessions") as HTMLSelectElement | null;
 const restoreSessionButton = document.getElementById("restore-session") as HTMLButtonElement | null;
+const deleteSessionButton = document.getElementById("delete-session") as HTMLButtonElement | null;
 const sessionStatus = document.getElementById("session-status");
 
 function saySession(message: string): void {
@@ -618,12 +619,44 @@ function refreshSessions(select?: number): void {
       if (select !== undefined) sessionSelect.value = String(select);
       sessionSelect.disabled = entries.length === 0;
       restoreSessionButton.disabled = entries.length === 0;
+      disarmDelete();
+      if (deleteSessionButton) deleteSessionButton.disabled = entries.length === 0;
     })
     .catch((e: unknown) => {
       // No data folder: the controls stay off and the reason is shown once.
       saySession(String(e));
     });
 }
+
+// A delete needs a second click on the same session. The first click arms it,
+// and a change of the selection or a few seconds disarm it. A dialog is not
+// used, because the window may not show one.
+let deleteTimer: number | undefined;
+
+function disarmDelete(): void {
+  window.clearTimeout(deleteTimer);
+  deleteTimer = undefined;
+  if (deleteSessionButton) deleteSessionButton.textContent = "Delete session";
+}
+
+sessionSelect?.addEventListener("change", disarmDelete);
+deleteSessionButton?.addEventListener("click", () => {
+  const id = Number(sessionSelect?.value);
+  if (!Number.isInteger(id)) return;
+  if (deleteTimer === undefined) {
+    deleteSessionButton.textContent = "Click again to delete";
+    deleteTimer = window.setTimeout(disarmDelete, 4000);
+    return;
+  }
+  disarmDelete();
+  const name = sessionSelect?.selectedOptions[0]?.text ?? "";
+  invoke("delete_session", { id })
+    .then(() => {
+      saySession(`Deleted: ${name}`);
+      refreshSessions();
+    })
+    .catch((e: unknown) => saySession(`The session was not deleted: ${String(e)}`));
+});
 
 saveSessionButton?.addEventListener("click", () => {
   const [base, head] = last?.sides ?? [];
