@@ -17,6 +17,7 @@ import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
+import { overviewText, type Overview } from "./overview";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
 import { buildTree, type TreeFolder } from "./tree";
@@ -459,6 +460,30 @@ function restoreFocus(
 const statusFilter = document.getElementById("status-filter") as HTMLSelectElement | null;
 const reviewedFilter = document.getElementById("reviewed-filter") as HTMLSelectElement | null;
 
+// The overview of the review: the progress and the findings that still count.
+const overviewBox = document.getElementById("overview");
+const overviewProgress = document.getElementById("overview-progress") as HTMLProgressElement | null;
+const overviewLine = document.getElementById("overview-text");
+let overviewRequest = 0;
+
+function refreshOverview(): void {
+  const request = ++overviewRequest;
+  invoke<Overview | null>("review_overview")
+    .then((o) => {
+      if (request !== overviewRequest) return;
+      if (overviewBox) overviewBox.hidden = o === null;
+      if (!o) return;
+      if (overviewProgress) overviewProgress.value = o.progress_percent;
+      // Only a new text is written, so a screen reader is not told the same again.
+      const text = overviewText(o);
+      if (overviewLine && overviewLine.textContent !== text) overviewLine.textContent = text;
+    })
+    .catch(() => {
+      // Without a review database the overview is left out: nothing to count yet.
+      if (request === overviewRequest && overviewBox) overviewBox.hidden = true;
+    });
+}
+
 // The patterns of the user are kept in the browser storage when it works.
 const GLOBS_KEY = "diffy.generatedGlobs";
 const globsInput = document.getElementById("globs") as HTMLTextAreaElement | null;
@@ -473,7 +498,9 @@ try {
 // clear a newer pattern error.
 let listingRequest = 0;
 
-function refreshListing(): void {
+// `overview` is false when only the view of the list changed (a search, a filter,
+// a pattern): the review counts do not move, and they read every changed file.
+function refreshListing(overview = true): void {
   const request = ++listingRequest;
   invoke<Listing | null>("repository_files", {
     input: {
@@ -488,6 +515,8 @@ function refreshListing(): void {
       if (request !== listingRequest) return;
       setGlobsMessage("");
       if (l) renderListing(l);
+      // The reviewed marks and the changed files moved: count again.
+      if (overview) refreshOverview();
     })
     .catch((e: unknown) => {
       if (request !== listingRequest) return;
@@ -504,10 +533,10 @@ function setGlobsMessage(message: string): void {
   if (globsInput) globsInput.setAttribute("aria-invalid", message === "" ? "false" : "true");
 }
 
-search?.addEventListener("input", refreshListing);
-generated?.addEventListener("change", refreshListing);
-statusFilter?.addEventListener("change", refreshListing);
-reviewedFilter?.addEventListener("change", refreshListing);
+search?.addEventListener("input", () => refreshListing(false));
+generated?.addEventListener("change", () => refreshListing(false));
+statusFilter?.addEventListener("change", () => refreshListing(false));
+reviewedFilter?.addEventListener("change", () => refreshListing(false));
 // The list follows the box while the user types, after a short pause. The
 // text is kept at once, so a crash does not lose it.
 let globsTimer: number | undefined;
@@ -518,7 +547,7 @@ globsInput?.addEventListener("input", () => {
     // The patterns then last for this run only.
   }
   window.clearTimeout(globsTimer);
-  globsTimer = window.setTimeout(refreshListing, 400);
+  globsTimer = window.setTimeout(() => refreshListing(false), 400);
 });
 refreshListing();
 
@@ -685,6 +714,8 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
 let findingsRequest = 0;
 
 function refreshFindings(): void {
+  // A finding was added or resolved: the counts move.
+  refreshOverview();
   const request = ++findingsRequest;
   const previousReviewKey = reviewKey;
   invoke<ReviewFindings | null>("review_findings")
