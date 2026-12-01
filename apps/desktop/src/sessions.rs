@@ -324,6 +324,36 @@ mod tests {
     }
 
     #[test]
+    fn a_swapped_session_keeps_each_encoding_with_its_file() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("a.txt"), b"caf\xE9\n").unwrap();
+        fs::write(d.path().join("b.txt"), b"cafe\n").unwrap();
+        let (l, r) = cli::read_snapshots(&d.path().join("a.txt"), &d.path().join("b.txt")).unwrap();
+        let mut session = Session::new(l, r);
+        session.set_encoding(Side::Left, "windows-1252").unwrap();
+        session.swap();
+        let open = Open(Mutex::new(Some(session)));
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "s").unwrap();
+        *open.0.lock().unwrap() = None;
+        restore_in(&open, &db, id).unwrap();
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        // The Latin-1 file is on the head side now, and keeps its encoding.
+        assert_eq!(c.head, "café\n");
+        assert_eq!(
+            c.sides[1].encoding_override.as_deref(),
+            Some("windows-1252")
+        );
+    }
+
+    #[test]
     fn a_stored_folder_is_reported_missing_and_the_comparison_stays() {
         let (d, open) = setup();
         let db = d.path().join("db");
