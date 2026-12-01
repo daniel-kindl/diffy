@@ -51,6 +51,8 @@ interface Comparison {
   head: string;
   hunks: Hunk[];
   sides: Side[];
+  /** The whitespace mode of the hunks: exact, trailing, amount or all. */
+  whitespace: string;
 }
 
 // The frontend never names a file: Rust owns the inputs. With no input, a
@@ -69,6 +71,7 @@ function describe(side: Side | undefined, fallback: string): string {
   return `${side.label} (${side.encoding})${error}`;
 }
 
+const whitespaceSelect = document.getElementById("whitespace-mode") as HTMLSelectElement | null;
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 const status = document.getElementById("status");
@@ -96,6 +99,8 @@ let pasteBusy = false;
 function show(c: Comparison): void {
   if (!left || !right) return;
   last = c;
+  // The page shows the mode that Rust used, also after a forwarded input.
+  if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
   // Remember where the user was, so a refresh keeps the place (L-04): the
   // scroll, the runs that were expanded and the cursor line.
   // A scroll that is still waiting for its first layout is the one to keep.
@@ -203,6 +208,7 @@ const swap = document.getElementById("swap") as HTMLButtonElement | null;
 function updateComparisonControls(): void {
   if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
   if (swap) swap.disabled = comparisonChangePending;
+  if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateDeleteButton();
   if (restoreSessionButton && sessionSelect) {
@@ -275,6 +281,26 @@ for (const select of encodingSelectors) {
     changeComparison(() => invoke<Comparison | null>("select_encoding", input), showIfPresent);
   });
 }
+// The whitespace mode changes the view hunks only (C-04, Q82). Rust keeps it
+// with the open comparison and returns the comparison again.
+whitespaceSelect?.addEventListener("change", () => {
+  // The select shows the mode that Rust has: go back to it if the change fails
+  // or no comparison is open.
+  const back = () => {
+    if (last) whitespaceSelect.value = last.whitespace;
+  };
+  changeComparison(
+    () => invoke<Comparison | null>("select_whitespace", { mode: whitespaceSelect.value }),
+    (c) => {
+      if (c === null) back();
+      showIfPresent(c);
+    },
+    (e) => {
+      back();
+      fail(e);
+    },
+  );
+});
 swap?.addEventListener("click", () => {
   changeComparison(() => invoke<Comparison | null>("swap_sides"), showIfPresent);
 });

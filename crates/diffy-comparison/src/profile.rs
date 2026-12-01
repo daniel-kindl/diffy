@@ -65,13 +65,15 @@ impl Profile {
             Whitespace::Exact => s.to_owned(),
             Whitespace::Trailing => s.trim_end().to_owned(),
             Whitespace::Amount => {
-                // Runs of whitespace are one space. Trailing space is dropped.
-                s.split_whitespace().collect::<Vec<_>>().join(" ")
-                    + if s.starts_with(char::is_whitespace) {
-                        " "
-                    } else {
-                        ""
-                    }
+                // Runs of whitespace are one space. Trailing space is dropped, so a
+                // line of only whitespace equals an empty line (as `git diff -b`).
+                // Leading space stays as a marker, so "a" and " a" differ.
+                let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !joined.is_empty() && s.starts_with(char::is_whitespace) {
+                    joined + " "
+                } else {
+                    joined
+                }
             }
             Whitespace::All => s.chars().filter(|c| !c.is_whitespace()).collect(),
         }
@@ -172,6 +174,19 @@ mod tests {
         assert_eq!(p.context_lines, 3);
         assert!(p.collapse_generated);
         assert!(!p.ignore_cr_at_eol && !p.ignore_blank_lines);
+    }
+
+    #[test]
+    fn amount_treats_a_line_of_only_whitespace_as_an_empty_line() {
+        let p = Profile {
+            whitespace: Whitespace::Amount,
+            ..Profile::default()
+        };
+        assert_eq!(p.view_key("   \n"), p.view_key("\n"));
+        assert_eq!(p.view_key("\t"), "");
+        // The leading space still tells "a" from " a", and the amount does not matter.
+        assert_ne!(p.view_key("a"), p.view_key(" a"));
+        assert_eq!(p.view_key("  a   b"), p.view_key(" a b"));
     }
 
     #[test]

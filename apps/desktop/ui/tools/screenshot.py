@@ -27,7 +27,7 @@ STUB = """
   headLines.splice(33, 0, "    let extra = 0;");
   const head = headLines.join("\\n") + "\\n";
   const data = {
-    current_comparison: { base, head, sides: [
+    current_comparison: { whitespace: 'exact', base, head, sides: [
       { label: "HEAD:src/main.rs", encoding: "UTF-8", encoding_override: "", first_error: null },
       { label: "src/main.rs", encoding: "UTF-8", encoding_override: "", first_error: null }],
       hunks: [ { base: {start: 19, end: 20}, head: {start: 19, end: 20} },
@@ -52,7 +52,13 @@ STUB = """
     transformCallback: (cb) => { window.__callbacks = window.__callbacks || []; window.__callbacks.push(cb); return window.__callbacks.length; },
     unregisterCallback: () => {},
     convertFileSrc: (p) => p,
-    invoke: async (cmd) => {
+    invoke: async (cmd, args) => {
+      if (cmd === 'select_whitespace') {
+        const c = JSON.parse(JSON.stringify(data.current_comparison));
+        c.whitespace = args.mode;
+        if (args.mode !== 'exact') c.hunks = [c.hunks[1]];
+        return c;
+      }
       if (cmd === 'current_comparison') {
         // The second load is marked, and window.__other = true makes it another comparison.
         window.__loads = (window.__loads || 0) + 1;
