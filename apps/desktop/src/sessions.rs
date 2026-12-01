@@ -4,8 +4,9 @@
 //! a missing file is never replaced.
 
 use crate::cli;
+use crate::intraline::parse_mode;
 use crate::ipc::{Open, Session, Side};
-use diffy_comparison::profile::Profile;
+use diffy_comparison::profile::{Intraline, Profile};
 use diffy_storage::sessions::{self, InputStatus, Navigation, SavedSession};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,10 @@ const MAX_NAME_CHARS: usize = 100;
 pub struct SaveInput {
     pub name: String,
     pub view: String,
+    /// The intraline mode of the profile: off, word or character.
+    pub intraline: String,
+    /// Whether the unchanged runs are collapsed.
+    pub collapse: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -40,6 +45,9 @@ pub struct Restore {
     pub left_path: String,
     pub right_path: String,
     pub view: String,
+    /// The intraline mode and the collapse of the saved profile.
+    pub intraline: &'static str,
+    pub collapse: bool,
 }
 
 fn status(s: &InputStatus) -> &'static str {
@@ -47,6 +55,14 @@ fn status(s: &InputStatus) -> &'static str {
         InputStatus::Unchanged => "unchanged",
         InputStatus::Changed { .. } => "changed",
         InputStatus::Missing => "missing",
+    }
+}
+
+fn mode_label(mode: Intraline) -> &'static str {
+    match mode {
+        Intraline::Off => "off",
+        Intraline::Word => "word",
+        Intraline::Character => "character",
     }
 }
 
@@ -72,7 +88,11 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
         name: name.to_owned(),
         left,
         right,
-        profile: Profile::default(),
+        profile: Profile {
+            intraline: parse_mode(&input.intraline)?,
+            collapse_unchanged: input.collapse,
+            ..Profile::default()
+        },
         baseline: String::new(),
         navigation: Navigation {
             selected_file: None,
@@ -153,6 +173,8 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         left_path,
         right_path,
         view: r.session.navigation.view,
+        intraline: mode_label(r.session.profile.intraline),
+        collapse: r.session.profile.collapse_unchanged,
     })
 }
 
@@ -215,6 +237,8 @@ mod tests {
         SaveInput {
             name: name.into(),
             view: "unified".into(),
+            intraline: "word".into(),
+            collapse: true,
         }
     }
 
@@ -350,6 +374,31 @@ mod tests {
     }
 
     #[test]
+    fn the_intraline_mode_and_the_collapse_are_saved_and_restored() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_in(
+            open.0.lock().unwrap().as_ref().unwrap(),
+            &db,
+            &SaveInput {
+                intraline: "character".into(),
+                collapse: false,
+                ..input("s")
+            },
+        )
+        .unwrap();
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!((r.intraline, r.collapse), ("character", false));
+        // A bad mode is refused before anything is saved.
+        let bad = SaveInput {
+            intraline: "words".into(),
+            ..input("s")
+        };
+        assert!(save_in(open.0.lock().unwrap().as_ref().unwrap(), &db, &bad).is_err());
+        assert_eq!(list_in(&db).unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_swapped_session_keeps_each_encoding_with_its_file() {
         let d = tempfile::tempdir().unwrap();
         fs::write(d.path().join("a.txt"), b"caf\xE9\n").unwrap();
@@ -411,8 +460,8 @@ mod tests {
         assert!(save_open(&open, &db, "  ").is_err());
         assert!(save_open(&open, &db, &"x".repeat(101)).is_err());
         let bad_view = SaveInput {
-            name: "s".into(),
             view: "other".into(),
+            ..input("s")
         };
         assert!(save_in(open.0.lock().unwrap().as_ref().unwrap(), &db, &bad_view).is_err());
         assert!(restore_in(&open, &db, 99).is_err());

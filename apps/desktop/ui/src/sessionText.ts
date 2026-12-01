@@ -7,6 +7,8 @@ export interface Restore {
   left_path: string;
   right_path: string;
   view: string;
+  intraline: string;
+  collapse: boolean;
 }
 
 export function baseName(path: string): string {
