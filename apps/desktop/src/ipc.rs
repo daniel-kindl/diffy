@@ -3,6 +3,7 @@
 //! (spec section 11).
 
 use diffy_comparison::canonical::canonical_hunks;
+use diffy_comparison::profile::{Profile, Whitespace};
 use diffy_comparison::text::{Detected, decode, legacy_encoding};
 use diffy_comparison::{Snapshot, Source};
 use diffy_git::{Repo, WorktreeKind};
@@ -41,6 +42,44 @@ pub struct Comparison {
     pub hunks: Vec<HunkDto>,
     /// The source labels, the encodings and the decode errors for the UI.
     pub sides: Vec<SideInfo>,
+    /// The whitespace mode of the view: exact, trailing, amount or all. The
+    /// hunks above are the view hunks of this mode, not the canonical ones.
+    pub whitespace: &'static str,
+}
+
+pub fn parse_whitespace(mode: &str) -> Result<Whitespace, String> {
+    match mode {
+        "exact" => Ok(Whitespace::Exact),
+        "trailing" => Ok(Whitespace::Trailing),
+        "amount" => Ok(Whitespace::Amount),
+        "all" => Ok(Whitespace::All),
+        other => Err(format!("unknown whitespace mode {other}")),
+    }
+}
+
+pub fn whitespace_label(mode: Whitespace) -> &'static str {
+    match mode {
+        Whitespace::Exact => "exact",
+        Whitespace::Trailing => "trailing",
+        Whitespace::Amount => "amount",
+        Whitespace::All => "all",
+    }
+}
+
+/// The text with each line replaced by its view key, so two lines that differ
+/// only by the ignored whitespace are equal. The line count and the line ends
+/// stay, so the hunks index the same lines as the raw text.
+fn normalized(text: &str, profile: &Profile) -> String {
+    text.split_inclusive('\n')
+        .map(|line| {
+            let key = profile.view_key(line);
+            if line.ends_with('\n') {
+                key + "\n"
+            } else {
+                key
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -54,10 +93,30 @@ pub struct SideInfo {
 }
 
 pub fn compare(input: CompareInput) -> Result<Comparison, String> {
+    compare_view(input, Whitespace::Exact)
+}
+
+/// The comparison for the view. With the exact mode the hunks are the canonical
+/// hunks. Another mode diffs the normalized lines, which changes only what the
+/// view shows as changed: the canonical diff, the anchors and a publication
+/// stay on the raw text (Q82, ADR 0002).
+pub fn compare_view(input: CompareInput, whitespace: Whitespace) -> Result<Comparison, String> {
     if input.base.len() > MAX_SIDE_BYTES || input.head.len() > MAX_SIDE_BYTES {
         return Err(format!("a side is larger than {MAX_SIDE_BYTES} bytes"));
     }
-    let hunks = canonical_hunks(input.base.as_bytes(), input.head.as_bytes())
+    let raw = if whitespace == Whitespace::Exact {
+        canonical_hunks(input.base.as_bytes(), input.head.as_bytes())
+    } else {
+        let profile = Profile {
+            whitespace,
+            ..Profile::default()
+        };
+        canonical_hunks(
+            normalized(&input.base, &profile).as_bytes(),
+            normalized(&input.head, &profile).as_bytes(),
+        )
+    };
+    let hunks = raw
         .into_iter()
         .map(|h| HunkDto {
             base: Range {
@@ -75,6 +134,7 @@ pub fn compare(input: CompareInput) -> Result<Comparison, String> {
         head: input.head,
         hunks,
         sides: Vec::new(),
+        whitespace: whitespace_label(whitespace),
     })
 }
 
@@ -86,6 +146,7 @@ pub struct Session {
     right: Snapshot,
     left_encoding: Option<&'static Encoding>,
     right_encoding: Option<&'static Encoding>,
+    whitespace: Whitespace,
 }
 
 impl Session {
@@ -95,7 +156,17 @@ impl Session {
             right,
             left_encoding: None,
             right_encoding: None,
+            whitespace: Whitespace::Exact,
         }
+    }
+
+    /// The whitespace mode of the view. It never changes the snapshots.
+    pub fn whitespace(&self) -> Whitespace {
+        self.whitespace
+    }
+
+    pub fn set_whitespace(&mut self, mode: Whitespace) {
+        self.whitespace = mode;
     }
 
     /// Select the legacy encoding of one side by its label. There is no
@@ -155,7 +226,7 @@ impl Session {
     pub fn comparison(&self) -> Result<Comparison, String> {
         let (base, left) = decode_side(&self.left, self.left_encoding)?;
         let (head, right) = decode_side(&self.right, self.right_encoding)?;
-        let mut comparison = compare(CompareInput { base, head })?;
+        let mut comparison = compare_view(CompareInput { base, head }, self.whitespace)?;
         comparison.sides = vec![left, right];
         Ok(comparison)
     }
@@ -231,6 +302,18 @@ pub fn select_encoding(
 ) -> Result<Option<Comparison>, String> {
     with_session(&state, |s| {
         s.set_encoding(side, &label)?;
+        s.comparison()
+    })
+}
+
+#[tauri::command]
+pub fn select_whitespace(
+    state: tauri::State<'_, Open>,
+    mode: String,
+) -> Result<Option<Comparison>, String> {
+    let mode = parse_whitespace(&mode)?;
+    with_session(&state, |s| {
+        s.set_whitespace(mode);
         s.comparison()
     })
 }
@@ -535,12 +618,28 @@ pub fn open_repository_file(
             None => return Ok(None),
         }
     };
+    let session = keep_whitespace(&open, session)?;
     let comparison = session.comparison()?;
     *open
         .0
         .lock()
         .map_err(|_| "the session is locked".to_owned())? = Some(session);
     Ok(Some(comparison))
+}
+
+/// A new comparison that the person opens keeps the whitespace mode that they
+/// chose, so the mode of the page and of Rust cannot differ.
+fn keep_whitespace(open: &Open, mut session: Session) -> Result<Session, String> {
+    let mode = open
+        .0
+        .lock()
+        .map_err(|_| "the session is locked".to_owned())?
+        .as_ref()
+        .map(Session::whitespace);
+    if let Some(mode) = mode {
+        session.set_whitespace(mode);
+    }
+    Ok(session)
 }
 
 /// An error that the page reports. It goes to the standard error output, cut to
@@ -574,7 +673,7 @@ pub fn open_text_session(input: CompareInput) -> Result<Session, String> {
 
 #[tauri::command]
 pub fn open_text(state: tauri::State<'_, Open>, input: CompareInput) -> Result<Comparison, String> {
-    let session = open_text_session(input)?;
+    let session = keep_whitespace(&state, open_text_session(input)?)?;
     let comparison = session.comparison()?;
     *state
         .0
@@ -592,6 +691,102 @@ pub fn compare_text(input: CompareInput) -> Result<Comparison, String> {
 mod tests {
     use super::*;
     use diffy_comparison::Source;
+
+    fn hunk_count(base: &str, head: &str, mode: Whitespace) -> usize {
+        compare_view(
+            CompareInput {
+                base: base.to_owned(),
+                head: head.to_owned(),
+            },
+            mode,
+        )
+        .unwrap()
+        .hunks
+        .len()
+    }
+
+    #[test]
+    fn each_whitespace_mode_hides_only_the_whitespace_it_ignores() {
+        use Whitespace::*;
+        // Trailing space.
+        assert_eq!(hunk_count("x \ny\n", "x\ny\n", Exact), 1);
+        assert_eq!(hunk_count("x \ny\n", "x\ny\n", Trailing), 0);
+        // The amount of space inside a line.
+        assert_eq!(hunk_count("a  b\n", "a b\n", Trailing), 1);
+        assert_eq!(hunk_count("a  b\n", "a b\n", Amount), 0);
+        // All space, also none against some.
+        assert_eq!(hunk_count("a b\n", "ab\n", Amount), 1);
+        assert_eq!(hunk_count("a b\n", "ab\n", All), 0);
+        // A real change stays in every mode, and so does a missing final newline.
+        for mode in [Exact, Trailing, Amount, All] {
+            assert_eq!(hunk_count("a\nb\n", "a\nc\n", mode), 1, "{mode:?}");
+            assert_eq!(hunk_count("a", "a\n", mode), 1, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_whitespace_mode_changes_the_view_hunks_and_never_the_text_or_the_canonical_diff() {
+        let (base, head) = ("a  b\nx\n", "a b\ny\n");
+        let l = Snapshot::new(
+            diffy_comparison::Source::File("l".into()),
+            base.as_bytes().to_vec(),
+        );
+        let r = Snapshot::new(
+            diffy_comparison::Source::File("r".into()),
+            head.as_bytes().to_vec(),
+        );
+        let mut s = Session::new(l, r);
+        let exact = s.comparison().unwrap();
+        s.set_whitespace(Whitespace::Amount);
+        let amount = s.comparison().unwrap();
+        // The text is the raw text in both, and the line numbers of the hunks are the raw lines.
+        assert_eq!((amount.base.as_str(), amount.head.as_str()), (base, head));
+        assert_eq!(exact.hunks.len(), 1);
+        assert_eq!(amount.hunks.len(), 1);
+        assert_eq!(
+            amount.hunks[0].base.start, 1,
+            "only the second line is a change"
+        );
+        assert_eq!((exact.whitespace, amount.whitespace), ("exact", "amount"));
+        // The canonical diff of the raw bytes is the same as before.
+        assert_eq!(canonical_hunks(base.as_bytes(), head.as_bytes()).len(), 1);
+        assert!(parse_whitespace("loose").is_err());
+        for m in ["exact", "trailing", "amount", "all"] {
+            assert_eq!(whitespace_label(parse_whitespace(m).unwrap()), m);
+        }
+    }
+
+    #[test]
+    fn a_newly_opened_text_keeps_the_whitespace_mode_of_the_open_comparison() {
+        let l = Snapshot::new(diffy_comparison::Source::File("l".into()), b"a\n".to_vec());
+        let r = Snapshot::new(diffy_comparison::Source::File("r".into()), b"a\n".to_vec());
+        let mut first = Session::new(l, r);
+        first.set_whitespace(Whitespace::All);
+        let open = Open(std::sync::Mutex::new(Some(first)));
+        let next = keep_whitespace(
+            &open,
+            open_text_session(CompareInput {
+                base: "a b\n".into(),
+                head: "ab\n".into(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(next.whitespace(), Whitespace::All);
+        assert_eq!(next.comparison().unwrap().hunks.len(), 0);
+        // With nothing open, the mode is exact.
+        let none = Open::default();
+        let fresh = keep_whitespace(
+            &none,
+            open_text_session(CompareInput {
+                base: String::new(),
+                head: String::new(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fresh.whitespace(), Whitespace::Exact);
+    }
 
     #[test]
     fn two_snapshots_give_hunks_labels_and_encodings() {

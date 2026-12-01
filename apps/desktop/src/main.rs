@@ -194,6 +194,7 @@ fn run_app(launch: cli::Launch) {
             ipc::report_ui_error,
             ipc::current_comparison,
             ipc::select_encoding,
+            ipc::select_whitespace,
             ipc::swap_sides,
             ipc::repository_files,
             ipc::open_repository_file,
