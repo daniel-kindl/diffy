@@ -380,7 +380,10 @@ function buildEditors(
     setCursor(cursor: Cursor) {
       const row = rowOf(cursor.side === "left" ? baseNumbers : headNumbers, cursor.line);
       if (row !== undefined) {
-        (cursor.side === "left" ? left : right).setPosition({ lineNumber: row, column: 1 });
+        const editor = cursor.side === "left" ? left : right;
+        editor.setPosition({ lineNumber: row, column: 1 });
+        // The next state() must read this editor, also if the person never clicks.
+        active = editor;
       }
     },
     goToLine(side: "left" | "right", line: number): GoToResult {

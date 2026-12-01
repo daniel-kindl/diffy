@@ -84,6 +84,7 @@ let view:
     }
   | undefined;
 let memory: ViewMemory | undefined;
+let pendingScroll: number | undefined;
 let last: Comparison | undefined;
 let unifiedMode = false;
 let collapseMode = true;
@@ -97,7 +98,11 @@ function show(c: Comparison): void {
   last = c;
   // Remember where the user was, so a refresh keeps the place (L-04): the
   // scroll, the runs that were expanded and the cursor line.
-  if (view && memory) memory = { ...memory, scrollTop: view.scrollTop(), ...view.state() };
+  // A scroll that is still waiting for its first layout is the one to keep.
+  if (view && memory) {
+    memory = { ...memory, scrollTop: pendingScroll ?? view.scrollTop(), ...view.state() };
+  }
+  pendingScroll = undefined;
   view?.dispose();
   if (status) {
     status.textContent = `${describe(c.sides[0], "Base")} ↔ ${describe(c.sides[1], "Head")}`;
@@ -136,8 +141,14 @@ function show(c: Comparison): void {
   memory = { key, scrollTop: 0, hunks, expanded: [], cursor: null };
   if (top > 0) {
     const shown = view;
-    // The editors need their first layout before they can scroll.
-    requestAnimationFrame(() => shown.setScrollTop(top));
+    pendingScroll = top;
+    // The editors need their first layout before they can scroll. A newer view
+    // makes this one stale.
+    requestAnimationFrame(() => {
+      if (view !== shown) return;
+      shown.setScrollTop(top);
+      pendingScroll = undefined;
+    });
   }
 }
 
