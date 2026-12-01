@@ -212,6 +212,7 @@ function showIntraline(): void {
 }
 
 intralineSelect?.addEventListener("change", () => {
+  markCustom();
   intralineMode = parseMode(intralineSelect.value);
   try {
     window.localStorage.setItem(INTRALINE_KEY, intralineMode);
@@ -316,6 +317,7 @@ for (const select of encodingSelectors) {
 // The whitespace mode changes the view hunks only (C-04, Q82). Rust keeps it
 // with the open comparison and returns the comparison again.
 whitespaceSelect?.addEventListener("change", () => {
+  markCustom();
   // The select shows the mode that Rust has: go back to it if the change fails
   // or no comparison is open.
   const back = () => {
@@ -335,6 +337,7 @@ whitespaceSelect?.addEventListener("change", () => {
 });
 // Ignoring a CR at the line end is a view choice like the whitespace mode.
 ignoreCr?.addEventListener("change", () => {
+  markCustom();
   const back = () => {
     if (last) ignoreCr.checked = last.ignore_cr;
   };
@@ -1072,6 +1075,7 @@ function setCollapseMode(collapse: boolean, redraw = true): void {
 }
 
 document.getElementById("collapse-mode")?.addEventListener("click", () => {
+  markCustom();
   setCollapseMode(!collapseMode);
 });
 
@@ -1258,19 +1262,38 @@ const profileDeleteConfirm = new Confirm();
 let profileDeleteTimer: number | undefined;
 let profileSaving = false;
 
+// The profile that the view has: "" is the default settings. A change of one
+// control by hand makes the view custom: the select then says so, and the
+// profile can be applied again.
+let currentProfile = "";
+const CUSTOM = "__custom";
+
 function updateProfileButtons(): void {
   if (profileDeleteButton && profileSelect) {
-    profileDeleteButton.disabled = profileSelect.value === "" || comparisonChangePending;
+    const isSaved = profileSelect.value !== "" && profileSelect.value !== CUSTOM;
+    profileDeleteButton.disabled = !isSaved || comparisonChangePending;
     profileDeleteButton.textContent =
       profileDeleteConfirm.armedId === undefined ? "Delete profile" : "Click again to delete";
   }
   if (profileSelect) profileSelect.disabled = comparisonChangePending;
+  // The settings that are saved come from the controls: not while one is changing.
+  if (profileSaveButton) profileSaveButton.disabled = comparisonChangePending;
 }
 
 function disarmProfileDelete(): void {
   window.clearTimeout(profileDeleteTimer);
   profileDeleteConfirm.disarm();
   updateProfileButtons();
+}
+
+/** The view was changed by hand: it is no longer the profile that the select shows. */
+function markCustom(): void {
+  if (!profileSelect || profileSelect.value === CUSTOM) return;
+  if (!Array.from(profileSelect.options).some((o) => o.value === CUSTOM)) {
+    profileSelect.add(new Option("Custom settings", CUSTOM), 1);
+  }
+  profileSelect.value = CUSTOM;
+  disarmProfileDelete();
 }
 
 /** Read the saved profiles again. `select` is the name to show as the current one. */
@@ -1282,7 +1305,8 @@ function refreshProfiles(select = ""): Promise<void> {
         new Option("Default settings", ""),
         ...profiles.map((p) => new Option(p.name, p.name)),
       );
-      profileSelect.value = profiles.some((p) => p.name === select) ? select : "";
+      currentProfile = profiles.some((p) => p.name === select) ? select : "";
+      profileSelect.value = currentProfile;
       disarmProfileDelete();
     })
     .catch(() => {
@@ -1293,8 +1317,9 @@ function refreshProfiles(select = ""): Promise<void> {
 
 profileSelect?.addEventListener("change", () => {
   disarmProfileDelete();
+  // The custom entry is not a profile: there is nothing to apply.
+  if (profileSelect.value === CUSTOM) return;
   const name = profileSelect.value === "" ? null : profileSelect.value;
-  const shown = last?.whitespace;
   changeComparison(
     () => invoke<Applied>("apply_profile", { name }),
     (a) => {
@@ -1303,15 +1328,15 @@ profileSelect?.addEventListener("change", () => {
       intralineMode = parseMode(a.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(a.collapse, false);
-      if (a.comparison) show(a.comparison);
+      currentProfile = name ?? "";
+      if (a.comparison) showIfPresent(a.comparison);
       else if (last) show(last);
       saySession(name === null ? "Default settings applied." : `Profile applied: ${name}`);
     },
     (e) => {
-      // Show again the profile that is in use: the list kept the one chosen.
-      if (shown !== undefined) saySession(`The profile was not applied: ${String(e)}`);
-      else fail(e);
-      void refreshProfiles();
+      // Show again the profile that the view still has.
+      saySession(`The profile was not applied: ${String(e)}`);
+      void refreshProfiles(currentProfile);
     },
   );
 });
@@ -1330,6 +1355,7 @@ profileForm?.addEventListener("submit", (event) => {
   profileSaving = true;
   if (profileConfirmButton) profileConfirmButton.disabled = true;
   const name = profileName.value.trim();
+  const replacing = Array.from(profileSelect?.options ?? []).some((o) => o.value === name);
   invoke("save_profile", {
     input: {
       name: profileName.value,
@@ -1341,7 +1367,7 @@ profileForm?.addEventListener("submit", (event) => {
   })
     .then(() => {
       profileDialog?.close();
-      saySession(`Profile saved: ${name}`);
+      saySession(replacing ? `Profile replaced: ${name}` : `Profile saved: ${name}`);
       return refreshProfiles(name);
     })
     .catch((e: unknown) => {

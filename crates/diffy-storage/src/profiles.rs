@@ -31,11 +31,17 @@ pub fn save(conn: &Connection, profile: &Profile) -> Result<(), StorageError> {
 pub fn list(conn: &Connection) -> Result<Vec<Profile>, StorageError> {
     // GLOB, not LIKE: the underscore of the prefix is a wildcard in LIKE. The
     // prefix has none of the GLOB characters (`*`, `?`, `[`).
-    let mut stmt = conn.prepare("SELECT value FROM app_meta WHERE key GLOB ?1 ORDER BY key")?;
-    let rows = stmt.query_map([format!("{PREFIX}*")], |r| r.get::<_, String>(0))?;
+    let mut stmt =
+        conn.prepare("SELECT key, value FROM app_meta WHERE key GLOB ?1 ORDER BY key")?;
+    let rows = stmt.query_map([format!("{PREFIX}*")], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
     let mut out = Vec::new();
     for row in rows {
-        if let Ok(profile) = serde_json::from_str::<Profile>(&row?) {
+        let (key, json) = row?;
+        if let Ok(mut profile) = serde_json::from_str::<Profile>(&json) {
+            // The key is the name that get and delete use: take it from there.
+            profile.name = key.strip_prefix(PREFIX).unwrap_or(&key).to_owned();
             out.push(profile);
         }
     }
@@ -50,7 +56,10 @@ pub fn get(conn: &Connection, name: &str) -> Result<Option<Profile>, StorageErro
         |r| r.get::<_, String>(0),
     );
     match row {
-        Ok(json) => Ok(serde_json::from_str(&json).ok()),
+        Ok(json) => Ok(serde_json::from_str::<Profile>(&json).ok().map(|mut p| {
+            p.name = name.to_owned();
+            p
+        })),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -140,6 +149,29 @@ mod tests {
             )
             .unwrap();
         assert_eq!(other, "else");
+    }
+
+    #[test]
+    fn the_name_comes_from_the_key_when_a_row_was_edited() {
+        let (_d, conn) = db();
+        save(&conn, &profile("foo")).unwrap();
+        conn.execute(
+            "UPDATE app_meta SET value = ?1 WHERE key = 'view_profile:foo'",
+            [serde_json::to_string(&profile("bar")).unwrap()],
+        )
+        .unwrap();
+        assert_eq!(list(&conn).unwrap()[0].name, "foo");
+        assert_eq!(get(&conn, "foo").unwrap().unwrap().name, "foo");
+        assert!(delete(&conn, "foo").unwrap());
+    }
+
+    #[test]
+    fn names_are_case_sensitive() {
+        let (_d, conn) = db();
+        save(&conn, &profile("Quiet")).unwrap();
+        save(&conn, &profile("quiet")).unwrap();
+        assert_eq!(list(&conn).unwrap().len(), 2);
+        assert!(get(&conn, "QUIET").unwrap().is_none());
     }
 
     #[test]

@@ -65,6 +65,10 @@ pub fn list_in(db: &Path) -> Result<Vec<ProfileDto>, String> {
 /// Save the settings under a name. A name is 1 to 100 characters, as for a session.
 pub fn save_in(db: &Path, input: &SaveProfile) -> Result<(), String> {
     let name = clean_name(&input.name)?;
+    // The page lists the built-in profile as "Default settings".
+    if name.eq_ignore_ascii_case("default") {
+        return Err("the name Default is reserved for the default settings".to_owned());
+    }
     // Every value is checked before the database is opened.
     let profile = Profile {
         name: name.to_owned(),
@@ -197,6 +201,11 @@ mod tests {
                 name: "x".repeat(101),
                 ..input("x")
             },
+            // The built-in profile has this name in the page, in any case.
+            SaveProfile {
+                name: " DEFAULT ".into(),
+                ..input("x")
+            },
             SaveProfile {
                 whitespace: "loose".into(),
                 ..input("x")
@@ -242,6 +251,13 @@ mod tests {
             ("exact", false, 1)
         );
         assert_eq!((back.intraline, back.collapse), ("word", true));
+    }
+
+    #[test]
+    fn a_named_profile_needs_the_database() {
+        let open = open_pair("a\n", "a\n");
+        let e = apply_in(&open, None, Some("quiet")).unwrap_err();
+        assert!(e.contains("no data folder"), "{e}");
     }
 
     #[test]
