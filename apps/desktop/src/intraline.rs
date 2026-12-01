@@ -91,8 +91,10 @@ pub fn marks(base: &str, head: &str, hunks: &[HunkDto], mode: Intraline) -> Vec<
     out
 }
 
+/// Async, so the refinement runs off the main thread and a large file does not
+/// freeze the window.
 #[tauri::command]
-pub fn intraline_marks(
+pub async fn intraline_marks(
     state: tauri::State<'_, Open>,
     mode: String,
 ) -> Result<Option<Vec<LineMarks>>, String> {
@@ -176,6 +178,12 @@ mod tests {
         );
         assert_eq!(m[0].ranges, vec![(3, 4)]);
         assert_eq!(m[1].ranges, vec![(3, 4)]);
+    }
+
+    #[test]
+    fn a_hunk_beyond_the_lines_is_skipped_without_a_panic() {
+        let m = marks("a\n", "b\n", &[hunk((5, 7), (5, 7))], Intraline::Word);
+        assert!(m.is_empty());
     }
 
     #[test]

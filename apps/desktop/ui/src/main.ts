@@ -130,10 +130,14 @@ function showIntraline(): void {
   const shown = view;
   if (!shown) return;
   const request = ++intralineRequest;
+  const revision = readRevision;
   invoke<LineMarks[] | null>("intraline_marks", { mode: intralineMode })
     .then((marks) => {
-      // A newer request or another view makes this answer stale.
-      if (request === intralineRequest && shown === view) shown.setIntraline(marks ?? []);
+      // A newer request, another view, or a comparison that changed meanwhile
+      // (a swap, an encoding or a forwarded input) makes this answer stale.
+      if (request === intralineRequest && shown === view && revision === readRevision) {
+        shown.setIntraline(marks ?? []);
+      }
     })
     .catch(() => {
       // The marks are a hint: the comparison stays readable without them.
