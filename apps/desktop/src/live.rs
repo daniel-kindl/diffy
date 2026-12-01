@@ -152,6 +152,12 @@ pub fn refresh_in(
             .0
             .lock()
             .map_err(|_| "the session is locked".to_owned())?;
+        // The check is made inside the lock: a restore holds this lock while it
+        // replaces the comparison, and it makes this job stale before that. A
+        // check before the lock would leave a gap between the check and the write.
+        if cancelled() {
+            return Ok(None);
+        }
         if let Some(old) = guard.as_ref() {
             // The rebuilt session takes the side order, the whitespace mode and
             // the encodings of the one on screen before the contents are
@@ -557,12 +563,15 @@ mod tests {
             assert_eq!(files(&repo), 1, "the list stays");
             assert_eq!(head(&open), "two\n", "the comparison stays");
         }
-        // Cancelled before the open comparison: the list of this repository is
+        // Cancelled before the open comparison, or inside its lock (the check that
+        // closes the gap before the write): the list of this repository is
         // current, the comparison on screen is left as it was.
-        let cancel = on_call(3);
-        assert_eq!(refresh_in(&repo, &open, &cancel).unwrap(), None);
-        assert_eq!(files(&repo), 2);
-        assert_eq!(head(&open), "two\n");
+        for n in [3, 4] {
+            let cancel = on_call(n);
+            assert_eq!(refresh_in(&repo, &open, &cancel).unwrap(), None, "call {n}");
+            assert_eq!(files(&repo), 2);
+            assert_eq!(head(&open), "two\n");
+        }
         // A refresh that is not cancelled finishes the job.
         assert_eq!(refresh_in(&repo, &open, &|| false).unwrap(), Some(true));
         assert_eq!(head(&open), "three\n");
