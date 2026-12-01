@@ -121,12 +121,19 @@ export function showComparison(
       c?.hunks ?? hunks,
       path,
       c,
-      (run) => {
-        const top = current.scrollTop();
-        expanded.add(run);
-        current.dispose();
-        current = build();
-        current.setScrollTop(top);
+      (run, line, side) => {
+        // Rebuild after the event handler returns, then put the cursor on the
+        // first row of the expanded run and keep the focus and the scroll.
+        requestAnimationFrame(() => {
+          const top = current.scrollTop();
+          expanded.add(run);
+          current.dispose();
+          current = build();
+          current.setScrollTop(top);
+          const editor = side === "left" ? current.left : current.right;
+          editor.setPosition({ lineNumber: line, column: 1 });
+          editor.focus();
+        });
       },
     );
     return view;
@@ -152,7 +159,7 @@ function buildEditors(
   hunks: readonly Hunk[],
   path: string,
   collapsed: ReturnType<typeof collapseSideBySide> | undefined,
-  expand: (run: number) => void,
+  expand: (run: number, line: number, side: "left" | "right") => void,
 ): ComparisonView {
   const left = create(leftEl, base, "Base", path);
   const right = create(rightEl, head, "Head", path);
@@ -168,14 +175,29 @@ function buildEditors(
   }));
   const ml = left.createDecorationsCollection(markerDecorations);
   const mr = right.createDecorationsCollection(markerDecorations);
-  const expandAt = (line: number | undefined) => {
+  const expandAt = (line: number | undefined, side: "left" | "right") => {
     const run = line === undefined ? undefined : markerRuns.get(line);
-    if (run !== undefined) expand(run);
+    if (run !== undefined && line !== undefined) expand(run, line, side);
   };
-  for (const editor of [left, right]) {
-    editor.onMouseDown((e) => expandAt(e.target.position?.lineNumber));
+  for (const [editor, side] of [
+    [left, "left"],
+    [right, "right"],
+  ] as const) {
+    editor.onMouseDown((e) => {
+      // Only a left click on the text or the number of the marker row.
+      const t = e.target.type;
+      const onRow =
+        t === monaco.editor.MouseTargetType.CONTENT_TEXT ||
+        t === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS ||
+        // The empty part of the row, but not the space below the last row.
+        (t === monaco.editor.MouseTargetType.CONTENT_EMPTY && !e.target.detail.isAfterLines);
+      if (e.event.leftButton && onRow) expandAt(e.target.position?.lineNumber, side);
+    });
     editor.onKeyDown((e) => {
-      if (e.keyCode === monaco.KeyCode.Enter) expandAt(editor.getPosition()?.lineNumber);
+      const plain = !(e.ctrlKey || e.shiftKey || e.altKey || e.metaKey);
+      if (plain && e.keyCode === monaco.KeyCode.Enter) {
+        expandAt(editor.getPosition()?.lineNumber, side);
+      }
     });
   }
   const d = decorations(hunks);
@@ -227,7 +249,10 @@ function buildEditors(
         void active.getAction("actions.find")?.run();
         break;
       case "goToLine":
-        void active.getAction("editor.action.gotoLine")?.run();
+        // Monaco counts rows, not the shown numbers, so it is off while rows are folded.
+        if (!collapsed || collapsed.markers.length === 0) {
+          void active.getAction("editor.action.gotoLine")?.run();
+        }
         break;
       case "switchSide":
         (active === left ? right : left).focus();

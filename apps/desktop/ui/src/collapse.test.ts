@@ -61,4 +61,25 @@ describe("collapseSideBySide", () => {
     expect(c.base).toBe("20 unchanged lines\n");
     expect(c.markers).toEqual([{ line: 1, run: 0 }]);
   });
+
+  it("keeps a run that hides exactly one line and folds one that hides two", () => {
+    // 5 lines before the change, context 3 after: hidden = 5 - 3 = 2 for the leading run.
+    const b = numbered(12);
+    const h = b.replace("l6\n", "L6\n");
+    const one: Hunk[] = [{ base: { start: 5, end: 6 }, head: { start: 5, end: 6 } }];
+    expect(collapseSideBySide(b, h, one, 4, new Set()).markers.map((m) => m.run)).toEqual([1]);
+    expect(collapseSideBySide(b, h, one, 3, new Set()).markers.map((m) => m.run)).toEqual([0, 1]);
+  });
+
+  it("handles a hunk at the start, adjacent hunks and a deletion", () => {
+    const b = numbered(10);
+    const h = b.replace("l1\nl2\n", "L\n").replace("l5\n", "");
+    const hs: Hunk[] = [
+      { base: { start: 0, end: 2 }, head: { start: 0, end: 1 } },
+      { base: { start: 4, end: 5 }, head: { start: 3, end: 3 } },
+    ];
+    const c = collapseSideBySide(b, h, hs, 3, new Set());
+    expect(c.hunks[0]).toEqual({ base: { start: 0, end: 2 }, head: { start: 0, end: 1 } });
+    expect(c.baseNumbers.filter((n) => n === null)).toHaveLength(c.markers.length);
+  });
 });
