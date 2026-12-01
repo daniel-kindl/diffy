@@ -17,6 +17,8 @@ use std::sync::Mutex;
 pub struct Db(pub Mutex<Option<PathBuf>>);
 
 const MAX_NAME_CHARS: usize = 100;
+/// A larger line number is not a line of any input that is accepted.
+const MAX_SCROLL_LINE: u32 = 100_000_000;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +29,8 @@ pub struct SaveInput {
     pub intraline: String,
     /// Whether the unchanged runs are collapsed.
     pub collapse: bool,
+    /// The first visible line of the head side, 1-based. 0 is the top.
+    pub scroll_line: u32,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -48,6 +52,8 @@ pub struct Restore {
     /// The intraline mode and the collapse of the saved profile.
     pub intraline: &'static str,
     pub collapse: bool,
+    /// The first visible line of the head side to scroll to, 0 for the top.
+    pub scroll_line: u32,
 }
 
 fn status(s: &InputStatus) -> &'static str {
@@ -98,7 +104,7 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
         baseline: String::new(),
         navigation: Navigation {
             selected_file: None,
-            scroll_line: 0,
+            scroll_line: input.scroll_line.min(MAX_SCROLL_LINE),
             view: input.view.clone(),
             left_encoding,
             right_encoding,
@@ -179,6 +185,7 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         view: r.session.navigation.view,
         intraline: mode_label(r.session.profile.intraline),
         collapse: r.session.profile.collapse_unchanged,
+        scroll_line: r.session.navigation.scroll_line,
     })
 }
 
@@ -243,6 +250,7 @@ mod tests {
             view: "unified".into(),
             intraline: "word".into(),
             collapse: true,
+            scroll_line: 0,
         }
     }
 
@@ -466,6 +474,31 @@ mod tests {
             .comparison()
             .unwrap();
         assert_eq!((c.ignore_cr, c.hunks.len()), (true, 0));
+    }
+
+    #[test]
+    fn the_scroll_line_is_saved_restored_and_limited() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let save = |line: u32| {
+            save_in(
+                open.0.lock().unwrap().as_ref().unwrap(),
+                &db,
+                &SaveInput {
+                    scroll_line: line,
+                    ..input("s")
+                },
+            )
+            .unwrap()
+        };
+        let id = save(1234);
+        assert_eq!(restore_in(&open, &db, id).unwrap().scroll_line, 1234);
+        // A session without a scroll starts at the top, and a huge number is cut.
+        assert_eq!(restore_in(&open, &db, save(0)).unwrap().scroll_line, 0);
+        assert_eq!(
+            restore_in(&open, &db, save(u32::MAX)).unwrap().scroll_line,
+            MAX_SCROLL_LINE
+        );
     }
 
     #[test]
