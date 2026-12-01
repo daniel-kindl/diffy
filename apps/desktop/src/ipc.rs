@@ -893,6 +893,31 @@ mod tests {
     }
 
     #[test]
+    fn the_page_input_with_null_filters_and_a_filter_with_a_generated_file() {
+        // The page sends null for "all".
+        let json = r#"{"search":"","show_generated":false,"generated_globs":[],"status":null,"reviewed":null}"#;
+        let input: ListInput = serde_json::from_str(json).unwrap();
+        assert!(input.status.is_none() && input.reviewed.is_none());
+        // A missing field is the same, and an unknown field is refused.
+        assert!(
+            serde_json::from_str::<ListInput>(r#"{"search":"","show_generated":false}"#).is_ok()
+        );
+        assert!(
+            serde_json::from_str::<ListInput>(r#"{"search":"","show_generated":false,"x":1}"#)
+                .is_err()
+        );
+        // A generated file that the filter would hide anyway is counted once.
+        let mut lock = file("Cargo.lock");
+        lock.status = Status::Added;
+        let files = vec![lock, file("a.rs")];
+        let l = list_with(&files, &[], Some("added"), None).unwrap();
+        assert_eq!(
+            (l.files.len(), l.hidden, l.total, l.generated),
+            (0, 2, 2, 1)
+        );
+    }
+
+    #[test]
     fn the_listing_hides_generated_files_but_counts_them() {
         let files = vec![file("src/a.rs"), file("Cargo.lock")];
         let none = std::collections::HashSet::new();

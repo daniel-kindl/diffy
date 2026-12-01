@@ -273,6 +273,12 @@ function renderListing(l: Listing): void {
   if (counts) {
     counts.textContent = `${String(l.files.length)} shown, ${String(l.hidden)} hidden, ${String(l.total)} changed, ${String(l.generated)} generated`;
   }
+  // A filter can hide the file that is selected. Say so, so the person is not
+  // left with a selection that is not in the list.
+  if (selectedPath !== undefined && selected) {
+    const listed = l.files.some((f) => f.path === selectedPath);
+    selected.textContent = `Selected: ${selectedPath}${listed ? "" : " (not in the list: a filter hides it)"}`;
+  }
   list.replaceChildren(
     ...l.files.map((f) => {
       const li = document.createElement("li");
