@@ -97,7 +97,7 @@ pub fn read_snapshots(left: &Path, right: &Path) -> std::io::Result<(Snapshot, S
     let read = |p: &Path| -> std::io::Result<Snapshot> {
         Ok(Snapshot::new(
             Source::File(p.display().to_string()),
-            std::fs::read(p)?,
+            diffy_git::read_stable(p)?,
         ))
     };
     Ok((read(left)?, read(right)?))
