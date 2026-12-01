@@ -8,6 +8,8 @@ const ok: Restore = {
   left_path: "/a/one.txt",
   right_path: "C:\\b\\two.txt",
   view: "side",
+  intraline: "word",
+  collapse: true,
 };
 
 describe("session text", () => {

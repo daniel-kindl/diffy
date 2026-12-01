@@ -35,7 +35,7 @@ STUB = """
     list_sessions: [{ id: 2, name: 'main.rs ↔ main.rs (2026-12-01 16:40)' }, { id: 1, name: 'old.rs ↔ new.rs (2026-11-30 09:00)' }],
     save_session: 3,
     delete_session: null,
-    restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified' },
+    restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false },
     repository_files: { files: [
       { path: "README.md", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/live.rs", status: "modified", generated: false, reviewed: false },

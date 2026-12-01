@@ -157,7 +157,10 @@ pub fn restore(conn: &Connection, id: i64) -> Result<Option<Restored>, StorageEr
     };
     let session = SavedSession {
         name,
-        profile: serde_json::from_str(&profile).map_err(json_err)?,
+        // A profile that this build cannot read (a mode of a newer build, say)
+        // gives the default one. The files, the view and the encodings still
+        // restore, which is better than losing the whole session.
+        profile: serde_json::from_str(&profile).unwrap_or_default(),
         navigation: serde_json::from_str(&nav).map_err(json_err)?,
         baseline,
         left: left.clone(),
@@ -237,6 +240,22 @@ mod tests {
         assert!(restore(&conn, second).unwrap().is_some());
         // Deleting a session never touches its files.
         assert!(d.path().join("l.txt").exists());
+    }
+
+    #[test]
+    fn a_profile_that_this_build_cannot_read_gives_the_default_and_keeps_the_rest() {
+        let d = tempfile::tempdir().unwrap();
+        let conn = crate::open(&d.path().join("db")).unwrap();
+        let id = save(&conn, &session(d.path())).unwrap();
+        conn.execute(
+            "UPDATE comparison_sessions SET profile_json = ?1 WHERE id = ?2",
+            params![r#"{"intraline":"Sentence"}"#, id],
+        )
+        .unwrap();
+        let r = restore(&conn, id).unwrap().unwrap();
+        assert_eq!(r.session.profile, Profile::default());
+        assert_eq!(r.session.navigation.view, "unified");
+        assert_eq!(r.left, InputStatus::Unchanged);
     }
 
     #[test]

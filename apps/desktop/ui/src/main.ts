@@ -709,9 +709,6 @@ function setViewMode(unified: boolean, redraw = true): void {
   unifiedMode = unified;
   const button = document.getElementById("view-mode");
   if (button) button.textContent = `View: ${unifiedMode ? "unified" : "side by side"}`;
-  // The context control applies to the unified view only.
-  const collapseButton = document.getElementById("collapse-mode");
-  if (collapseButton) collapseButton.hidden = !unifiedMode;
   if (redraw && last) show(last);
 }
 
@@ -823,7 +820,14 @@ saveSessionButton?.addEventListener("click", () => {
     return;
   }
   const name = sessionName(base.label, head.label, new Date());
-  invoke<number>("save_session", { input: { name, view: unifiedMode ? "unified" : "side" } })
+  invoke<number>("save_session", {
+    input: {
+      name,
+      view: unifiedMode ? "unified" : "side",
+      intraline: intralineMode,
+      collapse: collapseMode,
+    },
+  })
     .then((id) => {
       saySession(`Saved: ${name}`);
       refreshSessions(id);
@@ -842,6 +846,10 @@ restoreSessionButton?.addEventListener("click", () => {
       selectFile(undefined);
       // The refresh below draws the restored files in the restored view.
       setViewMode(r.view === "unified", false);
+      // The profile of the session: the intraline mode and the context collapse.
+      intralineMode = parseMode(r.intraline);
+      if (intralineSelect) intralineSelect.value = intralineMode;
+      setCollapseMode(r.collapse, false);
       refreshComparison();
     },
     (e) => saySession(`The session was not restored: ${String(e)}`),
@@ -850,11 +858,15 @@ restoreSessionButton?.addEventListener("click", () => {
 
 refreshSessions();
 
-document.getElementById("collapse-mode")?.addEventListener("click", (event) => {
-  collapseMode = !collapseMode;
-  (event.currentTarget as HTMLElement).textContent =
-    `Context: ${collapseMode ? "collapsed" : "all lines"}`;
-  if (last) show(last);
+function setCollapseMode(collapse: boolean, redraw = true): void {
+  collapseMode = collapse;
+  const button = document.getElementById("collapse-mode");
+  if (button) button.textContent = `Context: ${collapseMode ? "collapsed" : "all lines"}`;
+  if (redraw && last) show(last);
+}
+
+document.getElementById("collapse-mode")?.addEventListener("click", () => {
+  setCollapseMode(!collapseMode);
 });
 
 // Compare two pasted texts (C-02). Rust keeps them as the current comparison, so
