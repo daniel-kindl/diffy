@@ -64,7 +64,7 @@ fn status(s: &InputStatus) -> &'static str {
     }
 }
 
-fn mode_label(mode: Intraline) -> &'static str {
+pub(crate) fn mode_label(mode: Intraline) -> &'static str {
     match mode {
         Intraline::Off => "off",
         Intraline::Word => "word",
@@ -77,7 +77,7 @@ fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
 }
 
 /// The name of a session, trimmed, with its length checked.
-fn clean_name(name: &str) -> Result<&str, String> {
+pub(crate) fn clean_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return Err(format!(
@@ -204,7 +204,7 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
     })
 }
 
-fn db_path(db: &Db) -> Result<PathBuf, String> {
+pub(crate) fn db_path(db: &Db) -> Result<PathBuf, String> {
     db.0.lock()
         .map_err(|_| "the database path is locked".to_owned())?
         .clone()

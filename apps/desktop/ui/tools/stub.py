@@ -26,6 +26,9 @@ def make_stub(theme=""):
     review_overview: { files_total: 5, files_reviewed: 3, findings_total: 4, findings_unresolved: 3, blockers_unresolved: 1, outdated: 2, progress_percent: 60 },
     save_session: 3,
     delete_session: null,
+    list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
+    save_profile: null,
+    delete_profile: null,
     rename_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40 },
     repository_files: { files: [
@@ -46,6 +49,11 @@ def make_stub(theme=""):
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
       if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
+      if (cmd === 'apply_profile') {
+        const c = JSON.parse(JSON.stringify(data.current_comparison));
+        c.whitespace = args.name ? 'all' : 'exact'; c.hunks = args.name ? [c.hunks[1]] : c.hunks;
+        return { comparison: c, intraline: args.name ? 'character' : 'word', collapse: !args.name };
+      }
       if (cmd === 'select_ignore_cr') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.ignore_cr = args.ignore;

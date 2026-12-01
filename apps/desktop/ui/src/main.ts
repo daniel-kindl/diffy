@@ -212,6 +212,7 @@ function showIntraline(): void {
 }
 
 intralineSelect?.addEventListener("change", () => {
+  markCustom();
   intralineMode = parseMode(intralineSelect.value);
   try {
     window.localStorage.setItem(INTRALINE_KEY, intralineMode);
@@ -234,6 +235,7 @@ function updateComparisonControls(): void {
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
+  updateProfileButtons();
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateDeleteButton();
   if (restoreSessionButton && sessionSelect) {
@@ -315,6 +317,7 @@ for (const select of encodingSelectors) {
 // The whitespace mode changes the view hunks only (C-04, Q82). Rust keeps it
 // with the open comparison and returns the comparison again.
 whitespaceSelect?.addEventListener("change", () => {
+  markCustom();
   // The select shows the mode that Rust has: go back to it if the change fails
   // or no comparison is open.
   const back = () => {
@@ -334,6 +337,7 @@ whitespaceSelect?.addEventListener("change", () => {
 });
 // Ignoring a CR at the line end is a view choice like the whitespace mode.
 ignoreCr?.addEventListener("change", () => {
+  markCustom();
   const back = () => {
     if (last) ignoreCr.checked = last.ignore_cr;
   };
@@ -1071,6 +1075,7 @@ function setCollapseMode(collapse: boolean, redraw = true): void {
 }
 
 document.getElementById("collapse-mode")?.addEventListener("click", () => {
+  markCustom();
   setCollapseMode(!collapseMode);
 });
 
@@ -1231,3 +1236,174 @@ Promise.all(liveListeners)
     renderLive(null);
     fail(e);
   });
+
+// Named view profiles (C-04): the whitespace mode, the CR option, the intraline
+// mode and the context collapse under a name. Rust keeps the first two with the
+// open comparison and stores the profiles. A profile changes only the view.
+interface ProfileInfo {
+  name: string;
+}
+interface Applied {
+  comparison: Comparison | null;
+  intraline: string;
+  collapse: boolean;
+}
+
+const profileSelect = document.getElementById("profile-select") as HTMLSelectElement | null;
+const profileSaveButton = document.getElementById("profile-save") as HTMLButtonElement | null;
+const profileDeleteButton = document.getElementById("profile-delete") as HTMLButtonElement | null;
+const profileDialog = document.getElementById("profile-dialog") as HTMLDialogElement | null;
+const profileForm = document.getElementById("profile-form") as HTMLFormElement | null;
+const profileName = document.getElementById("profile-name") as HTMLInputElement | null;
+const profileStatus = document.getElementById("profile-status");
+const profileConfirmButton = document.getElementById("profile-confirm") as HTMLButtonElement | null;
+const profileCancel = document.getElementById("profile-cancel");
+const profileDeleteConfirm = new Confirm();
+let profileDeleteTimer: number | undefined;
+let profileSaving = false;
+
+// The profile that the view has: "" is the default settings. A change of one
+// control by hand makes the view custom: the select then says so, and the
+// profile can be applied again.
+let currentProfile = "";
+const CUSTOM = "__custom";
+
+function updateProfileButtons(): void {
+  if (profileDeleteButton && profileSelect) {
+    const isSaved = profileSelect.value !== "" && profileSelect.value !== CUSTOM;
+    profileDeleteButton.disabled = !isSaved || comparisonChangePending;
+    profileDeleteButton.textContent =
+      profileDeleteConfirm.armedId === undefined ? "Delete profile" : "Click again to delete";
+  }
+  if (profileSelect) profileSelect.disabled = comparisonChangePending;
+  // The settings that are saved come from the controls: not while one is changing.
+  if (profileSaveButton) profileSaveButton.disabled = comparisonChangePending;
+}
+
+function disarmProfileDelete(): void {
+  window.clearTimeout(profileDeleteTimer);
+  profileDeleteConfirm.disarm();
+  updateProfileButtons();
+}
+
+/** The view was changed by hand: it is no longer the profile that the select shows. */
+function markCustom(): void {
+  if (!profileSelect || profileSelect.value === CUSTOM) return;
+  if (!Array.from(profileSelect.options).some((o) => o.value === CUSTOM)) {
+    profileSelect.add(new Option("Custom settings", CUSTOM), 1);
+  }
+  profileSelect.value = CUSTOM;
+  disarmProfileDelete();
+}
+
+/** Read the saved profiles again. `select` is the name to show as the current one. */
+function refreshProfiles(select = ""): Promise<void> {
+  return invoke<ProfileInfo[]>("list_profiles")
+    .then((profiles) => {
+      if (!profileSelect) return;
+      profileSelect.replaceChildren(
+        new Option("Default settings", ""),
+        ...profiles.map((p) => new Option(p.name, p.name)),
+      );
+      currentProfile = profiles.some((p) => p.name === select) ? select : "";
+      profileSelect.value = currentProfile;
+      disarmProfileDelete();
+    })
+    .catch(() => {
+      // Without a data folder only the default settings stay in the list.
+      disarmProfileDelete();
+    });
+}
+
+profileSelect?.addEventListener("change", () => {
+  disarmProfileDelete();
+  // The custom entry is not a profile: there is nothing to apply.
+  if (profileSelect.value === CUSTOM) return;
+  const name = profileSelect.value === "" ? null : profileSelect.value;
+  changeComparison(
+    () => invoke<Applied>("apply_profile", { name }),
+    (a) => {
+      // The intraline mode of a profile is a setting of that profile: it is not
+      // written to the browser storage, as for a restored session.
+      intralineMode = parseMode(a.intraline);
+      if (intralineSelect) intralineSelect.value = intralineMode;
+      setCollapseMode(a.collapse, false);
+      currentProfile = name ?? "";
+      if (a.comparison) showIfPresent(a.comparison);
+      else if (last) show(last);
+      saySession(name === null ? "Default settings applied." : `Profile applied: ${name}`);
+    },
+    (e) => {
+      // Show again the profile that the view still has.
+      saySession(`The profile was not applied: ${String(e)}`);
+      void refreshProfiles(currentProfile);
+    },
+  );
+});
+
+profileSaveButton?.addEventListener("click", () => {
+  if (!profileDialog || profileDialog.open) return;
+  if (profileName) profileName.value = "";
+  if (profileStatus) profileStatus.textContent = "";
+  profileDialog.showModal();
+  profileName?.focus();
+});
+profileCancel?.addEventListener("click", () => profileDialog?.close());
+profileForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!profileName || profileSaving) return;
+  profileSaving = true;
+  if (profileConfirmButton) profileConfirmButton.disabled = true;
+  const name = profileName.value.trim();
+  const replacing = Array.from(profileSelect?.options ?? []).some((o) => o.value === name);
+  invoke("save_profile", {
+    input: {
+      name: profileName.value,
+      whitespace: whitespaceSelect?.value ?? "exact",
+      ignore_cr: ignoreCr?.checked ?? false,
+      intraline: intralineMode,
+      collapse: collapseMode,
+    },
+  })
+    .then(() => {
+      profileDialog?.close();
+      saySession(replacing ? `Profile replaced: ${name}` : `Profile saved: ${name}`);
+      return refreshProfiles(name);
+    })
+    .catch((e: unknown) => {
+      if (profileStatus) profileStatus.textContent = String(e);
+      profileName.focus();
+    })
+    .finally(() => {
+      profileSaving = false;
+      if (profileConfirmButton) profileConfirmButton.disabled = false;
+    });
+});
+
+// A delete needs a second click on the same profile, as for a session.
+profileDeleteButton?.addEventListener("click", () => {
+  if (!profileSelect || profileSelect.value === "") return;
+  const index = profileSelect.selectedIndex;
+  const press = profileDeleteConfirm.press(index, performance.now());
+  if (press === "ignore") return;
+  const name = profileSelect.value;
+  if (press === "arm") {
+    window.clearTimeout(profileDeleteTimer);
+    profileDeleteTimer = window.setTimeout(disarmProfileDelete, 4000);
+    updateProfileButtons();
+    saySession(`Press Delete profile again to delete: ${name}`);
+    return;
+  }
+  disarmProfileDelete();
+  invoke("delete_profile", { name })
+    .then(() => {
+      saySession(`Profile deleted: ${name}`);
+      return refreshProfiles();
+    })
+    .catch((e: unknown) => {
+      saySession(`The profile was not deleted: ${String(e)}`);
+      return refreshProfiles();
+    });
+});
+
+void refreshProfiles();
