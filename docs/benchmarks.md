@@ -9,10 +9,12 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - Each case prints one JSON line.
 - The line has the median, the 95th percentile and the maximum time of the canonical diff.
 - The percentile uses the nearest rank. With 5 runs it is the maximum.
-- It also has the time of the anchor mapping (one run), the number of hunks and mapped anchors, and the peak resident memory (`VmHWM`, Linux only).
+- It also has the time of the anchor mapping (one run) and the number of hunks and mapped anchors.
+- It ends with the peak resident memory (`VmHWM`, Linux only).
 - The change list of 1,000 files has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_`.
 - It builds a repository with 1,000 files in 50 folders and changes each file.
-- It runs 10 times and times three steps: the open of the repository (the Git status and the attributes), the listing with the reviewed marks, and the review overview.
+- It runs 10 times and times three steps.
+- The steps are the open of the repository (the Git status and the attributes), the listing with the reviewed marks, and the review overview.
 - It prints one JSON line with the 95th percentile of each step.
 - The reference hardware is the Fedora host (Q38, Q56). A run on other hardware shows relative changes only.
 
