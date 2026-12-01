@@ -395,25 +395,48 @@ pub struct ListInput {
 const MAX_GLOBS: usize = 50;
 const MAX_GLOB_CHARS: usize = 200;
 
-/// The user's patterns, trimmed and checked. A blank line is skipped. A bad
-/// pattern is an error that names it, so the page can say which one to fix.
+/// The start of each error about the patterns, so the page can tell it from
+/// another listing error.
+pub const GLOB_ERROR_PREFIX: &str = "Generated file patterns: ";
+
+/// One pattern as globset should read it. A leading `./` or `/` is dropped,
+/// because a path in the listing is relative to the repository root, and a
+/// trailing `/` means everything below that folder.
+fn normalize_glob(g: &str) -> String {
+    let g = g.strip_prefix("./").unwrap_or(g);
+    let g = g.strip_prefix('/').unwrap_or(g);
+    match g.strip_suffix('/') {
+        Some(folder) => format!("{folder}/**"),
+        None => g.to_owned(),
+    }
+}
+
+/// The user's patterns, trimmed, normalized and checked. A blank line is
+/// skipped. A bad pattern is an error that names it, so the page can say which
+/// one to fix.
 fn clean_globs(globs: &[String]) -> Result<Vec<String>, String> {
-    let kept: Vec<String> = globs
+    let fail = |message: String| format!("{GLOB_ERROR_PREFIX}{message}");
+    let trimmed: Vec<&str> = globs
         .iter()
-        .map(|g| g.trim().to_owned())
+        .map(|g| g.trim())
         .filter(|g| !g.is_empty())
         .collect();
-    if kept.len() > MAX_GLOBS {
-        return Err(format!("at most {MAX_GLOBS} patterns are accepted"));
+    if trimmed.len() > MAX_GLOBS {
+        return Err(fail(format!("at most {MAX_GLOBS} patterns are accepted")));
     }
-    for g in &kept {
-        if g.chars().count() > MAX_GLOB_CHARS {
-            return Err(format!(
-                "a pattern has more than {MAX_GLOB_CHARS} characters"
-            ));
+    if trimmed.iter().any(|g| g.chars().count() > MAX_GLOB_CHARS) {
+        return Err(fail(format!(
+            "a pattern has more than {MAX_GLOB_CHARS} characters"
+        )));
+    }
+    let kept: Vec<String> = trimmed.iter().map(|g| normalize_glob(g)).collect();
+    // One build checks all patterns. Only a failure looks for the bad one.
+    if GeneratedRules::new(&kept).is_err() {
+        for (shown, g) in trimmed.iter().zip(&kept) {
+            if let Err(e) = GeneratedRules::new(std::slice::from_ref(g)) {
+                return Err(fail(format!("the pattern {shown} is not valid: {e}")));
+            }
         }
-        GeneratedRules::new(std::slice::from_ref(g))
-            .map_err(|e| format!("the pattern {g} is not valid: {e}"))?;
     }
     Ok(kept)
 }
@@ -740,11 +763,51 @@ mod tests {
             &input(vec!["[".into()]),
         )
         .unwrap_err();
+        assert!(err.starts_with(GLOB_ERROR_PREFIX), "{err}");
         assert!(err.contains("the pattern [ is not valid"), "{err}");
         let many = (0..=MAX_GLOBS).map(|i| format!("a{i}")).collect();
         assert!(list_files(&[], &std::collections::HashSet::new(), &input(many)).is_err());
         let long = vec!["a".repeat(MAX_GLOB_CHARS + 1)];
         assert!(list_files(&[], &std::collections::HashSet::new(), &input(long)).is_err());
+    }
+
+    #[test]
+    fn common_pasted_patterns_are_read_as_the_user_means_them() {
+        for (typed, shown) in [
+            ("./dist/**", "dist/x.js"),
+            ("/dist/**", "dist/x.js"),
+            ("dist/", "dist/sub/x.js"),
+            ("*.gen.ts", "src/a.gen.ts"),
+        ] {
+            let l = list_files(
+                &[file(shown)],
+                &std::collections::HashSet::new(),
+                &ListInput {
+                    search: String::new(),
+                    show_generated: false,
+                    generated_globs: vec![typed.to_owned()],
+                },
+            )
+            .unwrap();
+            assert_eq!(l.generated, 1, "{typed} should mark {shown}");
+        }
+    }
+
+    #[test]
+    fn the_attribute_set_to_true_marks_a_file_without_a_pattern() {
+        let mut f = file("src/a.rs");
+        f.generated_attribute = Some(true);
+        let l = list_files(
+            &[f],
+            &std::collections::HashSet::new(),
+            &ListInput {
+                search: String::new(),
+                show_generated: false,
+                generated_globs: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!((l.hidden, l.generated), (1, 1));
     }
 
     #[test]

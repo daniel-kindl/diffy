@@ -10,7 +10,7 @@ import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
-import { parseGlobs, storedGlobs } from "./globs";
+import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
 
@@ -312,7 +312,12 @@ try {
   // The patterns then last for this run only.
 }
 
+// Only the newest answer is shown: a slow older one must not replace it or
+// clear a newer pattern error.
+let listingRequest = 0;
+
 function refreshListing(): void {
+  const request = ++listingRequest;
   invoke<Listing | null>("repository_files", {
     input: {
       search: search?.value ?? "",
@@ -321,24 +326,38 @@ function refreshListing(): void {
     },
   })
     .then((l) => {
-      if (globsStatus) globsStatus.textContent = "";
+      if (request !== listingRequest) return;
+      setGlobsMessage("");
       if (l) renderListing(l);
     })
     .catch((e: unknown) => {
-      // A bad pattern leaves the last list and says which pattern to fix.
-      if (globsStatus) globsStatus.textContent = String(e);
+      if (request !== listingRequest) return;
+      const message = errorText(e);
+      // A bad pattern keeps the last list and says which pattern to fix.
+      // Another error is shown as any other error.
+      if (isGlobError(message)) setGlobsMessage(message);
+      else fail(e);
     });
+}
+
+function setGlobsMessage(message: string): void {
+  if (globsStatus) globsStatus.textContent = message;
+  if (globsInput) globsInput.setAttribute("aria-invalid", message === "" ? "false" : "true");
 }
 
 search?.addEventListener("input", refreshListing);
 generated?.addEventListener("change", refreshListing);
-globsInput?.addEventListener("change", () => {
+// The list follows the box while the user types, after a short pause. The
+// text is kept at once, so a crash does not lose it.
+let globsTimer: number | undefined;
+globsInput?.addEventListener("input", () => {
   try {
     window.localStorage.setItem(GLOBS_KEY, globsInput.value);
   } catch {
     // The patterns then last for this run only.
   }
-  refreshListing();
+  window.clearTimeout(globsTimer);
+  globsTimer = window.setTimeout(refreshListing, 400);
 });
 refreshListing();
 

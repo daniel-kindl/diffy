@@ -11,3 +11,16 @@ export function parseGlobs(text: string): string[] {
 export function storedGlobs(value: string | null): string {
   return typeof value === "string" ? value : "";
 }
+
+/** The start of each error of Rust about the patterns (ipc.rs GLOB_ERROR_PREFIX). */
+export const GLOB_ERROR_PREFIX = "Generated file patterns: ";
+
+/** Does a listing error come from the patterns? Another error is not about them. */
+export function isGlobError(message: string): boolean {
+  return message.startsWith(GLOB_ERROR_PREFIX);
+}
+
+/** The error text of a rejected invoke: Tauri rejects with the string of Rust. */
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : String(e);
+}
