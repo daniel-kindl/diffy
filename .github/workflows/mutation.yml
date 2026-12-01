@@ -1,0 +1,71 @@
+name: mutation
+
+# The nightly cargo-mutants run on the domain crates (Q21). It changes the code in
+# small ways and checks that a test fails. A change that no test catches is a
+# missed mutant: the run reports it and keeps the report, and it does not fail the
+# job, because the first runs will find many. It does not tag, release or publish.
+# A pull request that changes this file only lists the mutants, as a smoke test of
+# the install and the configuration: the full run takes too long for a pull request.
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/mutation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUSTFLAGS: -D warnings
+
+jobs:
+  mutants:
+    name: mutants (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Install cargo-mutants
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+
+      - name: List the mutants (the smoke test of a pull request)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: cargo mutants --list -p diffy-comparison -p diffy-review
+
+      # Exit codes of cargo-mutants: 0 all caught, 1 usage error, 2 missed mutants,
+      # 3 timeouts, 4 the tests fail before any change. A missed mutant or a
+      # timeout is a result to read, so it is a warning. The others fail the job.
+      - name: Run the mutants
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          code=0
+          cargo mutants -p diffy-comparison -p diffy-review --timeout-multiplier 3 --no-shuffle || code=$?
+          if [ "$code" -eq 2 ] || [ "$code" -eq 3 ]; then
+            echo "::warning::cargo-mutants exit code $code: read the report in the artifact"
+            code=0
+          fi
+          exit "$code"
+
+      - name: Keep the report as an artifact
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-report
+          path: mutants.out
+          if-no-files-found: ignore
+          retention-days: 14
