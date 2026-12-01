@@ -33,4 +33,10 @@ describe("session text", () => {
       "The session was not restored. Base file is missing: /a/one.txt. Head file changed since it was saved: C:\\b\\two.txt.",
     );
   });
+
+  it("keeps a name within 100 characters for long file names", () => {
+    const long = "quarterly_financial_report_final_v2_with_a_long_tail.txt";
+    const name = sessionName(`/a/${long}`, `/b/${long}`, new Date(2026, 0, 5, 9, 7));
+    expect(name.length).toBeLessThan(100);
+  });
 });

@@ -114,6 +114,10 @@ const swap = document.getElementById("swap") as HTMLButtonElement | null;
 function updateComparisonControls(): void {
   if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
   if (swap) swap.disabled = comparisonChangePending;
+  if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
+  if (restoreSessionButton && sessionSelect) {
+    restoreSessionButton.disabled = comparisonChangePending || sessionSelect.options.length === 0;
+  }
   updateReviewControls();
   for (const button of document.querySelectorAll<HTMLButtonElement>("#files button")) {
     button.disabled = comparisonChangePending;
@@ -573,7 +577,11 @@ function refreshSessions(select?: number): void {
 
 saveSessionButton?.addEventListener("click", () => {
   const [base, head] = last?.sides ?? [];
-  if (!base || !head) return;
+  if (comparisonChangePending) return;
+  if (!base || !head) {
+    saySession("The session was not saved: no comparison is open.");
+    return;
+  }
   const name = sessionName(base.label, head.label, new Date());
   invoke<number>("save_session", { input: { name, view: unifiedMode ? "unified" : "side" } })
     .then((id) => {

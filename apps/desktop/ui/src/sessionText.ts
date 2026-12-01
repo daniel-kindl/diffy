@@ -17,7 +17,9 @@ export function baseName(path: string): string {
 export function sessionName(left: string, right: string, now: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const when = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  return `${baseName(left)} ↔ ${baseName(right)} (${when})`;
+  // Rust accepts 100 characters: shorten a long file name, never the time.
+  const short = (name: string) => (name.length > 30 ? `${name.slice(0, 29)}…` : name);
+  return `${short(baseName(left))} ↔ ${short(baseName(right))} (${when})`;
 }
 
 export function describeRestore(r: Restore): string {

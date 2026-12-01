@@ -101,11 +101,30 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         .ok_or("there is no such saved session")?;
     let left_path = r.session.left.source.clone();
     let right_path = r.session.right.source.clone();
-    let restored =
-        !matches!(r.left, InputStatus::Missing) && !matches!(r.right, InputStatus::Missing);
+    let mut left_status = status(&r.left);
+    let mut right_status = status(&r.right);
+    let restored = left_status != "missing" && right_status != "missing";
     if restored {
+        for path in [&left_path, &right_path] {
+            let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+            if !meta.is_file() || meta.len() > crate::ipc::MAX_SIDE_BYTES as u64 {
+                return Err(format!(
+                    "{path} is not a regular file of a size that can be compared"
+                ));
+            }
+        }
         let (l, rt) = cli::read_snapshots(Path::new(&left_path), Path::new(&right_path))
             .map_err(|e| e.to_string())?;
+        // The shown snapshots decide the status, so it cannot differ from the content.
+        let same = |s: &diffy_comparison::Snapshot, saved: &str| {
+            if s.id().to_hex() == saved {
+                "unchanged"
+            } else {
+                "changed"
+            }
+        };
+        left_status = same(&l, &r.session.left.content_id);
+        right_status = same(&rt, &r.session.right.content_id);
         *open
             .0
             .lock()
@@ -113,8 +132,8 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
     }
     Ok(Restore {
         restored,
-        left: status(&r.left),
-        right: status(&r.right),
+        left: left_status,
+        right: right_status,
         left_path,
         right_path,
         view: r.session.navigation.view,
@@ -244,6 +263,51 @@ mod tests {
                 .head,
             "two\n"
         );
+    }
+
+    #[test]
+    fn a_swapped_comparison_is_saved_and_restored_in_the_swapped_order() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        open.0.lock().unwrap().as_mut().unwrap().swap();
+        let id = save_open(&open, &db, "s").unwrap();
+        *open.0.lock().unwrap() = None;
+        let r = restore_in(&open, &db, id).unwrap();
+        assert!(r.left_path.ends_with("b.txt") && r.right_path.ends_with("a.txt"));
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!((c.base.as_str(), c.head.as_str()), ("two\n", "one\n"));
+    }
+
+    #[test]
+    fn a_stored_folder_is_reported_missing_and_the_comparison_stays() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "s").unwrap();
+        connect(&db)
+            .unwrap()
+            .execute(
+                "UPDATE comparison_sessions SET left_source = ?1",
+                [d.path().display().to_string()],
+            )
+            .unwrap();
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!((r.restored, r.left), (false, "missing"));
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(c.base, "one\n");
     }
 
     #[test]
