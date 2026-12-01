@@ -39,8 +39,17 @@ jobs:
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal
 
+      # The binary is fixed by version and SHA-256, as the tools of validate.yml are.
       - name: Install cargo-mutants
-        run: cargo install cargo-mutants --version 27.1.0 --locked
+        env:
+          MUTANTS_VERSION: 27.1.0
+          MUTANTS_SHA256: dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
+        run: |
+          ARCHIVE="$RUNNER_TEMP/cargo-mutants.tar.gz"
+          curl -fsSL -o "$ARCHIVE" "https://github.com/sourcefrog/cargo-mutants/releases/download/v${MUTANTS_VERSION}/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$MUTANTS_SHA256  $ARCHIVE" | sha256sum --check --strict
+          mkdir -p "$HOME/.cargo/bin"
+          tar -xzf "$ARCHIVE" -C "$HOME/.cargo/bin" cargo-mutants
 
       # Exit codes of cargo-mutants: 0 all caught, 1 usage error, 2 missed mutants,
       # 3 timeouts, 4 the tests fail before any change. A missed mutant or a
