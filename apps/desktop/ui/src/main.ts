@@ -94,6 +94,8 @@ let unifiedMode = false;
 let collapseMode = true;
 let comparisonChangePending = false;
 let refreshAfterChange = false;
+// A live refresh came during a change of the person: read again after it, and keep the selection.
+let liveRefreshAfterChange = false;
 let readRevision = 0;
 let pasteBusy = false;
 
@@ -263,6 +265,10 @@ function changeComparison<T>(
         refreshAfterChange = false;
         selectFile(undefined);
         refreshComparison();
+      } else if (liveRefreshAfterChange) {
+        liveRefreshAfterChange = false;
+        refreshComparison();
+        refreshListing();
       }
       updateComparisonControls();
       complete();
@@ -1052,24 +1058,37 @@ function renderLive(l: Live | null): void {
   }
 }
 
-invoke<Live | null>("live_status")
-  .then(renderLive)
-  .catch(() => renderLive(null));
 liveToggle?.addEventListener("click", () => {
   if (!liveState) return;
-  const paused = liveState.status !== "paused";
+  const paused = !liveState.paused;
   invoke<Live | null>("set_live_paused", { paused })
     .then(renderLive)
     .catch((e: unknown) => {
       if (liveStatus) liveStatus.textContent = `The live refresh could not change: ${String(e)}`;
     });
 });
-listen<Live>("diffy-live-status", (e) => {
-  renderLive(e.payload);
-}).catch(fail);
-// A refresh changed what is shown: read the comparison and the list again. The
-// selection and the review stay, unlike a new input from a second diffy.
-listen("diffy-live-refreshed", () => {
-  refreshComparison();
-  refreshListing();
-}).catch(fail);
+const liveListeners = [
+  listen<Live>("diffy-live-status", (e) => {
+    renderLive(e.payload);
+  }),
+  // A refresh changed what is shown: read the comparison and the list again. The
+  // selection and the review stay, unlike a new input from a second diffy. While
+  // a change of the person is in flight, it waits for the reply.
+  listen("diffy-live-refreshed", () => {
+    if (comparisonChangePending) {
+      liveRefreshAfterChange = true;
+      return;
+    }
+    refreshComparison();
+    refreshListing();
+  }),
+];
+// The first status is read after the listeners are set, so an event cannot fall
+// between the two and the older reply cannot overwrite a newer event.
+Promise.all(liveListeners)
+  .then(() => invoke<Live | null>("live_status"))
+  .then(renderLive)
+  .catch((e: unknown) => {
+    renderLive(null);
+    fail(e);
+  });

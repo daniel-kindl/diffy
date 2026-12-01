@@ -23,8 +23,10 @@ pub struct LiveState {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct LiveDto {
-    /// "live", "paused", "stale" or "error".
+    /// "live", "paused", "stale" or "error". An error comes first, so the
+    /// `paused` flag below is what the pause button follows.
     pub status: &'static str,
+    pub paused: bool,
     /// Changes are waiting for a resume.
     pub waiting: bool,
     pub error: Option<String>,
@@ -44,6 +46,7 @@ impl LiveState {
         };
         LiveDto {
             status,
+            paused: self.paused,
             waiting: self.waiting,
             error: self.error.clone(),
         }
@@ -115,12 +118,15 @@ pub fn refresh_in(repo: &Mutex<Option<RepoState>>, open: &Open) -> Result<bool, 
             .0
             .lock()
             .map_err(|_| "the session is locked".to_owned())?;
-        if let Some(old) = guard.as_ref()
-            && old.content_ids() != new.content_ids()
-        {
+        if let Some(old) = guard.as_ref() {
+            // The rebuilt session takes the side order, the whitespace mode and
+            // the encodings of the one on screen before the contents are
+            // compared, so a swap is not undone and not counted as a change.
             new.keep_choices_of(old);
-            *guard = Some(new);
-            changed = true;
+            if old.content_ids() != new.content_ids() {
+                *guard = Some(new);
+                changed = true;
+            }
         }
     }
     Ok(changed)
@@ -131,17 +137,27 @@ fn emit_status(app: &tauri::AppHandle, dto: &LiveDto) {
     let _ = app.emit("diffy-live-status", dto);
 }
 
-/// Run a refresh now and tell the page what changed.
-fn refresh_and_tell(app: &tauri::AppHandle) {
+/// Run a refresh now and tell the page what changed. `announce` is false for the
+/// calm reconcile: it says nothing unless something changed or went wrong, so a
+/// quiet repository does not flash "stale" every 30 s. A refresh of an older
+/// generation (an earlier repository) is dropped.
+fn refresh_and_tell(app: &tauri::AppHandle, generation: u64, announce: bool) {
     use tauri::{Emitter, Manager};
     let result = refresh_in(&app.state::<Repository>().0, &app.state::<Open>());
     let live = app.state::<Live>();
+    if live.generation.load(Ordering::SeqCst) != generation {
+        return;
+    }
     let changed = matches!(result, Ok(true));
     if let Ok(mut guard) = live.state.lock()
         && let Some(state) = guard.as_mut()
     {
-        state.on_refreshed(result.map(|_| ()));
-        emit_status(app, &state.dto());
+        // A calm refresh that went well and has nothing to clear stays silent.
+        let quiet = !announce && result.is_ok() && state.dto().error.is_none();
+        if !quiet {
+            state.on_refreshed(result.map(|_| ()));
+            emit_status(app, &state.dto());
+        }
     }
     if changed {
         let _ = app.emit("diffy-live-refreshed", ());
@@ -154,7 +170,10 @@ pub fn start(app: &tauri::AppHandle, root: PathBuf) {
     let live = app.state::<Live>();
     let generation = live.generation.fetch_add(1, Ordering::SeqCst) + 1;
     if let Ok(mut guard) = live.state.lock() {
-        *guard = Some(LiveState::default());
+        let fresh = LiveState::default();
+        // The page may show the state of the repository before: tell it.
+        emit_status(app, &fresh.dto());
+        *guard = Some(fresh);
     }
     let app = app.clone();
     std::thread::spawn(move || {
@@ -162,6 +181,10 @@ pub fn start(app: &tauri::AppHandle, root: PathBuf) {
         let watcher = match RepoWatcher::start(&root, 4096) {
             Ok(w) => w,
             Err(e) => {
+                // A newer repository owns the state now.
+                if live.generation.load(Ordering::SeqCst) != generation {
+                    return;
+                }
                 if let Ok(mut guard) = live.state.lock()
                     && let Some(state) = guard.as_mut()
                 {
@@ -182,25 +205,39 @@ pub fn start(app: &tauri::AppHandle, root: PathBuf) {
             if live.generation.load(Ordering::SeqCst) != generation {
                 return;
             }
-            let reconcile_only = batch.paths.is_empty();
-            let run = {
+            // What to do with the batch. A real change (or a lost event) makes
+            // the view stale, or only waiting while paused. The calm reconcile
+            // reads silently, and not at all while paused.
+            enum Step {
+                Skip,
+                Quiet,
+                Loud,
+            }
+            let step = {
                 let Ok(mut guard) = live.state.lock() else {
                     return;
                 };
                 let Some(state) = guard.as_mut() else {
                     return;
                 };
-                if reconcile_only && state.is_paused() {
-                    // A calm check while paused reads nothing.
-                    false
-                } else {
-                    let run = state.on_change();
+                if batch.idle {
+                    if state.is_paused() {
+                        Step::Skip
+                    } else {
+                        Step::Quiet
+                    }
+                } else if state.on_change() {
                     emit_status(&app, &state.dto());
-                    run
+                    Step::Loud
+                } else {
+                    emit_status(&app, &state.dto());
+                    Step::Skip
                 }
             };
-            if run {
-                refresh_and_tell(&app);
+            match step {
+                Step::Skip => {}
+                Step::Quiet => refresh_and_tell(&app, generation, false),
+                Step::Loud => refresh_and_tell(&app, generation, true),
             }
         }
     });
@@ -235,7 +272,12 @@ pub async fn set_live_paused(
         emit_status(&app, &state.dto());
     }
     if !paused {
-        refresh_and_tell(&app);
+        let generation = live.generation.load(Ordering::SeqCst);
+        let app = app.clone();
+        // The git scan blocks, so it does not run on an async worker.
+        tauri::async_runtime::spawn_blocking(move || refresh_and_tell(&app, generation, true))
+            .await
+            .map_err(|e| e.to_string())?;
     }
     let guard = live
         .state
@@ -339,6 +381,62 @@ mod tests {
             .map(|f| f.path.clone())
             .collect();
         assert_eq!(paths, vec!["a.txt", "new.txt"]);
+    }
+
+    #[test]
+    fn a_refresh_does_not_undo_a_swap_or_move_the_encodings() {
+        let d = repo_with_a_change();
+        let state = RepoState::open(d.path()).unwrap();
+        let mut shown = state.session_for("a.txt").unwrap();
+        shown
+            .set_encoding(crate::ipc::Side::Left, "windows-1252")
+            .unwrap();
+        shown.swap();
+        let before = shown.comparison().unwrap();
+        let repo = Mutex::new(Some(state));
+        let open = Open(Mutex::new(Some(shown)));
+        // Nothing changed on disk: the calm reconcile finds nothing to show.
+        assert!(!refresh_in(&repo, &open).unwrap());
+        let after = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!((&after.base, &after.head), (&before.base, &before.head));
+        assert_eq!(
+            after.sides[0].label, before.sides[0].label,
+            "the sides stay swapped"
+        );
+        assert_eq!(
+            after.sides[1].encoding_override, before.sides[1].encoding_override,
+            "the encoding stays with its file"
+        );
+        // A real change still shows, in the swapped order.
+        std::fs::write(d.path().join("a.txt"), "three\n").unwrap();
+        assert!(refresh_in(&repo, &open).unwrap());
+        let now = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(now.base, "three\n");
+    }
+
+    #[test]
+    fn the_pause_flag_stays_true_when_an_error_hides_the_status() {
+        let mut s = LiveState::default();
+        s.pause();
+        s.on_refreshed(Err("boom".into()));
+        let d = s.dto();
+        assert_eq!((d.status, d.paused), ("error", true));
+        s.resume();
+        assert!(!s.dto().paused);
     }
 
     #[test]

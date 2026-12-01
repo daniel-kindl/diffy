@@ -152,6 +152,8 @@ pub struct Session {
     /// The changed file of the repository that this comparison shows, so a live
     /// refresh can read it again. `None` for files and pasted text.
     repo_path: Option<String>,
+    /// The sides were swapped, so a rebuilt session must swap too.
+    swapped: bool,
 }
 
 impl Session {
@@ -163,6 +165,7 @@ impl Session {
             right_encoding: None,
             whitespace: Whitespace::Exact,
             repo_path: None,
+            swapped: false,
         }
     }
 
@@ -180,9 +183,13 @@ impl Session {
         (self.left.id().to_hex(), self.right.id().to_hex())
     }
 
-    /// Keep the view choices of an earlier session: the whitespace mode and the
-    /// encodings of the two sides.
+    /// Keep the view choices of an earlier session: the side order, the
+    /// whitespace mode and the encodings of the two sides.
     pub fn keep_choices_of(&mut self, earlier: &Session) {
+        // The orientation first: a swap moves the encodings with the files.
+        if self.swapped != earlier.swapped {
+            self.swap();
+        }
         self.whitespace = earlier.whitespace;
         self.left_encoding = earlier.left_encoding;
         self.right_encoding = earlier.right_encoding;
@@ -247,6 +254,7 @@ impl Session {
     pub fn swap(&mut self) {
         std::mem::swap(&mut self.left, &mut self.right);
         std::mem::swap(&mut self.left_encoding, &mut self.right_encoding);
+        self.swapped = !self.swapped;
     }
 
     /// The comparison. The text is decoded for the view and the canonical

@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { liveButtonText, liveText, type Live } from "./liveText";
 
-const live = (status: Live["status"], waiting = false, error: string | null = null): Live => ({
+const live = (
+  status: Live["status"],
+  waiting = false,
+  error: string | null = null,
+  paused = status === "paused",
+): Live => ({
   status,
+  paused,
   waiting,
   error,
 });
@@ -25,5 +31,10 @@ describe("live text", () => {
     expect(liveButtonText(live("stale"))).toBe("Pause live");
     expect(liveButtonText(live("paused", true))).toBe("Resume live");
     expect(liveButtonText(live("error"))).toBe("Pause live");
+    // An error can hide a pause: the button must still offer the resume.
+    expect(liveButtonText(live("error", false, "boom", true))).toBe("Resume live");
+    expect(liveText(live("error", false, "boom", true))).toBe(
+      "Error: boom. The last result is shown. The refresh is paused.",
+    );
   });
 });
