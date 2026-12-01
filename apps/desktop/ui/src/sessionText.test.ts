@@ -10,6 +10,7 @@ const ok: Restore = {
   view: "side",
   intraline: "word",
   collapse: true,
+  scroll_line: 0,
 };
 
 describe("session text", () => {

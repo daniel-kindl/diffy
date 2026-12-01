@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapseSideBySide, markerHiding, rowOf } from "./collapse";
+import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
 import type { Hunk } from "./hunks";
 
 const numbered = (n: number, mark = "") =>
@@ -120,5 +120,19 @@ describe("collapseSideBySide", () => {
     // After the first run is expanded, the later marker still hides the same lines.
     const open = collapseSideBySide(b, h, hs, 3, new Set([0]));
     expect(open.markers.find((m) => m.run === 1)?.hidden).toEqual(middle?.hidden);
+  });
+
+  it("finds the top line of a view and the row to scroll to", () => {
+    // Rows: a marker, lines 7-9, a marker, lines 20-21.
+    const numbers = [null, 7, 8, 9, null, 20, 21];
+    expect(firstNumberFrom(numbers, 1)).toBe(7);
+    expect(firstNumberFrom(numbers, 5)).toBe(20);
+    expect(firstNumberFrom(numbers, 7)).toBe(21);
+    expect(firstNumberFrom(numbers, 8)).toBeNull();
+    expect(firstNumberFrom([], 1)).toBeNull();
+    // A line that shows goes to its row, a folded line to the next shown row.
+    expect(rowAtOrAfter(numbers, 8)).toBe(3);
+    expect(rowAtOrAfter(numbers, 12)).toBe(6);
+    expect(rowAtOrAfter(numbers, 22)).toBeNull();
   });
 });

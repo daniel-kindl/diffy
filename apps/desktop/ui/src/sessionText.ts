@@ -9,6 +9,8 @@ export interface Restore {
   view: string;
   intraline: string;
   collapse: boolean;
+  /** The first visible head line to scroll to, 0 for the top. */
+  scroll_line: number;
 }
 
 export function baseName(path: string): string {

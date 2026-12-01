@@ -113,6 +113,8 @@ beforeEach(async () => {
     setIntraline: vi.fn(),
     goToLine: vi.fn(),
     state: () => ({ expanded: [], cursor: null }),
+    topLine: () => null,
+    scrollToLine: vi.fn(),
     setCursor: vi.fn(),
   });
   invoke.mockImplementation(async (command: string, input?: { path: string }) => {

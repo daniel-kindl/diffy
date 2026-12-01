@@ -88,11 +88,15 @@ let view:
       setIntraline(marks: readonly LineMarks[]): void;
       goToLine(side: "left" | "right", line: number): GoToResult;
       state(): { expanded: number[]; cursor: Cursor | null };
+      topLine(): number | null;
+      scrollToLine(line: number): void;
       setCursor(cursor: Cursor): void;
     }
   | undefined;
 let memory: ViewMemory | undefined;
 let pendingScroll: number | undefined;
+// A restored session scrolls to a line, not to a pixel: the folding can differ.
+let pendingScrollLine = 0;
 let last: Comparison | undefined;
 let unifiedMode = false;
 let collapseMode = true;
@@ -150,8 +154,19 @@ function show(c: Comparison): void {
   }
   showIntraline();
   if (restore.cursor) view.setCursor(restore.cursor);
-  const top = scrollToRestore(memory, key);
-  memory = { key, scrollTop: 0, hunks, expanded: [], cursor: null };
+  // A restored session names its line: it replaces the pixel scroll of the place
+  // before. The line stays until it is applied, so a second show() before the
+  // first frame does not lose it. A failed read or a new action clears it.
+  const line = pendingScrollLine;
+  const top = line > 0 ? 0 : scrollToRestore(memory, key);
+  if (line > 0) {
+    const shown = view;
+    requestAnimationFrame(() => {
+      if (view !== shown) return;
+      shown.scrollToLine(line);
+      pendingScrollLine = 0;
+    });
+  }
   if (top > 0) {
     const shown = view;
     pendingScroll = top;
@@ -207,6 +222,7 @@ intralineSelect?.addEventListener("change", () => {
 });
 
 function fail(e: unknown): void {
+  pendingScrollLine = 0;
   if (status) status.textContent = `Diffy could not load the comparison: ${String(e)}`;
 }
 
@@ -260,6 +276,8 @@ function changeComparison<T>(
 ): void {
   if (comparisonChangePending) return;
   comparisonChangePending = true;
+  // A line that an earlier restore left must not scroll a comparison it was not for.
+  pendingScrollLine = 0;
   readRevision++;
   updateComparisonControls();
   change()
@@ -945,6 +963,7 @@ saveSessionButton?.addEventListener("click", () => {
       view: unifiedMode ? "unified" : "side",
       intraline: intralineMode,
       collapse: collapseMode,
+      scroll_line: view?.topLine() ?? 0,
     },
   })
     .then((id) => {
@@ -969,6 +988,7 @@ restoreSessionButton?.addEventListener("click", () => {
       intralineMode = parseMode(r.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(r.collapse, false);
+      pendingScrollLine = r.scroll_line;
       refreshComparison();
     },
     (e) => saySession(`The session was not restored: ${String(e)}`),
