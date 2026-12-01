@@ -88,7 +88,7 @@ function show(c: Comparison): void {
   } else {
     if (unified) unified.hidden = true;
     if (app) app.hidden = false;
-    view = showComparison(left, right, c.base, c.head, c.hunks, path);
+    view = showComparison(left, right, c.base, c.head, c.hunks, path, collapseMode);
   }
   const key = viewKey(
     c.sides.map((x) => x.label),

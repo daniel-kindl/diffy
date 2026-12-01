@@ -8,9 +8,9 @@ Needs PyGObject with GTK 3 and WebKit2 4.1, and a display (X11 or XWayland).
 
     npm run build
     (cd dist && python3 -m http.server 8765 --bind 127.0.0.1) &
-    DISPLAY=:0 GDK_BACKEND=x11 python3 tools/screenshot.py http://127.0.0.1:8765/ out.png [light|dark] [javascript to run after load]
+    DISPLAY=:0 GDK_BACKEND=x11 [CLICK=x,y] python3 tools/screenshot.py http://127.0.0.1:8765/ out.png [light|dark] [javascript to run after load]
 """
-import gi, sys, json
+import gi, sys, json, os
 gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1')
 from gi.repository import Gtk, WebKit2, GLib, Gdk, GdkPixbuf
 import cairo
@@ -79,7 +79,22 @@ view = WebKit2.WebView.new_with_user_content_manager(ucm)
 win.add(view); win.show_all()
 view.load_uri(url)
 
+def real_click(x, y):
+    """Send a real press and release, which a synthetic DOM event does not give Monaco."""
+    import os
+    for kind in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
+        ev = Gdk.Event.new(kind)
+        ev.window = view.get_window(); ev.button = 1; ev.x = x; ev.y = y
+        ev.time = Gdk.CURRENT_TIME
+        ev.set_device(Gdk.Display.get_default().get_default_seat().get_pointer())
+        view.event(ev)
+
+
 def shoot():
+    click = os.environ.get("CLICK")  # for example CLICK=400,49
+    if click:
+        real_click(*map(float, click.split(",")))
+        return GLib.timeout_add(2000, shoot_now) and False
     if after_load:
         view.run_javascript(after_load, None, None, None)
         GLib.timeout_add(4000, shoot_now)
