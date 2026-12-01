@@ -198,7 +198,7 @@ pub enum Side {
 #[derive(Default)]
 pub struct Open(pub Mutex<Option<Session>>);
 
-fn with_session<T>(
+pub(crate) fn with_session<T>(
     state: &Open,
     f: impl FnOnce(&mut Session) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
