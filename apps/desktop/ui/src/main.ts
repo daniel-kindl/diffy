@@ -4,7 +4,14 @@ import { listen } from "@tauri-apps/api/event";
 import { onGoToLine, setEditorTheme, showComparison, showUnified, type GoToResult } from "./editor";
 import { nextPreference, parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { LEGACY_ENCODINGS } from "./encodings";
-import { scrollToRestore, viewKey, type ViewMemory } from "./viewMemory";
+import {
+  hunksKey,
+  scrollToRestore,
+  stateToRestore,
+  viewKey,
+  type Cursor,
+  type ViewMemory,
+} from "./viewMemory";
 import type { Hunk } from "./hunks";
 import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
@@ -72,6 +79,8 @@ let view:
       setScrollTop(top: number): void;
       setIntraline(marks: readonly LineMarks[]): void;
       goToLine(side: "left" | "right", line: number): GoToResult;
+      state(): { expanded: number[]; cursor: Cursor | null };
+      setCursor(cursor: Cursor): void;
     }
   | undefined;
 let memory: ViewMemory | undefined;
@@ -86,8 +95,9 @@ let pasteBusy = false;
 function show(c: Comparison): void {
   if (!left || !right) return;
   last = c;
-  // Remember where the user was, so a refresh keeps the place (L-04).
-  if (view) memory = { key: memory?.key ?? "", scrollTop: view.scrollTop() };
+  // Remember where the user was, so a refresh keeps the place (L-04): the
+  // scroll, the runs that were expanded and the cursor line.
+  if (view && memory) memory = { ...memory, scrollTop: view.scrollTop(), ...view.state() };
   view?.dispose();
   if (status) {
     status.textContent = `${describe(c.sides[0], "Base")} ↔ ${describe(c.sides[1], "Head")}`;
@@ -96,6 +106,12 @@ function show(c: Comparison): void {
   const unified = document.getElementById("unified");
   const app = document.getElementById("app");
   const path = c.sides[1]?.label ?? "";
+  const key = viewKey(
+    c.sides.map((x) => x.label),
+    unifiedMode,
+  );
+  const hunks = hunksKey(c.hunks);
+  const restore = stateToRestore(memory, key, hunks);
   if (unifiedMode && unified && app) {
     app.hidden = true;
     unified.hidden = false;
@@ -103,15 +119,21 @@ function show(c: Comparison): void {
   } else {
     if (unified) unified.hidden = true;
     if (app) app.hidden = false;
-    view = showComparison(left, right, c.base, c.head, c.hunks, path, collapseMode);
+    view = showComparison(
+      left,
+      right,
+      c.base,
+      c.head,
+      c.hunks,
+      path,
+      collapseMode,
+      restore.expanded,
+    );
   }
   showIntraline();
-  const key = viewKey(
-    c.sides.map((x) => x.label),
-    unifiedMode,
-  );
+  if (restore.cursor) view.setCursor(restore.cursor);
   const top = scrollToRestore(memory, key);
-  memory = { key, scrollTop: 0 };
+  memory = { key, scrollTop: 0, hunks, expanded: [], cursor: null };
   if (top > 0) {
     const shown = view;
     // The editors need their first layout before they can scroll.

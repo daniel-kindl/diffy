@@ -16,6 +16,7 @@ import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import { collapseSideBySide, markerHiding, rowOf } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
+import type { Cursor } from "./viewMemory";
 import { changeStarts, collapseUnchanged, lineLabel, nextStart, unifiedLines } from "./unified";
 
 /**
@@ -152,6 +153,10 @@ export interface ComparisonView {
   setIntraline(marks: readonly LineMarks[]): void;
   /** Go to a line by its shown number. A folded run that hides it is opened. */
   goToLine(side: "left" | "right", line: number): GoToResult;
+  /** What a refresh must keep: the expanded runs and the cursor line. */
+  state(): { expanded: number[]; cursor: Cursor | null };
+  /** Put the cursor on a line without moving the focus or the scroll. */
+  setCursor(cursor: Cursor): void;
   dispose(): void;
 }
 
@@ -168,8 +173,9 @@ export function showComparison(
   hunks: readonly Hunk[],
   path = "",
   collapse = true,
+  initialExpanded: readonly number[] = [],
 ): ComparisonView {
-  const expanded = new Set<number>();
+  const expanded = new Set<number>(initialExpanded);
   let marks: readonly LineMarks[] = [];
   let lastCollapsed: ReturnType<typeof collapseSideBySide> | undefined;
   let current = build();
@@ -228,6 +234,10 @@ export function showComparison(
       if (!marker) return "outside";
       rebuild(marker.run);
       return current.goToLine(side, line);
+    },
+    state: () => ({ expanded: [...expanded], cursor: current.state().cursor }),
+    setCursor: (cursor: Cursor) => {
+      current.setCursor(cursor);
     },
     dispose: () => current.dispose(),
   };
@@ -358,6 +368,21 @@ function buildEditors(
       intraLeft.set(markDecorations(marks, "base", baseNumbers));
       intraRight.set(markDecorations(marks, "head", headNumbers));
     },
+    state() {
+      // The cursor of the editor that has the focus, as a line of its side. A
+      // marker row has no line, so it gives no cursor.
+      const side = active === left ? "left" : "right";
+      const row = active.getPosition()?.lineNumber;
+      const line =
+        row === undefined ? null : (side === "left" ? baseNumbers : headNumbers)[row - 1];
+      return { expanded: [], cursor: line == null ? null : { side, line } };
+    },
+    setCursor(cursor: Cursor) {
+      const row = rowOf(cursor.side === "left" ? baseNumbers : headNumbers, cursor.line);
+      if (row !== undefined) {
+        (cursor.side === "left" ? left : right).setPosition({ lineNumber: row, column: 1 });
+      }
+    },
     goToLine(side: "left" | "right", line: number): GoToResult {
       const editor = side === "left" ? left : right;
       const row = rowOf(side === "left" ? baseNumbers : headNumbers, line);
@@ -397,6 +422,8 @@ export interface UnifiedView {
   setIntraline(marks: readonly LineMarks[]): void;
   /** Go to a head line number. Only the head side has numbers in this view. */
   goToLine(side: "left" | "right", line: number): GoToResult;
+  state(): { expanded: number[]; cursor: Cursor | null };
+  setCursor(cursor: Cursor): void;
   dispose(): void;
 }
 
@@ -476,6 +503,23 @@ export function showUnified(
     editor,
     scrollTop: () => editor.getScrollTop(),
     setScrollTop: (top: number) => editor.setScrollTop(top),
+    state() {
+      const row = editor.getPosition()?.lineNumber;
+      const at = row === undefined ? undefined : lines[row - 1];
+      // A removed row has only a base line: it is a line of the left side.
+      const cursor: Cursor | null =
+        at?.head != null
+          ? { side: "right", line: at.head }
+          : at?.base != null
+            ? { side: "left", line: at.base }
+            : null;
+      return { expanded: [], cursor };
+    },
+    setCursor(cursor: Cursor) {
+      const row =
+        lines.findIndex((l) => (cursor.side === "right" ? l.head : l.base) === cursor.line) + 1;
+      if (row > 0) editor.setPosition({ lineNumber: row, column: 1 });
+    },
     goToLine(_side: "left" | "right", line: number): GoToResult {
       const row = lines.findIndex((l) => l.head === line) + 1;
       if (row === 0) return all.some((l) => l.head === line) ? "hidden" : "outside";

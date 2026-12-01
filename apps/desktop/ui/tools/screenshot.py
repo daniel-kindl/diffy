@@ -101,6 +101,14 @@ def shoot():
     click = os.environ.get("CLICK")  # for example CLICK=400,49
     if click:
         real_click(*map(float, click.split(",")))
+        if after_load:
+            # A script after the click, for example to fire a refresh.
+            def later():
+                view.run_javascript(after_load, None, None, None)
+                GLib.timeout_add(2500, shoot_now)
+                return False
+            GLib.timeout_add(1000, later)
+            return False
         return GLib.timeout_add(2000, shoot_now) and False
     if after_load:
         view.run_javascript(after_load, None, None, None)

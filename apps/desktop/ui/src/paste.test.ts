@@ -106,7 +106,15 @@ beforeEach(async () => {
     documentElement: { removeAttribute: vi.fn() },
   });
   listen.mockResolvedValue(() => undefined);
-  render.mockReturnValue({ dispose: vi.fn(), scrollTop: () => 0, setScrollTop: vi.fn() });
+  render.mockReturnValue({
+    dispose: vi.fn(),
+    scrollTop: () => 0,
+    setScrollTop: vi.fn(),
+    setIntraline: vi.fn(),
+    goToLine: vi.fn(),
+    state: () => ({ expanded: [], cursor: null }),
+    setCursor: vi.fn(),
+  });
   invoke.mockImplementation(async (command: string, input?: { path: string }) => {
     switch (command) {
       case "current_comparison":
