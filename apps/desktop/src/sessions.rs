@@ -4,7 +4,7 @@
 //! a missing file is never replaced.
 
 use crate::cli;
-use crate::ipc::{Open, Session};
+use crate::ipc::{Open, Session, Side};
 use diffy_comparison::profile::Profile;
 use diffy_storage::sessions::{self, InputStatus, Navigation, SavedSession};
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,7 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
     let (left, right) = session
         .file_inputs()
         .ok_or("only a comparison of two files can be saved")?;
+    let (left_encoding, right_encoding) = session.encoding_labels();
     let saved = SavedSession {
         name: name.to_owned(),
         left,
@@ -77,6 +78,8 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
             selected_file: None,
             scroll_line: 0,
             view: input.view.clone(),
+            left_encoding,
+            right_encoding,
         },
     };
     sessions::save(&connect(db)?, &saved).map_err(|e| e.to_string())
@@ -125,10 +128,15 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         };
         left_status = same(&l, &r.session.left.content_id);
         right_status = same(&rt, &r.session.right.content_id);
+        let mut session = Session::new(l, rt);
+        // The saved choice of a legacy encoding comes back with the files.
+        let nav = &r.session.navigation;
+        session.set_encoding(Side::Left, &nav.left_encoding)?;
+        session.set_encoding(Side::Right, &nav.right_encoding)?;
         *open
             .0
             .lock()
-            .map_err(|_| "the session is locked".to_owned())? = Some(Session::new(l, rt));
+            .map_err(|_| "the session is locked".to_owned())? = Some(session);
     }
     Ok(Restore {
         restored,
@@ -283,6 +291,66 @@ mod tests {
             .comparison()
             .unwrap();
         assert_eq!((c.base.as_str(), c.head.as_str()), ("two\n", "one\n"));
+    }
+
+    #[test]
+    fn a_legacy_encoding_choice_is_saved_and_restored() {
+        let d = tempfile::tempdir().unwrap();
+        // 0xE9 is "é" in windows-1252 and not valid UTF-8.
+        fs::write(d.path().join("a.txt"), b"caf\xE9\n").unwrap();
+        fs::write(d.path().join("b.txt"), b"cafe\n").unwrap();
+        let (l, r) = cli::read_snapshots(&d.path().join("a.txt"), &d.path().join("b.txt")).unwrap();
+        let mut session = Session::new(l, r);
+        session.set_encoding(Side::Left, "windows-1252").unwrap();
+        let open = Open(Mutex::new(Some(session)));
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "s").unwrap();
+        *open.0.lock().unwrap() = None;
+        restore_in(&open, &db, id).unwrap();
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(c.base, "café\n");
+        assert_eq!(
+            c.sides[0].encoding_override.as_deref(),
+            Some("windows-1252")
+        );
+        assert_eq!(c.sides[1].encoding_override.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_swapped_session_keeps_each_encoding_with_its_file() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("a.txt"), b"caf\xE9\n").unwrap();
+        fs::write(d.path().join("b.txt"), b"cafe\n").unwrap();
+        let (l, r) = cli::read_snapshots(&d.path().join("a.txt"), &d.path().join("b.txt")).unwrap();
+        let mut session = Session::new(l, r);
+        session.set_encoding(Side::Left, "windows-1252").unwrap();
+        session.swap();
+        let open = Open(Mutex::new(Some(session)));
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "s").unwrap();
+        *open.0.lock().unwrap() = None;
+        restore_in(&open, &db, id).unwrap();
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        // The Latin-1 file is on the head side now, and keeps its encoding.
+        assert_eq!(c.head, "café\n");
+        assert_eq!(
+            c.sides[1].encoding_override.as_deref(),
+            Some("windows-1252")
+        );
     }
 
     #[test]
