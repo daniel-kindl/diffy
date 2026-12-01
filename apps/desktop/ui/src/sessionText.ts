@@ -11,6 +11,12 @@ export interface Restore {
   collapse: boolean;
   /** The first visible head line to scroll to, 0 for the top. */
   scroll_line: number;
+  /** The session is a repository review: the paths are the repository. */
+  repository: boolean;
+  /** The changed file that the review had selected, if it is still changed. */
+  selected_file: string | null;
+  /** A thing to tell the person, for example a file that is no longer changed. */
+  note: string | null;
 }
 
 export function baseName(path: string): string {
@@ -19,14 +25,22 @@ export function baseName(path: string): string {
 
 /** A default name for a saved session: the two file names and the time. */
 export function sessionName(left: string, right: string, now: Date): string {
+  // The base of a changed file of a repository is a Git object: HEAD:<path>.
+  const repo = left.startsWith("HEAD:");
   const pad = (n: number) => String(n).padStart(2, "0");
   const when = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   // Rust accepts 100 characters: shorten a long file name, never the time.
   const short = (name: string) => (name.length > 30 ? `${name.slice(0, 29)}…` : name);
+  if (repo) return `${short(baseName(right))} in a repository (${when})`;
   return `${short(baseName(left))} ↔ ${short(baseName(right))} (${when})`;
 }
 
 export function describeRestore(r: Restore): string {
+  if (r.repository) {
+    const note = r.note ? ` ${r.note}.` : "";
+    if (!r.restored) return `The session was not restored.${note}`;
+    return `Repository restored: ${r.left_path}.${note}`;
+  }
   const problems: string[] = [];
   for (const [side, status, path] of [
     ["Base", r.left, r.left_path],

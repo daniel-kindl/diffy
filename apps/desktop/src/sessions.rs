@@ -54,6 +54,12 @@ pub struct Restore {
     pub collapse: bool,
     /// The first visible line of the head side to scroll to, 0 for the top.
     pub scroll_line: u32,
+    /// The session is a repository review: the paths above are the repository.
+    pub repository: bool,
+    /// The changed file that the review had selected, if it is still changed.
+    pub selected_file: Option<String>,
+    /// A thing the person should know, for example a file that is no longer changed.
+    pub note: Option<String>,
 }
 
 fn status(s: &InputStatus) -> &'static str {
@@ -97,13 +103,50 @@ pub fn rename_in(db: &Path, id: i64, name: &str) -> Result<(), String> {
 }
 
 pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, String> {
+    let (left, right) = session
+        .file_inputs()
+        .ok_or("only a comparison of two files can be saved")?;
+    save_row(db, input, session, left, right, None)
+}
+
+/// Save the review of a repository: the repository folder and the changed file
+/// that is open, with the view settings. The two sources are the repository
+/// marker, so no migration is needed (provisional, see `REPOSITORY_MARKER`).
+pub fn save_repo_in(
+    root: &Path,
+    session: &Session,
+    db: &Path,
+    input: &SaveInput,
+) -> Result<i64, String> {
+    let file = session
+        .repo_path()
+        .ok_or("no changed file of a repository is open")?;
+    let source = sessions::SavedInput {
+        source: sessions::repository_source(&root.display().to_string()),
+        content_id: String::new(),
+    };
+    save_row(
+        db,
+        input,
+        session,
+        source.clone(),
+        source,
+        Some(file.to_owned()),
+    )
+}
+
+fn save_row(
+    db: &Path,
+    input: &SaveInput,
+    session: &Session,
+    left: sessions::SavedInput,
+    right: sessions::SavedInput,
+    selected_file: Option<String>,
+) -> Result<i64, String> {
     let name = clean_name(&input.name)?;
     if input.view != "side" && input.view != "unified" {
         return Err("the view must be side or unified".to_owned());
     }
-    let (left, right) = session
-        .file_inputs()
-        .ok_or("only a comparison of two files can be saved")?;
     let (left_encoding, right_encoding) = session.encoding_labels();
     let saved = SavedSession {
         name: name.to_owned(),
@@ -118,7 +161,7 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
         },
         baseline: String::new(),
         navigation: Navigation {
-            selected_file: None,
+            selected_file,
             scroll_line: input.scroll_line.min(MAX_SCROLL_LINE),
             view: input.view.clone(),
             left_encoding,
@@ -201,6 +244,76 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         intraline: mode_label(r.session.profile.intraline),
         collapse: r.session.profile.collapse_unchanged,
         scroll_line: r.session.navigation.scroll_line,
+        repository: false,
+        selected_file: None,
+        note: None,
+    })
+}
+
+/// Restore a session of either kind. A repository session opens the repository
+/// again, reads its changed files and opens the file that was selected.
+pub fn restore_any_in(
+    open: &Open,
+    repository: &std::sync::Mutex<Option<crate::ipc::RepoState>>,
+    db: &Path,
+    id: i64,
+) -> Result<Restore, String> {
+    let r = sessions::restore(&connect(db)?, id)
+        .map_err(|e| e.to_string())?
+        .ok_or("there is no such saved session")?;
+    let Some(root) = r.session.left.repository().map(str::to_owned) else {
+        return restore_in(open, db, id);
+    };
+    let nav = &r.session.navigation;
+    let base = Restore {
+        restored: false,
+        left: status(&r.left),
+        right: status(&r.right),
+        left_path: root.clone(),
+        right_path: root.clone(),
+        view: nav.view.clone(),
+        intraline: mode_label(r.session.profile.intraline),
+        collapse: r.session.profile.collapse_unchanged,
+        scroll_line: nav.scroll_line,
+        repository: true,
+        selected_file: None,
+        note: None,
+    };
+    if base.left == "missing" {
+        // The folder is gone: nothing is opened, and the review on screen stays.
+        return Ok(Restore {
+            note: Some(format!("The repository folder is missing: {root}")),
+            ..base
+        });
+    }
+    let mut state = crate::ipc::RepoState::open(Path::new(&root))?;
+    state.db = Some(db.to_path_buf());
+    let mut selected_file = None;
+    let mut note = None;
+    if let Some(file) = &nav.selected_file {
+        if state.files.iter().any(|f| f.path == *file) {
+            let mut session = state.session_for(file)?;
+            session.set_encoding(Side::Left, &nav.left_encoding)?;
+            session.set_encoding(Side::Right, &nav.right_encoding)?;
+            session.set_whitespace(r.session.profile.whitespace);
+            session.set_ignore_cr(r.session.profile.ignore_cr_at_eol);
+            *open
+                .0
+                .lock()
+                .map_err(|_| "the session is locked".to_owned())? = Some(session);
+            selected_file = Some(file.clone());
+        } else {
+            note = Some(format!("{file} is no longer changed"));
+        }
+    }
+    *repository
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())? = Some(state);
+    Ok(Restore {
+        restored: true,
+        selected_file,
+        note,
+        ..base
     })
 }
 
@@ -214,15 +327,29 @@ pub(crate) fn db_path(db: &Db) -> Result<PathBuf, String> {
 #[tauri::command]
 pub fn save_session(
     open: tauri::State<'_, Open>,
+    repository: tauri::State<'_, crate::ipc::Repository>,
     db: tauri::State<'_, Db>,
     input: SaveInput,
 ) -> Result<i64, String> {
     let path = db_path(&db)?;
+    // The repository lock is taken and freed first: the live refresh takes the
+    // repository, then the open comparison, so the order here must not differ.
+    let root = repository
+        .0
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?
+        .as_ref()
+        .map(|r| r.root.clone());
     let guard = open
         .0
         .lock()
         .map_err(|_| "the session is locked".to_owned())?;
     let session = guard.as_ref().ok_or("no comparison is open")?;
+    // A changed file of a repository is saved as a repository review.
+    if session.repo_path().is_some() {
+        let root = root.ok_or("the repository is not open")?;
+        return save_repo_in(&root, session, &path, &input);
+    }
     save_in(session, &path, &input)
 }
 
@@ -242,12 +369,19 @@ pub fn delete_session(db: tauri::State<'_, Db>, id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn restore_session(
+pub async fn restore_session(
+    app: tauri::AppHandle,
     open: tauri::State<'_, Open>,
+    repository: tauri::State<'_, crate::ipc::Repository>,
     db: tauri::State<'_, Db>,
     id: i64,
 ) -> Result<Restore, String> {
-    restore_in(&open, &db_path(&db)?, id)
+    let restore = restore_any_in(&open, &repository.0, &db_path(&db)?, id)?;
+    if restore.restored && restore.repository {
+        // The restored repository is watched, and the old one is not.
+        crate::live::start(&app, std::path::PathBuf::from(&restore.left_path));
+    }
+    Ok(restore)
 }
 
 #[cfg(test)]
@@ -542,6 +676,137 @@ mod tests {
             restore_in(&open, &db, save(u32::MAX)).unwrap().scroll_line,
             MAX_SCROLL_LINE
         );
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// A repository with two changed files, a.txt and b.txt.
+    fn repo_with_changes() -> (tempfile::TempDir, crate::ipc::RepoState) {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        fs::write(d.path().join("a.txt"), "one\n").unwrap();
+        fs::write(d.path().join("b.txt"), "x\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "first"]);
+        fs::write(d.path().join("a.txt"), "two\n").unwrap();
+        fs::write(d.path().join("b.txt"), "y\n").unwrap();
+        let state = crate::ipc::RepoState::open(d.path()).unwrap();
+        (d, state)
+    }
+
+    #[test]
+    fn a_repository_review_is_saved_and_restored_with_its_selected_file() {
+        let (d, state) = repo_with_changes();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let mut shown = state.session_for("b.txt").unwrap();
+        shown.set_whitespace(diffy_comparison::profile::Whitespace::All);
+        let id = save_repo_in(&state.root, &shown, &db, &input("review")).unwrap();
+        // A fresh start: nothing is open.
+        let open = Open::default();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&open, &repository, &db, id).unwrap();
+        assert!(r.restored && r.repository);
+        assert_eq!(r.selected_file.as_deref(), Some("b.txt"));
+        assert_eq!(r.note, None);
+        assert_eq!(Path::new(&r.left_path), state.root);
+        let guard = open.0.lock().unwrap();
+        let session = guard.as_ref().unwrap();
+        assert_eq!(session.repo_path(), Some("b.txt"));
+        assert_eq!(
+            session.whitespace(),
+            diffy_comparison::profile::Whitespace::All
+        );
+        assert_eq!(session.comparison().unwrap().head, "y\n");
+        let paths: Vec<_> = repository
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .files
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        assert_eq!(paths, vec!["a.txt", "b.txt"]);
+        assert!(d.path().exists());
+    }
+
+    #[test]
+    fn a_repository_session_whose_file_is_no_longer_changed_says_so_and_keeps_the_open_view() {
+        let (d, state) = repo_with_changes();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let id = save_repo_in(
+            &state.root,
+            &state.session_for("b.txt").unwrap(),
+            &db,
+            &input("r"),
+        )
+        .unwrap();
+        // b.txt is changed back.
+        fs::write(d.path().join("b.txt"), "x\n").unwrap();
+        let open = Open::default();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&open, &repository, &db, id).unwrap();
+        assert!(r.restored && r.selected_file.is_none());
+        assert_eq!(r.note.as_deref(), Some("b.txt is no longer changed"));
+        // The repository is open and lists only a.txt. No comparison was invented.
+        assert!(open.0.lock().unwrap().is_none());
+        assert_eq!(repository.lock().unwrap().as_ref().unwrap().files.len(), 1);
+    }
+
+    #[test]
+    fn a_repository_session_whose_folder_is_gone_restores_nothing() {
+        let (d, state) = repo_with_changes();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let id = save_repo_in(
+            &state.root,
+            &state.session_for("a.txt").unwrap(),
+            &db,
+            &input("r"),
+        )
+        .unwrap();
+        drop(state);
+        drop(d);
+        let kept = Open::default();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&kept, &repository, &db, id).unwrap();
+        assert!(!r.restored && r.repository);
+        assert_eq!((r.left, r.right), ("missing", "missing"));
+        assert!(r.note.unwrap().contains("folder is missing"));
+        assert!(repository.lock().unwrap().is_none(), "nothing was opened");
+    }
+
+    #[test]
+    fn a_file_session_restores_through_the_same_function_and_a_text_cannot_be_a_repository_review()
+    {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "files").unwrap();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&Open::default(), &repository, &db, id).unwrap();
+        assert!(r.restored && !r.repository && r.selected_file.is_none());
+        // A comparison that is not a file of a repository has no repository to save.
+        let guard = open.0.lock().unwrap();
+        let e = save_repo_in(d.path(), guard.as_ref().unwrap(), &db, &input("x")).unwrap_err();
+        assert!(e.contains("no changed file of a repository"), "{e}");
     }
 
     #[test]

@@ -30,7 +30,7 @@ def make_stub(theme=""):
     save_profile: null,
     delete_profile: null,
     rename_session: null,
-    restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40 },
+    restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40, repository: false, selected_file: null, note: null },
     repository_files: { files: [
       { path: "README.md", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/live.rs", status: "modified", generated: false, reviewed: false },
@@ -49,6 +49,7 @@ def make_stub(theme=""):
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
       if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
+      if (cmd === 'restore_session' && window.__repo) return { restored: true, left: 'unchanged', right: 'unchanged', left_path: '/home/me/project', right_path: '/home/me/project', view: 'side', intraline: 'word', collapse: true, scroll_line: 0, repository: true, selected_file: 'src/main.rs', note: 'src/old.rs is no longer changed' };
       if (cmd === 'apply_profile') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.whitespace = args.name ? 'all' : 'exact'; c.hunks = args.name ? [c.hunks[1]] : c.hunks;

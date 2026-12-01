@@ -97,6 +97,8 @@ let memory: ViewMemory | undefined;
 let pendingScroll: number | undefined;
 // A restored session scrolls to a line, not to a pixel: the folding can differ.
 let pendingScrollLine = 0;
+// The file that a restored repository session had selected, set after the restore.
+let restoredSelection: string | null = null;
 let last: Comparison | undefined;
 let unifiedMode = false;
 let collapseMode = true;
@@ -608,9 +610,9 @@ themeButton?.addEventListener("click", () => {
   applyTheme(preference);
 });
 
-// A second `diffy` forwards its input to this window. Rust reads it into a
-// snapshot first, so the event only says "look again".
-listen("diffy-changed", () => {
+// A new input (from a second diffy, or a restored repository) replaces what is
+// shown: the selection, the review and the findings start again.
+function inputChanged(): void {
   selectFile(undefined);
   refreshComparison();
   refreshListing();
@@ -622,7 +624,11 @@ listen("diffy-changed", () => {
   if (manualCopy) manualCopy.hidden = true;
   say("");
   refreshFindings();
-}).catch(fail);
+}
+
+// A second `diffy` forwards its input to this window. Rust reads it into a
+// snapshot first, so the event only says "look again".
+listen("diffy-changed", inputChanged).catch(fail);
 
 // The review: reviewed files and findings. Rust validates each input and saves
 // it, so the frontend only sends the text of the form.
@@ -1059,9 +1065,21 @@ restoreSessionButton?.addEventListener("click", () => {
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(r.collapse, false);
       pendingScrollLine = r.scroll_line;
-      refreshComparison();
+      if (r.repository) {
+        // A restored repository replaces the review. The selected file is set
+        // after the change is complete, because a refresh that waited for the
+        // change clears the selection.
+        restoredSelection = r.selected_file;
+        inputChanged();
+      } else {
+        refreshComparison();
+      }
     },
     (e) => saySession(`The session was not restored: ${String(e)}`),
+    () => {
+      if (restoredSelection !== null) selectFile(restoredSelection);
+      restoredSelection = null;
+    },
   );
 });
 
