@@ -58,6 +58,24 @@
     </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
       <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
+      <label
+        >Status
+        <select id="status-filter">
+          <option value="">All</option>
+          <option value="added">Added</option>
+          <option value="modified">Modified</option>
+          <option value="deleted">Deleted</option>
+          <option value="renamed">Renamed</option>
+        </select></label
+      >
+      <label
+        >Reviewed
+        <select id="reviewed-filter">
+          <option value="">All</option>
+          <option value="yes">Reviewed</option>
+          <option value="no">Not reviewed</option>
+        </select></label
+      >
       <label><input id="generated" type="checkbox" /> Show generated files</label>
       <details>
         <summary>Generated file patterns</summary>

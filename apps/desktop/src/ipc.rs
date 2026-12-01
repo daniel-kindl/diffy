@@ -389,6 +389,22 @@ pub struct ListInput {
     /// The user's glob patterns that mark a file as generated (Q81).
     #[serde(default)]
     pub generated_globs: Vec<String>,
+    /// Only the files with this status: added, modified, deleted or renamed.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Only the reviewed files (true) or only the files that are not (false).
+    #[serde(default)]
+    pub reviewed: Option<bool>,
+}
+
+fn parse_status(s: &str) -> Result<Status, String> {
+    match s {
+        "added" => Ok(Status::Added),
+        "modified" => Ok(Status::Modified),
+        "deleted" => Ok(Status::Deleted),
+        "renamed" => Ok(Status::Renamed),
+        other => Err(format!("unknown status {other}")),
+    }
 }
 
 /// The most patterns, and the longest one, that a listing accepts.
@@ -451,9 +467,19 @@ pub fn list_files(
     let filter = Filter {
         search: input.search.clone(),
         show_generated: input.show_generated,
-        ..Filter::default()
+        status: input.status.as_deref().map(parse_status).transpose()?,
+        reviewed: input.reviewed,
     };
-    let l = explorer::list(files, &rules, &filter);
+    // The reviewed mark lives in the review state, so the filter needs it on each file.
+    let files: Vec<ChangedFile> = files
+        .iter()
+        .cloned()
+        .map(|mut f| {
+            f.reviewed = reviewed.contains(&f.path);
+            f
+        })
+        .collect();
+    let l = explorer::list(&files, &rules, &filter);
     Ok(ListingDto {
         files: l
             .visible
@@ -717,6 +743,8 @@ mod tests {
                 search: String::new(),
                 show_generated: false,
                 generated_globs: Vec::new(),
+                status: None,
+                reviewed: None,
             },
         )
         .unwrap();
@@ -741,6 +769,8 @@ mod tests {
             search: String::new(),
             show_generated: false,
             generated_globs: globs.iter().map(|g| (*g).to_owned()).collect(),
+            status: None,
+            reviewed: None,
         };
         let l = list_files(&files, &none, &input(&["*.gen.ts", "  ", "dist/**"])).unwrap();
         let mut shown: Vec<_> = l.files.iter().map(|f| f.path.as_str()).collect();
@@ -756,6 +786,8 @@ mod tests {
             search: String::new(),
             show_generated: false,
             generated_globs: globs,
+            status: None,
+            reviewed: None,
         };
         let err = list_files(
             &[],
@@ -786,6 +818,8 @@ mod tests {
                     search: String::new(),
                     show_generated: false,
                     generated_globs: vec![typed.to_owned()],
+                    status: None,
+                    reviewed: None,
                 },
             )
             .unwrap();
@@ -804,10 +838,83 @@ mod tests {
                 search: String::new(),
                 show_generated: false,
                 generated_globs: Vec::new(),
+                status: None,
+                reviewed: None,
             },
         )
         .unwrap();
         assert_eq!((l.hidden, l.generated), (1, 1));
+    }
+
+    fn list_with(
+        files: &[ChangedFile],
+        reviewed: &[&str],
+        status: Option<&str>,
+        only_reviewed: Option<bool>,
+    ) -> Result<ListingDto, String> {
+        let reviewed = reviewed.iter().map(|p| (*p).to_owned()).collect();
+        list_files(
+            files,
+            &reviewed,
+            &ListInput {
+                search: String::new(),
+                show_generated: false,
+                generated_globs: Vec::new(),
+                status: status.map(str::to_owned),
+                reviewed: only_reviewed,
+            },
+        )
+    }
+
+    #[test]
+    fn the_status_and_reviewed_filters_hide_files_but_count_them() {
+        let mut added = file("a.rs");
+        added.status = Status::Added;
+        let mut gone = file("b.rs");
+        gone.status = Status::Deleted;
+        let files = vec![added, gone, file("c.rs")];
+        let paths = |l: &ListingDto| l.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+
+        let l = list_with(&files, &[], Some("added"), None).unwrap();
+        assert_eq!(
+            (paths(&l), l.hidden, l.total),
+            (vec!["a.rs".to_owned()], 2, 3)
+        );
+        let l = list_with(&files, &["c.rs"], None, Some(true)).unwrap();
+        assert_eq!((paths(&l), l.hidden), (vec!["c.rs".to_owned()], 2));
+        assert!(l.files[0].reviewed);
+        let l = list_with(&files, &["c.rs"], None, Some(false)).unwrap();
+        assert_eq!(paths(&l), vec!["a.rs".to_owned(), "b.rs".to_owned()]);
+        // Both filters together.
+        let l = list_with(&files, &["c.rs"], Some("modified"), Some(false)).unwrap();
+        assert!(l.files.is_empty());
+        assert_eq!(l.hidden, 3);
+        assert!(list_with(&files, &[], Some("moved"), None).is_err());
+    }
+
+    #[test]
+    fn the_page_input_with_null_filters_and_a_filter_with_a_generated_file() {
+        // The page sends null for "all".
+        let json = r#"{"search":"","show_generated":false,"generated_globs":[],"status":null,"reviewed":null}"#;
+        let input: ListInput = serde_json::from_str(json).unwrap();
+        assert!(input.status.is_none() && input.reviewed.is_none());
+        // A missing field is the same, and an unknown field is refused.
+        assert!(
+            serde_json::from_str::<ListInput>(r#"{"search":"","show_generated":false}"#).is_ok()
+        );
+        assert!(
+            serde_json::from_str::<ListInput>(r#"{"search":"","show_generated":false,"x":1}"#)
+                .is_err()
+        );
+        // A generated file that the filter would hide anyway is counted once.
+        let mut lock = file("Cargo.lock");
+        lock.status = Status::Added;
+        let files = vec![lock, file("a.rs")];
+        let l = list_with(&files, &[], Some("added"), None).unwrap();
+        assert_eq!(
+            (l.files.len(), l.hidden, l.total, l.generated),
+            (0, 2, 2, 1)
+        );
     }
 
     #[test]
@@ -821,6 +928,8 @@ mod tests {
                 search: String::new(),
                 show_generated: false,
                 generated_globs: Vec::new(),
+                status: None,
+                reviewed: None,
             },
         )
         .unwrap();
@@ -835,6 +944,8 @@ mod tests {
                 search: "cargo".into(),
                 show_generated: true,
                 generated_globs: Vec::new(),
+                status: None,
+                reviewed: None,
             },
         )
         .unwrap();
