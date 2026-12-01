@@ -399,6 +399,24 @@ mod tests {
     }
 
     #[test]
+    fn every_intraline_mode_round_trips_and_a_bad_mode_creates_no_database() {
+        for mode in ["off", "word", "character"] {
+            assert_eq!(mode_label(parse_mode(mode).unwrap()), mode);
+        }
+        let (d, open) = setup();
+        let fresh = d.path().join("never-created");
+        let bad = SaveInput {
+            intraline: "sentence".into(),
+            ..input("s")
+        };
+        assert!(save_in(open.0.lock().unwrap().as_ref().unwrap(), &fresh, &bad).is_err());
+        assert!(
+            !fresh.exists(),
+            "a refused save must not create the database"
+        );
+    }
+
+    #[test]
     fn a_swapped_session_keeps_each_encoding_with_its_file() {
         let d = tempfile::tempdir().unwrap();
         fs::write(d.path().join("a.txt"), b"caf\xE9\n").unwrap();

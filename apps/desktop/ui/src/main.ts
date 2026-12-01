@@ -709,9 +709,6 @@ function setViewMode(unified: boolean, redraw = true): void {
   unifiedMode = unified;
   const button = document.getElementById("view-mode");
   if (button) button.textContent = `View: ${unifiedMode ? "unified" : "side by side"}`;
-  // The context control applies to the unified view only.
-  const collapseButton = document.getElementById("collapse-mode");
-  if (collapseButton) collapseButton.hidden = !unifiedMode;
   if (redraw && last) show(last);
 }
 
