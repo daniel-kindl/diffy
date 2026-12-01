@@ -14,6 +14,7 @@ import { asHex, buildTheme } from "./monacoTheme";
 import { decorations, gaps, nextHunkLine, type Hunk, type LineDecoration } from "./hunks";
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
+import { collapseSideBySide } from "./collapse";
 import { changeStarts, collapseUnchanged, lineLabel, nextStart, unifiedLines } from "./unified";
 
 export const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
@@ -94,7 +95,11 @@ export interface ComparisonView {
   dispose(): void;
 }
 
-/** Show a comparison: raw text of each side and the canonical hunks. */
+/**
+ * Show a comparison: raw text of each side and the canonical hunks. Long
+ * unchanged runs collapse to a marker row (Q82). A click on a marker, or Enter
+ * on its row, expands that run.
+ */
 export function showComparison(
   leftEl: HTMLElement,
   rightEl: HTMLElement,
@@ -102,9 +107,77 @@ export function showComparison(
   head: string,
   hunks: readonly Hunk[],
   path = "",
+  collapse = true,
+): ComparisonView {
+  const expanded = new Set<number>();
+  let current = build();
+  function build(): ComparisonView {
+    const c = collapse ? collapseSideBySide(base, head, hunks, undefined, expanded) : undefined;
+    const view = buildEditors(
+      leftEl,
+      rightEl,
+      c?.base ?? base,
+      c?.head ?? head,
+      c?.hunks ?? hunks,
+      path,
+      c,
+      (run) => {
+        const top = current.scrollTop();
+        expanded.add(run);
+        current.dispose();
+        current = build();
+        current.setScrollTop(top);
+      },
+    );
+    return view;
+  }
+  return {
+    get left() {
+      return current.left;
+    },
+    get right() {
+      return current.right;
+    },
+    scrollTop: () => current.scrollTop(),
+    setScrollTop: (top: number) => current.setScrollTop(top),
+    dispose: () => current.dispose(),
+  };
+}
+
+function buildEditors(
+  leftEl: HTMLElement,
+  rightEl: HTMLElement,
+  base: string,
+  head: string,
+  hunks: readonly Hunk[],
+  path: string,
+  collapsed: ReturnType<typeof collapseSideBySide> | undefined,
+  expand: (run: number) => void,
 ): ComparisonView {
   const left = create(leftEl, base, "Base", path);
   const right = create(rightEl, head, "Head", path);
+  if (collapsed) {
+    const label = (numbers: (number | null)[]) => (n: number) => numbers[n - 1]?.toString() ?? "";
+    left.updateOptions({ lineNumbers: label(collapsed.baseNumbers) });
+    right.updateOptions({ lineNumbers: label(collapsed.headNumbers) });
+  }
+  const markerRuns = new Map((collapsed?.markers ?? []).map((m) => [m.line, m.run]));
+  const markerDecorations = (collapsed?.markers ?? []).map((m) => ({
+    range: new monaco.Range(m.line, 1, m.line, 1),
+    options: { isWholeLine: true, className: "diffy-line-collapsed" },
+  }));
+  const ml = left.createDecorationsCollection(markerDecorations);
+  const mr = right.createDecorationsCollection(markerDecorations);
+  const expandAt = (line: number | undefined) => {
+    const run = line === undefined ? undefined : markerRuns.get(line);
+    if (run !== undefined) expand(run);
+  };
+  for (const editor of [left, right]) {
+    editor.onMouseDown((e) => expandAt(e.target.position?.lineNumber));
+    editor.onKeyDown((e) => {
+      if (e.keyCode === monaco.KeyCode.Enter) expandAt(editor.getPosition()?.lineNumber);
+    });
+  }
   const d = decorations(hunks);
   const l = left.createDecorationsCollection(toMonaco(d.left));
   const r = right.createDecorationsCollection(toMonaco(d.right));
@@ -176,6 +249,8 @@ export function showComparison(
       syncRight.dispose();
       l.clear();
       r.clear();
+      ml.clear();
+      mr.clear();
       left.dispose();
       right.dispose();
     },
