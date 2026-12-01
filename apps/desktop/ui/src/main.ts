@@ -10,6 +10,7 @@ import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
+import { parseReviewed, parseStatus } from "./filters";
 import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
@@ -302,6 +303,9 @@ function renderListing(l: Listing): void {
   );
 }
 
+const statusFilter = document.getElementById("status-filter") as HTMLSelectElement | null;
+const reviewedFilter = document.getElementById("reviewed-filter") as HTMLSelectElement | null;
+
 // The patterns of the user are kept in the browser storage when it works.
 const GLOBS_KEY = "diffy.generatedGlobs";
 const globsInput = document.getElementById("globs") as HTMLTextAreaElement | null;
@@ -323,6 +327,8 @@ function refreshListing(): void {
       search: search?.value ?? "",
       show_generated: generated?.checked ?? false,
       generated_globs: parseGlobs(globsInput?.value ?? ""),
+      status: parseStatus(statusFilter?.value ?? ""),
+      reviewed: parseReviewed(reviewedFilter?.value ?? ""),
     },
   })
     .then((l) => {
@@ -347,6 +353,8 @@ function setGlobsMessage(message: string): void {
 
 search?.addEventListener("input", refreshListing);
 generated?.addEventListener("change", refreshListing);
+statusFilter?.addEventListener("change", refreshListing);
+reviewedFilter?.addEventListener("change", refreshListing);
 // The list follows the box while the user types, after a short pause. The
 // text is kept at once, so a crash does not lose it.
 let globsTimer: number | undefined;
