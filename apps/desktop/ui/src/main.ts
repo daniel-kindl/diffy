@@ -17,6 +17,7 @@ import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
+import { overviewText, type Overview } from "./overview";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
 import { buildTree, type TreeFolder } from "./tree";
@@ -459,6 +460,28 @@ function restoreFocus(
 const statusFilter = document.getElementById("status-filter") as HTMLSelectElement | null;
 const reviewedFilter = document.getElementById("reviewed-filter") as HTMLSelectElement | null;
 
+// The overview of the review: the progress and the findings that still count.
+const overviewBox = document.getElementById("overview");
+const overviewProgress = document.getElementById("overview-progress") as HTMLProgressElement | null;
+const overviewLine = document.getElementById("overview-text");
+let overviewRequest = 0;
+
+function refreshOverview(): void {
+  const request = ++overviewRequest;
+  invoke<Overview | null>("review_overview")
+    .then((o) => {
+      if (request !== overviewRequest) return;
+      if (overviewBox) overviewBox.hidden = o === null;
+      if (!o) return;
+      if (overviewProgress) overviewProgress.value = o.progress_percent;
+      if (overviewLine) overviewLine.textContent = overviewText(o);
+    })
+    .catch(() => {
+      // Without a review database the overview is left out: nothing to count yet.
+      if (request === overviewRequest && overviewBox) overviewBox.hidden = true;
+    });
+}
+
 // The patterns of the user are kept in the browser storage when it works.
 const GLOBS_KEY = "diffy.generatedGlobs";
 const globsInput = document.getElementById("globs") as HTMLTextAreaElement | null;
@@ -488,6 +511,8 @@ function refreshListing(): void {
       if (request !== listingRequest) return;
       setGlobsMessage("");
       if (l) renderListing(l);
+      // The reviewed marks and the changed files moved: count again.
+      refreshOverview();
     })
     .catch((e: unknown) => {
       if (request !== listingRequest) return;
@@ -685,6 +710,8 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
 let findingsRequest = 0;
 
 function refreshFindings(): void {
+  // A finding was added or resolved: the counts move.
+  refreshOverview();
   const request = ++findingsRequest;
   const previousReviewKey = reviewKey;
   invoke<ReviewFindings | null>("review_findings")

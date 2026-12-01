@@ -219,6 +219,7 @@ fn run_app(launch: cli::Launch) {
             review::mark_file_reviewed,
             review::add_review_finding,
             review::review_findings,
+            review::review_overview,
             review::resolve_finding,
             review::findings_markdown
         ])

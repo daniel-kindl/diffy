@@ -321,6 +321,74 @@ fn export_markdown(r: &RepoState, selection: &FindingSelection) -> Result<String
     markdown(r, selection.ids.as_deref())
 }
 
+/// The state of the review at a glance (R-06).
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct OverviewDto {
+    pub files_total: usize,
+    pub files_reviewed: usize,
+    pub findings_total: usize,
+    pub findings_unresolved: usize,
+    pub blockers_unresolved: usize,
+    /// Unresolved findings whose anchor cannot fit the file any more: the file
+    /// is no longer changed, or the range is past its end. A finding keeps only
+    /// its line range, not the text it was made on, so a moved line is not found.
+    pub outdated: usize,
+    pub progress_percent: u32,
+    pub review_key: u64,
+}
+
+/// The number of lines of a file, as the line numbers of a finding count them.
+fn line_count(bytes: &[u8]) -> usize {
+    if bytes.is_empty() {
+        return 0;
+    }
+    bytes.iter().filter(|b| **b == b'\n').count() + usize::from(!bytes.ends_with(b"\n"))
+}
+
+pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
+    let (_, session) = load(r)?;
+    // Read each changed file once: its identity for the progress, its length for
+    // the anchors.
+    let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
+    let mut current = std::collections::BTreeMap::new();
+    let mut lengths = std::collections::HashMap::new();
+    for f in &r.files {
+        let bytes = repo
+            .read_worktree_file(&f.path)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        lengths.insert(f.path.clone(), line_count(&bytes));
+        current.insert(
+            f.path.clone(),
+            Snapshot::new(Source::File(f.path.clone()), bytes).id(),
+        );
+    }
+    let o = diffy_review::overview::overview(&session, &current, |f| {
+        lengths
+            .get(&f.anchor.path)
+            .is_none_or(|len| f.anchor.lines.end as usize > *len)
+    });
+    Ok(OverviewDto {
+        files_total: o.files_total,
+        files_reviewed: o.files_reviewed,
+        findings_total: o.findings_total,
+        findings_unresolved: o.findings_unresolved,
+        blockers_unresolved: o.blockers_unresolved,
+        outdated: o.outdated,
+        progress_percent: o.progress_percent,
+        review_key: r.review_key,
+    })
+}
+
+#[tauri::command]
+pub fn review_overview(state: tauri::State<'_, Repository>) -> Result<Option<OverviewDto>, String> {
+    let guard = state
+        .0
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    guard.as_ref().map(overview_of).transpose()
+}
+
 #[tauri::command]
 pub fn findings_markdown(
     state: tauri::State<'_, Repository>,
@@ -385,6 +453,63 @@ mod tests {
         assert!(reviewed_paths(&state).unwrap().contains("a.txt"));
         fs::write(d.path().join("a.txt"), "one\nTHREE\n").unwrap();
         assert!(reviewed_paths(&state).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_overview_counts_progress_findings_and_anchors_that_no_longer_fit() {
+        let (d, _db, state) = fixture();
+        let o = overview_of(&state).unwrap();
+        assert_eq!(
+            (o.files_total, o.files_reviewed, o.progress_percent),
+            (1, 0, 0)
+        );
+        mark_reviewed(&state, "a.txt").unwrap();
+        // A blocker on lines 2-2 fits the two-line file. A finding past the end does not.
+        let mut blocker = input("a.txt");
+        blocker.severity = "blocker".into();
+        blocker.end_line = 2;
+        add_finding(&state, &blocker).unwrap();
+        let far = add_finding(&state, &input("a.txt")).unwrap();
+        let o = overview_of(&state).unwrap();
+        assert_eq!(
+            (
+                o.files_reviewed,
+                o.progress_percent,
+                o.findings_total,
+                o.findings_unresolved,
+                o.blockers_unresolved,
+                o.outdated
+            ),
+            (1, 100, 2, 2, 1, 1),
+            "the finding on lines 2-3 of a two-line file is outdated"
+        );
+        // A resolved finding is not counted as unresolved or outdated.
+        set_resolved(&state, far, true).unwrap();
+        let o = overview_of(&state).unwrap();
+        assert_eq!((o.findings_unresolved, o.outdated), (1, 0));
+        // The file changes: it needs a review again, and the progress follows.
+        fs::write(d.path().join("a.txt"), "one\nTHREE\n").unwrap();
+        let o = overview_of(&state).unwrap();
+        assert_eq!((o.files_reviewed, o.progress_percent), (0, 0));
+    }
+
+    #[test]
+    fn a_finding_on_a_file_that_is_no_longer_changed_is_outdated() {
+        let (d, _db, mut state) = fixture();
+        add_finding(&state, &input("a.txt")).unwrap();
+        fs::write(d.path().join("a.txt"), "one\ntwo\n").unwrap();
+        state.refresh().unwrap();
+        let o = overview_of(&state).unwrap();
+        assert_eq!((o.files_total, o.progress_percent, o.outdated), (0, 100, 1));
+    }
+
+    #[test]
+    fn the_line_count_follows_the_line_numbers_of_a_finding() {
+        assert_eq!(line_count(b""), 0);
+        assert_eq!(line_count(b"a"), 1);
+        assert_eq!(line_count(b"a\n"), 1);
+        assert_eq!(line_count(b"a\nb"), 2);
+        assert_eq!(line_count(b"a\n\nb\n"), 3);
     }
 
     #[test]
