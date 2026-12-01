@@ -397,13 +397,26 @@ function renderListing(l: Listing): void {
     const li = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  ${name}`;
-    // The name has no folder in the tree, so the label has the full path. The
-    // mark has a check and a word for assistive technology, not only a style.
-    // The name starts with the visible status, so a voice command that says the
-    // visible text still finds the button.
+    // The accessible name comes from the content, so it always holds the visible
+    // text (WCAG 2.5.3): the status letter is for the eye and is hidden from
+    // assistive technology, which hears the status word, the name and "reviewed".
+    // The title has the full path, because the name has no folder in the tree.
     const status = `${f.status.charAt(0).toUpperCase()}${f.status.slice(1)}`;
-    button.setAttribute("aria-label", `${status}, ${f.path}${f.reviewed ? ", reviewed" : ""}`);
+    const letter = document.createElement("span");
+    letter.setAttribute("aria-hidden", "true");
+    letter.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  `;
+    const word = document.createElement("span");
+    word.className = "sr-only";
+    word.textContent = `${status}, `;
+    const text = document.createElement("span");
+    text.textContent = name;
+    button.append(letter, word, text);
+    if (f.reviewed) {
+      const done = document.createElement("span");
+      done.className = "sr-only";
+      done.textContent = ", reviewed";
+      button.append(done);
+    }
     button.dataset["path"] = f.path;
     if (f.reviewed) button.classList.add("reviewed");
     button.title = f.path;
