@@ -34,6 +34,7 @@ STUB = """
                { base: {start: 33, end: 33}, head: {start: 33, end: 34} } ] },
     list_sessions: [{ id: 2, name: 'main.rs ↔ main.rs (2026-12-01 16:40)' }, { id: 1, name: 'old.rs ↔ new.rs (2026-11-30 09:00)' }],
     save_session: 3,
+    delete_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified' },
     repository_files: { files: [
       { path: "src/main.rs", status: "modified", generated: false, reviewed: true },

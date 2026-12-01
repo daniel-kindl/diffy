@@ -121,6 +121,11 @@ pub fn list(conn: &Connection) -> Result<Vec<Entry>, StorageError> {
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// Delete a saved session. It returns false when no session has this id.
+pub fn delete(conn: &Connection, id: i64) -> Result<bool, StorageError> {
+    Ok(conn.execute("DELETE FROM comparison_sessions WHERE id = ?1", [id])? > 0)
+}
+
 /// Load a session and check its inputs.
 pub fn restore(conn: &Connection, id: i64) -> Result<Option<Restored>, StorageError> {
     let row = conn.query_row(
@@ -214,6 +219,24 @@ mod tests {
             (InputStatus::Unchanged, InputStatus::Unchanged)
         );
         assert!(restore(&conn, 999).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_deleted_session_leaves_the_others() {
+        let d = tempfile::tempdir().unwrap();
+        let conn = crate::open(&d.path().join("db")).unwrap();
+        let s = session(d.path());
+        let first = save(&conn, &s).unwrap();
+        let second = save(&conn, &s).unwrap();
+        assert!(delete(&conn, first).unwrap());
+        assert!(
+            !delete(&conn, first).unwrap(),
+            "a second delete finds nothing"
+        );
+        assert!(restore(&conn, first).unwrap().is_none());
+        assert!(restore(&conn, second).unwrap().is_some());
+        // Deleting a session never touches its files.
+        assert!(d.path().join("l.txt").exists());
     }
 
     #[test]

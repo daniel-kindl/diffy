@@ -187,6 +187,7 @@ fn run_app(launch: cli::Launch) {
             intraline::intraline_marks,
             sessions::save_session,
             sessions::list_sessions,
+            sessions::delete_session,
             sessions::restore_session,
             ipc::compare_text,
             ipc::open_text,
