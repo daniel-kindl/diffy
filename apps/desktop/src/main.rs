@@ -2,6 +2,7 @@ mod cli;
 mod intraline;
 mod ipc;
 mod live;
+mod profiles;
 mod review;
 mod sessions;
 
@@ -204,6 +205,10 @@ fn run_app(launch: cli::Launch) {
             live::set_live_paused,
             sessions::save_session,
             sessions::list_sessions,
+            profiles::list_profiles,
+            profiles::save_profile,
+            profiles::delete_profile,
+            profiles::apply_profile,
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,

@@ -27,6 +27,14 @@
         </select></label
       >
       <label
+        >Profile
+        <select id="profile-select" aria-label="View profile">
+          <option value="">Default settings</option>
+        </select></label
+      >
+      <button id="profile-save" type="button">Save as profile</button>
+      <button id="profile-delete" type="button" disabled>Delete profile</button>
+      <label
         >Whitespace
         <select id="whitespace-mode">
           <option value="exact">Exact</option>
@@ -48,6 +56,17 @@
       <p id="live-status" class="session-status" role="status" hidden></p>
       <p id="session-status" class="session-status" role="status"></p>
     </header>
+    <dialog id="profile-dialog" aria-labelledby="profile-title">
+      <form method="dialog" id="profile-form">
+        <h2 id="profile-title">Save the view settings as a profile</h2>
+        <label
+          >Name <input id="profile-name" type="text" size="40" maxlength="100" autocomplete="off"
+        /></label>
+        <p id="profile-status" role="status"></p>
+        <button type="submit" id="profile-confirm" value="save">Save</button>
+        <button type="button" id="profile-cancel">Cancel</button>
+      </form>
+    </dialog>
     <dialog id="rename" aria-labelledby="rename-title">
       <form method="dialog" id="rename-form">
         <h2 id="rename-title">Rename session</h2>

@@ -234,6 +234,7 @@ function updateComparisonControls(): void {
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
+  updateProfileButtons();
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateDeleteButton();
   if (restoreSessionButton && sessionSelect) {
@@ -1231,3 +1232,152 @@ Promise.all(liveListeners)
     renderLive(null);
     fail(e);
   });
+
+// Named view profiles (C-04): the whitespace mode, the CR option, the intraline
+// mode and the context collapse under a name. Rust keeps the first two with the
+// open comparison and stores the profiles. A profile changes only the view.
+interface ProfileInfo {
+  name: string;
+}
+interface Applied {
+  comparison: Comparison | null;
+  intraline: string;
+  collapse: boolean;
+}
+
+const profileSelect = document.getElementById("profile-select") as HTMLSelectElement | null;
+const profileSaveButton = document.getElementById("profile-save") as HTMLButtonElement | null;
+const profileDeleteButton = document.getElementById("profile-delete") as HTMLButtonElement | null;
+const profileDialog = document.getElementById("profile-dialog") as HTMLDialogElement | null;
+const profileForm = document.getElementById("profile-form") as HTMLFormElement | null;
+const profileName = document.getElementById("profile-name") as HTMLInputElement | null;
+const profileStatus = document.getElementById("profile-status");
+const profileConfirmButton = document.getElementById("profile-confirm") as HTMLButtonElement | null;
+const profileCancel = document.getElementById("profile-cancel");
+const profileDeleteConfirm = new Confirm();
+let profileDeleteTimer: number | undefined;
+let profileSaving = false;
+
+function updateProfileButtons(): void {
+  if (profileDeleteButton && profileSelect) {
+    profileDeleteButton.disabled = profileSelect.value === "" || comparisonChangePending;
+    profileDeleteButton.textContent =
+      profileDeleteConfirm.armedId === undefined ? "Delete profile" : "Click again to delete";
+  }
+  if (profileSelect) profileSelect.disabled = comparisonChangePending;
+}
+
+function disarmProfileDelete(): void {
+  window.clearTimeout(profileDeleteTimer);
+  profileDeleteConfirm.disarm();
+  updateProfileButtons();
+}
+
+/** Read the saved profiles again. `select` is the name to show as the current one. */
+function refreshProfiles(select = ""): Promise<void> {
+  return invoke<ProfileInfo[]>("list_profiles")
+    .then((profiles) => {
+      if (!profileSelect) return;
+      profileSelect.replaceChildren(
+        new Option("Default settings", ""),
+        ...profiles.map((p) => new Option(p.name, p.name)),
+      );
+      profileSelect.value = profiles.some((p) => p.name === select) ? select : "";
+      disarmProfileDelete();
+    })
+    .catch(() => {
+      // Without a data folder only the default settings stay in the list.
+      disarmProfileDelete();
+    });
+}
+
+profileSelect?.addEventListener("change", () => {
+  disarmProfileDelete();
+  const name = profileSelect.value === "" ? null : profileSelect.value;
+  const shown = last?.whitespace;
+  changeComparison(
+    () => invoke<Applied>("apply_profile", { name }),
+    (a) => {
+      // The intraline mode of a profile is a setting of that profile: it is not
+      // written to the browser storage, as for a restored session.
+      intralineMode = parseMode(a.intraline);
+      if (intralineSelect) intralineSelect.value = intralineMode;
+      setCollapseMode(a.collapse, false);
+      if (a.comparison) show(a.comparison);
+      else if (last) show(last);
+      saySession(name === null ? "Default settings applied." : `Profile applied: ${name}`);
+    },
+    (e) => {
+      // Show again the profile that is in use: the list kept the one chosen.
+      if (shown !== undefined) saySession(`The profile was not applied: ${String(e)}`);
+      else fail(e);
+      void refreshProfiles();
+    },
+  );
+});
+
+profileSaveButton?.addEventListener("click", () => {
+  if (!profileDialog || profileDialog.open) return;
+  if (profileName) profileName.value = "";
+  if (profileStatus) profileStatus.textContent = "";
+  profileDialog.showModal();
+  profileName?.focus();
+});
+profileCancel?.addEventListener("click", () => profileDialog?.close());
+profileForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!profileName || profileSaving) return;
+  profileSaving = true;
+  if (profileConfirmButton) profileConfirmButton.disabled = true;
+  const name = profileName.value.trim();
+  invoke("save_profile", {
+    input: {
+      name: profileName.value,
+      whitespace: whitespaceSelect?.value ?? "exact",
+      ignore_cr: ignoreCr?.checked ?? false,
+      intraline: intralineMode,
+      collapse: collapseMode,
+    },
+  })
+    .then(() => {
+      profileDialog?.close();
+      saySession(`Profile saved: ${name}`);
+      return refreshProfiles(name);
+    })
+    .catch((e: unknown) => {
+      if (profileStatus) profileStatus.textContent = String(e);
+      profileName.focus();
+    })
+    .finally(() => {
+      profileSaving = false;
+      if (profileConfirmButton) profileConfirmButton.disabled = false;
+    });
+});
+
+// A delete needs a second click on the same profile, as for a session.
+profileDeleteButton?.addEventListener("click", () => {
+  if (!profileSelect || profileSelect.value === "") return;
+  const index = profileSelect.selectedIndex;
+  const press = profileDeleteConfirm.press(index, performance.now());
+  if (press === "ignore") return;
+  const name = profileSelect.value;
+  if (press === "arm") {
+    window.clearTimeout(profileDeleteTimer);
+    profileDeleteTimer = window.setTimeout(disarmProfileDelete, 4000);
+    updateProfileButtons();
+    saySession(`Press Delete profile again to delete: ${name}`);
+    return;
+  }
+  disarmProfileDelete();
+  invoke("delete_profile", { name })
+    .then(() => {
+      saySession(`Profile deleted: ${name}`);
+      return refreshProfiles();
+    })
+    .catch((e: unknown) => {
+      saySession(`The profile was not deleted: ${String(e)}`);
+      return refreshProfiles();
+    });
+});
+
+void refreshProfiles();
