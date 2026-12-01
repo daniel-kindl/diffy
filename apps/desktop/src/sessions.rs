@@ -1,0 +1,331 @@
+//! Save and restore a two-file comparison (C-08). The frontend sends a name and
+//! a view; Rust reads the paths from the open comparison and never sends one
+//! back that the user did not open. A missing or changed file is reported, and
+//! a missing file is never replaced.
+
+use crate::cli;
+use crate::ipc::{Open, Session};
+use diffy_comparison::profile::Profile;
+use diffy_storage::sessions::{self, InputStatus, Navigation, SavedSession};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The path of the database, set when the app starts.
+#[derive(Default)]
+pub struct Db(pub Mutex<Option<PathBuf>>);
+
+const MAX_NAME_CHARS: usize = 100;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveInput {
+    pub name: String,
+    pub view: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct SessionEntry {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Restore {
+    /// False when a file is missing: the open comparison stays as it was.
+    pub restored: bool,
+    /// "unchanged", "changed" or "missing", for each side.
+    pub left: &'static str,
+    pub right: &'static str,
+    pub left_path: String,
+    pub right_path: String,
+    pub view: String,
+}
+
+fn status(s: &InputStatus) -> &'static str {
+    match s {
+        InputStatus::Unchanged => "unchanged",
+        InputStatus::Changed { .. } => "changed",
+        InputStatus::Missing => "missing",
+    }
+}
+
+fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
+    diffy_storage::open(db).map_err(|e| e.to_string())
+}
+
+pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, String> {
+    let name = input.name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+        return Err(format!(
+            "the name must have 1 to {MAX_NAME_CHARS} characters"
+        ));
+    }
+    if input.view != "side" && input.view != "unified" {
+        return Err("the view must be side or unified".to_owned());
+    }
+    let (left, right) = session
+        .file_inputs()
+        .ok_or("only a comparison of two files can be saved")?;
+    let saved = SavedSession {
+        name: name.to_owned(),
+        left,
+        right,
+        profile: Profile::default(),
+        baseline: String::new(),
+        navigation: Navigation {
+            selected_file: None,
+            scroll_line: 0,
+            view: input.view.clone(),
+        },
+    };
+    sessions::save(&connect(db)?, &saved).map_err(|e| e.to_string())
+}
+
+pub fn list_in(db: &Path) -> Result<Vec<SessionEntry>, String> {
+    Ok(sessions::list(&connect(db)?)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|e| SessionEntry {
+            id: e.id,
+            name: e.name,
+        })
+        .collect())
+}
+
+/// Restore a session. The files are read again, so a changed file shows its
+/// current content and is reported as changed.
+pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
+    let r = sessions::restore(&connect(db)?, id)
+        .map_err(|e| e.to_string())?
+        .ok_or("there is no such saved session")?;
+    let left_path = r.session.left.source.clone();
+    let right_path = r.session.right.source.clone();
+    let mut left_status = status(&r.left);
+    let mut right_status = status(&r.right);
+    let restored = left_status != "missing" && right_status != "missing";
+    if restored {
+        for path in [&left_path, &right_path] {
+            let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+            if !meta.is_file() || meta.len() > crate::ipc::MAX_SIDE_BYTES as u64 {
+                return Err(format!(
+                    "{path} is not a regular file of a size that can be compared"
+                ));
+            }
+        }
+        let (l, rt) = cli::read_snapshots(Path::new(&left_path), Path::new(&right_path))
+            .map_err(|e| e.to_string())?;
+        // The shown snapshots decide the status, so it cannot differ from the content.
+        let same = |s: &diffy_comparison::Snapshot, saved: &str| {
+            if s.id().to_hex() == saved {
+                "unchanged"
+            } else {
+                "changed"
+            }
+        };
+        left_status = same(&l, &r.session.left.content_id);
+        right_status = same(&rt, &r.session.right.content_id);
+        *open
+            .0
+            .lock()
+            .map_err(|_| "the session is locked".to_owned())? = Some(Session::new(l, rt));
+    }
+    Ok(Restore {
+        restored,
+        left: left_status,
+        right: right_status,
+        left_path,
+        right_path,
+        view: r.session.navigation.view,
+    })
+}
+
+fn db_path(db: &Db) -> Result<PathBuf, String> {
+    db.0.lock()
+        .map_err(|_| "the database path is locked".to_owned())?
+        .clone()
+        .ok_or_else(|| "the app has no data folder, so sessions cannot be saved".to_owned())
+}
+
+#[tauri::command]
+pub fn save_session(
+    open: tauri::State<'_, Open>,
+    db: tauri::State<'_, Db>,
+    input: SaveInput,
+) -> Result<i64, String> {
+    let path = db_path(&db)?;
+    let guard = open
+        .0
+        .lock()
+        .map_err(|_| "the session is locked".to_owned())?;
+    let session = guard.as_ref().ok_or("no comparison is open")?;
+    save_in(session, &path, &input)
+}
+
+#[tauri::command]
+pub fn list_sessions(db: tauri::State<'_, Db>) -> Result<Vec<SessionEntry>, String> {
+    list_in(&db_path(&db)?)
+}
+
+#[tauri::command]
+pub fn restore_session(
+    open: tauri::State<'_, Open>,
+    db: tauri::State<'_, Db>,
+    id: i64,
+) -> Result<Restore, String> {
+    restore_in(&open, &db_path(&db)?, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diffy_comparison::{Snapshot, Source};
+    use std::fs;
+
+    fn setup() -> (tempfile::TempDir, Open) {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("a.txt"), "one\n").unwrap();
+        fs::write(d.path().join("b.txt"), "two\n").unwrap();
+        let (l, r) = cli::read_snapshots(&d.path().join("a.txt"), &d.path().join("b.txt")).unwrap();
+        (d, Open(Mutex::new(Some(Session::new(l, r)))))
+    }
+
+    fn input(name: &str) -> SaveInput {
+        SaveInput {
+            name: name.into(),
+            view: "unified".into(),
+        }
+    }
+
+    fn save_open(open: &Open, db: &Path, name: &str) -> Result<i64, String> {
+        save_in(open.0.lock().unwrap().as_ref().unwrap(), db, &input(name))
+    }
+
+    #[test]
+    fn a_saved_session_is_listed_and_restores_unchanged() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, " My review ").unwrap();
+        assert_eq!(
+            list_in(&db).unwrap(),
+            vec![SessionEntry {
+                id,
+                name: "My review".into()
+            }]
+        );
+        *open.0.lock().unwrap() = None;
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!(
+            (r.restored, r.left, r.right, r.view.as_str()),
+            (true, "unchanged", "unchanged", "unified")
+        );
+        assert!(open.0.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_changed_file_is_reported_and_shown_with_its_new_content() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "s").unwrap();
+        fs::write(d.path().join("a.txt"), "edited\n").unwrap();
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!(
+            (r.restored, r.left, r.right),
+            (true, "changed", "unchanged")
+        );
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(c.base, "edited\n");
+    }
+
+    #[test]
+    fn a_missing_file_is_reported_and_the_open_comparison_stays() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "s").unwrap();
+        fs::remove_file(d.path().join("b.txt")).unwrap();
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!((r.restored, r.right), (false, "missing"));
+        assert_eq!(
+            open.0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .comparison()
+                .unwrap()
+                .head,
+            "two\n"
+        );
+    }
+
+    #[test]
+    fn a_swapped_comparison_is_saved_and_restored_in_the_swapped_order() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        open.0.lock().unwrap().as_mut().unwrap().swap();
+        let id = save_open(&open, &db, "s").unwrap();
+        *open.0.lock().unwrap() = None;
+        let r = restore_in(&open, &db, id).unwrap();
+        assert!(r.left_path.ends_with("b.txt") && r.right_path.ends_with("a.txt"));
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!((c.base.as_str(), c.head.as_str()), ("two\n", "one\n"));
+    }
+
+    #[test]
+    fn a_stored_folder_is_reported_missing_and_the_comparison_stays() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "s").unwrap();
+        connect(&db)
+            .unwrap()
+            .execute(
+                "UPDATE comparison_sessions SET left_source = ?1",
+                [d.path().display().to_string()],
+            )
+            .unwrap();
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!((r.restored, r.left), (false, "missing"));
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(c.base, "one\n");
+    }
+
+    #[test]
+    fn a_bad_name_view_input_or_id_is_an_error() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        assert!(save_open(&open, &db, "  ").is_err());
+        assert!(save_open(&open, &db, &"x".repeat(101)).is_err());
+        let bad_view = SaveInput {
+            name: "s".into(),
+            view: "other".into(),
+        };
+        assert!(save_in(open.0.lock().unwrap().as_ref().unwrap(), &db, &bad_view).is_err());
+        assert!(restore_in(&open, &db, 99).is_err());
+        let text = Session::new(
+            Snapshot::new(Source::Text("a".into()), b"a".to_vec()),
+            Snapshot::new(Source::Text("b".into()), b"b".to_vec()),
+        );
+        assert!(save_in(&text, &db, &input("s")).is_err());
+    }
+}

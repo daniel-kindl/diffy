@@ -13,6 +13,9 @@
       ></label>
       <button id="swap" type="button">Swap sides</button>
       <button id="paste-open" type="button">Paste text</button>
+      <button id="save-session" type="button">Save session</button>
+      <select id="sessions" aria-label="Saved sessions" disabled></select>
+      <button id="restore-session" type="button" disabled>Restore session</button>
       <button id="view-mode" type="button" aria-live="polite">View: side by side</button>
       <button id="collapse-mode" type="button" aria-live="polite" hidden>Context: collapsed</button>
       <button id="theme" type="button" aria-live="polite">Theme: system</button>
@@ -21,6 +24,7 @@
         <select id="enc-right" data-side="right"></select
       ></label>
       <p id="status" class="status" role="status"></p>
+      <p id="session-status" class="session-status" role="status"></p>
     </header>
     <dialog id="paste" aria-labelledby="paste-title">
       <form method="dialog" id="paste-form">

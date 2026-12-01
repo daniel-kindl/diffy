@@ -117,6 +117,24 @@ impl Session {
         Ok(())
     }
 
+    /// The two file inputs with their content identity, or `None` when a side
+    /// is pasted text or a Git object. Only file inputs can be saved (C-08).
+    pub fn file_inputs(
+        &self,
+    ) -> Option<(
+        diffy_storage::sessions::SavedInput,
+        diffy_storage::sessions::SavedInput,
+    )> {
+        let input = |s: &Snapshot| match s.source() {
+            Source::File(path) => Some(diffy_storage::sessions::SavedInput {
+                source: path.clone(),
+                content_id: s.id().to_hex(),
+            }),
+            _ => None,
+        };
+        Some((input(&self.left)?, input(&self.right)?))
+    }
+
     /// Swap the sides. The sources and the encodings go with their inputs.
     pub fn swap(&mut self) {
         std::mem::swap(&mut self.left, &mut self.right);

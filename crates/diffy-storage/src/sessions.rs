@@ -96,6 +96,25 @@ fn check(input: &SavedInput) -> InputStatus {
     }
 }
 
+/// A saved session in a list: its id and its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub id: i64,
+    pub name: String,
+}
+
+/// The saved sessions, newest first.
+pub fn list(conn: &Connection) -> Result<Vec<Entry>, StorageError> {
+    let mut stmt = conn.prepare("SELECT id, name FROM comparison_sessions ORDER BY id DESC")?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Entry {
+            id: r.get(0)?,
+            name: r.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
 /// Load a session and check its inputs.
 pub fn restore(conn: &Connection, id: i64) -> Result<Option<Restored>, StorageError> {
     let row = conn.query_row(
@@ -187,6 +206,26 @@ mod tests {
             (InputStatus::Unchanged, InputStatus::Unchanged)
         );
         assert!(restore(&conn, 999).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_list_has_the_newest_session_first() {
+        let d = tempfile::tempdir().unwrap();
+        let conn = crate::open(&d.path().join("db")).unwrap();
+        assert!(list(&conn).unwrap().is_empty());
+        let mut s = session(d.path());
+        let first = save(&conn, &s).unwrap();
+        s.name = "second".into();
+        let second = save(&conn, &s).unwrap();
+        let names: Vec<_> = list(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.id, e.name))
+            .collect();
+        assert_eq!(
+            names,
+            vec![(second, "second".to_owned()), (first, "s".to_owned())]
+        );
     }
 
     #[test]
