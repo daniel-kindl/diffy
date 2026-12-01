@@ -204,6 +204,7 @@ fn run_app(launch: cli::Launch) {
             live::set_live_paused,
             sessions::save_session,
             sessions::list_sessions,
+            sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,
             ipc::compare_text,

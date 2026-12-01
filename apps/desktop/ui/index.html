@@ -16,6 +16,7 @@
       <button id="save-session" type="button">Save session</button>
       <select id="sessions" aria-label="Saved sessions" disabled></select>
       <button id="restore-session" type="button" disabled>Restore session</button>
+      <button id="rename-session" type="button" disabled>Rename session</button>
       <button id="delete-session" type="button" disabled>Delete session</button>
       <label
         >Changes in a line
@@ -47,6 +48,17 @@
       <p id="live-status" class="session-status" role="status" hidden></p>
       <p id="session-status" class="session-status" role="status"></p>
     </header>
+    <dialog id="rename" aria-labelledby="rename-title">
+      <form method="dialog" id="rename-form">
+        <h2 id="rename-title">Rename session</h2>
+        <label
+          >Name <input id="rename-name" type="text" size="48" maxlength="100" autocomplete="off"
+        /></label>
+        <p id="rename-status" role="status"></p>
+        <button type="submit" id="rename-save" value="save">Save</button>
+        <button type="button" id="rename-cancel">Cancel</button>
+      </form>
+    </dialog>
     <dialog id="goto" aria-labelledby="goto-title">
       <form method="dialog" id="goto-form">
         <h2 id="goto-title">Go to line</h2>

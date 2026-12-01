@@ -864,6 +864,12 @@ const saveSessionButton = document.getElementById("save-session") as HTMLButtonE
 const sessionSelect = document.getElementById("sessions") as HTMLSelectElement | null;
 const restoreSessionButton = document.getElementById("restore-session") as HTMLButtonElement | null;
 const deleteSessionButton = document.getElementById("delete-session") as HTMLButtonElement | null;
+const renameSessionButton = document.getElementById("rename-session") as HTMLButtonElement | null;
+const renameDialog = document.getElementById("rename") as HTMLDialogElement | null;
+const renameForm = document.getElementById("rename-form") as HTMLFormElement | null;
+const renameName = document.getElementById("rename-name") as HTMLInputElement | null;
+const renameStatus = document.getElementById("rename-status");
+const renameCancel = document.getElementById("rename-cancel");
 const sessionStatus = document.getElementById("session-status");
 
 function saySession(message: string): void {
@@ -878,6 +884,7 @@ function refreshSessions(select?: number): Promise<void> {
       if (select !== undefined) sessionSelect.value = String(select);
       sessionSelect.disabled = entries.length === 0;
       restoreSessionButton.disabled = entries.length === 0;
+      if (renameSessionButton) renameSessionButton.disabled = entries.length === 0;
       disarmDelete();
     })
     .catch((e: unknown) => {
@@ -885,6 +892,34 @@ function refreshSessions(select?: number): Promise<void> {
       saySession(String(e));
     });
 }
+
+// Rename: a small dialog, because the window may not show a browser prompt. Rust
+// checks the name (1 to 100 characters) and says what is wrong.
+renameSessionButton?.addEventListener("click", () => {
+  if (!renameDialog || renameDialog.open || !sessionSelect?.selectedOptions[0]) return;
+  if (renameName) renameName.value = sessionSelect.selectedOptions[0].text;
+  if (renameStatus) renameStatus.textContent = "";
+  renameDialog.showModal();
+  renameName?.select();
+});
+renameCancel?.addEventListener("click", () => renameDialog?.close());
+renameForm?.addEventListener("submit", (event) => {
+  // Keep the dialog open until the name is accepted, so a message can show.
+  event.preventDefault();
+  const id = Number(sessionSelect?.value);
+  if (!Number.isInteger(id) || !renameName) return;
+  invoke("rename_session", { id, name: renameName.value })
+    .then(() => {
+      const name = renameName.value.trim();
+      renameDialog?.close();
+      saySession(`Renamed: ${name}`);
+      return refreshSessions(id);
+    })
+    .catch((e: unknown) => {
+      if (renameStatus) renameStatus.textContent = String(e);
+      renameName.focus();
+    });
+});
 
 // A delete needs a second click on the same session, after a short pause
 // (confirm.ts). A dialog is not used, because the window may not show one. The

@@ -121,6 +121,14 @@ pub fn list(conn: &Connection) -> Result<Vec<Entry>, StorageError> {
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// Give a saved session a new name. It returns false when no session has this id.
+pub fn rename(conn: &Connection, id: i64, name: &str) -> Result<bool, StorageError> {
+    Ok(conn.execute(
+        "UPDATE comparison_sessions SET name = ?1 WHERE id = ?2",
+        params![name, id],
+    )? > 0)
+}
+
 /// Delete a saved session. It returns false when no session has this id.
 pub fn delete(conn: &Connection, id: i64) -> Result<bool, StorageError> {
     Ok(conn.execute("DELETE FROM comparison_sessions WHERE id = ?1", [id])? > 0)
@@ -222,6 +230,29 @@ mod tests {
             (InputStatus::Unchanged, InputStatus::Unchanged)
         );
         assert!(restore(&conn, 999).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_renamed_session_keeps_its_data_and_its_place_in_the_list() {
+        let d = tempfile::tempdir().unwrap();
+        let conn = crate::open(&d.path().join("db")).unwrap();
+        let s = session(d.path());
+        let first = save(&conn, &s).unwrap();
+        let second = save(&conn, &s).unwrap();
+        assert!(rename(&conn, first, "new name").unwrap());
+        assert!(!rename(&conn, 999, "x").unwrap());
+        let names: Vec<_> = list(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.id, e.name))
+            .collect();
+        assert_eq!(
+            names,
+            vec![(second, "s".to_owned()), (first, "new name".to_owned())]
+        );
+        let r = restore(&conn, first).unwrap().unwrap();
+        assert_eq!(r.session.name, "new name");
+        assert_eq!(r.session.navigation, s.navigation, "only the name changes");
     }
 
     #[test]
