@@ -234,6 +234,7 @@ mod tests {
                 .args(args)
                 .current_dir(d.path())
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_AUTHOR_NAME", "t")
                 .env("GIT_AUTHOR_EMAIL", "t@example.com")
                 .env("GIT_COMMITTER_NAME", "t")
@@ -265,7 +266,8 @@ mod tests {
             "difftool",
             "--no-prompt",
             "-x",
-            &format!("sh {}", script.display()),
+            // Quoted, because git runs the command through the shell.
+            &format!("sh '{}'", script.display()),
         ]);
         let args: Vec<String> = fs::read_to_string(out.join("args"))
             .unwrap()
