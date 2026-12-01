@@ -76,13 +76,28 @@ fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
     diffy_storage::open(db).map_err(|e| e.to_string())
 }
 
-pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, String> {
-    let name = input.name.trim();
+/// The name of a session, trimmed, with its length checked.
+fn clean_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return Err(format!(
             "the name must have 1 to {MAX_NAME_CHARS} characters"
         ));
     }
+    Ok(name)
+}
+
+pub fn rename_in(db: &Path, id: i64, name: &str) -> Result<(), String> {
+    let name = clean_name(name)?;
+    if sessions::rename(&connect(db)?, id, name).map_err(|e| e.to_string())? {
+        Ok(())
+    } else {
+        Err("there is no such saved session".to_owned())
+    }
+}
+
+pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, String> {
+    let name = clean_name(&input.name)?;
     if input.view != "side" && input.view != "unified" {
         return Err("the view must be side or unified".to_owned());
     }
@@ -214,6 +229,11 @@ pub fn save_session(
 #[tauri::command]
 pub fn list_sessions(db: tauri::State<'_, Db>) -> Result<Vec<SessionEntry>, String> {
     list_in(&db_path(&db)?)
+}
+
+#[tauri::command]
+pub fn rename_session(db: tauri::State<'_, Db>, id: i64, name: String) -> Result<(), String> {
+    rename_in(&db_path(&db)?, id, &name)
 }
 
 #[tauri::command]
@@ -370,6 +390,29 @@ mod tests {
             Some("windows-1252")
         );
         assert_eq!(c.sides[1].encoding_override.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_session_is_renamed_with_the_same_rules_as_a_new_one() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "old").unwrap();
+        rename_in(&db, id, "  a better name ").unwrap();
+        assert_eq!(list_in(&db).unwrap()[0].name, "a better name");
+        // A blank or a too long name, and an unknown id, are errors that change nothing.
+        assert!(rename_in(&db, id, "   ").is_err());
+        // Exactly the longest name is accepted, and inner white space is kept.
+        rename_in(&db, id, &"y".repeat(MAX_NAME_CHARS)).unwrap();
+        assert_eq!(
+            list_in(&db).unwrap()[0].name.chars().count(),
+            MAX_NAME_CHARS
+        );
+        rename_in(&db, id, "two  spaces\tand a tab").unwrap();
+        assert_eq!(list_in(&db).unwrap()[0].name, "two  spaces\tand a tab");
+        rename_in(&db, id, "a better name").unwrap();
+        assert!(rename_in(&db, id, &"x".repeat(MAX_NAME_CHARS + 1)).is_err());
+        assert!(rename_in(&db, 999, "x").is_err());
+        assert_eq!(list_in(&db).unwrap()[0].name, "a better name");
     }
 
     #[test]

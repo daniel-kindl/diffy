@@ -26,6 +26,7 @@ def make_stub(theme=""):
     review_overview: { files_total: 5, files_reviewed: 3, findings_total: 4, findings_unresolved: 3, blockers_unresolved: 1, outdated: 2, progress_percent: 60 },
     save_session: 3,
     delete_session: null,
+    rename_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40 },
     repository_files: { files: [
       { path: "README.md", status: "modified", generated: false, reviewed: false },

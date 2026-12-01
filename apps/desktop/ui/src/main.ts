@@ -864,6 +864,13 @@ const saveSessionButton = document.getElementById("save-session") as HTMLButtonE
 const sessionSelect = document.getElementById("sessions") as HTMLSelectElement | null;
 const restoreSessionButton = document.getElementById("restore-session") as HTMLButtonElement | null;
 const deleteSessionButton = document.getElementById("delete-session") as HTMLButtonElement | null;
+const renameSessionButton = document.getElementById("rename-session") as HTMLButtonElement | null;
+const renameDialog = document.getElementById("rename") as HTMLDialogElement | null;
+const renameForm = document.getElementById("rename-form") as HTMLFormElement | null;
+const renameName = document.getElementById("rename-name") as HTMLInputElement | null;
+const renameStatus = document.getElementById("rename-status");
+const renameCancel = document.getElementById("rename-cancel");
+const renameSave = document.getElementById("rename-save") as HTMLButtonElement | null;
 const sessionStatus = document.getElementById("session-status");
 
 function saySession(message: string): void {
@@ -874,10 +881,18 @@ function refreshSessions(select?: number): Promise<void> {
   return invoke<SavedEntry[]>("list_sessions")
     .then((entries) => {
       if (!sessionSelect || !restoreSessionButton) return;
-      sessionSelect.replaceChildren(...entries.map((e) => new Option(e.name, String(e.id))));
+      sessionSelect.replaceChildren(
+        ...entries.map((e) => {
+          const option = new Option(e.name, String(e.id));
+          // The stored name, exact: option.text collapses white space.
+          option.dataset["name"] = e.name;
+          return option;
+        }),
+      );
       if (select !== undefined) sessionSelect.value = String(select);
       sessionSelect.disabled = entries.length === 0;
       restoreSessionButton.disabled = entries.length === 0;
+      if (renameSessionButton) renameSessionButton.disabled = entries.length === 0;
       disarmDelete();
     })
     .catch((e: unknown) => {
@@ -885,6 +900,57 @@ function refreshSessions(select?: number): Promise<void> {
       saySession(String(e));
     });
 }
+
+// Rename: a small dialog, because the window may not show a browser prompt. Rust
+// checks the name (1 to 100 characters) and says what is wrong.
+// The id is taken when the dialog opens: a refresh of the list while it is open
+// must not move the rename to another session.
+let renameId: number | null = null;
+let renaming = false;
+
+renameSessionButton?.addEventListener("click", () => {
+  const option = sessionSelect?.selectedOptions[0];
+  if (!renameDialog || renameDialog.open || !option) return;
+  renameId = Number(option.value);
+  if (renameName) renameName.value = option.dataset["name"] ?? option.text;
+  if (renameStatus) renameStatus.textContent = "";
+  renameDialog.showModal();
+  renameName?.select();
+});
+renameCancel?.addEventListener("click", () => renameDialog?.close());
+renameDialog?.addEventListener("close", () => {
+  renameId = null;
+});
+renameForm?.addEventListener("submit", (event) => {
+  // Keep the dialog open until the name is accepted, so a message can show.
+  event.preventDefault();
+  const id = renameId;
+  if (id === null || !Number.isInteger(id) || !renameName || renaming) return;
+  renaming = true;
+  if (renameSave) renameSave.disabled = true;
+  invoke("rename_session", { id, name: renameName.value })
+    .then(() => {
+      const name = renameName.value.trim();
+      renameDialog?.close();
+      saySession(`Renamed: ${name}`);
+      return refreshSessions(id);
+    })
+    .catch((e: unknown) => {
+      const message = String(e);
+      if (message.includes("no such saved session")) {
+        // Another window removed it: the list is stale, so show the true list.
+        renameDialog?.close();
+        saySession(`The session was not renamed: ${message}`);
+        return refreshSessions();
+      }
+      if (renameStatus) renameStatus.textContent = message;
+      renameName.focus();
+    })
+    .finally(() => {
+      renaming = false;
+      if (renameSave) renameSave.disabled = false;
+    });
+});
 
 // A delete needs a second click on the same session, after a short pause
 // (confirm.ts). A dialog is not used, because the window may not show one. The
