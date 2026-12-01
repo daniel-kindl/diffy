@@ -34,6 +34,7 @@
           <option value="all">Ignore all</option>
         </select></label
       >
+      <button id="live-toggle" type="button" hidden>Pause live</button>
       <button id="view-mode" type="button" aria-live="polite">View: side by side</button>
       <button id="collapse-mode" type="button" aria-live="polite">Context: collapsed</button>
       <button id="theme" type="button" aria-live="polite">Theme: system</button>
@@ -42,6 +43,7 @@
         <select id="enc-right" data-side="right"></select
       ></label>
       <p id="status" class="status" role="status"></p>
+      <p id="live-status" class="session-status" role="status" hidden></p>
       <p id="session-status" class="session-status" role="status"></p>
     </header>
     <dialog id="goto" aria-labelledby="goto-title">

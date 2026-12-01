@@ -149,6 +149,9 @@ pub struct Session {
     left_encoding: Option<&'static Encoding>,
     right_encoding: Option<&'static Encoding>,
     whitespace: Whitespace,
+    /// The changed file of the repository that this comparison shows, so a live
+    /// refresh can read it again. `None` for files and pasted text.
+    repo_path: Option<String>,
 }
 
 impl Session {
@@ -159,7 +162,30 @@ impl Session {
             left_encoding: None,
             right_encoding: None,
             whitespace: Whitespace::Exact,
+            repo_path: None,
         }
+    }
+
+    pub fn with_repo_path(mut self, path: &str) -> Self {
+        self.repo_path = Some(path.to_owned());
+        self
+    }
+
+    pub fn repo_path(&self) -> Option<&str> {
+        self.repo_path.as_deref()
+    }
+
+    /// The content identity of the two inputs, to tell if a refresh changed them.
+    pub fn content_ids(&self) -> (String, String) {
+        (self.left.id().to_hex(), self.right.id().to_hex())
+    }
+
+    /// Keep the view choices of an earlier session: the whitespace mode and the
+    /// encodings of the two sides.
+    pub fn keep_choices_of(&mut self, earlier: &Session) {
+        self.whitespace = earlier.whitespace;
+        self.left_encoding = earlier.left_encoding;
+        self.right_encoding = earlier.right_encoding;
     }
 
     /// The whitespace mode of the view. It never changes the snapshots.
@@ -341,48 +367,62 @@ pub struct RepoState {
     pub db: Option<std::path::PathBuf>,
 }
 
+/// The changed files of the worktree of `root`, with the attribute that marks a
+/// generated file (Q81). A repository whose attributes cannot be read lists its
+/// files by the built-in list only.
+fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, String> {
+    let repo = Repo::discover(root).map_err(|e| e.to_string())?;
+    let entries = repo.worktree_status().map_err(|e| e.to_string())?;
+    let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+    let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
+        eprintln!("diffy: the attributes are not used: {e}");
+        std::collections::HashMap::new()
+    });
+    Ok(entries
+        .into_iter()
+        .map(|e| {
+            let kind = e.unstaged.or(e.staged);
+            ChangedFile {
+                generated_attribute: attributes.get(&e.path).copied().flatten(),
+                path: e.path,
+                status: if e.untracked {
+                    Status::Added
+                } else {
+                    match kind {
+                        Some(WorktreeKind::Added) => Status::Added,
+                        Some(WorktreeKind::Deleted) => Status::Deleted,
+                        Some(WorktreeKind::Renamed) => Status::Renamed,
+                        _ => Status::Modified,
+                    }
+                },
+                reviewed: false,
+            }
+        })
+        .collect())
+}
+
 impl RepoState {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
         static NEXT_REVIEW_KEY: AtomicU64 = AtomicU64::new(0);
         let root = path
             .canonicalize()
             .map_err(|e| format!("cannot resolve repository path {}: {e}", path.display()))?;
-        let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
-        let entries = repo.worktree_status().map_err(|e| e.to_string())?;
-        // The attribute wins over the built-in list (Q81). A repository whose
-        // attributes cannot be read lists its files by the built-in list only.
-        let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
-        let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
-            eprintln!("diffy: the attributes are not used: {e}");
-            std::collections::HashMap::new()
-        });
-        let files = entries
-            .into_iter()
-            .map(|e| {
-                let kind = e.unstaged.or(e.staged);
-                ChangedFile {
-                    generated_attribute: attributes.get(&e.path).copied().flatten(),
-                    path: e.path,
-                    status: if e.untracked {
-                        Status::Added
-                    } else {
-                        match kind {
-                            Some(WorktreeKind::Added) => Status::Added,
-                            Some(WorktreeKind::Deleted) => Status::Deleted,
-                            Some(WorktreeKind::Renamed) => Status::Renamed,
-                            _ => Status::Modified,
-                        }
-                    },
-                    reviewed: false,
-                }
-            })
-            .collect();
+        let files = scan_files(&root)?;
         Ok(Self {
             review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
             root,
             files,
             db: None,
         })
+    }
+
+    /// Read the changed files again. The review key and the database stay, so
+    /// the review of the person carries on. It returns whether the list changed.
+    pub fn refresh(&mut self) -> Result<bool, String> {
+        let files = scan_files(&self.root)?;
+        let changed = files != self.files;
+        self.files = files;
+        Ok(changed)
     }
 
     /// The comparison of `HEAD` against the worktree for one changed file.
@@ -405,7 +445,8 @@ impl RepoState {
                 base,
             ),
             Snapshot::new(diffy_comparison::Source::File(path.to_owned()), head),
-        ))
+        )
+        .with_repo_path(path))
     }
 }
 

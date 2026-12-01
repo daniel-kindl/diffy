@@ -17,6 +17,7 @@ import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
+import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
 import { buildTree, type TreeFolder } from "./tree";
 import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
@@ -1032,3 +1033,43 @@ gotoForm?.addEventListener("submit", (event) => {
     gotoInput?.focus();
   }
 });
+
+// Live review of a repository (L-05). Rust watches the files and refreshes. The
+// button pauses and resumes. The status says live, paused, stale or error.
+const liveToggle = document.getElementById("live-toggle") as HTMLButtonElement | null;
+const liveStatus = document.getElementById("live-status");
+let liveState: Live | null = null;
+
+function renderLive(l: Live | null): void {
+  liveState = l;
+  if (liveToggle) {
+    liveToggle.hidden = l === null;
+    if (l) liveToggle.textContent = liveButtonText(l);
+  }
+  if (liveStatus) {
+    liveStatus.hidden = l === null;
+    liveStatus.textContent = l ? liveText(l) : "";
+  }
+}
+
+invoke<Live | null>("live_status")
+  .then(renderLive)
+  .catch(() => renderLive(null));
+liveToggle?.addEventListener("click", () => {
+  if (!liveState) return;
+  const paused = liveState.status !== "paused";
+  invoke<Live | null>("set_live_paused", { paused })
+    .then(renderLive)
+    .catch((e: unknown) => {
+      if (liveStatus) liveStatus.textContent = `The live refresh could not change: ${String(e)}`;
+    });
+});
+listen<Live>("diffy-live-status", (e) => {
+  renderLive(e.payload);
+}).catch(fail);
+// A refresh changed what is shown: read the comparison and the list again. The
+// selection and the review stay, unlike a new input from a second diffy.
+listen("diffy-live-refreshed", () => {
+  refreshComparison();
+  refreshListing();
+}).catch(fail);
