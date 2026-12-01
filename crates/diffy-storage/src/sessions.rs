@@ -11,11 +11,28 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// The start of the source of a repository session. The two sources of such a
+/// session are `repo:<path of the repository>`, and the selected file is in the
+/// navigation. A provisional encoding, so that no migration is needed.
+pub const REPOSITORY_MARKER: &str = "repo:";
+
+/// The source text of a repository session.
+pub fn repository_source(root: &str) -> String {
+    format!("{REPOSITORY_MARKER}{root}")
+}
+
 /// One input of a saved session: a file path and the identity it had.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedInput {
     pub source: String,
     pub content_id: String,
+}
+
+impl SavedInput {
+    /// The repository path, when this input is the source of a repository session.
+    pub fn repository(&self) -> Option<&str> {
+        self.source.strip_prefix(REPOSITORY_MARKER)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +101,14 @@ pub fn save(conn: &Connection, s: &SavedSession) -> Result<i64, StorageError> {
 }
 
 fn check(input: &SavedInput) -> InputStatus {
+    // A repository has no single content to compare: it is there or it is not.
+    if let Some(root) = input.repository() {
+        return if Path::new(root).is_dir() {
+            InputStatus::Unchanged
+        } else {
+            InputStatus::Missing
+        };
+    }
     match std::fs::read(Path::new(&input.source)) {
         Err(_) => InputStatus::Missing,
         Ok(bytes) => {
@@ -298,6 +323,49 @@ mod tests {
             ("", "")
         );
         assert_eq!(n.scroll_line, 3);
+    }
+
+    #[test]
+    fn a_repository_session_is_checked_by_its_folder_not_read_as_a_file() {
+        let d = tempfile::tempdir().unwrap();
+        let conn = crate::open(&d.path().join("db")).unwrap();
+        let root = d.path().display().to_string();
+        let input = SavedInput {
+            source: repository_source(&root),
+            content_id: String::new(),
+        };
+        assert_eq!(input.repository(), Some(root.as_str()));
+        let mut s = session(d.path());
+        s.left = input.clone();
+        s.right = input;
+        s.navigation.selected_file = Some("src/a.rs".into());
+        let id = save(&conn, &s).unwrap();
+        let r = restore(&conn, id).unwrap().unwrap();
+        assert_eq!(
+            (r.left, r.right),
+            (InputStatus::Unchanged, InputStatus::Unchanged)
+        );
+        assert_eq!(
+            r.session.navigation.selected_file.as_deref(),
+            Some("src/a.rs")
+        );
+        // A folder that is gone is missing. A plain file source has no marker.
+        std::fs::remove_dir_all(d.path().join("sub")).ok();
+        let gone = SavedInput {
+            source: repository_source("/no/such/folder"),
+            content_id: String::new(),
+        };
+        s.left = gone;
+        let id = save(&conn, &s).unwrap();
+        assert_eq!(
+            restore(&conn, id).unwrap().unwrap().left,
+            InputStatus::Missing
+        );
+        let plain = SavedInput {
+            source: "/a/file.txt".into(),
+            content_id: "x".into(),
+        };
+        assert_eq!(plain.repository(), None);
     }
 
     #[test]

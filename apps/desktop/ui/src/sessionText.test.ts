@@ -11,6 +11,9 @@ const ok: Restore = {
   intraline: "word",
   collapse: true,
   scroll_line: 0,
+  repository: false,
+  selected_file: null,
+  note: null,
 };
 
 describe("session text", () => {
@@ -41,5 +44,32 @@ describe("session text", () => {
     const long = "quarterly_financial_report_final_v2_with_a_long_tail.txt";
     const name = sessionName(`/a/${long}`, `/b/${long}`, new Date(2026, 0, 5, 9, 7));
     expect(name.length).toBeLessThan(100);
+  });
+
+  it("names the session of a changed file of a repository", () => {
+    expect(sessionName("HEAD:src/lib.rs", "src/lib.rs", new Date(2026, 0, 5, 9, 7))).toBe(
+      "lib.rs in a repository (2026-01-05 09:07)",
+    );
+  });
+
+  it("says what a repository restore did", () => {
+    const repo = {
+      ...ok,
+      repository: true,
+      left_path: "/home/me/project",
+      right_path: "/home/me/project",
+    };
+    expect(describeRestore(repo)).toBe("Repository restored: /home/me/project.");
+    expect(describeRestore({ ...repo, note: "a.rs is no longer changed" })).toBe(
+      "Repository restored: /home/me/project. a.rs is no longer changed.",
+    );
+    expect(
+      describeRestore({
+        ...repo,
+        restored: false,
+        left: "missing",
+        note: "The repository folder is missing: /gone",
+      }),
+    ).toBe("The session was not restored. The repository folder is missing: /gone.");
   });
 });
