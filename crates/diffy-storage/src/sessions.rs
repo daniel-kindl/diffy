@@ -23,6 +23,12 @@ pub struct Navigation {
     pub selected_file: Option<String>,
     pub scroll_line: u32,
     pub view: String,
+    /// The legacy encoding of each side, or an empty string for the automatic
+    /// decoding. A session saved before these fields exist reads as automatic.
+    #[serde(default)]
+    pub left_encoding: String,
+    #[serde(default)]
+    pub right_encoding: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,6 +195,8 @@ mod tests {
                 selected_file: Some("a.rs".into()),
                 scroll_line: 42,
                 view: "unified".into(),
+                left_encoding: "windows-1252".into(),
+                right_encoding: String::new(),
             },
         }
     }
@@ -206,6 +214,17 @@ mod tests {
             (InputStatus::Unchanged, InputStatus::Unchanged)
         );
         assert!(restore(&conn, 999).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_navigation_saved_before_the_encodings_reads_as_automatic() {
+        let old = r#"{"selected_file":null,"scroll_line":3,"view":"side"}"#;
+        let n: Navigation = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            (n.left_encoding.as_str(), n.right_encoding.as_str()),
+            ("", "")
+        );
+        assert_eq!(n.scroll_line, 3);
     }
 
     #[test]

@@ -135,6 +135,15 @@ impl Session {
         Some((input(&self.left)?, input(&self.right)?))
     }
 
+    /// The legacy encoding chosen for each side, as the label that
+    /// `set_encoding` takes. An empty string is the automatic decoding.
+    pub fn encoding_labels(&self) -> (String, String) {
+        let label = |e: Option<&'static Encoding>| {
+            e.map_or_else(String::new, |e| e.name().to_ascii_lowercase())
+        };
+        (label(self.left_encoding), label(self.right_encoding))
+    }
+
     /// Swap the sides. The sources and the encodings go with their inputs.
     pub fn swap(&mut self) {
         std::mem::swap(&mut self.left, &mut self.right);
