@@ -288,29 +288,45 @@ pub fn restore_any_in(
     }
     let mut state = crate::ipc::RepoState::open(Path::new(&root))?;
     state.db = Some(db.to_path_buf());
+    // The open comparison belongs to the repository: build the new one first,
+    // then replace both at once. With no file to open there is no comparison,
+    // so the file list of this repository is never shown with a file of another.
     let mut selected_file = None;
     let mut note = None;
+    let mut new_open = None;
     if let Some(file) = &nav.selected_file {
         if state.files.iter().any(|f| f.path == *file) {
-            let mut session = state.session_for(file)?;
-            session.set_encoding(Side::Left, &nav.left_encoding)?;
-            session.set_encoding(Side::Right, &nav.right_encoding)?;
-            session.set_whitespace(r.session.profile.whitespace);
-            session.set_ignore_cr(r.session.profile.ignore_cr_at_eol);
-            *open
-                .0
-                .lock()
-                .map_err(|_| "the session is locked".to_owned())? = Some(session);
-            selected_file = Some(file.clone());
+            match state.session_for(file) {
+                Ok(mut session) => {
+                    session.set_encoding(Side::Left, &nav.left_encoding)?;
+                    session.set_encoding(Side::Right, &nav.right_encoding)?;
+                    session.set_whitespace(r.session.profile.whitespace);
+                    session.set_ignore_cr(r.session.profile.ignore_cr_at_eol);
+                    new_open = Some(session);
+                    selected_file = Some(file.clone());
+                }
+                Err(e) => note = Some(format!("{file} could not be read: {e}")),
+            }
         } else {
             note = Some(format!("{file} is no longer changed"));
         }
     }
-    *repository
+    // The canonical folder: the live refresh watches this one.
+    let canonical = state.root.display().to_string();
+    // The same order as the live refresh: the repository, then the comparison.
+    let mut repo_guard = repository
         .lock()
-        .map_err(|_| "the repository is locked".to_owned())? = Some(state);
+        .map_err(|_| "the repository is locked".to_owned())?;
+    let mut open_guard = open
+        .0
+        .lock()
+        .map_err(|_| "the session is locked".to_owned())?;
+    *repo_guard = Some(state);
+    *open_guard = new_open;
     Ok(Restore {
         restored: true,
+        left_path: canonical.clone(),
+        right_path: canonical,
         selected_file,
         note,
         ..base
@@ -725,7 +741,9 @@ mod tests {
         assert!(r.restored && r.repository);
         assert_eq!(r.selected_file.as_deref(), Some("b.txt"));
         assert_eq!(r.note, None);
+        // The paths are the canonical folder, which the watcher uses.
         assert_eq!(Path::new(&r.left_path), state.root);
+        assert_eq!(r.left_path, r.right_path);
         let guard = open.0.lock().unwrap();
         let session = guard.as_ref().unwrap();
         assert_eq!(session.repo_path(), Some("b.txt"));
@@ -748,7 +766,8 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_session_whose_file_is_no_longer_changed_says_so_and_keeps_the_open_view() {
+    fn a_repository_session_whose_file_is_no_longer_changed_says_so_and_clears_the_old_comparison()
+    {
         let (d, state) = repo_with_changes();
         let db_dir = tempfile::tempdir().unwrap();
         let db = db_dir.path().join("db");
@@ -759,14 +778,17 @@ mod tests {
             &input("r"),
         )
         .unwrap();
-        // b.txt is changed back.
+        // b.txt is changed back. Another review is open meanwhile: its file must not
+        // stay on screen under the file list of the restored repository.
         fs::write(d.path().join("b.txt"), "x\n").unwrap();
-        let open = Open::default();
-        let repository = Mutex::new(None);
+        let (_other, other_state) = repo_with_changes();
+        let open = Open(Mutex::new(Some(other_state.session_for("a.txt").unwrap())));
+        let repository = Mutex::new(Some(other_state));
         let r = restore_any_in(&open, &repository, &db, id).unwrap();
         assert!(r.restored && r.selected_file.is_none());
         assert_eq!(r.note.as_deref(), Some("b.txt is no longer changed"));
-        // The repository is open and lists only a.txt. No comparison was invented.
+        // The repository is open and lists only a.txt. No comparison was invented,
+        // and the other review's file is gone from the open comparison.
         assert!(open.0.lock().unwrap().is_none());
         assert_eq!(repository.lock().unwrap().as_ref().unwrap().files.len(), 1);
     }
