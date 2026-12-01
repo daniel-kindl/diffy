@@ -11,6 +11,7 @@ import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import { parseReviewed, parseStatus } from "./filters";
+import { buildTree, type TreeFolder } from "./tree";
 import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
@@ -279,33 +280,52 @@ function renderListing(l: Listing): void {
     const listed = l.files.some((f) => f.path === selectedPath);
     selected.textContent = `Selected: ${selectedPath}${listed ? "" : " (not in the list: a filter hides it)"}`;
   }
+  const fileItem = (f: FileEntry, name: string): HTMLLIElement => {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  ${name}`;
+    // The name has no folder in the tree, so the label has the full path. The
+    // mark has a check and a word for assistive technology, not only a style.
+    button.setAttribute("aria-label", f.reviewed ? `${f.path}, reviewed` : f.path);
+    if (f.reviewed) button.classList.add("reviewed");
+    button.title = f.path;
+    button.disabled = comparisonChangePending;
+    button.addEventListener("click", () => {
+      if (comparisonChangePending) return;
+      selectFile(undefined);
+      changeComparison(
+        () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
+        (c) => {
+          if (!c || refreshAfterChange) return;
+          show(c);
+          selectFile(f.path);
+        },
+      );
+    });
+    li.append(button);
+    return li;
+  };
+  const folderItem = (folder: TreeFolder<FileEntry>): HTMLLIElement => {
+    const li = document.createElement("li");
+    const details = document.createElement("details");
+    // Open at first: a reviewer should not have to hunt for the changes.
+    details.open = true;
+    const summary = document.createElement("summary");
+    summary.textContent = `${folder.name}/ (${String(folder.count)})`;
+    const inner = document.createElement("ul");
+    inner.append(
+      ...folder.folders.map(folderItem),
+      ...folder.files.map((f) => fileItem(f.item, f.name)),
+    );
+    details.append(summary, inner);
+    li.append(details);
+    return li;
+  };
+  const tree = buildTree(l.files, (f) => f.path);
   list.replaceChildren(
-    ...l.files.map((f) => {
-      const li = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  ${f.path}`;
-      // The mark has a check and a word for assistive technology, not only a style.
-      if (f.reviewed) {
-        button.classList.add("reviewed");
-        button.setAttribute("aria-label", `${f.path}, reviewed`);
-      }
-      button.disabled = comparisonChangePending;
-      button.addEventListener("click", () => {
-        if (comparisonChangePending) return;
-        selectFile(undefined);
-        changeComparison(
-          () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
-          (c) => {
-            if (!c || refreshAfterChange) return;
-            show(c);
-            selectFile(f.path);
-          },
-        );
-      });
-      li.append(button);
-      return li;
-    }),
+    ...tree.folders.map(folderItem),
+    ...tree.files.map((f) => fileItem(f.item, f.name)),
   );
 }
 

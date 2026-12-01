@@ -37,9 +37,11 @@ STUB = """
     delete_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified' },
     repository_files: { files: [
-      { path: "src/main.rs", status: "modified", generated: false, reviewed: true },
+      { path: "README.md", status: "modified", generated: false, reviewed: false },
+      { path: "crates/core/src/live.rs", status: "modified", generated: false, reviewed: false },
+      { path: "crates/core/src/tabs.rs", status: "added", generated: false, reviewed: false },
       { path: "src/lib.rs", status: "added", generated: false, reviewed: false },
-      { path: "README.md", status: "modified", generated: false, reviewed: false } ],
+      { path: "src/main.rs", status: "modified", generated: false, reviewed: true } ],
       total: 4, hidden: 1, generated: 1 },
     review_findings: { review_key: 0, findings: [ { id: 0, path: "src/main.rs",
       start_line: 3, end_line: 3, severity: "major", category: "correctness",
