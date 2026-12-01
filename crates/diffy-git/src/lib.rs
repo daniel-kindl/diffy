@@ -52,6 +52,10 @@ pub struct Change {
     pub kind: ChangeKind,
 }
 
+/// The largest `.gitattributes` file that is read. Git ignores one over 100 MiB;
+/// the parse of a file this size takes seconds, so the limit is lower.
+const MAX_ATTRIBUTE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
 pub struct Repo {
     inner: gix::Repository,
 }
@@ -276,6 +280,36 @@ impl Repo {
         }
     }
 
+    /// Refuse an attribute file that a hostile repository could use to stall the
+    /// app: a symlink (it can point outside the worktree) or a file over
+    /// `MAX_ATTRIBUTE_FILE_BYTES`. Only the files that apply to `paths` are checked.
+    fn check_attribute_files(&self, paths: &[String]) -> Result<(), GitError> {
+        let Some(root) = self.workdir() else {
+            return Ok(());
+        };
+        let mut dirs = std::collections::BTreeSet::from([String::new()]);
+        for p in paths {
+            let mut dir = p.as_str();
+            while let Some((parent, _)) = dir.rsplit_once('/') {
+                dirs.insert(parent.to_owned());
+                dir = parent;
+            }
+        }
+        for dir in dirs {
+            let file = root.join(&dir).join(".gitattributes");
+            let Ok(meta) = std::fs::symlink_metadata(&file) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || meta.len() > MAX_ATTRIBUTE_FILE_BYTES {
+                return Err(GitError(format!(
+                    "{} is a symlink or larger than {MAX_ATTRIBUTE_FILE_BYTES} bytes",
+                    file.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// The `linguist-generated` attribute of each path (Q81): `Some(true)` for set
     /// or `true`, `Some(false)` for unset or `false`, and `None` when it is
     /// unspecified or has another value. It reads the attribute files only. No
@@ -285,6 +319,7 @@ impl Repo {
         paths: &[String],
     ) -> Result<std::collections::HashMap<String, Option<bool>>, GitError> {
         use gix::attrs::StateRef;
+        self.check_attribute_files(paths)?;
         let index = self.inner.index_or_empty().map_err(err)?;
         let mut stack = self
             .inner

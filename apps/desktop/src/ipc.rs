@@ -258,7 +258,10 @@ impl RepoState {
         // The attribute wins over the built-in list (Q81). A repository whose
         // attributes cannot be read lists its files by the built-in list only.
         let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
-        let attributes = repo.linguist_generated(&paths).unwrap_or_default();
+        let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
+            eprintln!("diffy: the attributes are not used: {e}");
+            std::collections::HashMap::new()
+        });
         let files = entries
             .into_iter()
             .map(|e| {

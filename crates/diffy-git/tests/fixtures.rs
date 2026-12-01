@@ -342,3 +342,25 @@ fn reading_the_attributes_runs_no_filter_and_changes_nothing() {
     assert!(!marker.exists(), "a filter command ran");
     assert_eq!(fs::read(d.path().join(".git/index")).unwrap(), snapshot);
 }
+
+#[test]
+fn a_symlinked_or_oversized_attribute_file_is_refused() {
+    let d = fixture();
+    let repo = Repo::discover(d.path()).unwrap();
+    let attrs = d.path().join(".gitattributes");
+    // Too large: more than 4 MiB of lines.
+    fs::write(&attrs, "x linguist-generated\n".repeat(250_000)).unwrap();
+    assert!(repo.linguist_generated(&["a.txt".into()]).is_err());
+    // A nested file is checked too, for a path in that folder.
+    fs::remove_file(&attrs).unwrap();
+    fs::create_dir(d.path().join("sub")).unwrap();
+    fs::write(d.path().join("secret"), "*.txt linguist-generated\n").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.path().join("secret"), d.path().join("sub/.gitattributes"))
+            .unwrap();
+        assert!(repo.linguist_generated(&["sub/a.txt".into()]).is_err());
+        // A path elsewhere is not affected by the nested file.
+        assert!(repo.linguist_generated(&["a.txt".into()]).is_ok());
+    }
+}
