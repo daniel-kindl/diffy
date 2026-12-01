@@ -10,6 +10,8 @@ export interface Marker {
   line: number;
   /** The index of the unchanged run, to expand it. */
   run: number;
+  /** The lines that the marker hides, as the first 1-based line of each side and the count. */
+  hidden: { base: number; head: number; count: number };
 }
 
 export interface Collapsed {
@@ -63,7 +65,11 @@ export function collapseSideBySide(
       outB.push(text);
       numA.push(null);
       numB.push(null);
-      markers.push({ line: outA.length, run: index });
+      markers.push({
+        line: outA.length,
+        run: index,
+        hidden: { base: i + keepBefore + 1, head: j + keepBefore + 1, count: hidden },
+      });
       for (let k = length - keepAfter; k < length; k++) row(k);
     }
     i += length;
@@ -96,4 +102,22 @@ export function collapseSideBySide(
     headNumbers: numB,
     markers,
   };
+}
+
+/** The marker that hides a 1-based line of one side, if a marker does. */
+export function markerHiding(
+  markers: readonly Marker[],
+  side: "base" | "head",
+  line: number,
+): Marker | undefined {
+  return markers.find((m) => {
+    const first = m.hidden[side];
+    return line >= first && line < first + m.hidden.count;
+  });
+}
+
+/** The 1-based row that shows a 1-based line, or undefined when no row does. */
+export function rowOf(numbers: readonly (number | null)[], line: number): number | undefined {
+  const i = numbers.indexOf(line);
+  return i < 0 ? undefined : i + 1;
 }
