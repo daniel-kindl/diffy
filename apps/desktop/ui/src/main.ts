@@ -10,6 +10,7 @@ import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
+import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
 
@@ -301,16 +302,63 @@ function renderListing(l: Listing): void {
   );
 }
 
+// The patterns of the user are kept in the browser storage when it works.
+const GLOBS_KEY = "diffy.generatedGlobs";
+const globsInput = document.getElementById("globs") as HTMLTextAreaElement | null;
+const globsStatus = document.getElementById("globs-status");
+try {
+  if (globsInput) globsInput.value = storedGlobs(window.localStorage.getItem(GLOBS_KEY));
+} catch {
+  // The patterns then last for this run only.
+}
+
+// Only the newest answer is shown: a slow older one must not replace it or
+// clear a newer pattern error.
+let listingRequest = 0;
+
 function refreshListing(): void {
+  const request = ++listingRequest;
   invoke<Listing | null>("repository_files", {
-    input: { search: search?.value ?? "", show_generated: generated?.checked ?? false },
+    input: {
+      search: search?.value ?? "",
+      show_generated: generated?.checked ?? false,
+      generated_globs: parseGlobs(globsInput?.value ?? ""),
+    },
   })
-    .then((l) => l && renderListing(l))
-    .catch(fail);
+    .then((l) => {
+      if (request !== listingRequest) return;
+      setGlobsMessage("");
+      if (l) renderListing(l);
+    })
+    .catch((e: unknown) => {
+      if (request !== listingRequest) return;
+      const message = errorText(e);
+      // A bad pattern keeps the last list and says which pattern to fix.
+      // Another error is shown as any other error.
+      if (isGlobError(message)) setGlobsMessage(message);
+      else fail(e);
+    });
+}
+
+function setGlobsMessage(message: string): void {
+  if (globsStatus) globsStatus.textContent = message;
+  if (globsInput) globsInput.setAttribute("aria-invalid", message === "" ? "false" : "true");
 }
 
 search?.addEventListener("input", refreshListing);
 generated?.addEventListener("change", refreshListing);
+// The list follows the box while the user types, after a short pause. The
+// text is kept at once, so a crash does not lose it.
+let globsTimer: number | undefined;
+globsInput?.addEventListener("input", () => {
+  try {
+    window.localStorage.setItem(GLOBS_KEY, globsInput.value);
+  } catch {
+    // The patterns then last for this run only.
+  }
+  window.clearTimeout(globsTimer);
+  globsTimer = window.setTimeout(refreshListing, 400);
+});
 refreshListing();
 
 // The theme follows the system until the user cycles the control. The choice

@@ -59,6 +59,22 @@
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
       <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
       <label><input id="generated" type="checkbox" /> Show generated files</label>
+      <details>
+        <summary>Generated file patterns</summary>
+        <label for="globs">Patterns</label>
+        <p id="globs-help">
+          One pattern on each line, for example dist/** or *.gen.ts. A pattern matches the whole
+          path, upper and lower case differ, and a / starts a folder. A linguist-generated attribute
+          in Git wins over a pattern.
+        </p>
+        <textarea
+          id="globs"
+          rows="4"
+          spellcheck="false"
+          aria-describedby="globs-help globs-status"
+        ></textarea>
+      </details>
+      <p id="globs-status" role="status"></p>
       <p id="counts" role="status"></p>
       <ul id="files"></ul>
       <section id="review" aria-label="Review" hidden>

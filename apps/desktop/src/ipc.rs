@@ -386,6 +386,59 @@ pub struct ListingDto {
 pub struct ListInput {
     pub search: String,
     pub show_generated: bool,
+    /// The user's glob patterns that mark a file as generated (Q81).
+    #[serde(default)]
+    pub generated_globs: Vec<String>,
+}
+
+/// The most patterns, and the longest one, that a listing accepts.
+const MAX_GLOBS: usize = 50;
+const MAX_GLOB_CHARS: usize = 200;
+
+/// The start of each error about the patterns, so the page can tell it from
+/// another listing error.
+pub const GLOB_ERROR_PREFIX: &str = "Generated file patterns: ";
+
+/// One pattern as globset should read it. A leading `./` or `/` is dropped,
+/// because a path in the listing is relative to the repository root, and a
+/// trailing `/` means everything below that folder.
+fn normalize_glob(g: &str) -> String {
+    let g = g.strip_prefix("./").unwrap_or(g);
+    let g = g.strip_prefix('/').unwrap_or(g);
+    match g.strip_suffix('/') {
+        Some(folder) => format!("{folder}/**"),
+        None => g.to_owned(),
+    }
+}
+
+/// The user's patterns, trimmed, normalized and checked. A blank line is
+/// skipped. A bad pattern is an error that names it, so the page can say which
+/// one to fix.
+fn clean_globs(globs: &[String]) -> Result<Vec<String>, String> {
+    let fail = |message: String| format!("{GLOB_ERROR_PREFIX}{message}");
+    let trimmed: Vec<&str> = globs
+        .iter()
+        .map(|g| g.trim())
+        .filter(|g| !g.is_empty())
+        .collect();
+    if trimmed.len() > MAX_GLOBS {
+        return Err(fail(format!("at most {MAX_GLOBS} patterns are accepted")));
+    }
+    if trimmed.iter().any(|g| g.chars().count() > MAX_GLOB_CHARS) {
+        return Err(fail(format!(
+            "a pattern has more than {MAX_GLOB_CHARS} characters"
+        )));
+    }
+    let kept: Vec<String> = trimmed.iter().map(|g| normalize_glob(g)).collect();
+    // One build checks all patterns. Only a failure looks for the bad one.
+    if GeneratedRules::new(&kept).is_err() {
+        for (shown, g) in trimmed.iter().zip(&kept) {
+            if let Err(e) = GeneratedRules::new(std::slice::from_ref(g)) {
+                return Err(fail(format!("the pattern {shown} is not valid: {e}")));
+            }
+        }
+    }
+    Ok(kept)
 }
 
 pub fn list_files(
@@ -393,7 +446,8 @@ pub fn list_files(
     reviewed: &std::collections::HashSet<String>,
     input: &ListInput,
 ) -> Result<ListingDto, String> {
-    let rules = GeneratedRules::new(&[]).map_err(|e| e.to_string())?;
+    let rules =
+        GeneratedRules::new(&clean_globs(&input.generated_globs)?).map_err(|e| e.to_string())?;
     let filter = Filter {
         search: input.search.clone(),
         show_generated: input.show_generated,
@@ -662,12 +716,97 @@ mod tests {
             &ListInput {
                 search: String::new(),
                 show_generated: false,
+                generated_globs: Vec::new(),
             },
         )
         .unwrap();
         let mut shown: Vec<_> = l.files.iter().map(|f| f.path.as_str()).collect();
         shown.sort_unstable();
         assert_eq!(shown, vec![".gitattributes", "Cargo.lock", "plain.rs"]);
+        assert_eq!((l.hidden, l.generated), (1, 1));
+    }
+
+    #[test]
+    fn a_user_pattern_marks_a_file_generated_and_the_attribute_still_wins() {
+        let mut marked = file("src/api.gen.ts");
+        marked.generated_attribute = Some(false);
+        let files = vec![
+            file("src/a.rs"),
+            file("src/b.gen.ts"),
+            marked,
+            file("dist/x.js"),
+        ];
+        let none = std::collections::HashSet::new();
+        let input = |globs: &[&str]| ListInput {
+            search: String::new(),
+            show_generated: false,
+            generated_globs: globs.iter().map(|g| (*g).to_owned()).collect(),
+        };
+        let l = list_files(&files, &none, &input(&["*.gen.ts", "  ", "dist/**"])).unwrap();
+        let mut shown: Vec<_> = l.files.iter().map(|f| f.path.as_str()).collect();
+        shown.sort_unstable();
+        // The unset attribute keeps api.gen.ts visible. The two patterns hide the others.
+        assert_eq!(shown, vec!["src/a.rs", "src/api.gen.ts"]);
+        assert_eq!((l.hidden, l.generated), (2, 2));
+    }
+
+    #[test]
+    fn a_bad_or_too_many_patterns_are_an_error_that_names_the_problem() {
+        let input = |globs: Vec<String>| ListInput {
+            search: String::new(),
+            show_generated: false,
+            generated_globs: globs,
+        };
+        let err = list_files(
+            &[],
+            &std::collections::HashSet::new(),
+            &input(vec!["[".into()]),
+        )
+        .unwrap_err();
+        assert!(err.starts_with(GLOB_ERROR_PREFIX), "{err}");
+        assert!(err.contains("the pattern [ is not valid"), "{err}");
+        let many = (0..=MAX_GLOBS).map(|i| format!("a{i}")).collect();
+        assert!(list_files(&[], &std::collections::HashSet::new(), &input(many)).is_err());
+        let long = vec!["a".repeat(MAX_GLOB_CHARS + 1)];
+        assert!(list_files(&[], &std::collections::HashSet::new(), &input(long)).is_err());
+    }
+
+    #[test]
+    fn common_pasted_patterns_are_read_as_the_user_means_them() {
+        for (typed, shown) in [
+            ("./dist/**", "dist/x.js"),
+            ("/dist/**", "dist/x.js"),
+            ("dist/", "dist/sub/x.js"),
+            ("*.gen.ts", "src/a.gen.ts"),
+        ] {
+            let l = list_files(
+                &[file(shown)],
+                &std::collections::HashSet::new(),
+                &ListInput {
+                    search: String::new(),
+                    show_generated: false,
+                    generated_globs: vec![typed.to_owned()],
+                },
+            )
+            .unwrap();
+            assert_eq!(l.generated, 1, "{typed} should mark {shown}");
+        }
+    }
+
+    #[test]
+    fn the_attribute_set_to_true_marks_a_file_without_a_pattern() {
+        let mut f = file("src/a.rs");
+        f.generated_attribute = Some(true);
+        let l = list_files(
+            &[f],
+            &std::collections::HashSet::new(),
+            &ListInput {
+                search: String::new(),
+                show_generated: false,
+                generated_globs: Vec::new(),
+            },
+        )
+        .unwrap();
         assert_eq!((l.hidden, l.generated), (1, 1));
     }
 
@@ -681,6 +820,7 @@ mod tests {
             &ListInput {
                 search: String::new(),
                 show_generated: false,
+                generated_globs: Vec::new(),
             },
         )
         .unwrap();
@@ -694,6 +834,7 @@ mod tests {
             &ListInput {
                 search: "cargo".into(),
                 show_generated: true,
+                generated_globs: Vec::new(),
             },
         )
         .unwrap();
