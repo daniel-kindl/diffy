@@ -14,7 +14,7 @@ import { asHex, buildTheme } from "./monacoTheme";
 import { decorations, gaps, nextHunkLine, type Hunk, type LineDecoration } from "./hunks";
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
-import { collapseSideBySide, markerHiding, rowOf } from "./collapse";
+import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
 import type { Cursor } from "./viewMemory";
 import { changeStarts, collapseUnchanged, lineLabel, nextStart, unifiedLines } from "./unified";
@@ -155,6 +155,10 @@ export interface ComparisonView {
   goToLine(side: "left" | "right", line: number): GoToResult;
   /** What a refresh must keep: the expanded runs and the cursor line. */
   state(): { expanded: number[]; cursor: Cursor | null };
+  /** The first visible line of the head side, or null when no line shows. */
+  topLine(): number | null;
+  /** Scroll so that a head line, or the next one that shows, is at the top. */
+  scrollToLine(line: number): void;
   /** Put the cursor on a line without moving the focus or the scroll. */
   setCursor(cursor: Cursor): void;
   dispose(): void;
@@ -236,6 +240,10 @@ export function showComparison(
       return current.goToLine(side, line);
     },
     state: () => ({ expanded: [...expanded], cursor: current.state().cursor }),
+    topLine: () => current.topLine(),
+    scrollToLine: (line: number) => {
+      current.scrollToLine(line);
+    },
     setCursor: (cursor: Cursor) => {
       current.setCursor(cursor);
     },
@@ -377,6 +385,15 @@ function buildEditors(
         row === undefined ? null : (side === "left" ? baseNumbers : headNumbers)[row - 1];
       return { expanded: [], cursor: line == null ? null : { side, line } };
     },
+    topLine() {
+      const row = right.getVisibleRanges()[0]?.startLineNumber;
+      return row === undefined ? null : firstNumberFrom(headNumbers, row);
+    },
+    scrollToLine(line: number) {
+      const row = rowAtOrAfter(headNumbers, line);
+      // The left editor follows by the scroll sync.
+      if (row !== null) right.setScrollTop(right.getTopForLineNumber(row));
+    },
     setCursor(cursor: Cursor) {
       const row = rowOf(cursor.side === "left" ? baseNumbers : headNumbers, cursor.line);
       if (row !== undefined) {
@@ -426,6 +443,8 @@ export interface UnifiedView {
   /** Go to a head line number. Only the head side has numbers in this view. */
   goToLine(side: "left" | "right", line: number): GoToResult;
   state(): { expanded: number[]; cursor: Cursor | null };
+  topLine(): number | null;
+  scrollToLine(line: number): void;
   setCursor(cursor: Cursor): void;
   dispose(): void;
 }
@@ -517,6 +536,22 @@ export function showUnified(
             ? { side: "left", line: at.base }
             : null;
       return { expanded: [], cursor };
+    },
+    topLine() {
+      const row = editor.getVisibleRanges()[0]?.startLineNumber;
+      return row === undefined
+        ? null
+        : firstNumberFrom(
+            lines.map((l) => l.head),
+            row,
+          );
+    },
+    scrollToLine(line: number) {
+      const row = rowAtOrAfter(
+        lines.map((l) => l.head),
+        line,
+      );
+      if (row !== null) editor.setScrollTop(editor.getTopForLineNumber(row));
     },
     setCursor(cursor: Cursor) {
       const row =

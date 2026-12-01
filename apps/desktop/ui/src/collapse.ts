@@ -121,3 +121,18 @@ export function rowOf(numbers: readonly (number | null)[], line: number): number
   const i = numbers.indexOf(line);
   return i < 0 ? undefined : i + 1;
 }
+
+/** The first line number at or after `row` (1-based), skipping rows that have none. */
+export function firstNumberFrom(numbers: readonly (number | null)[], row: number): number | null {
+  for (let i = Math.max(row - 1, 0); i < numbers.length; i++) {
+    const n = numbers[i];
+    if (n != null) return n;
+  }
+  return null;
+}
+
+/** The 1-based row that shows `line`, or the first row that shows a later line. */
+export function rowAtOrAfter(numbers: readonly (number | null)[], line: number): number | null {
+  const i = numbers.findIndex((n) => n != null && n >= line);
+  return i < 0 ? null : i + 1;
+}
