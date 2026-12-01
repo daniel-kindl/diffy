@@ -133,6 +133,14 @@ input:focus-visible {
   margin: 0;
   padding: 0;
 }
+/* A folder shows its files one step to the right. */
+.explorer #files ul {
+  padding-left: 14px;
+}
+.explorer #files summary {
+  cursor: pointer;
+  padding: 2px 0;
+}
 .explorer #files button {
   display: block;
   width: 100%;

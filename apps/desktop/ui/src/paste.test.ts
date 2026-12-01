@@ -32,6 +32,7 @@ class FixtureElement extends EventTarget {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
   focus() {}
+  setAttribute() {}
   append(element: FixtureElement) {
     this.children.push(element);
   }

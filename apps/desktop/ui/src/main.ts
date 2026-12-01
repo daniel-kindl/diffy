@@ -11,6 +11,7 @@ import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import { parseReviewed, parseStatus } from "./filters";
+import { buildTree, type TreeFolder } from "./tree";
 import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
@@ -279,34 +280,92 @@ function renderListing(l: Listing): void {
     const listed = l.files.some((f) => f.path === selectedPath);
     selected.textContent = `Selected: ${selectedPath}${listed ? "" : " (not in the list: a filter hides it)"}`;
   }
+  const fileItem = (f: FileEntry, name: string): HTMLLIElement => {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  ${name}`;
+    // The name has no folder in the tree, so the label has the full path. The
+    // mark has a check and a word for assistive technology, not only a style.
+    // The name starts with the visible status, so a voice command that says the
+    // visible text still finds the button.
+    const status = `${f.status.charAt(0).toUpperCase()}${f.status.slice(1)}`;
+    button.setAttribute("aria-label", `${status}, ${f.path}${f.reviewed ? ", reviewed" : ""}`);
+    button.dataset["path"] = f.path;
+    if (f.reviewed) button.classList.add("reviewed");
+    button.title = f.path;
+    button.disabled = comparisonChangePending;
+    button.addEventListener("click", () => {
+      if (comparisonChangePending) return;
+      selectFile(undefined);
+      changeComparison(
+        () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
+        (c) => {
+          if (!c || refreshAfterChange) return;
+          show(c);
+          selectFile(f.path);
+        },
+      );
+    });
+    li.append(button);
+    return li;
+  };
+  const folderItem = (folder: TreeFolder<FileEntry>): HTMLLIElement => {
+    const li = document.createElement("li");
+    const details = document.createElement("details");
+    // Open at first: a reviewer should not have to hunt for the changes. A
+    // folder that the person closed stays closed after a refresh.
+    details.open = !closedFolders.has(folder.path);
+    details.addEventListener("toggle", () => {
+      if (details.open) closedFolders.delete(folder.path);
+      else closedFolders.add(folder.path);
+    });
+    const summary = document.createElement("summary");
+    summary.dataset["folder"] = folder.path;
+    summary.textContent = `${folder.name}/ (${String(folder.count)} ${folder.count === 1 ? "file" : "files"})`;
+    const inner = document.createElement("ul");
+    inner.append(
+      ...folder.folders.map(folderItem),
+      ...folder.files.map((f) => fileItem(f.item, f.name)),
+    );
+    details.append(summary, inner);
+    li.append(details);
+    return li;
+  };
+  const tree = buildTree(l.files, (f) => f.path);
+  const focused = focusedEntry();
   list.replaceChildren(
-    ...l.files.map((f) => {
-      const li = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  ${f.path}`;
-      // The mark has a check and a word for assistive technology, not only a style.
-      if (f.reviewed) {
-        button.classList.add("reviewed");
-        button.setAttribute("aria-label", `${f.path}, reviewed`);
-      }
-      button.disabled = comparisonChangePending;
-      button.addEventListener("click", () => {
-        if (comparisonChangePending) return;
-        selectFile(undefined);
-        changeComparison(
-          () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
-          (c) => {
-            if (!c || refreshAfterChange) return;
-            show(c);
-            selectFile(f.path);
-          },
-        );
-      });
-      li.append(button);
-      return li;
-    }),
+    ...tree.folders.map(folderItem),
+    ...tree.files.map((f) => fileItem(f.item, f.name)),
   );
+  restoreFocus(list, focused);
+}
+
+// The folders that the person closed, by full path.
+const closedFolders = new Set<string>();
+
+/** The path of the file button or the folder that has the focus, if one has. */
+function focusedEntry(): { attribute: "path" | "folder"; value: string } | undefined {
+  const active = document.activeElement as HTMLElement | null | undefined;
+  const path = active?.dataset?.["path"];
+  if (path !== undefined) return { attribute: "path", value: path };
+  const folder = active?.dataset?.["folder"];
+  return folder === undefined ? undefined : { attribute: "folder", value: folder };
+}
+
+/** A refresh builds the list again: put the focus back on the same entry. */
+function restoreFocus(
+  list: HTMLElement,
+  entry: { attribute: "path" | "folder"; value: string } | undefined,
+): void {
+  if (!entry) return;
+  const all = list.querySelectorAll?.<HTMLElement>("[data-path],[data-folder]") ?? [];
+  for (const el of Array.from(all)) {
+    if (el.dataset[entry.attribute] === entry.value) {
+      el.focus();
+      return;
+    }
+  }
 }
 
 const statusFilter = document.getElementById("status-filter") as HTMLSelectElement | null;
