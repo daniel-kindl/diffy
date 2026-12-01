@@ -334,7 +334,6 @@ pub struct OverviewDto {
     /// its line range, not the text it was made on, so a moved line is not found.
     pub outdated: usize,
     pub progress_percent: u32,
-    pub review_key: u64,
 }
 
 /// The number of lines of a file, as the line numbers of a finding count them.
@@ -351,22 +350,31 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
     // the anchors.
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     let mut current = std::collections::BTreeMap::new();
+    // The length of the files whose anchors can be checked. A deleted file has no
+    // worktree lines (a finding on it refers to the lines it had), and a binary
+    // file has no lines: neither is judged by its length.
     let mut lengths = std::collections::HashMap::new();
     for f in &r.files {
         let bytes = repo
             .read_worktree_file(&f.path)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
-        lengths.insert(f.path.clone(), line_count(&bytes));
+        if f.status != diffy_review::explorer::Status::Deleted && !bytes.contains(&0) {
+            lengths.insert(f.path.clone(), line_count(&bytes));
+        }
         current.insert(
             f.path.clone(),
             Snapshot::new(Source::File(f.path.clone()), bytes).id(),
         );
     }
     let o = diffy_review::overview::overview(&session, &current, |f| {
+        if !current.contains_key(&f.anchor.path) {
+            // The file is no longer changed.
+            return true;
+        }
         lengths
             .get(&f.anchor.path)
-            .is_none_or(|len| f.anchor.lines.end as usize > *len)
+            .is_some_and(|len| f.anchor.lines.end as usize > *len)
     });
     Ok(OverviewDto {
         files_total: o.files_total,
@@ -376,17 +384,25 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
         blockers_unresolved: o.blockers_unresolved,
         outdated: o.outdated,
         progress_percent: o.progress_percent,
-        review_key: r.review_key,
     })
 }
 
 #[tauri::command]
 pub fn review_overview(state: tauri::State<'_, Repository>) -> Result<Option<OverviewDto>, String> {
-    let guard = state
-        .0
-        .lock()
-        .map_err(|_| "the repository is locked".to_owned())?;
-    guard.as_ref().map(overview_of).transpose()
+    // Copy what the count needs and free the lock: it reads every changed file.
+    let copy = {
+        let guard = state
+            .0
+            .lock()
+            .map_err(|_| "the repository is locked".to_owned())?;
+        guard.as_ref().map(|r| RepoState {
+            review_key: r.review_key,
+            root: r.root.clone(),
+            files: r.files.clone(),
+            db: r.db.clone(),
+        })
+    };
+    copy.as_ref().map(overview_of).transpose()
 }
 
 #[tauri::command]
@@ -491,6 +507,46 @@ mod tests {
         fs::write(d.path().join("a.txt"), "one\nTHREE\n").unwrap();
         let o = overview_of(&state).unwrap();
         assert_eq!((o.files_reviewed, o.progress_percent), (0, 0));
+    }
+
+    #[test]
+    fn a_deleted_or_a_binary_file_is_not_judged_by_its_length() {
+        let (d, _db, _) = fixture();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "second"]);
+        fs::write(d.path().join("gone.txt"), "x\ny\nz\nw\n").unwrap();
+        fs::write(d.path().join("bin.dat"), [0u8, 1, 2, 3]).unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "third"]);
+        fs::remove_file(d.path().join("gone.txt")).unwrap();
+        fs::write(d.path().join("bin.dat"), [0u8, 9, 9, 9]).unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let mut state = RepoState::open(d.path()).unwrap();
+        state.db = Some(db.path().join("diffy.db"));
+        // Findings on lines 3-4 of the deleted file and of the binary file.
+        for path in ["gone.txt", "bin.dat"] {
+            let mut f = input(path);
+            f.start_line = 3;
+            f.end_line = 4;
+            add_finding(&state, &f).unwrap();
+        }
+        let o = overview_of(&state).unwrap();
+        assert_eq!((o.findings_unresolved, o.outdated), (2, 0));
+    }
+
+    #[test]
+    fn a_file_without_a_final_newline_counts_its_last_line() {
+        let (d, _db, state) = fixture();
+        fs::write(d.path().join("a.txt"), "one\nTWO").unwrap();
+        // Lines 2-2 fit a two-line file that has no final newline.
+        let mut f = input("a.txt");
+        f.end_line = 2;
+        add_finding(&state, &f).unwrap();
+        assert_eq!(overview_of(&state).unwrap().outdated, 0);
+        let mut past = input("a.txt");
+        past.end_line = 3;
+        add_finding(&state, &past).unwrap();
+        assert_eq!(overview_of(&state).unwrap().outdated, 1);
     }
 
     #[test]

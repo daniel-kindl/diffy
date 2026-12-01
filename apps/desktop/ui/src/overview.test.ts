@@ -9,7 +9,6 @@ const base: Overview = {
   blockers_unresolved: 0,
   outdated: 0,
   progress_percent: 60,
-  review_key: 1,
 };
 
 describe("overviewText", () => {

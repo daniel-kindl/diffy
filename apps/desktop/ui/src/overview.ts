@@ -8,7 +8,6 @@ export interface Overview {
   blockers_unresolved: number;
   outdated: number;
   progress_percent: number;
-  review_key: number;
 }
 
 const plural = (n: number, one: string, many: string): string =>

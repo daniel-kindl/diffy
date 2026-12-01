@@ -474,7 +474,9 @@ function refreshOverview(): void {
       if (overviewBox) overviewBox.hidden = o === null;
       if (!o) return;
       if (overviewProgress) overviewProgress.value = o.progress_percent;
-      if (overviewLine) overviewLine.textContent = overviewText(o);
+      // Only a new text is written, so a screen reader is not told the same again.
+      const text = overviewText(o);
+      if (overviewLine && overviewLine.textContent !== text) overviewLine.textContent = text;
     })
     .catch(() => {
       // Without a review database the overview is left out: nothing to count yet.
@@ -496,7 +498,9 @@ try {
 // clear a newer pattern error.
 let listingRequest = 0;
 
-function refreshListing(): void {
+// `overview` is false when only the view of the list changed (a search, a filter,
+// a pattern): the review counts do not move, and they read every changed file.
+function refreshListing(overview = true): void {
   const request = ++listingRequest;
   invoke<Listing | null>("repository_files", {
     input: {
@@ -512,7 +516,7 @@ function refreshListing(): void {
       setGlobsMessage("");
       if (l) renderListing(l);
       // The reviewed marks and the changed files moved: count again.
-      refreshOverview();
+      if (overview) refreshOverview();
     })
     .catch((e: unknown) => {
       if (request !== listingRequest) return;
@@ -529,10 +533,10 @@ function setGlobsMessage(message: string): void {
   if (globsInput) globsInput.setAttribute("aria-invalid", message === "" ? "false" : "true");
 }
 
-search?.addEventListener("input", refreshListing);
-generated?.addEventListener("change", refreshListing);
-statusFilter?.addEventListener("change", refreshListing);
-reviewedFilter?.addEventListener("change", refreshListing);
+search?.addEventListener("input", () => refreshListing(false));
+generated?.addEventListener("change", () => refreshListing(false));
+statusFilter?.addEventListener("change", () => refreshListing(false));
+reviewedFilter?.addEventListener("change", () => refreshListing(false));
 // The list follows the box while the user types, after a short pause. The
 // text is kept at once, so a crash does not lose it.
 let globsTimer: number | undefined;
@@ -543,7 +547,7 @@ globsInput?.addEventListener("input", () => {
     // The patterns then last for this run only.
   }
   window.clearTimeout(globsTimer);
-  globsTimer = window.setTimeout(refreshListing, 400);
+  globsTimer = window.setTimeout(() => refreshListing(false), 400);
 });
 refreshListing();
 
