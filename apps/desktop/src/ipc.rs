@@ -68,15 +68,17 @@ pub fn whitespace_label(mode: Whitespace) -> &'static str {
 
 /// The text with each line replaced by its view key, so two lines that differ
 /// only by the ignored whitespace are equal. The line count and the line ends
-/// stay, so the hunks index the same lines as the raw text.
+/// stay (a last line without a line end keeps a marker), so the hunks index the same lines as the raw text.
 fn normalized(text: &str, profile: &Profile) -> String {
     text.split_inclusive('\n')
         .map(|line| {
             let key = profile.view_key(line);
-            if line.ends_with('\n') {
-                key + "\n"
-            } else {
-                key
+            match (line.ends_with('\n'), key.is_empty()) {
+                (true, _) => key + "\n",
+                // A last line without a line end and with only ignored
+                // whitespace is still a line: an empty key would drop it.
+                (false, true) => "\u{1}".to_owned(),
+                (false, false) => key,
             }
         })
         .collect()
@@ -722,6 +724,27 @@ mod tests {
             assert_eq!(hunk_count("a\nb\n", "a\nc\n", mode), 1, "{mode:?}");
             assert_eq!(hunk_count("a", "a\n", mode), 1, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn a_last_whitespace_only_line_without_a_line_end_keeps_its_place() {
+        // Two lines each side: the second line changes from spaces to "b".
+        let c = compare_view(
+            CompareInput {
+                base: "a\n  ".into(),
+                head: "a\nb".into(),
+            },
+            Whitespace::All,
+        )
+        .unwrap();
+        assert_eq!(c.hunks.len(), 1);
+        let h = &c.hunks[0];
+        assert_eq!(
+            (h.base.start, h.base.end, h.head.start, h.head.end),
+            (1, 2, 1, 2)
+        );
+        // Two such lines are equal, also with a different amount of space.
+        assert_eq!(hunk_count("a\n  ", "a\n\t", Whitespace::All), 0);
     }
 
     #[test]

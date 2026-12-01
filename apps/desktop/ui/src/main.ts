@@ -284,9 +284,21 @@ for (const select of encodingSelectors) {
 // The whitespace mode changes the view hunks only (C-04, Q82). Rust keeps it
 // with the open comparison and returns the comparison again.
 whitespaceSelect?.addEventListener("change", () => {
+  // The select shows the mode that Rust has: go back to it if the change fails
+  // or no comparison is open.
+  const back = () => {
+    if (last) whitespaceSelect.value = last.whitespace;
+  };
   changeComparison(
     () => invoke<Comparison | null>("select_whitespace", { mode: whitespaceSelect.value }),
-    showIfPresent,
+    (c) => {
+      if (c === null) back();
+      showIfPresent(c);
+    },
+    (e) => {
+      back();
+      fail(e);
+    },
   );
 });
 swap?.addEventListener("click", () => {
