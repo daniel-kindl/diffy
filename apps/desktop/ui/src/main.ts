@@ -10,6 +10,7 @@ import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
+import { parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
 
@@ -301,16 +302,44 @@ function renderListing(l: Listing): void {
   );
 }
 
+// The patterns of the user are kept in the browser storage when it works.
+const GLOBS_KEY = "diffy.generatedGlobs";
+const globsInput = document.getElementById("globs") as HTMLTextAreaElement | null;
+const globsStatus = document.getElementById("globs-status");
+try {
+  if (globsInput) globsInput.value = storedGlobs(window.localStorage.getItem(GLOBS_KEY));
+} catch {
+  // The patterns then last for this run only.
+}
+
 function refreshListing(): void {
   invoke<Listing | null>("repository_files", {
-    input: { search: search?.value ?? "", show_generated: generated?.checked ?? false },
+    input: {
+      search: search?.value ?? "",
+      show_generated: generated?.checked ?? false,
+      generated_globs: parseGlobs(globsInput?.value ?? ""),
+    },
   })
-    .then((l) => l && renderListing(l))
-    .catch(fail);
+    .then((l) => {
+      if (globsStatus) globsStatus.textContent = "";
+      if (l) renderListing(l);
+    })
+    .catch((e: unknown) => {
+      // A bad pattern leaves the last list and says which pattern to fix.
+      if (globsStatus) globsStatus.textContent = String(e);
+    });
 }
 
 search?.addEventListener("input", refreshListing);
 generated?.addEventListener("change", refreshListing);
+globsInput?.addEventListener("change", () => {
+  try {
+    window.localStorage.setItem(GLOBS_KEY, globsInput.value);
+  } catch {
+    // The patterns then last for this run only.
+  }
+  refreshListing();
+});
 refreshListing();
 
 // The theme follows the system until the user cycles the control. The choice

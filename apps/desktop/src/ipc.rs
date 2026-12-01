@@ -386,6 +386,36 @@ pub struct ListingDto {
 pub struct ListInput {
     pub search: String,
     pub show_generated: bool,
+    /// The user's glob patterns that mark a file as generated (Q81).
+    #[serde(default)]
+    pub generated_globs: Vec<String>,
+}
+
+/// The most patterns, and the longest one, that a listing accepts.
+const MAX_GLOBS: usize = 50;
+const MAX_GLOB_CHARS: usize = 200;
+
+/// The user's patterns, trimmed and checked. A blank line is skipped. A bad
+/// pattern is an error that names it, so the page can say which one to fix.
+fn clean_globs(globs: &[String]) -> Result<Vec<String>, String> {
+    let kept: Vec<String> = globs
+        .iter()
+        .map(|g| g.trim().to_owned())
+        .filter(|g| !g.is_empty())
+        .collect();
+    if kept.len() > MAX_GLOBS {
+        return Err(format!("at most {MAX_GLOBS} patterns are accepted"));
+    }
+    for g in &kept {
+        if g.chars().count() > MAX_GLOB_CHARS {
+            return Err(format!(
+                "a pattern has more than {MAX_GLOB_CHARS} characters"
+            ));
+        }
+        GeneratedRules::new(std::slice::from_ref(g))
+            .map_err(|e| format!("the pattern {g} is not valid: {e}"))?;
+    }
+    Ok(kept)
 }
 
 pub fn list_files(
@@ -393,7 +423,8 @@ pub fn list_files(
     reviewed: &std::collections::HashSet<String>,
     input: &ListInput,
 ) -> Result<ListingDto, String> {
-    let rules = GeneratedRules::new(&[]).map_err(|e| e.to_string())?;
+    let rules =
+        GeneratedRules::new(&clean_globs(&input.generated_globs)?).map_err(|e| e.to_string())?;
     let filter = Filter {
         search: input.search.clone(),
         show_generated: input.show_generated,
@@ -662,6 +693,7 @@ mod tests {
             &ListInput {
                 search: String::new(),
                 show_generated: false,
+                generated_globs: Vec::new(),
             },
         )
         .unwrap();
@@ -669,6 +701,50 @@ mod tests {
         shown.sort_unstable();
         assert_eq!(shown, vec![".gitattributes", "Cargo.lock", "plain.rs"]);
         assert_eq!((l.hidden, l.generated), (1, 1));
+    }
+
+    #[test]
+    fn a_user_pattern_marks_a_file_generated_and_the_attribute_still_wins() {
+        let mut marked = file("src/api.gen.ts");
+        marked.generated_attribute = Some(false);
+        let files = vec![
+            file("src/a.rs"),
+            file("src/b.gen.ts"),
+            marked,
+            file("dist/x.js"),
+        ];
+        let none = std::collections::HashSet::new();
+        let input = |globs: &[&str]| ListInput {
+            search: String::new(),
+            show_generated: false,
+            generated_globs: globs.iter().map(|g| (*g).to_owned()).collect(),
+        };
+        let l = list_files(&files, &none, &input(&["*.gen.ts", "  ", "dist/**"])).unwrap();
+        let mut shown: Vec<_> = l.files.iter().map(|f| f.path.as_str()).collect();
+        shown.sort_unstable();
+        // The unset attribute keeps api.gen.ts visible. The two patterns hide the others.
+        assert_eq!(shown, vec!["src/a.rs", "src/api.gen.ts"]);
+        assert_eq!((l.hidden, l.generated), (2, 2));
+    }
+
+    #[test]
+    fn a_bad_or_too_many_patterns_are_an_error_that_names_the_problem() {
+        let input = |globs: Vec<String>| ListInput {
+            search: String::new(),
+            show_generated: false,
+            generated_globs: globs,
+        };
+        let err = list_files(
+            &[],
+            &std::collections::HashSet::new(),
+            &input(vec!["[".into()]),
+        )
+        .unwrap_err();
+        assert!(err.contains("the pattern [ is not valid"), "{err}");
+        let many = (0..=MAX_GLOBS).map(|i| format!("a{i}")).collect();
+        assert!(list_files(&[], &std::collections::HashSet::new(), &input(many)).is_err());
+        let long = vec!["a".repeat(MAX_GLOB_CHARS + 1)];
+        assert!(list_files(&[], &std::collections::HashSet::new(), &input(long)).is_err());
     }
 
     #[test]
@@ -681,6 +757,7 @@ mod tests {
             &ListInput {
                 search: String::new(),
                 show_generated: false,
+                generated_globs: Vec::new(),
             },
         )
         .unwrap();
@@ -694,6 +771,7 @@ mod tests {
             &ListInput {
                 search: "cargo".into(),
                 show_generated: true,
+                generated_globs: Vec::new(),
             },
         )
         .unwrap();

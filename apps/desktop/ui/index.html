@@ -59,6 +59,14 @@
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
       <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
       <label><input id="generated" type="checkbox" /> Show generated files</label>
+      <details>
+        <summary>Generated file patterns</summary>
+        <label
+          >One pattern on each line, for example dist/** or *.gen.ts. A linguist-generated attribute
+          in Git wins over a pattern. <textarea id="globs" rows="4" spellcheck="false"></textarea>
+        </label>
+      </details>
+      <p id="globs-status" role="status"></p>
       <p id="counts" role="status"></p>
       <ul id="files"></ul>
       <section id="review" aria-label="Review" hidden>
