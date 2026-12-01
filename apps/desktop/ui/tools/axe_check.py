@@ -37,6 +37,7 @@ STATES = [
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
 ]
 all_results = {}
+exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails
 
 
 def check(theme, state, setup, done):
@@ -60,13 +61,22 @@ def check(theme, state, setup, done):
 } catch (e) { window.__axe = JSON.stringify({ error: String(e) }); } })();
 """
         view.run_javascript(code, None, None)
-        GLib.timeout_add(8000, read)
+        GLib.timeout_add(500, lambda: poll(0))
         return False
 
-    def read():
+    def poll(tries):
+        # Read the result as soon as axe has set it, for 30 seconds at most.
         def got(v, res):
-            value = v.run_javascript_finish(res).get_js_value().to_string()
-            all_results[f"{theme}, {state}"] = json.loads(value) if value and value != "undefined" else {"error": "axe did not finish"}
+            try:
+                value = v.run_javascript_finish(res).get_js_value().to_string()
+            except Exception as e:  # the page failed to load, or the script failed
+                value = json.dumps({"error": f"could not read the result: {e}"})
+            if value in ("undefined", "null", "") and tries < 60:
+                GLib.timeout_add(500, lambda: poll(tries + 1))
+                return
+            all_results[f"{theme}, {state}"] = (
+                json.loads(value) if value not in ("undefined", "null", "") else {"error": "axe did not finish"}
+            )
             win.destroy()
             done()
         view.run_javascript("window.__axe", None, got)
@@ -100,9 +110,11 @@ def report():
             print(f"incomplete {v['id']}: {v['help']} ({len(v['nodes'])} element(s))")
         if not r["violations"]:
             print("no violations")
-    sys.exit(1 if failed else 0)
+    exit_code[0] = 1 if failed else 0
+    Gtk.main_quit()
 
 
 GLib.timeout_add(500, lambda: (run_all(), False)[1])
-GLib.timeout_add(400000, lambda: (print("FAIL timed out"), sys.exit(1)))
+GLib.timeout_add(300000, lambda: (print("FAIL timed out"), Gtk.main_quit()))
 Gtk.main()
+sys.exit(exit_code[0])

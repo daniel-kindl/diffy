@@ -216,7 +216,9 @@ input:focus-visible {
   width: 5em;
 }
 .explorer .reviewed::before {
-  content: "\2713  ";
+  /* The text after the slash is the alternative text: empty, so it is not read
+     (the file button says ", reviewed"). */
+  content: "\2713  " / "";
 }
 
 /* Blank space that aligns the two sides: a quiet hatch, not a change. */
