@@ -54,6 +54,8 @@ interface Comparison {
   sides: Side[];
   /** The whitespace mode of the hunks: exact, trailing, amount or all. */
   whitespace: string;
+  /** A CR at the end of a line is ignored by the hunks. */
+  ignore_cr: boolean;
 }
 
 // The frontend never names a file: Rust owns the inputs. With no input, a
@@ -73,6 +75,7 @@ function describe(side: Side | undefined, fallback: string): string {
 }
 
 const whitespaceSelect = document.getElementById("whitespace-mode") as HTMLSelectElement | null;
+const ignoreCr = document.getElementById("ignore-cr") as HTMLInputElement | null;
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 const status = document.getElementById("status");
@@ -104,6 +107,7 @@ function show(c: Comparison): void {
   last = c;
   // The page shows the mode that Rust used, also after a forwarded input.
   if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
+  if (ignoreCr) ignoreCr.checked = c.ignore_cr;
   // Remember where the user was, so a refresh keeps the place (L-04): the
   // scroll, the runs that were expanded and the cursor line.
   // A scroll that is still waiting for its first layout is the one to keep.
@@ -212,6 +216,7 @@ function updateComparisonControls(): void {
   if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
+  if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateDeleteButton();
   if (restoreSessionButton && sessionSelect) {
@@ -298,6 +303,23 @@ whitespaceSelect?.addEventListener("change", () => {
   };
   changeComparison(
     () => invoke<Comparison | null>("select_whitespace", { mode: whitespaceSelect.value }),
+    (c) => {
+      if (c === null) back();
+      showIfPresent(c);
+    },
+    (e) => {
+      back();
+      fail(e);
+    },
+  );
+});
+// Ignoring a CR at the line end is a view choice like the whitespace mode.
+ignoreCr?.addEventListener("change", () => {
+  const back = () => {
+    if (last) ignoreCr.checked = last.ignore_cr;
+  };
+  changeComparison(
+    () => invoke<Comparison | null>("select_ignore_cr", { ignore: ignoreCr.checked }),
     (c) => {
       if (c === null) back();
       showIfPresent(c);

@@ -352,6 +352,7 @@ mod tests {
         let state = RepoState::open(d.path()).unwrap();
         let mut first = state.session_for("a.txt").unwrap();
         first.set_whitespace(Whitespace::All);
+        first.set_ignore_cr(true);
         let repo = Mutex::new(Some(state));
         let open = Open(Mutex::new(Some(first)));
 

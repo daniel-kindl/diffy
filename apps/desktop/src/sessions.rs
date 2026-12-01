@@ -90,6 +90,7 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
         right,
         profile: Profile {
             whitespace: session.whitespace(),
+            ignore_cr_at_eol: session.ignore_cr(),
             intraline: parse_mode(&input.intraline)?,
             collapse_unchanged: input.collapse,
             ..Profile::default()
@@ -163,6 +164,7 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         session.set_encoding(Side::Left, &nav.left_encoding)?;
         session.set_encoding(Side::Right, &nav.right_encoding)?;
         session.set_whitespace(r.session.profile.whitespace);
+        session.set_ignore_cr(r.session.profile.ignore_cr_at_eol);
         *open
             .0
             .lock()
@@ -440,6 +442,30 @@ mod tests {
             .comparison()
             .unwrap();
         assert_eq!((c.whitespace, c.hunks.len()), ("amount", 0));
+    }
+
+    #[test]
+    fn the_cr_option_is_saved_and_restored() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("a.txt"), "a\nb\n").unwrap();
+        fs::write(d.path().join("b.txt"), "a\r\nb\r\n").unwrap();
+        let (l, r) = cli::read_snapshots(&d.path().join("a.txt"), &d.path().join("b.txt")).unwrap();
+        let mut session = Session::new(l, r);
+        session.set_ignore_cr(true);
+        let open = Open(Mutex::new(Some(session)));
+        let db = d.path().join("db");
+        let id = save_open(&open, &db, "s").unwrap();
+        *open.0.lock().unwrap() = None;
+        restore_in(&open, &db, id).unwrap();
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!((c.ignore_cr, c.hunks.len()), (true, 0));
     }
 
     #[test]

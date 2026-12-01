@@ -45,6 +45,34 @@ pub struct Comparison {
     /// The whitespace mode of the view: exact, trailing, amount or all. The
     /// hunks above are the view hunks of this mode, not the canonical ones.
     pub whitespace: &'static str,
+    /// A carriage return at the end of a line is ignored by the view hunks.
+    pub ignore_cr: bool,
+}
+
+/// How the view reads the lines to find its hunks: the whitespace mode and
+/// whether a CR at the line end is ignored. It never changes the canonical diff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewOptions {
+    pub whitespace: Whitespace,
+    pub ignore_cr: bool,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        Self {
+            whitespace: Whitespace::Exact,
+            ignore_cr: false,
+        }
+    }
+}
+
+impl From<Whitespace> for ViewOptions {
+    fn from(whitespace: Whitespace) -> Self {
+        Self {
+            whitespace,
+            ignore_cr: false,
+        }
+    }
 }
 
 pub fn parse_whitespace(mode: &str) -> Result<Whitespace, String> {
@@ -95,22 +123,27 @@ pub struct SideInfo {
 }
 
 pub fn compare(input: CompareInput) -> Result<Comparison, String> {
-    compare_view(input, Whitespace::Exact)
+    compare_view(input, ViewOptions::default())
 }
 
 /// The comparison for the view. With the exact mode the hunks are the canonical
 /// hunks. Another mode diffs the normalized lines, which changes only what the
 /// view shows as changed: the canonical diff, the anchors and a publication
 /// stay on the raw text (Q82, ADR 0002).
-pub fn compare_view(input: CompareInput, whitespace: Whitespace) -> Result<Comparison, String> {
+pub fn compare_view(
+    input: CompareInput,
+    options: impl Into<ViewOptions>,
+) -> Result<Comparison, String> {
+    let options = options.into();
     if input.base.len() > MAX_SIDE_BYTES || input.head.len() > MAX_SIDE_BYTES {
         return Err(format!("a side is larger than {MAX_SIDE_BYTES} bytes"));
     }
-    let raw = if whitespace == Whitespace::Exact {
+    let raw = if options.whitespace == Whitespace::Exact && !options.ignore_cr {
         canonical_hunks(input.base.as_bytes(), input.head.as_bytes())
     } else {
         let profile = Profile {
-            whitespace,
+            whitespace: options.whitespace,
+            ignore_cr_at_eol: options.ignore_cr,
             ..Profile::default()
         };
         canonical_hunks(
@@ -136,7 +169,8 @@ pub fn compare_view(input: CompareInput, whitespace: Whitespace) -> Result<Compa
         head: input.head,
         hunks,
         sides: Vec::new(),
-        whitespace: whitespace_label(whitespace),
+        whitespace: whitespace_label(options.whitespace),
+        ignore_cr: options.ignore_cr,
     })
 }
 
@@ -149,6 +183,7 @@ pub struct Session {
     left_encoding: Option<&'static Encoding>,
     right_encoding: Option<&'static Encoding>,
     whitespace: Whitespace,
+    ignore_cr: bool,
     /// The changed file of the repository that this comparison shows, so a live
     /// refresh can read it again. `None` for files and pasted text.
     repo_path: Option<String>,
@@ -164,6 +199,7 @@ impl Session {
             left_encoding: None,
             right_encoding: None,
             whitespace: Whitespace::Exact,
+            ignore_cr: false,
             repo_path: None,
             swapped: false,
         }
@@ -191,6 +227,7 @@ impl Session {
             self.swap();
         }
         self.whitespace = earlier.whitespace;
+        self.ignore_cr = earlier.ignore_cr;
         self.left_encoding = earlier.left_encoding;
         self.right_encoding = earlier.right_encoding;
     }
@@ -202,6 +239,15 @@ impl Session {
 
     pub fn set_whitespace(&mut self, mode: Whitespace) {
         self.whitespace = mode;
+    }
+
+    /// Whether the view ignores a CR at the end of a line. It never changes the snapshots.
+    pub fn ignore_cr(&self) -> bool {
+        self.ignore_cr
+    }
+
+    pub fn set_ignore_cr(&mut self, ignore: bool) {
+        self.ignore_cr = ignore;
     }
 
     /// Select the legacy encoding of one side by its label. There is no
@@ -262,7 +308,13 @@ impl Session {
     pub fn comparison(&self) -> Result<Comparison, String> {
         let (base, left) = decode_side(&self.left, self.left_encoding)?;
         let (head, right) = decode_side(&self.right, self.right_encoding)?;
-        let mut comparison = compare_view(CompareInput { base, head }, self.whitespace)?;
+        let mut comparison = compare_view(
+            CompareInput { base, head },
+            ViewOptions {
+                whitespace: self.whitespace,
+                ignore_cr: self.ignore_cr,
+            },
+        )?;
         comparison.sides = vec![left, right];
         Ok(comparison)
     }
@@ -350,6 +402,17 @@ pub fn select_whitespace(
     let mode = parse_whitespace(&mode)?;
     with_session(&state, |s| {
         s.set_whitespace(mode);
+        s.comparison()
+    })
+}
+
+#[tauri::command]
+pub fn select_ignore_cr(
+    state: tauri::State<'_, Open>,
+    ignore: bool,
+) -> Result<Option<Comparison>, String> {
+    with_session(&state, |s| {
+        s.set_ignore_cr(ignore);
         s.comparison()
     })
 }
@@ -681,14 +744,15 @@ pub fn open_repository_file(
 /// A new comparison that the person opens keeps the whitespace mode that they
 /// chose, so the mode of the page and of Rust cannot differ.
 fn keep_whitespace(open: &Open, mut session: Session) -> Result<Session, String> {
-    let mode = open
+    let kept = open
         .0
         .lock()
         .map_err(|_| "the session is locked".to_owned())?
         .as_ref()
-        .map(Session::whitespace);
-    if let Some(mode) = mode {
+        .map(|s| (s.whitespace(), s.ignore_cr()));
+    if let Some((mode, ignore_cr)) = kept {
         session.set_whitespace(mode);
+        session.set_ignore_cr(ignore_cr);
     }
     Ok(session)
 }
@@ -773,6 +837,56 @@ mod tests {
             assert_eq!(hunk_count("a\nb\n", "a\nc\n", mode), 1, "{mode:?}");
             assert_eq!(hunk_count("a", "a\n", mode), 1, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn ignoring_a_cr_at_the_line_end_hides_only_the_line_end_difference() {
+        let (lf, crlf) = ("a\nb\n", "a\r\nb\r\n");
+        let hunks = |base: &str, head: &str, ignore_cr: bool| {
+            compare_view(
+                CompareInput {
+                    base: base.into(),
+                    head: head.into(),
+                },
+                ViewOptions {
+                    whitespace: Whitespace::Exact,
+                    ignore_cr,
+                },
+            )
+            .unwrap()
+        };
+        // Exact: every line differs. Ignoring the CR: nothing differs.
+        assert_eq!(hunks(lf, crlf, false).hunks.len(), 1);
+        let ignored = hunks(lf, crlf, true);
+        assert_eq!(ignored.hunks.len(), 0);
+        assert!(ignored.ignore_cr);
+        // The page still gets the raw text, with its CR.
+        assert_eq!(ignored.head, crlf);
+        // A real change, or a CR inside a line, stays.
+        assert_eq!(hunks("a\nb\n", "a\r\nc\r\n", true).hunks.len(), 1);
+        assert_eq!(hunks("a\rb\n", "ab\n", true).hunks.len(), 1);
+        // The canonical diff of the raw bytes is unchanged by the option.
+        assert_eq!(canonical_hunks(lf.as_bytes(), crlf.as_bytes()).len(), 1);
+    }
+
+    #[test]
+    fn a_newly_opened_text_keeps_the_cr_option_and_a_session_holds_it() {
+        let l = Snapshot::new(diffy_comparison::Source::File("l".into()), b"a\n".to_vec());
+        let r = Snapshot::new(diffy_comparison::Source::File("r".into()), b"a\n".to_vec());
+        let mut first = Session::new(l, r);
+        first.set_ignore_cr(true);
+        let open = Open(std::sync::Mutex::new(Some(first)));
+        let next = keep_whitespace(
+            &open,
+            open_text_session(CompareInput {
+                base: "a\n".into(),
+                head: "a\r\n".into(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(next.ignore_cr());
+        assert_eq!(next.comparison().unwrap().hunks.len(), 0);
     }
 
     #[test]
