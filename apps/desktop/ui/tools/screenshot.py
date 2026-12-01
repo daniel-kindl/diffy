@@ -65,6 +65,7 @@ STUB = """
         c.sides = [{ label: 'Pasted text (base)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (head)', encoding: 'UTF-8', encoding_override: null, first_error: null }];
         return c;
       }
+      if (cmd === 'intraline_marks') return [ { side: 'base', line: 20, ranges: [[19, 21]] }, { side: 'head', line: 20, ranges: [[19, 22]] } ];
       if (cmd in data) return data[cmd];
       if (cmd.startsWith("plugin:event")) return 0;
       return null;

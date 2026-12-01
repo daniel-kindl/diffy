@@ -275,3 +275,18 @@ dialog button:disabled {
     color: GrayText;
   }
 }
+
+/* The changed words or characters inside a changed line. An underline, so the
+   mark does not depend on its color alone, and it stays in forced colors. */
+.diffy-intra-removed,
+.diffy-intra-added {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+.diffy-intra-removed {
+  text-decoration-color: var(--c-mark-removed);
+}
+.diffy-intra-added {
+  text-decoration-color: var(--c-mark-added);
+}

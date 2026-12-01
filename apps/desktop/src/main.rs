@@ -1,4 +1,5 @@
 mod cli;
+mod intraline;
 mod ipc;
 mod review;
 mod sessions;
@@ -183,6 +184,7 @@ fn run_app(launch: cli::Launch) {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            intraline::intraline_marks,
             sessions::save_session,
             sessions::list_sessions,
             sessions::restore_session,

@@ -8,6 +8,7 @@ import { scrollToRestore, viewKey, type ViewMemory } from "./viewMemory";
 import type { Hunk } from "./hunks";
 import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
+import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
@@ -59,7 +60,14 @@ function describe(side: Side | undefined, fallback: string): string {
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 const status = document.getElementById("status");
-let view: { dispose(): void; scrollTop(): number; setScrollTop(top: number): void } | undefined;
+let view:
+  | {
+      dispose(): void;
+      scrollTop(): number;
+      setScrollTop(top: number): void;
+      setIntraline(marks: readonly LineMarks[]): void;
+    }
+  | undefined;
 let memory: ViewMemory | undefined;
 let last: Comparison | undefined;
 let unifiedMode = false;
@@ -91,6 +99,7 @@ function show(c: Comparison): void {
     if (app) app.hidden = false;
     view = showComparison(left, right, c.base, c.head, c.hunks, path, collapseMode);
   }
+  showIntraline();
   const key = viewKey(
     c.sides.map((x) => x.label),
     unifiedMode,
@@ -103,6 +112,43 @@ function show(c: Comparison): void {
     requestAnimationFrame(() => shown.setScrollTop(top));
   }
 }
+
+// The marks inside a changed line (C-04). Rust finds them for the open
+// comparison. The mode is kept in the browser storage when it works.
+const INTRALINE_KEY = "diffy.intraline";
+const intralineSelect = document.getElementById("intraline-mode") as HTMLSelectElement | null;
+let intralineMode: IntralineMode = "word";
+try {
+  intralineMode = parseMode(window.localStorage.getItem(INTRALINE_KEY));
+} catch {
+  // The default stays.
+}
+if (intralineSelect) intralineSelect.value = intralineMode;
+let intralineRequest = 0;
+
+function showIntraline(): void {
+  const shown = view;
+  if (!shown) return;
+  const request = ++intralineRequest;
+  invoke<LineMarks[] | null>("intraline_marks", { mode: intralineMode })
+    .then((marks) => {
+      // A newer request or another view makes this answer stale.
+      if (request === intralineRequest && shown === view) shown.setIntraline(marks ?? []);
+    })
+    .catch(() => {
+      // The marks are a hint: the comparison stays readable without them.
+    });
+}
+
+intralineSelect?.addEventListener("change", () => {
+  intralineMode = parseMode(intralineSelect.value);
+  try {
+    window.localStorage.setItem(INTRALINE_KEY, intralineMode);
+  } catch {
+    // The choice then lasts for this run only.
+  }
+  showIntraline();
+});
 
 function fail(e: unknown): void {
   if (status) status.textContent = `Diffy could not load the comparison: ${String(e)}`;

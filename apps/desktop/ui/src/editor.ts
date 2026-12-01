@@ -15,6 +15,7 @@ import { decorations, gaps, nextHunkLine, type Hunk, type LineDecoration } from 
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import { collapseSideBySide } from "./collapse";
+import { rowMarks, type LineMarks } from "./intraline";
 import { changeStarts, collapseUnchanged, lineLabel, nextStart, unifiedLines } from "./unified";
 
 export const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
@@ -60,6 +61,19 @@ function minimapMark(
     modified: "minimapGutter.modifiedBackground",
   }[kind];
   return { color: { id }, position: monaco.editor.MinimapPosition.Gutter };
+}
+
+function markDecorations(
+  marks: readonly LineMarks[],
+  side: "base" | "head",
+  numbers: readonly (number | null)[],
+): monaco.editor.IModelDeltaDecoration[] {
+  return rowMarks(marks, side, numbers).map((m) => ({
+    range: new monaco.Range(m.row, m.start + 1, m.row, m.end + 1),
+    options: {
+      inlineClassName: side === "base" ? "diffy-intra-removed" : "diffy-intra-added",
+    } satisfies monaco.editor.IModelDecorationOptions,
+  }));
 }
 
 function toMonaco(ds: LineDecoration[]): monaco.editor.IModelDeltaDecoration[] {
@@ -117,6 +131,8 @@ export interface ComparisonView {
   /** The scroll position of the head side. */
   scrollTop(): number;
   setScrollTop(top: number): void;
+  /** Mark the changed words or characters inside the changed lines. */
+  setIntraline(marks: readonly LineMarks[]): void;
   dispose(): void;
 }
 
@@ -135,6 +151,7 @@ export function showComparison(
   collapse = true,
 ): ComparisonView {
   const expanded = new Set<number>();
+  let marks: readonly LineMarks[] = [];
   let current = build();
   function build(): ComparisonView {
     const c = collapse ? collapseSideBySide(base, head, hunks, undefined, expanded) : undefined;
@@ -161,6 +178,7 @@ export function showComparison(
         });
       },
     );
+    view.setIntraline(marks);
     return view;
   }
   return {
@@ -172,6 +190,10 @@ export function showComparison(
     },
     scrollTop: () => current.scrollTop(),
     setScrollTop: (top: number) => current.setScrollTop(top),
+    setIntraline: (m: readonly LineMarks[]) => {
+      marks = m;
+      current.setIntraline(m);
+    },
     dispose: () => current.dispose(),
   };
 }
@@ -285,6 +307,13 @@ function buildEditors(
     }
   };
   document.addEventListener("keydown", onKey);
+  // Rows map to original lines, also when a run is folded.
+  const identity = (text: string) =>
+    Array.from({ length: text.split("\n").length }, (_, i) => i + 1);
+  const baseNumbers = collapsed?.baseNumbers ?? identity(base);
+  const headNumbers = collapsed?.headNumbers ?? identity(head);
+  const intraLeft = left.createDecorationsCollection();
+  const intraRight = right.createDecorationsCollection();
   return {
     left,
     right,
@@ -293,7 +322,13 @@ function buildEditors(
       left.setScrollTop(top);
       right.setScrollTop(top);
     },
+    setIntraline(marks: readonly LineMarks[]) {
+      intraLeft.set(markDecorations(marks, "base", baseNumbers));
+      intraRight.set(markDecorations(marks, "head", headNumbers));
+    },
     dispose() {
+      intraLeft.clear();
+      intraRight.clear();
       document.removeEventListener("keydown", onKey);
       syncLeft.dispose();
       syncRight.dispose();
@@ -311,6 +346,7 @@ export interface UnifiedView {
   editor: monaco.editor.IStandaloneCodeEditor;
   scrollTop(): number;
   setScrollTop(top: number): void;
+  setIntraline(marks: readonly LineMarks[]): void;
   dispose(): void;
 }
 
@@ -385,11 +421,28 @@ export function showUnified(
     }
   };
   document.addEventListener("keydown", onKey);
+  const intra = editor.createDecorationsCollection();
   return {
     editor,
     scrollTop: () => editor.getScrollTop(),
     setScrollTop: (top: number) => editor.setScrollTop(top),
+    setIntraline(marks: readonly LineMarks[]) {
+      // A removed row has a base number, an added row a head number.
+      intra.set([
+        ...markDecorations(
+          marks,
+          "base",
+          lines.map((l) => l.base),
+        ),
+        ...markDecorations(
+          marks,
+          "head",
+          lines.map((l) => l.head),
+        ),
+      ]);
+    },
     dispose() {
+      intra.clear();
       document.removeEventListener("keydown", onKey);
       collection.clear();
       editor.dispose();
