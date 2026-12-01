@@ -254,13 +254,17 @@ impl RepoState {
             .canonicalize()
             .map_err(|e| format!("cannot resolve repository path {}: {e}", path.display()))?;
         let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
-        let files = repo
-            .worktree_status()
-            .map_err(|e| e.to_string())?
+        let entries = repo.worktree_status().map_err(|e| e.to_string())?;
+        // The attribute wins over the built-in list (Q81). A repository whose
+        // attributes cannot be read lists its files by the built-in list only.
+        let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+        let attributes = repo.linguist_generated(&paths).unwrap_or_default();
+        let files = entries
             .into_iter()
             .map(|e| {
                 let kind = e.unstaged.or(e.staged);
                 ChangedFile {
+                    generated_attribute: attributes.get(&e.path).copied().flatten(),
                     path: e.path,
                     status: if e.untracked {
                         Status::Added
@@ -272,7 +276,6 @@ impl RepoState {
                             _ => Status::Modified,
                         }
                     },
-                    generated_attribute: None,
                     reviewed: false,
                 }
             })
@@ -620,6 +623,40 @@ mod tests {
         // The frontend can only open a changed file, and never a path outside.
         assert!(state.session_for("../secret").is_err());
         assert!(state.session_for("unchanged-or-unknown.txt").is_err());
+    }
+
+    #[test]
+    fn the_attribute_decides_which_changed_files_are_generated() {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(d.path().join("keep.txt"), "x\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "first"]);
+        // gen.out is marked, Cargo.lock is un-marked, and the built-in list
+        // would hide Cargo.lock without the attribute (Q81).
+        std::fs::write(
+            d.path().join(".gitattributes"),
+            "gen.out linguist-generated\nCargo.lock -linguist-generated\n",
+        )
+        .unwrap();
+        for name in ["gen.out", "Cargo.lock", "plain.rs"] {
+            std::fs::write(d.path().join(name), "n\n").unwrap();
+        }
+        let state = RepoState::open(d.path()).unwrap();
+        let none = std::collections::HashSet::new();
+        let l = list_files(
+            &state.files,
+            &none,
+            &ListInput {
+                search: String::new(),
+                show_generated: false,
+            },
+        )
+        .unwrap();
+        let mut shown: Vec<_> = l.files.iter().map(|f| f.path.as_str()).collect();
+        shown.sort_unstable();
+        assert_eq!(shown, vec![".gitattributes", "Cargo.lock", "plain.rs"]);
+        assert_eq!((l.hidden, l.generated), (1, 1));
     }
 
     #[test]

@@ -276,6 +276,50 @@ impl Repo {
         }
     }
 
+    /// The `linguist-generated` attribute of each path (Q81): `Some(true)` for set
+    /// or `true`, `Some(false)` for unset or `false`, and `None` when it is
+    /// unspecified or has another value. It reads the attribute files only. No
+    /// filter runs, and no file content is read.
+    pub fn linguist_generated(
+        &self,
+        paths: &[String],
+    ) -> Result<std::collections::HashMap<String, Option<bool>>, GitError> {
+        use gix::attrs::StateRef;
+        let index = self.inner.index_or_empty().map_err(err)?;
+        let mut stack = self
+            .inner
+            .attributes_only(
+                &index,
+                gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+            )
+            .map_err(err)?;
+        let mut outcome = gix::attrs::search::Outcome::default();
+        outcome.initialize_with_selection(&Default::default(), ["linguist-generated"]);
+        let mut out = std::collections::HashMap::new();
+        for path in paths {
+            outcome.reset();
+            let platform = stack
+                .at_entry(path.as_str(), Some(gix::index::entry::Mode::FILE))
+                .map_err(err)?;
+            platform.matching_attributes(&mut outcome);
+            let value = outcome
+                .iter_selected()
+                .next()
+                .and_then(|m| match m.assignment.state {
+                    StateRef::Set => Some(true),
+                    StateRef::Unset => Some(false),
+                    StateRef::Value(v) => match v.as_bstr().as_bytes() {
+                        b"true" => Some(true),
+                        b"false" => Some(false),
+                        _ => None,
+                    },
+                    StateRef::Unspecified => None,
+                });
+            out.insert(path.clone(), value);
+        }
+        Ok(out)
+    }
+
     /// The raw bytes of a file at a revision, or `None` when it is absent.
     pub fn read_file(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
         let tree = self.tree(rev)?;
