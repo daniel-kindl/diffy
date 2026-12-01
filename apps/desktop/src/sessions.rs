@@ -401,6 +401,15 @@ mod tests {
         assert_eq!(list_in(&db).unwrap()[0].name, "a better name");
         // A blank or a too long name, and an unknown id, are errors that change nothing.
         assert!(rename_in(&db, id, "   ").is_err());
+        // Exactly the longest name is accepted, and inner white space is kept.
+        rename_in(&db, id, &"y".repeat(MAX_NAME_CHARS)).unwrap();
+        assert_eq!(
+            list_in(&db).unwrap()[0].name.chars().count(),
+            MAX_NAME_CHARS
+        );
+        rename_in(&db, id, "two  spaces\tand a tab").unwrap();
+        assert_eq!(list_in(&db).unwrap()[0].name, "two  spaces\tand a tab");
+        rename_in(&db, id, "a better name").unwrap();
         assert!(rename_in(&db, id, &"x".repeat(MAX_NAME_CHARS + 1)).is_err());
         assert!(rename_in(&db, 999, "x").is_err());
         assert_eq!(list_in(&db).unwrap()[0].name, "a better name");
