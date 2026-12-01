@@ -30,9 +30,6 @@ jobs:
     name: mutants (ubuntu-22.04)
     runs-on: ubuntu-22.04
     timeout-minutes: 120
-    env:
-      # A pull request runs one small shard. The nightly run runs all the mutants.
-      SHARD_ARGS: ${{ github.event_name == 'pull_request' && '--shard 0/40' || '' }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,10 +49,15 @@ jobs:
       # make it fail to build and count as unviable instead of caught or missed.
       - name: Run the mutants
         run: |
+          args=(-p diffy-comparison -p diffy-review --timeout-multiplier 3 --no-shuffle)
+          # A pull request runs one small shard. The nightly run runs all the mutants.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            args+=(--shard 0/40)
+          fi
           code=0
-          cargo mutants -p diffy-comparison -p diffy-review $SHARD_ARGS --timeout-multiplier 3 --no-shuffle || code=$?
+          cargo mutants "${args[@]}" || code=$?
           if [ "$code" -eq 2 ] || [ "$code" -eq 3 ]; then
-            echo "::warning::cargo-mutants exit code $code ($SHARD_ARGS): read the report in the artifact"
+            echo "::warning::cargo-mutants exit code $code ($GITHUB_EVENT_NAME run): read the report in the artifact"
             code=0
           fi
           exit "$code"
