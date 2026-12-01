@@ -100,4 +100,25 @@ describe("collapseSideBySide", () => {
     // The trailing run starts at base line 11 and head line 12, and keeps 3 lines.
     expect(c.markers[1]?.hidden).toEqual({ base: 14, head: 15, count: 7 });
   });
+
+  it("keeps the hidden ranges right for a middle run, a deletion and boundaries", () => {
+    // Two changes with 14 unchanged lines between them, and a deletion in the first.
+    const b = numbered(40);
+    const h = b.replace("l5\n", "").replace("l26\n", "L26\n");
+    const hs: Hunk[] = [
+      { base: { start: 4, end: 5 }, head: { start: 4, end: 4 } },
+      { base: { start: 25, end: 26 }, head: { start: 24, end: 25 } },
+    ];
+    const c = collapseSideBySide(b, h, hs, 3, new Set());
+    const middle = c.markers.find((m) => m.run === 1);
+    // The run holds base lines 6-25 and head lines 5-24; 3 lines are kept at each end.
+    expect(middle?.hidden).toEqual({ base: 9, head: 8, count: 14 });
+    expect(markerHiding(c.markers, "base", 8)).toBeUndefined();
+    expect(markerHiding(c.markers, "base", 9)?.run).toBe(1);
+    expect(markerHiding(c.markers, "base", 22)?.run).toBe(1);
+    expect(markerHiding(c.markers, "base", 23)).toBeUndefined();
+    // After the first run is expanded, the later marker still hides the same lines.
+    const open = collapseSideBySide(b, h, hs, 3, new Set([0]));
+    expect(open.markers.find((m) => m.run === 1)?.hidden).toEqual(middle?.hidden);
+  });
 });
