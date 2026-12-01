@@ -1,2 +1,5 @@
 target/
 apps/desktop/gen/
+# The report of cargo-mutants.
+mutants.out/
+mutants.out.old/
