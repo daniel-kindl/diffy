@@ -257,6 +257,7 @@ pub fn restore_any_in(
     repository: &std::sync::Mutex<Option<crate::ipc::RepoState>>,
     db: &Path,
     id: i64,
+    before_replace: impl FnOnce(),
 ) -> Result<Restore, String> {
     let r = sessions::restore(&connect(db)?, id)
         .map_err(|e| e.to_string())?
@@ -313,6 +314,9 @@ pub fn restore_any_in(
     }
     // The canonical folder: the live refresh watches this one.
     let canonical = state.root.display().to_string();
+    // The refresh of the repository that is open now must cancel before the
+    // replacement, not after it.
+    before_replace();
     // The same order as the live refresh: the repository, then the comparison.
     let mut repo_guard = repository
         .lock()
@@ -392,7 +396,9 @@ pub async fn restore_session(
     db: tauri::State<'_, Db>,
     id: i64,
 ) -> Result<Restore, String> {
-    let restore = restore_any_in(&open, &repository.0, &db_path(&db)?, id)?;
+    let restore = restore_any_in(&open, &repository.0, &db_path(&db)?, id, || {
+        crate::live::invalidate(&app);
+    })?;
     if restore.restored && restore.repository {
         // The restored repository is watched, and the old one is not.
         crate::live::start(&app, std::path::PathBuf::from(&restore.left_path));
@@ -737,7 +743,7 @@ mod tests {
         // A fresh start: nothing is open.
         let open = Open::default();
         let repository = Mutex::new(None);
-        let r = restore_any_in(&open, &repository, &db, id).unwrap();
+        let r = restore_any_in(&open, &repository, &db, id, || {}).unwrap();
         assert!(r.restored && r.repository);
         assert_eq!(r.selected_file.as_deref(), Some("b.txt"));
         assert_eq!(r.note, None);
@@ -784,7 +790,7 @@ mod tests {
         let (_other, other_state) = repo_with_changes();
         let open = Open(Mutex::new(Some(other_state.session_for("a.txt").unwrap())));
         let repository = Mutex::new(Some(other_state));
-        let r = restore_any_in(&open, &repository, &db, id).unwrap();
+        let r = restore_any_in(&open, &repository, &db, id, || {}).unwrap();
         assert!(r.restored && r.selected_file.is_none());
         assert_eq!(r.note.as_deref(), Some("b.txt is no longer changed"));
         // The repository is open and lists only a.txt. No comparison was invented,
@@ -809,7 +815,7 @@ mod tests {
         drop(d);
         let kept = Open::default();
         let repository = Mutex::new(None);
-        let r = restore_any_in(&kept, &repository, &db, id).unwrap();
+        let r = restore_any_in(&kept, &repository, &db, id, || {}).unwrap();
         assert!(!r.restored && r.repository);
         assert_eq!((r.left, r.right), ("missing", "missing"));
         assert!(r.note.unwrap().contains("folder is missing"));
@@ -823,7 +829,7 @@ mod tests {
         let db = d.path().join("db");
         let id = save_open(&open, &db, "files").unwrap();
         let repository = Mutex::new(None);
-        let r = restore_any_in(&Open::default(), &repository, &db, id).unwrap();
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
         assert!(r.restored && !r.repository && r.selected_file.is_none());
         // A comparison that is not a file of a repository has no repository to save.
         let guard = open.0.lock().unwrap();

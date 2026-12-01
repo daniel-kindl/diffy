@@ -134,6 +134,11 @@ fn forward(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     };
     match startup_for(launch) {
         Ok(start) => {
+            // A new repository replaces the old one: the running refresh jobs of
+            // the old one are made stale before anything is replaced.
+            if start.repository.is_some() {
+                live::invalidate(app);
+            }
             if let (Some(s), Ok(mut open)) = (start.session, app.state::<ipc::Open>().0.lock()) {
                 *open = Some(s);
             }

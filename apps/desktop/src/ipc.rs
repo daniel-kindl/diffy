@@ -441,7 +441,7 @@ pub struct RepoState {
 /// The changed files of the worktree of `root`, with the attribute that marks a
 /// generated file (Q81). A repository whose attributes cannot be read lists its
 /// files by the built-in list only.
-fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, String> {
+pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, String> {
     let repo = Repo::discover(root).map_err(|e| e.to_string())?;
     let entries = repo.worktree_status().map_err(|e| e.to_string())?;
     let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
@@ -489,11 +489,18 @@ impl RepoState {
 
     /// Read the changed files again. The review key and the database stay, so
     /// the review of the person carries on. It returns whether the list changed.
+    #[cfg(test)]
     pub fn refresh(&mut self) -> Result<bool, String> {
         let files = scan_files(&self.root)?;
+        Ok(self.replace_files(files))
+    }
+
+    /// Replace the changed files with a list that was read before. It returns
+    /// whether the list changed.
+    pub fn replace_files(&mut self, files: Vec<ChangedFile>) -> bool {
         let changed = files != self.files;
         self.files = files;
-        Ok(changed)
+        changed
     }
 
     /// The comparison of `HEAD` against the worktree for one changed file.

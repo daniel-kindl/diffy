@@ -7,6 +7,7 @@
   </head>
   <body>
     <header class="bar">
+      <h1 class="sr-only">Diffy</h1>
       <label
         >Base encoding
         <select id="enc-left" data-side="left"></select
@@ -202,8 +203,8 @@
         <p id="review-status" role="status"></p>
       </section>
     </nav>
-    <div id="unified" class="unified" hidden aria-label="Unified comparison"></div>
-    <div id="app" class="app">
+    <div id="unified" class="unified" hidden role="main" aria-label="Unified comparison"></div>
+    <div id="app" class="app" role="main" aria-label="Comparison">
       <section id="left" aria-label="Base"></section>
       <section id="right" aria-label="Head"></section>
     </div>

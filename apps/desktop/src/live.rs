@@ -4,7 +4,7 @@
 //! paused, and the changes that come meanwhile are only counted as waiting. A
 //! resume reads the current state at once.
 
-use crate::ipc::{Open, RepoState, Repository};
+use crate::ipc::{Open, RepoState, Repository, scan_files};
 use diffy_git::watch::RepoWatcher;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -93,17 +93,47 @@ pub struct Live {
 }
 
 /// Read the changed files again, and the open file if it shows a changed file
-/// of the repository. It returns whether something that the page shows changed.
-pub fn refresh_in(repo: &Mutex<Option<RepoState>>, open: &Open) -> Result<bool, String> {
-    // Take what the open file needs, then free the repository lock.
+/// of the repository. It returns whether something that the page shows changed,
+/// or `None` when the refresh was cancelled.
+///
+/// The refresh is a job of three steps: the scan of the worktree (no lock), the
+/// replacement of the file list and the rebuild of the open file (under the
+/// locks), and the replacement of the open comparison. `cancelled` is asked
+/// before each step that changes shared state, so a refresh of an older
+/// repository never writes into the state of a newer one. A single call (the Git
+/// status) is not interrupted: the cancel is acknowledged at the next step.
+pub fn refresh_in(
+    repo: &Mutex<Option<RepoState>>,
+    open: &Open,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<bool>, String> {
+    let root = {
+        let guard = repo
+            .lock()
+            .map_err(|_| "the repository is locked".to_owned())?;
+        match guard.as_ref() {
+            Some(state) => state.root.clone(),
+            None => return Ok(Some(false)),
+        }
+    };
+    // Step 1: the scan reads Git with no lock held.
+    let files = scan_files(&root)?;
+    if cancelled() {
+        return Ok(None);
+    }
+    // Step 2: the file list and the open file, in the usual lock order.
     let (mut changed, rebuilt) = {
         let mut guard = repo
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?;
         let Some(state) = guard.as_mut() else {
-            return Ok(false);
+            return Ok(Some(false));
         };
-        let changed = state.refresh()?;
+        // Another repository may have been opened since the scan.
+        if state.root != root || cancelled() {
+            return Ok(None);
+        }
+        let changed = state.replace_files(files);
         let path = open
             .0
             .lock()
@@ -113,11 +143,21 @@ pub fn refresh_in(repo: &Mutex<Option<RepoState>>, open: &Open) -> Result<bool, 
         let rebuilt = path.and_then(|p| state.session_for(&p).ok());
         (changed, rebuilt)
     };
+    // Step 3: the open comparison.
+    if cancelled() {
+        return Ok(None);
+    }
     if let Some(mut new) = rebuilt {
         let mut guard = open
             .0
             .lock()
             .map_err(|_| "the session is locked".to_owned())?;
+        // The check is made inside the lock: a restore holds this lock while it
+        // replaces the comparison, and it makes this job stale before that. A
+        // check before the lock would leave a gap between the check and the write.
+        if cancelled() {
+            return Ok(None);
+        }
         if let Some(old) = guard.as_ref() {
             // The rebuilt session takes the side order, the whitespace mode and
             // the encodings of the one on screen before the contents are
@@ -129,7 +169,7 @@ pub fn refresh_in(repo: &Mutex<Option<RepoState>>, open: &Open) -> Result<bool, 
             }
         }
     }
-    Ok(changed)
+    Ok(Some(changed))
 }
 
 fn emit_status(app: &tauri::AppHandle, dto: &LiveDto) {
@@ -143,11 +183,18 @@ fn emit_status(app: &tauri::AppHandle, dto: &LiveDto) {
 /// generation (an earlier repository) is dropped.
 fn refresh_and_tell(app: &tauri::AppHandle, generation: u64, announce: bool) {
     use tauri::{Emitter, Manager};
-    let result = refresh_in(&app.state::<Repository>().0, &app.state::<Open>());
     let live = app.state::<Live>();
-    if live.generation.load(Ordering::SeqCst) != generation {
+    let superseded = || live.generation.load(Ordering::SeqCst) != generation;
+    let result = refresh_in(
+        &app.state::<Repository>().0,
+        &app.state::<Open>(),
+        &superseded,
+    );
+    // A cancelled refresh, or one of an older repository, says nothing.
+    if superseded() || matches!(result, Ok(None)) {
         return;
     }
+    let result = result.map(|changed| changed.unwrap_or(false));
     let changed = matches!(result, Ok(true));
     if let Ok(mut guard) = live.state.lock()
         && let Some(state) = guard.as_mut()
@@ -243,6 +290,15 @@ pub fn start(app: &tauri::AppHandle, root: PathBuf) {
     });
 }
 
+/// Make the running refresh jobs stale. Call it before the repository is
+/// replaced, so a refresh of the old one cancels before it can write.
+pub fn invalidate(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    app.state::<Live>()
+        .generation
+        .fetch_add(1, Ordering::SeqCst);
+}
+
 /// The status, or `None` when no repository is watched.
 #[tauri::command]
 pub fn live_status(live: tauri::State<'_, Live>) -> Option<LiveDto> {
@@ -306,6 +362,11 @@ mod tests {
         assert!(ok, "git {args:?}");
     }
 
+    /// A refresh that is never cancelled, as a plain result.
+    fn refresh(repo: &Mutex<Option<RepoState>>, open: &Open) -> bool {
+        refresh_in(repo, open, &|| false).unwrap().unwrap()
+    }
+
     fn repo_with_a_change() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         git(d.path(), &["init", "-q", "-b", "main"]);
@@ -357,12 +418,12 @@ mod tests {
         let open = Open(Mutex::new(Some(first)));
 
         // Nothing changed: no refresh to show.
-        assert!(!refresh_in(&repo, &open).unwrap());
+        assert!(!refresh(&repo, &open));
 
         // The open file changes on disk, and another file appears.
         std::fs::write(d.path().join("a.txt"), "three\n").unwrap();
         std::fs::write(d.path().join("new.txt"), "n\n").unwrap();
-        assert!(refresh_in(&repo, &open).unwrap());
+        assert!(refresh(&repo, &open));
         let guard = open.0.lock().unwrap();
         let session = guard.as_ref().unwrap();
         assert_eq!(session.comparison().unwrap().head, "three\n");
@@ -398,7 +459,7 @@ mod tests {
         let repo = Mutex::new(Some(state));
         let open = Open(Mutex::new(Some(shown)));
         // Nothing changed on disk: the calm reconcile finds nothing to show.
-        assert!(!refresh_in(&repo, &open).unwrap());
+        assert!(!refresh(&repo, &open));
         let after = open
             .0
             .lock()
@@ -418,7 +479,7 @@ mod tests {
         );
         // A real change still shows, in the swapped order.
         std::fs::write(d.path().join("a.txt"), "three\n").unwrap();
-        assert!(refresh_in(&repo, &open).unwrap());
+        assert!(refresh(&repo, &open));
         let now = open
             .0
             .lock()
@@ -450,7 +511,7 @@ mod tests {
         let open = Open(Mutex::new(Some(session)));
         // The change is undone: the file is not in the list any more.
         std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
-        assert!(refresh_in(&repo, &open).unwrap());
+        assert!(refresh(&repo, &open));
         assert!(repo.lock().unwrap().as_ref().unwrap().files.is_empty());
         assert_eq!(
             open.0
@@ -467,8 +528,86 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_refresh_changes_nothing_that_comes_after_the_cancel() {
+        let d = repo_with_a_change();
+        let state = RepoState::open(d.path()).unwrap();
+        let session = state.session_for("a.txt").unwrap();
+        let repo = Mutex::new(Some(state));
+        let open = Open(Mutex::new(Some(session)));
+        // The file changes and a new file appears, so a full refresh has a lot to do.
+        std::fs::write(d.path().join("a.txt"), "three\n").unwrap();
+        std::fs::write(d.path().join("new.txt"), "n\n").unwrap();
+        let on_call = |n: usize| {
+            let calls = std::cell::Cell::new(0);
+            move || {
+                calls.set(calls.get() + 1);
+                calls.get() >= n
+            }
+        };
+        let files =
+            |repo: &Mutex<Option<RepoState>>| repo.lock().unwrap().as_ref().unwrap().files.len();
+        let head = |open: &Open| {
+            open.0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .comparison()
+                .unwrap()
+                .head
+        };
+        // Cancelled after the scan, or inside the lock: nothing is written.
+        for n in [1, 2] {
+            let cancel = on_call(n);
+            assert_eq!(refresh_in(&repo, &open, &cancel).unwrap(), None, "call {n}");
+            assert_eq!(files(&repo), 1, "the list stays");
+            assert_eq!(head(&open), "two\n", "the comparison stays");
+        }
+        // Cancelled before the open comparison, or inside its lock (the check that
+        // closes the gap before the write): the list of this repository is
+        // current, the comparison on screen is left as it was.
+        for n in [3, 4] {
+            let cancel = on_call(n);
+            assert_eq!(refresh_in(&repo, &open, &cancel).unwrap(), None, "call {n}");
+            assert_eq!(files(&repo), 2);
+            assert_eq!(head(&open), "two\n");
+        }
+        // A refresh that is not cancelled finishes the job.
+        assert_eq!(refresh_in(&repo, &open, &|| false).unwrap(), Some(true));
+        assert_eq!(head(&open), "three\n");
+    }
+
+    #[test]
+    fn a_refresh_of_an_older_repository_does_not_write_into_a_newer_one() {
+        let first = repo_with_a_change();
+        let second = repo_with_a_change();
+        let state = RepoState::open(first.path()).unwrap();
+        let repo = Mutex::new(Some(state));
+        let open = Open::default();
+        // While the refresh of the first repository runs, the second is opened.
+        let swapped = std::cell::Cell::new(false);
+        let cancel = || {
+            if !swapped.replace(true) {
+                // The first check is after the scan: replace the repository now.
+                *repo.lock().unwrap() = Some(RepoState::open(second.path()).unwrap());
+            }
+            false
+        };
+        std::fs::write(first.path().join("extra.txt"), "x\n").unwrap();
+        assert_eq!(refresh_in(&repo, &open, &cancel).unwrap(), None);
+        let guard = repo.lock().unwrap();
+        let state = guard.as_ref().unwrap();
+        assert_eq!(state.root, second.path().canonicalize().unwrap());
+        assert_eq!(
+            state.files.len(),
+            1,
+            "the list of the second repository stays"
+        );
+    }
+
+    #[test]
     fn with_no_repository_a_refresh_does_nothing() {
         let repo = Mutex::new(None);
-        assert!(!refresh_in(&repo, &Open::default()).unwrap());
+        assert!(!refresh(&repo, &Open::default()));
     }
 }
