@@ -14,16 +14,23 @@ use std::path::Path;
 /// How often a read of a file that keeps changing is tried before it fails.
 const STABLE_READ_ATTEMPTS: u32 = 3;
 
-/// The part of the metadata that a write changes.
-fn stamp(path: &Path) -> std::io::Result<(u64, Option<std::time::SystemTime>)> {
+/// The part of the metadata that a write changes, and whether the path is a
+/// regular file.
+fn stamp(path: &Path) -> std::io::Result<(u64, Option<std::time::SystemTime>, bool)> {
     let m = std::fs::metadata(path)?;
-    Ok((m.len(), m.modified().ok()))
+    Ok((m.len(), m.modified().ok(), m.is_file()))
 }
 
-/// Read a file as one consistent snapshot (L-03). The size and the modification
-/// time are the same before and after the read, and the bytes have that size.
-/// A file that changed during the read is read again, a few times, and then the
-/// read fails with a message, so a half-written file never becomes a snapshot.
+/// Read a file as one consistent snapshot (L-03), as far as the metadata can
+/// tell. The size and the modification time are the same before and after the
+/// read, and the bytes have that size. A file that changed during the read is
+/// read again, a few times, and then the read fails with a message, so a
+/// half-written file does not become a snapshot. A change that keeps the size and
+/// the time (a coarse clock) is not seen.
+///
+/// A path that is not a regular file (a pipe from `<(command)`, a device), and a
+/// file that reports the size 0 (`/proc` files), have no size to check against.
+/// They are read once, as before, because a second read of a pipe gives nothing.
 pub fn read_stable(path: &Path) -> std::io::Result<Vec<u8>> {
     read_stable_with(path, STABLE_READ_ATTEMPTS, |p| std::fs::read(p))
 }
@@ -35,6 +42,9 @@ fn read_stable_with(
 ) -> std::io::Result<Vec<u8>> {
     for attempt in 0..attempts {
         let before = stamp(path)?;
+        if !before.2 || before.0 == 0 {
+            return read(path);
+        }
         let bytes = read(path)?;
         let after = stamp(path)?;
         if before == after && bytes.len() as u64 == before.0 {
@@ -500,6 +510,51 @@ mod stable_read_tests {
         // A reader that gets a torn result (3 of 6 bytes) every time must fail.
         let e = read_stable_with(&p, 2, |_| Ok(b"abc".to_vec())).unwrap_err();
         assert!(e.to_string().contains("changed while it was read"));
+    }
+
+    #[test]
+    fn an_empty_file_is_read_once_and_is_empty() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("empty");
+        std::fs::write(&p, "").unwrap();
+        let mut reads = 0;
+        let bytes = read_stable_with(&p, 3, |p| {
+            reads += 1;
+            std::fs::read(p)
+        })
+        .unwrap();
+        assert_eq!((bytes.len(), reads), (0, 1));
+    }
+
+    /// `diffy <(git show a:f) <(git show b:f)` gives a pipe. It reports the size
+    /// 0 and can be read once: a retry would read nothing and give an empty file.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_read_once_with_all_its_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let fifo = d.path().join("pipe");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let writer = {
+            let fifo = fifo.clone();
+            std::thread::spawn(move || std::fs::write(fifo, "from a pipe\n").unwrap())
+        };
+        assert_eq!(read_stable(&fifo).unwrap(), b"from a pipe\n");
+        writer.join().unwrap();
+    }
+
+    /// A `/proc` file reports the size 0 and has a real content: it must not be
+    /// refused as "changed while it was read".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_that_reports_size_zero_is_read_without_a_stability_error() {
+        let bytes = read_stable(Path::new("/proc/self/status")).unwrap();
+        assert!(!bytes.is_empty());
     }
 
     #[test]
