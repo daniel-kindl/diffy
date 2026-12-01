@@ -371,6 +371,7 @@ mod tests {
             Whitespace::All,
             "the view choice stays"
         );
+        assert!(session.ignore_cr(), "the CR option stays");
         drop(guard);
         let paths: Vec<_> = repo
             .lock()

@@ -870,6 +870,39 @@ mod tests {
     }
 
     #[test]
+    fn the_cr_option_handles_a_last_line_without_a_line_end_and_a_double_cr_and_other_modes() {
+        let n = |base: &str, head: &str, whitespace: Whitespace, ignore_cr: bool| {
+            compare_view(
+                CompareInput {
+                    base: base.into(),
+                    head: head.into(),
+                },
+                ViewOptions {
+                    whitespace,
+                    ignore_cr,
+                },
+            )
+            .unwrap()
+            .hunks
+            .len()
+        };
+        use Whitespace::*;
+        // A last line "a\r" without a line end equals "a" when the CR is ignored.
+        assert_eq!(n("x\na", "x\na\r", Exact, true), 0);
+        assert_eq!(n("x\na", "x\na\r", Exact, false), 1);
+        // A last line that is only a CR is still a line: it differs from no line.
+        assert_eq!(n("x\n\r", "x\n", Exact, true), 1);
+        assert_eq!(n("x\n\r", "x\n\r", Exact, true), 0);
+        // Only one CR is ignored in the exact mode, and the trailing mode ignores both.
+        assert_eq!(n("a\n", "a\r\r\n", Exact, true), 1);
+        assert_eq!(n("a\n", "a\r\r\n", Trailing, true), 0);
+        // With another mode the option adds nothing that the mode did not already do,
+        // and the two together still show a real change.
+        assert_eq!(n("a  b\n", "a b\r\n", Amount, true), 0);
+        assert_eq!(n("a  b\n", "a c\r\n", Amount, true), 1);
+    }
+
+    #[test]
     fn a_newly_opened_text_keeps_the_cr_option_and_a_session_holds_it() {
         let l = Snapshot::new(diffy_comparison::Source::File("l".into()), b"a\n".to_vec());
         let r = Snapshot::new(diffy_comparison::Source::File("r".into()), b"a\n".to_vec());
