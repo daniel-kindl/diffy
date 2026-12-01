@@ -327,7 +327,8 @@ fn reading_the_attributes_runs_no_filter_and_changes_nothing() {
     let mut text = fs::read_to_string(&cfg).unwrap();
     text.push_str(&format!(
         "[filter \"evil\"]\n\tclean = touch {0}\n\tsmudge = touch {0}\n",
-        marker.display()
+        // A backslash starts an escape in a Git config value.
+        marker.display().to_string().replace('\\', "/")
     ));
     fs::write(&cfg, text).unwrap();
     fs::write(
