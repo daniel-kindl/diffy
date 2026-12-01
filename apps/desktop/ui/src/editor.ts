@@ -86,6 +86,9 @@ export function setEditorTheme(dark: boolean): void {
   const plain = asHex(css.getPropertyValue("--s-surface")) ?? (dark ? "#111827" : "#ffffff");
   // A token that is not a plain color (forced colors) falls back to the surface.
   const read = (name: string) => asHex(css.getPropertyValue(name)) ?? plain;
+  // A stripe in forced colors still needs a color that differs from the surface.
+  const mark = (name: string) =>
+    asHex(css.getPropertyValue(name)) ?? (dark ? "#ffffff" : "#000000");
   const name = dark ? "diffy-dark" : "diffy-light";
   monaco.editor.defineTheme(
     name,
@@ -99,9 +102,9 @@ export function setEditorTheme(dark: boolean): void {
         collapsed: read("--c-line-collapsed-bg"),
       },
       {
-        added: read("--c-mark-added"),
-        removed: read("--c-mark-removed"),
-        modified: read("--c-mark-modified"),
+        added: mark("--c-mark-added"),
+        removed: mark("--c-mark-removed"),
+        modified: mark("--c-mark-modified"),
       },
     ),
   );
@@ -183,7 +186,7 @@ function buildEditors(
   collapsed: ReturnType<typeof collapseSideBySide> | undefined,
   expand: (run: number, line: number, side: "left" | "right") => void,
 ): ComparisonView {
-  const left = create(leftEl, base, "Base", path);
+  const left = create(leftEl, base, "Base", path, true);
   const right = create(rightEl, head, "Head", path, true);
   if (collapsed) {
     const label = (numbers: (number | null)[]) => (n: number) => numbers[n - 1]?.toString() ?? "";
