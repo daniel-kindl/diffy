@@ -59,14 +59,20 @@ jobs:
         working-directory: apps/desktop/ui
         run: npm ci
 
-      # The Tauri CLI runs the UI build (beforeBuildCommand) in this folder and
-      # finds apps/desktop/tauri.conf.json above it. The linuxdeploy tool of the
-      # bundler runs without FUSE.
-      - name: Build the AppImage
+      # The Tauri CLI finds tauri.conf.json in the folder it runs in and below, so
+      # it runs in apps/desktop. Its beforeBuildCommand would run `npm run build`
+      # there, where there is no package.json, so the UI is built in its own step
+      # and the command is cleared for this run.
+      - name: Build the UI
         working-directory: apps/desktop/ui
+        run: npm run build
+
+      # The linuxdeploy tool of the bundler runs without FUSE.
+      - name: Build the AppImage
+        working-directory: apps/desktop
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: npx tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]}}'
+        run: ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]},"build":{"beforeBuildCommand":""}}'
 
       - name: List the AppImage
         run: ls -l target/release/bundle/appimage/
