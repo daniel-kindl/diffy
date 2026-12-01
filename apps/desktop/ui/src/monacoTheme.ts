@@ -69,7 +69,14 @@ export interface ThemeData {
 
 const strip = (hex: string) => hex.replace("#", "");
 
-export function buildTheme(dark: boolean, bg: LineBackgrounds): ThemeData {
+/** The colors of the change marks in the minimap. They are not text. */
+export interface ChangeMarks {
+  added: string;
+  removed: string;
+  modified: string;
+}
+
+export function buildTheme(dark: boolean, bg: LineBackgrounds, marks?: ChangeMarks): ThemeData {
   const all = [bg.plain, bg.added, bg.removed, bg.modified, bg.collapsed];
   const towards = dark ? "white" : "black";
   const fix = (c: string) => ensureContrast(c, all, MIN_CONTRAST, towards);
@@ -93,6 +100,11 @@ export function buildTheme(dark: boolean, bg: LineBackgrounds): ThemeData {
     ],
     colors: {
       "editor.background": bg.plain,
+      ...(marks && {
+        "minimapGutter.addedBackground": marks.added,
+        "minimapGutter.deletedBackground": marks.removed,
+        "minimapGutter.modifiedBackground": marks.modified,
+      }),
       "editor.foreground": fix(dark ? "#d4d4d4" : "#000000"),
       // Retain these non-token defaults from the two standalone base themes.
       "editor.inactiveSelectionBackground": dark ? "#3a3d41" : "#e5ebf1",

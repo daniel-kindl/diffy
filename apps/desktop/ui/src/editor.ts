@@ -24,6 +24,7 @@ function create(
   text: string,
   label: string,
   path: string,
+  minimap = false,
 ): monaco.editor.IStandaloneCodeEditor {
   const editor = monaco.editor.create(el, {
     value: text,
@@ -32,7 +33,8 @@ function create(
     readOnlyMessage: { value: "This comparison is read-only." },
     fontFamily: FONT_FAMILY,
     automaticLayout: true,
-    minimap: { enabled: false },
+    // The difference minimap (C-05): a stripe in the minimap for each change.
+    minimap: { enabled: minimap, renderCharacters: false, showSlider: "always" },
     scrollBeyondLastLine: false,
     renderLineHighlight: "none",
     accessibilitySupport: "on",
@@ -49,6 +51,17 @@ function create(
   return editor;
 }
 
+function minimapMark(
+  kind: "added" | "removed" | "modified",
+): monaco.editor.IModelDecorationMinimapOptions {
+  const id = {
+    added: "minimapGutter.addedBackground",
+    removed: "minimapGutter.deletedBackground",
+    modified: "minimapGutter.modifiedBackground",
+  }[kind];
+  return { color: { id }, position: monaco.editor.MinimapPosition.Gutter };
+}
+
 function toMonaco(ds: LineDecoration[]): monaco.editor.IModelDeltaDecoration[] {
   return ds.map((d) => ({
     range: new monaco.Range(d.startLine, 1, d.endLine, 1),
@@ -57,6 +70,7 @@ function toMonaco(ds: LineDecoration[]): monaco.editor.IModelDeltaDecoration[] {
       className: `diffy-line-${d.kind}`,
       // A mark in the gutter, so no change relies on color alone.
       linesDecorationsClassName: `diffy-mark-${d.kind}`,
+      minimap: minimapMark(d.kind),
     } satisfies monaco.editor.IModelDecorationOptions,
   }));
 }
@@ -72,16 +86,27 @@ export function setEditorTheme(dark: boolean): void {
   const plain = asHex(css.getPropertyValue("--s-surface")) ?? (dark ? "#111827" : "#ffffff");
   // A token that is not a plain color (forced colors) falls back to the surface.
   const read = (name: string) => asHex(css.getPropertyValue(name)) ?? plain;
+  // A stripe in forced colors still needs a color that differs from the surface.
+  const mark = (name: string) =>
+    asHex(css.getPropertyValue(name)) ?? (dark ? "#ffffff" : "#000000");
   const name = dark ? "diffy-dark" : "diffy-light";
   monaco.editor.defineTheme(
     name,
-    buildTheme(dark, {
-      plain,
-      added: read("--c-line-added-bg"),
-      removed: read("--c-line-removed-bg"),
-      modified: read("--c-line-modified-bg"),
-      collapsed: read("--c-line-collapsed-bg"),
-    }),
+    buildTheme(
+      dark,
+      {
+        plain,
+        added: read("--c-line-added-bg"),
+        removed: read("--c-line-removed-bg"),
+        modified: read("--c-line-modified-bg"),
+        collapsed: read("--c-line-collapsed-bg"),
+      },
+      {
+        added: mark("--c-mark-added"),
+        removed: mark("--c-mark-removed"),
+        modified: mark("--c-mark-modified"),
+      },
+    ),
   );
   monaco.editor.setTheme(name);
 }
@@ -161,8 +186,8 @@ function buildEditors(
   collapsed: ReturnType<typeof collapseSideBySide> | undefined,
   expand: (run: number, line: number, side: "left" | "right") => void,
 ): ComparisonView {
-  const left = create(leftEl, base, "Base", path);
-  const right = create(rightEl, head, "Head", path);
+  const left = create(leftEl, base, "Base", path, true);
+  const right = create(rightEl, head, "Head", path, true);
   if (collapsed) {
     const label = (numbers: (number | null)[]) => (n: number) => numbers[n - 1]?.toString() ?? "";
     left.updateOptions({ lineNumbers: label(collapsed.baseNumbers) });
@@ -301,7 +326,7 @@ export function showUnified(
   const all = unifiedLines(base, head, hunks);
   // Unchanged runs collapse to a marker line by default (Q82). A change is never hidden.
   const lines = collapse ? collapseUnchanged(all) : all;
-  const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path);
+  const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path, true);
   editor.updateOptions({
     // The number column shows the base and the head number of each line.
     lineNumbers: (n: number) => lineLabel(lines[n - 1]),
@@ -323,6 +348,7 @@ export function showUnified(
                     isWholeLine: true,
                     className: `diffy-line-${l.kind}`,
                     linesDecorationsClassName: `diffy-mark-${l.kind}`,
+                    minimap: minimapMark(l.kind),
                   } satisfies monaco.editor.IModelDecorationOptions),
           },
         ],
