@@ -72,8 +72,10 @@ fn run(name: &str, base: &[String], head: &[String], runs: usize) {
     let mapped = map_anchors(&b, &h).iter().filter(|m| m.is_some()).count();
     let map_ms = t.elapsed().as_secs_f64() * 1000.0;
     times.sort_by(|a, b| a.total_cmp(b));
+    // The 95th percentile by the nearest rank. With 5 runs it is the maximum.
+    let p95 = times[(times.len() * 95).div_ceil(100).max(1) - 1];
     println!(
-        "{{\"case\":\"{name}\",\"bytes\":{},\"lines\":{},\"hunks\":{hunks},\"canonical_ms_median\":{:.1},\"canonical_ms_max\":{:.1},\"anchor_map_ms\":{map_ms:.1},\"anchors_mapped\":{mapped},\"peak_rss_kib\":{}}}",
+        "{{\"case\":\"{name}\",\"bytes\":{},\"lines\":{},\"hunks\":{hunks},\"canonical_ms_median\":{:.1},\"canonical_ms_p95\":{p95:.1},\"canonical_ms_max\":{:.1},\"anchor_map_ms\":{map_ms:.1},\"anchors_mapped\":{mapped},\"peak_rss_kib\":{}}}",
         b.len(),
         base.len(),
         times[times.len() / 2],
@@ -89,6 +91,8 @@ fn main() {
         .unwrap_or(5);
     let small = text(1 << 20, 80, 1);
     run("1mb_100_changes", &small, &edit(&small, 100), runs);
+    let ten = text(10 << 20, 80, 4);
+    run("10mb_1000_changes", &ten, &edit(&ten, 1_000), runs);
     let lines = text(100_000 * 80, 80, 2);
     run("10000_changed_lines", &lines, &edit(&lines, 10_000), runs);
     let big = text(50 << 20, 80, 3);
