@@ -287,7 +287,11 @@ function renderListing(l: Listing): void {
     button.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  ${name}`;
     // The name has no folder in the tree, so the label has the full path. The
     // mark has a check and a word for assistive technology, not only a style.
-    button.setAttribute("aria-label", f.reviewed ? `${f.path}, reviewed` : f.path);
+    // The name starts with the visible status, so a voice command that says the
+    // visible text still finds the button.
+    const status = `${f.status.charAt(0).toUpperCase()}${f.status.slice(1)}`;
+    button.setAttribute("aria-label", `${status}, ${f.path}${f.reviewed ? ", reviewed" : ""}`);
+    button.dataset["path"] = f.path;
     if (f.reviewed) button.classList.add("reviewed");
     button.title = f.path;
     button.disabled = comparisonChangePending;
@@ -309,10 +313,16 @@ function renderListing(l: Listing): void {
   const folderItem = (folder: TreeFolder<FileEntry>): HTMLLIElement => {
     const li = document.createElement("li");
     const details = document.createElement("details");
-    // Open at first: a reviewer should not have to hunt for the changes.
-    details.open = true;
+    // Open at first: a reviewer should not have to hunt for the changes. A
+    // folder that the person closed stays closed after a refresh.
+    details.open = !closedFolders.has(folder.path);
+    details.addEventListener("toggle", () => {
+      if (details.open) closedFolders.delete(folder.path);
+      else closedFolders.add(folder.path);
+    });
     const summary = document.createElement("summary");
-    summary.textContent = `${folder.name}/ (${String(folder.count)})`;
+    summary.dataset["folder"] = folder.path;
+    summary.textContent = `${folder.name}/ (${String(folder.count)} ${folder.count === 1 ? "file" : "files"})`;
     const inner = document.createElement("ul");
     inner.append(
       ...folder.folders.map(folderItem),
@@ -323,10 +333,39 @@ function renderListing(l: Listing): void {
     return li;
   };
   const tree = buildTree(l.files, (f) => f.path);
+  const focused = focusedEntry();
   list.replaceChildren(
     ...tree.folders.map(folderItem),
     ...tree.files.map((f) => fileItem(f.item, f.name)),
   );
+  restoreFocus(list, focused);
+}
+
+// The folders that the person closed, by full path.
+const closedFolders = new Set<string>();
+
+/** The path of the file button or the folder that has the focus, if one has. */
+function focusedEntry(): { attribute: "path" | "folder"; value: string } | undefined {
+  const active = document.activeElement as HTMLElement | null | undefined;
+  const path = active?.dataset?.["path"];
+  if (path !== undefined) return { attribute: "path", value: path };
+  const folder = active?.dataset?.["folder"];
+  return folder === undefined ? undefined : { attribute: "folder", value: folder };
+}
+
+/** A refresh builds the list again: put the focus back on the same entry. */
+function restoreFocus(
+  list: HTMLElement,
+  entry: { attribute: "path" | "folder"; value: string } | undefined,
+): void {
+  if (!entry) return;
+  const all = list.querySelectorAll?.<HTMLElement>("[data-path],[data-folder]") ?? [];
+  for (const el of Array.from(all)) {
+    if (el.dataset[entry.attribute] === entry.value) {
+      el.focus();
+      return;
+    }
+  }
 }
 
 const statusFilter = document.getElementById("status-filter") as HTMLSelectElement | null;
