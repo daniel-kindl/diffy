@@ -212,6 +212,7 @@ fn run_app(launch: cli::Launch) {
             ipc::current_comparison,
             ipc::select_encoding,
             ipc::select_whitespace,
+            ipc::select_ignore_cr,
             ipc::swap_sides,
             ipc::repository_files,
             ipc::open_repository_file,

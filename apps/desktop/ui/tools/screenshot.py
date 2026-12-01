@@ -27,7 +27,7 @@ STUB = """
   headLines.splice(33, 0, "    let extra = 0;");
   const head = headLines.join("\\n") + "\\n";
   const data = {
-    current_comparison: { whitespace: 'exact', base, head, sides: [
+    current_comparison: { whitespace: 'exact', ignore_cr: false, base, head, sides: [
       { label: "HEAD:src/main.rs", encoding: "UTF-8", encoding_override: "", first_error: null },
       { label: "src/main.rs", encoding: "UTF-8", encoding_override: "", first_error: null }],
       hunks: [ { base: {start: 19, end: 20}, head: {start: 19, end: 20} },
@@ -55,6 +55,12 @@ STUB = """
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
       if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
+      if (cmd === 'select_ignore_cr') {
+        const c = JSON.parse(JSON.stringify(data.current_comparison));
+        c.ignore_cr = args.ignore;
+        if (args.ignore) c.hunks = [c.hunks[1]];
+        return c;
+      }
       if (cmd === 'select_whitespace') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.whitespace = args.mode;

@@ -352,6 +352,7 @@ mod tests {
         let state = RepoState::open(d.path()).unwrap();
         let mut first = state.session_for("a.txt").unwrap();
         first.set_whitespace(Whitespace::All);
+        first.set_ignore_cr(true);
         let repo = Mutex::new(Some(state));
         let open = Open(Mutex::new(Some(first)));
 
@@ -370,6 +371,7 @@ mod tests {
             Whitespace::All,
             "the view choice stays"
         );
+        assert!(session.ignore_cr(), "the CR option stays");
         drop(guard);
         let paths: Vec<_> = repo
             .lock()
