@@ -570,6 +570,45 @@ pub fn pull_request_id(json: &str, number: u64) -> Result<Option<u64>, serde_jso
     Ok(list.iter().find(|p| p.number == number).map(|p| p.id))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateJson {
+    head_commit_hash: String,
+    target_head_commit_hash: String,
+}
+
+/// The two commits that define the current revision of a pull request.
+/// The base to compare is the merge base of these two, which the caller
+/// computes with Git (`diffy-git`): `baseCommitHash` of the pull request
+/// object is set once, when the pull request opens, so it is stale after the
+/// target branch moves. OneDev's own diff uses the merge base of the target
+/// head and the head (`DefaultPullRequestService.getComparisonBase`,
+/// v17.2.4), so inline comments fall in OneDev's hunks only with that base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevisionPoints {
+    pub head: String,
+    pub target_head: String,
+}
+
+/// Read `GET /~api/pulls/{id}/updates` (O-02) and give the points of the
+/// latest update. The updates are sorted by entity ID, oldest first
+/// (`PullRequest.getSortedUpdates` and `AbstractEntity.compareTo`), and
+/// OneDev's own `getLatestUpdate` takes the last one. The field names come
+/// from the `PullRequestUpdate` entity, not from a recorded answer, so O-06
+/// (#152) confirms them. A pull request with no update is an error.
+pub fn revision_points(updates: &str) -> Result<RevisionPoints, serde_json::Error> {
+    use serde::de::Error;
+    let updates: Vec<UpdateJson> = serde_json::from_str(updates)?;
+    let latest = updates
+        .into_iter()
+        .next_back()
+        .ok_or_else(|| serde_json::Error::custom("the pull request has no update"))?;
+    Ok(RevisionPoints {
+        head: latest.head_commit_hash,
+        target_head: latest.target_head_commit_hash,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -991,5 +1030,18 @@ mod tests {
         assert_eq!(pull_request_id(json, 6).unwrap(), None);
         assert_eq!(pull_request_id("[]", 5).unwrap(), None);
         assert!(pull_request_id("{}", 5).is_err());
+    }
+
+    #[test]
+    fn the_points_are_the_head_and_the_target_head_of_the_latest_update() {
+        let updates = r#"[
+            {"id":1,"headCommitHash":"old","targetHeadCommitHash":"t1","date":"d"},
+            {"id":2,"headCommitHash":"new","targetHeadCommitHash":"t2","date":"d"}]"#;
+        let p = revision_points(updates).unwrap();
+        assert_eq!((p.head.as_str(), p.target_head.as_str()), ("new", "t2"));
+        assert!(revision_points("[]").is_err(), "no update");
+        assert!(revision_points(r#"[{"id":1,"headCommitHash":"h"}]"#).is_err());
+        assert!(revision_points(r#"[{"id":1,"targetHeadCommitHash":"t"}]"#).is_err());
+        assert!(revision_points("{}").is_err());
     }
 }
