@@ -4,7 +4,7 @@
 //! sit behind the [`Transport`] and [`CredentialStore`] traits, so the rules
 //! are tested without either. A token is only passed to the store and the
 //! transport. It is never in an [`Account`], in a `Debug` output or in an
-//! error. The response formats of the two calls are assumptions until O-06
+//! error. A host name must be ASCII (no IDN support yet). The response formats of the two calls are assumptions until O-06
 //! runs against a real server.
 
 use serde::Deserialize;
@@ -31,10 +31,7 @@ fn split_host(authority: &str) -> Result<(&str, Option<u16>), UrlError> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         let end = rest.find(']').ok_or(UrlError::Host)?;
         let inner = &rest[..end];
-        let ok = inner.contains(':')
-            && inner
-                .chars()
-                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.');
+        let ok = inner.parse::<std::net::Ipv6Addr>().is_ok();
         let after = &rest[end + 1..];
         let port = match after.strip_prefix(':') {
             Some(p) => Some(p),
@@ -50,9 +47,21 @@ fn split_host(authority: &str) -> Result<(&str, Option<u16>), UrlError> {
             Some((h, p)) => (h, Some(p)),
             None => (authority, None),
         };
-        let ok = !h.is_empty()
-            && h.chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '_');
+        // One trailing dot names the same host, so it is removed.
+        let h = h.strip_suffix('.').unwrap_or(h);
+        let label_ok = |l: &str| {
+            !l.is_empty()
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        };
+        let all_digits = |l: &str| l.bytes().all(|b| b.is_ascii_digit());
+        let labels: Vec<&str> = h.split('.').collect();
+        // A name of four numbers is an IPv4 address, and it must be valid.
+        let ipv4_shaped = labels.len() == 4 && labels.iter().all(|l| all_digits(l));
+        let ok = labels.iter().all(|l| label_ok(l))
+            && (!ipv4_shaped || h.parse::<std::net::Ipv4Addr>().is_ok());
         if !ok {
             return Err(UrlError::Host);
         }
@@ -356,6 +365,8 @@ mod tests {
         let n = |s| InstanceUrl::parse(s).unwrap().as_str().to_string();
         assert_eq!(n("https://H:443/"), "https://h");
         assert_eq!(n("http://h:80"), "http://h");
+        assert_eq!(n("https://h."), "https://h");
+        assert_eq!(n("https://10.0.0.1:8443"), "https://10.0.0.1:8443");
         assert_eq!(n("https://h:8443/od"), "https://h:8443/od");
         assert_eq!(n("https://[::1]:8443/"), "https://[::1]:8443");
         for bad in [
@@ -370,6 +381,14 @@ mod tests {
             "https://[]",
             "https://[::1]x",
             "https://h/a b",
+            "https://[:]",
+            "https://[:::::]",
+            "https://[1:2:3:4:5:6:7:8:9]",
+            "https://..",
+            "https://-",
+            "https://.h",
+            "https://_x-",
+            "https://999.999.999.999",
         ] {
             assert!(InstanceUrl::parse(bad).is_err(), "{bad}");
         }
