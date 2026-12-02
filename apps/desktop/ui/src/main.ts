@@ -25,6 +25,7 @@ import { selectedIdsForRefresh } from "./findingSelection";
 import { renameText, type RenameOutcome } from "./revisionText";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
+import { addProblem, describeServer, plainHttpNote, type ServerInstance } from "./servers";
 import { overviewText, type Overview } from "./overview";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
@@ -1474,6 +1475,146 @@ document.getElementById("paste-form")?.addEventListener("submit", (event) => {
       else pasteOpen?.focus();
     },
   );
+});
+
+// The servers that the person added (O-01, Q86). The token goes to Rust and
+// never comes back: the field is cleared as soon as the form is sent, and the
+// list shows only what the server said (as text, never as markup).
+const serversDialog = document.getElementById("servers") as HTMLDialogElement | null;
+const serversOpen = document.getElementById("servers-open") as HTMLButtonElement | null;
+const serversList = document.getElementById("servers-list");
+const serversEmpty = document.getElementById("servers-empty");
+const serversUrl = document.getElementById("servers-url") as HTMLInputElement | null;
+const serversToken = document.getElementById("servers-token") as HTMLInputElement | null;
+const serversHttp = document.getElementById("servers-http") as HTMLInputElement | null;
+const serversStatus = document.getElementById("servers-status");
+const serversAdd = document.getElementById("servers-add") as HTMLButtonElement | null;
+const serversClose = document.getElementById("servers-close") as HTMLButtonElement | null;
+const serverRemoveConfirm = new Confirm();
+let serversBusy = false;
+let serversShown: ServerInstance[] = [];
+
+function setServersBusy(busy: boolean): void {
+  serversBusy = busy;
+  if (serversAdd) serversAdd.disabled = busy;
+  if (serversClose) serversClose.disabled = busy;
+  if (serversUrl) serversUrl.readOnly = busy;
+  if (serversToken) serversToken.readOnly = busy;
+}
+
+function drawServers(): void {
+  if (!serversList) return;
+  serversList.replaceChildren();
+  serversEmpty?.toggleAttribute("hidden", serversShown.length > 0);
+  serversShown.forEach((server, index) => {
+    const item = document.createElement("li");
+    const name = document.createElement("strong");
+    name.textContent = server.url;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = serverRemoveConfirm.armedId === index ? "Click again to remove" : "Remove";
+    remove.setAttribute("aria-label", `${remove.textContent} ${server.url}`);
+    remove.addEventListener("click", () => removeServer(index));
+    item.append(name, " ", remove);
+    const about = document.createElement("span");
+    about.className = "server-note";
+    about.textContent = describeServer(server);
+    item.append(about);
+    const note = plainHttpNote(server);
+    if (note) {
+      const warn = document.createElement("span");
+      warn.className = "server-note";
+      warn.textContent = note;
+      item.append(warn);
+    }
+    serversList.append(item);
+  });
+}
+
+function refreshServers(): Promise<void> {
+  return invoke<ServerInstance[]>("list_instances")
+    .then((list) => {
+      serversShown = list;
+      serverRemoveConfirm.disarm();
+      drawServers();
+    })
+    .catch((e) => {
+      if (serversStatus) serversStatus.textContent = String(e);
+    });
+}
+
+function removeServer(index: number): void {
+  const server = serversShown[index];
+  if (!server || serversBusy) return;
+  const press = serverRemoveConfirm.press(index, performance.now());
+  if (press !== "confirm") {
+    drawServers();
+    if (press === "arm" && serversStatus) {
+      serversStatus.textContent = `Click Remove again to remove ${server.url} and its token.`;
+    }
+    return;
+  }
+  setServersBusy(true);
+  invoke("remove_instance", { url: server.url })
+    .then(() => {
+      if (serversStatus) serversStatus.textContent = `Removed ${server.url}.`;
+      return refreshServers();
+    })
+    .catch((e) => {
+      if (serversStatus) serversStatus.textContent = String(e);
+    })
+    .finally(() => setServersBusy(false));
+}
+
+serversOpen?.addEventListener("click", () => {
+  if (serversDialog?.open) return;
+  if (serversStatus) serversStatus.textContent = "";
+  serversDialog?.showModal();
+  serversUrl?.focus();
+  void refreshServers();
+});
+serversClose?.addEventListener("click", () => {
+  if (!serversBusy) serversDialog?.close();
+});
+serversDialog?.addEventListener("cancel", (event) => {
+  if (serversBusy) event.preventDefault();
+});
+serversDialog?.addEventListener("close", () => {
+  if (serversToken) serversToken.value = "";
+  if (serversHttp) serversHttp.checked = false;
+  serverRemoveConfirm.disarm();
+  serversOpen?.focus();
+});
+document.getElementById("servers-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!serversDialog?.open || serversBusy) return;
+  const url = serversUrl?.value ?? "";
+  const token = serversToken?.value ?? "";
+  const problem = addProblem(url, token);
+  if (problem) {
+    if (serversStatus) serversStatus.textContent = problem;
+    return;
+  }
+  // The token leaves the page now: a retry needs it typed again.
+  if (serversToken) serversToken.value = "";
+  setServersBusy(true);
+  if (serversStatus) serversStatus.textContent = "Checking the server…";
+  invoke<ServerInstance>("add_onedev_instance", {
+    input: { url, token, accept_plain_http: serversHttp?.checked ?? false },
+  })
+    .then((added) => {
+      if (serversStatus) serversStatus.textContent = `Added ${added.url}.`;
+      if (serversUrl) serversUrl.value = "";
+      if (serversHttp) serversHttp.checked = false;
+      return refreshServers();
+    })
+    .catch((e) => {
+      if (serversStatus) serversStatus.textContent = String(e);
+    })
+    .finally(() => {
+      setServersBusy(false);
+      serversToken?.focus();
+    });
 });
 
 // Go to a line by the number that the view shows (C-06). Monaco's own control

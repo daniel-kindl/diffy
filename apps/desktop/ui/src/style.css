@@ -302,6 +302,28 @@ dialog textarea {
   background: var(--s-surface);
   border: 1px solid var(--s-border);
 }
+dialog input[type="text"],
+dialog input[type="password"] {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 2px 4px;
+  color: var(--s-text);
+  background: var(--s-surface);
+  border: 1px solid var(--s-border);
+}
+/* The servers list: the address and its Remove button on one line, and the
+   description and the warning each on a line of their own. */
+#servers-list {
+  padding-left: 1.2rem;
+}
+#servers-list li {
+  margin: 8px 0;
+}
+#servers-list .server-note {
+  display: block;
+}
 dialog button {
   font: inherit;
   color: var(--c-explorer-fg);

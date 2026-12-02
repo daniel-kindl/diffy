@@ -19,6 +19,7 @@
       ></label>
       <button id="swap" type="button">Swap sides</button>
       <button id="paste-open" type="button">Paste text</button>
+      <button id="servers-open" type="button">Servers</button>
       <button id="save-session" type="button">Save session</button>
       <select id="sessions" aria-label="Saved sessions" disabled></select>
       <button id="restore-session" type="button" disabled>Restore session</button>
@@ -109,6 +110,31 @@
         <p id="paste-status" role="status"></p>
         <button type="submit" id="paste-compare" value="compare">Compare</button>
         <button type="button" id="paste-cancel">Cancel</button>
+      </form>
+    </dialog>
+    <dialog id="servers" aria-labelledby="servers-title">
+      <h2 id="servers-title">Servers</h2>
+      <ul id="servers-list" aria-label="Added servers"></ul>
+      <p id="servers-empty" hidden>No server is added yet.</p>
+      <form id="servers-form">
+        <h3>Add a OneDev server</h3>
+        <label
+          >Address
+          <input
+            id="servers-url"
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            placeholder="https://onedev.example.com"
+        /></label>
+        <label>Access token <input id="servers-token" type="password" autocomplete="off" /></label>
+        <label
+          ><input id="servers-http" type="checkbox" /> I accept that a plain http address sends the
+          token in clear text</label
+        >
+        <p id="servers-status" role="status"></p>
+        <button type="submit" id="servers-add">Add server</button>
+        <button type="button" id="servers-close">Close</button>
       </form>
     </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>

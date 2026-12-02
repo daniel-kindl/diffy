@@ -252,6 +252,44 @@ SCENARIO = r"""
     $('paste-compare').click(); await sleep(1500);
     return (!$('paste').open && $('status').textContent.includes('Pasted text')) || 'open: ' + $('paste').open + ' / ' + $('status').textContent;
   });
+  await step('the servers dialog lists the servers, with the warning for plain http', async () => {
+    $('servers-open').click(); await sleep(800);
+    if (!$('servers').open) return 'the dialog did not open';
+    const text = $('servers-list').textContent;
+    const ok = text.includes('https://onedev.example') && text.includes('signed in as ada')
+      && text.includes('signed out') && text.includes('clear text');
+    return ok || text;
+  });
+  await step('adding a server sends the token once and clears the field', async () => {
+    await type($('servers-url'), 'https://new.example');
+    await type($('servers-token'), 'tok-123');
+    $('servers-add').click(); await sleep(800);
+    const c = lastCall('add_onedev_instance');
+    const i = c && c.input;
+    const sent = i && i.url === 'https://new.example' && i.token === 'tok-123' && i.accept_plain_http === false;
+    return (sent && $('servers-token').value === '' && $('servers-status').textContent.includes('Added')) || JSON.stringify(c) + ' / ' + $('servers-token').value + ' / ' + $('servers-status').textContent;
+  });
+  await step('the form asks for the token before it sends', async () => {
+    const before = called('add_onedev_instance').length;
+    await type($('servers-url'), 'https://other.example');
+    $('servers-add').click(); await sleep(500);
+    return (called('add_onedev_instance').length === before && $('servers-status').textContent.includes('access token')) || $('servers-status').textContent;
+  });
+  await step('Remove needs a second click, and a click that comes too fast does nothing', async () => {
+    const button = () => $('servers-list').querySelector('button');
+    button().click();                       // arms
+    button().click(); await sleep(100);     // too fast: ignored
+    const early = called('remove_instance').length;
+    const armed = button().textContent;
+    await sleep(500);
+    button().click(); await sleep(800);     // confirms
+    const c = lastCall('remove_instance');
+    return (early === 0 && armed.includes('again') && c && c.url === 'https://onedev.example') || early + ' ' + armed + ' ' + JSON.stringify(c);
+  });
+  await step('the servers dialog closes and clears the token', async () => {
+    $('servers-close').click(); await sleep(400);
+    return (!$('servers').open && $('servers-token').value === '') || 'open: ' + $('servers').open;
+  });
   await step('the revision form reports what it compares', async () => {
     $('revisions').open = true;
     await type($('rev-base'), 'main'); await type($('rev-head'), 'topic');
