@@ -618,22 +618,33 @@ impl RepoState {
             return Err(format!("{path} is not a changed file"));
         }
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
-        // A submodule is compared by its commit, as `git diff` shows it.
+        // A submodule is compared by its commit, as `git diff` shows it. A side
+        // that is not a submodule keeps its own content: a submodule that was
+        // replaced by a file, or a file by a submodule, shows both as they are.
         let old = repo.submodule_commit("HEAD", path).ok().flatten();
         let new = repo.submodule_worktree_commit(path).ok().flatten();
         if old.is_some() || new.is_some() {
-            let text = |id: Option<String>| {
-                id.map_or(String::new(), |id| format!("Subproject commit {id}\n"))
+            let line = |id: &str| format!("Subproject commit {id}\n").into_bytes();
+            let base = match &old {
+                Some(id) => line(id),
+                None => repo
+                    .read_file("HEAD", path)
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_default(),
+            };
+            let head = match &new {
+                Some(id) => line(id),
+                None => repo
+                    .read_worktree_file(path)
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_default(),
             };
             return Ok(Session::new(
                 Snapshot::new(
                     diffy_comparison::Source::GitObject(format!("HEAD:{path}")),
-                    text(old).into_bytes(),
+                    base,
                 ),
-                Snapshot::new(
-                    diffy_comparison::Source::File(path.to_owned()),
-                    text(new).into_bytes(),
-                ),
+                Snapshot::new(diffy_comparison::Source::File(path.to_owned()), head),
             )
             .with_repo_path(path));
         }
@@ -775,6 +786,40 @@ mod repo_path_tests {
         assert!(c.head.starts_with("Subproject commit "), "{}", c.head);
         assert_ne!(c.base, c.head);
         assert_eq!(c.hunks.len(), 1);
+    }
+
+    #[test]
+    fn a_submodule_replaced_by_a_file_shows_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let (inner, outer) = (temp.path().join("inner"), temp.path().join("outer"));
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::create_dir(&outer).unwrap();
+        git(&inner, &["init", "-q", "-b", "main"]);
+        std::fs::write(inner.join("f"), "a\n").unwrap();
+        git(&inner, &["add", "."]);
+        git(&inner, &["commit", "-q", "-m", "i1"]);
+        git(&outer, &["init", "-q", "-b", "main"]);
+        git(
+            &outer,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                inner.to_str().unwrap(),
+                "sub",
+            ],
+        );
+        git(&outer, &["commit", "-q", "-m", "s1"]);
+        // The submodule folder is replaced by a plain file of the same name.
+        std::fs::remove_dir_all(outer.join("sub")).unwrap();
+        std::fs::write(outer.join("sub"), "now a file\n").unwrap();
+        let state = RepoState::open(&outer).unwrap();
+        let session = state.session_for("sub").unwrap();
+        let c = session.comparison().unwrap();
+        assert!(c.base.starts_with("Subproject commit "), "{}", c.base);
+        assert_eq!(c.head, "now a file\n");
     }
 
     #[test]

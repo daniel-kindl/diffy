@@ -356,7 +356,12 @@ impl Repo {
         let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
             return Ok(None);
         };
-        if std::fs::symlink_metadata(dir.join(".git")).is_err() {
+        // Only a regular `.git` file or a `.git` folder: not a link, and not a
+        // FIFO or a device that could block the read.
+        let own_git = std::fs::symlink_metadata(dir.join(".git"))
+            .map(|m| m.is_dir() || m.is_file())
+            .unwrap_or(false);
+        if !own_git {
             return Ok(None);
         }
         let inner = Repo::discover(&dir)?;
