@@ -4,8 +4,9 @@
 //! sit behind the [`Transport`] and [`CredentialStore`] traits, so the rules
 //! are tested without either. A token is only passed to the store and the
 //! transport. It is never in an [`Account`], in a `Debug` output or in an
-//! error. A host name must be ASCII (no IDN support yet). The response formats of the two calls are assumptions until O-06
-//! runs against a real server.
+//! error. A host name must be ASCII (no IDN support yet). The response
+//! formats of the two calls are assumptions until O-06 runs against a real
+//! server.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -27,21 +28,20 @@ pub enum UrlError {
 }
 
 /// Split `host[:port]`. The host is a name or a bracketed IPv6 address.
-fn split_host(authority: &str) -> Result<(&str, Option<u16>), UrlError> {
+fn split_host(authority: &str) -> Result<(String, Option<u16>), UrlError> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         let end = rest.find(']').ok_or(UrlError::Host)?;
         let inner = &rest[..end];
-        let ok = inner.parse::<std::net::Ipv6Addr>().is_ok();
         let after = &rest[end + 1..];
         let port = match after.strip_prefix(':') {
             Some(p) => Some(p),
             None if after.is_empty() => None,
             None => return Err(UrlError::Host),
         };
-        if !ok {
-            return Err(UrlError::Host);
-        }
-        (&authority[..end + 2], port)
+        let host = inner
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| UrlError::Host)?;
+        (format!("[{host}]"), port)
     } else {
         let (h, p) = match authority.split_once(':') {
             Some((h, p)) => (h, Some(p)),
@@ -58,14 +58,16 @@ fn split_host(authority: &str) -> Result<(&str, Option<u16>), UrlError> {
         };
         let all_digits = |l: &str| l.bytes().all(|b| b.is_ascii_digit());
         let labels: Vec<&str> = h.split('.').collect();
-        // A name of four numbers is an IPv4 address, and it must be valid.
-        let ipv4_shaped = labels.len() == 4 && labels.iter().all(|l| all_digits(l));
+        // A last label of digits or `0x` is read as an IPv4 address by a
+        // standard URL parser. Only four decimal numbers are accepted.
+        let last = labels[labels.len() - 1];
+        let numeric = all_digits(last) || last.to_ascii_lowercase().starts_with("0x");
         let ok = labels.iter().all(|l| label_ok(l))
-            && (!ipv4_shaped || h.parse::<std::net::Ipv4Addr>().is_ok());
+            && (!numeric || (labels.len() == 4 && h.parse::<std::net::Ipv4Addr>().is_ok()));
         if !ok {
             return Err(UrlError::Host);
         }
-        (h, p)
+        (h.to_string(), p)
     };
     let port = match port {
         None => None,
@@ -366,6 +368,7 @@ mod tests {
         assert_eq!(n("https://H:443/"), "https://h");
         assert_eq!(n("http://h:80"), "http://h");
         assert_eq!(n("https://h."), "https://h");
+        assert_eq!(n("https://[0:0::1]"), n("https://[::1]"));
         assert_eq!(n("https://10.0.0.1:8443"), "https://10.0.0.1:8443");
         assert_eq!(n("https://h:8443/od"), "https://h:8443/od");
         assert_eq!(n("https://[::1]:8443/"), "https://[::1]:8443");
@@ -384,6 +387,10 @@ mod tests {
             "https://[:]",
             "https://[:::::]",
             "https://[1:2:3:4:5:6:7:8:9]",
+            "https://127.1",
+            "https://1.2.3",
+            "https://0x7f.0.0.1",
+            "https://h.123",
             "https://..",
             "https://-",
             "https://.h",
