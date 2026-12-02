@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. The GitHub and OneDev providers, the publication of findings, the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. You can add a OneDev server. Listing and opening its pull requests, the GitHub provider, the publication of findings, the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -87,6 +87,18 @@ In a Git review, select the findings you want and click **Copy selected findings
 If clipboard access is blocked, Diffy shows the Markdown in a selectable field for manual copying.
 
 Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language. JSON and unsupported file types use plain text. Highlighting does not change the diff.
+
+### Servers
+
+**Servers** adds a OneDev server with its address and an access token. Diffy asks the server for its version and for the user of the token, and the list shows both. Rules:
+
+- The token is kept in the credential store of the system (Secret Service on Linux, Keychain on macOS, Credential Manager on Windows), under the address. It is never in the database, in a log or in an error text. If the system has no credential store, Diffy says so and keeps no token.
+- An `https` address checks the certificate against the trust store of the system, and there is no option to skip the check. A custom certificate authority goes into the trust store of the system.
+- A plain `http` address works only after you accept the warning that the token is sent in clear text. The list shows the warning for such a server.
+- One account for each address, and any number of servers. Adding the same address again replaces its token.
+- Diffy does not follow a redirect, so the token cannot go to another host.
+- **Remove** needs a second click. It deletes the token and the entry.
+- A server that rejects the token (401) is not added. The list can show a server as signed out, but nothing calls a server after it is added yet, so nothing sets that state. Listing and opening its pull requests are not built.
 
 ## Known limitations
 - `git difftool` passes two paths, so it works with `diffy <local> <remote>`. Set it up once:

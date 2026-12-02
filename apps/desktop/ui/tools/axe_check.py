@@ -36,6 +36,7 @@ STATES = [
     ("rename dialog", "document.getElementById('rename').showModal();"),
     ("paste dialog", "document.getElementById('paste').showModal();"),
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
+    ("servers dialog", "document.getElementById('servers-open').click();"),
 ]
 all_results = {}
 exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails

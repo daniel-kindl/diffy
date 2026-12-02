@@ -27,6 +27,11 @@ def make_stub(theme=""):
     delete_session: null,
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
     save_profile: null,
+    list_instances: [
+      { url: 'https://onedev.example', provider: 'onedev', version: '17.2.4', user: 'ada', signed_in: true, plain_http: false },
+      { url: 'http://lab.example:6610', provider: 'onedev', version: '17.2.4', user: 'bob', signed_in: false, plain_http: true }],
+    add_onedev_instance: { url: 'https://new.example', provider: 'onedev', version: '17.2.4', user: 'eve', signed_in: true, plain_http: false },
+    remove_instance: null,
     delete_profile: null,
     rename_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40, repository: false, selected_file: null, note: null },
@@ -55,7 +60,7 @@ def make_stub(theme=""):
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };
-        if (cmd === 'list_sessions' || cmd === 'list_profiles') return [];
+        if (cmd === 'list_sessions' || cmd === 'list_profiles' || cmd === 'list_instances') return [];
         if (cmd === 'review_overview') return { files_total: 0, files_reviewed: 0, findings_total: 0, findings_unresolved: 0, blockers_unresolved: 0, outdated: 0, progress_percent: 0 };
       }
       if (window.__big && cmd === 'current_comparison') {
