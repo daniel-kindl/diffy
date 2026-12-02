@@ -15,6 +15,7 @@ import {
 import type { Hunk } from "./hunks";
 import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
+import { renameText, type RenameOutcome } from "./revisionText";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import { overviewText, type Overview } from "./overview";
@@ -241,8 +242,34 @@ const revHead = document.getElementById("rev-head") as HTMLInputElement | null;
 const revCompare = document.getElementById("rev-compare") as HTMLButtonElement | null;
 const revWorktree = document.getElementById("rev-worktree") as HTMLButtonElement | null;
 const revStatus = document.getElementById("rev-status");
+const revCancel = document.getElementById("rev-cancel") as HTMLButtonElement | null;
 function sayRevisions(text: string): void {
   if (revStatus) revStatus.textContent = text;
+}
+
+// The similarity rename search (Q67) runs in the background after the list shows.
+// A newer search, a switch or a cancel makes an older answer stale.
+let renameToken = 0;
+function stopRenameSearch(): void {
+  renameToken++;
+  if (revCancel) revCancel.hidden = true;
+}
+function startRenameSearch(summary: string): void {
+  const token = ++renameToken;
+  if (revCancel) revCancel.hidden = false;
+  sayRevisions(`${summary} Looking for renamed files...`);
+  invoke<RenameOutcome>("detect_renames")
+    .then((o) => {
+      if (token !== renameToken) return;
+      if (revCancel) revCancel.hidden = true;
+      sayRevisions(`${summary} ${renameText(o)}`.trim());
+      if (o.renames > 0 && !o.cancelled) refreshListing();
+    })
+    .catch((e: unknown) => {
+      if (token !== renameToken) return;
+      if (revCancel) revCancel.hidden = true;
+      sayRevisions(`${summary} The search for renames failed: ${String(e)}`);
+    });
 }
 
 const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
@@ -683,16 +710,23 @@ revForm?.addEventListener("submit", (event) => {
   changeComparison(
     () => invoke<null>("compare_revisions", { base, head }),
     () => {
-      sayRevisions(`Showing the changes from ${base.trim()} to ${head.trim()}.`);
+      const summary = `Showing the changes from ${base.trim()} to ${head.trim()}.`;
       inputChanged();
+      startRenameSearch(summary);
     },
     (e) => sayRevisions(`The revisions were not compared: ${String(e)}`),
   );
+});
+revCancel?.addEventListener("click", () => {
+  stopRenameSearch();
+  invoke("cancel_renames").catch(fail);
+  sayRevisions("The search for renames was stopped.");
 });
 revWorktree?.addEventListener("click", () => {
   changeComparison(
     () => invoke<null>("compare_worktree"),
     () => {
+      stopRenameSearch();
       sayRevisions("Showing the worktree.");
       inputChanged();
     },

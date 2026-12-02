@@ -172,6 +172,7 @@ fn run_app(launch: cli::Launch) {
         }))
         .manage(ipc::Open::default())
         .manage(ipc::Repository::default())
+        .manage(revisions::RenameJob::default())
         .manage(sessions::Db::default())
         .manage(live::Live::default())
         .setup(move |app| {
@@ -231,6 +232,8 @@ fn run_app(launch: cli::Launch) {
             ipc::open_repository_file,
             revisions::compare_revisions,
             revisions::compare_worktree,
+            revisions::detect_renames,
+            revisions::cancel_renames,
             review::mark_file_reviewed,
             review::add_review_finding,
             review::review_findings,
