@@ -570,6 +570,42 @@ pub fn pull_request_id(json: &str, number: u64) -> Result<Option<u64>, serde_jso
     Ok(list.iter().find(|p| p.number == number).map(|p| p.id))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BaseJson {
+    base_commit_hash: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateJson {
+    head_commit_hash: String,
+}
+
+/// The current revision of a pull request (O-02): the base commit of the pull
+/// request object (`baseCommitHash`, in the recorded Q49 object) and the head
+/// commit of its latest update. `GET /~api/pulls/{id}/updates` gives the
+/// updates sorted by entity ID, oldest first (`PullRequest.getSortedUpdates`
+/// and `AbstractEntity.compareTo`, v17.2.4), and OneDev's own
+/// `getLatestUpdate` takes the last one. The `headCommitHash` name of an
+/// update comes from the entity, not from a recorded answer, so O-06 (#152)
+/// confirms it. A pull request with no update is an error.
+pub fn revision_from_json(
+    pull_request: &str,
+    updates: &str,
+) -> Result<crate::Revision, serde_json::Error> {
+    use serde::de::Error;
+    let base: BaseJson = serde_json::from_str(pull_request)?;
+    let updates: Vec<UpdateJson> = serde_json::from_str(updates)?;
+    let latest = updates
+        .last()
+        .ok_or_else(|| serde_json::Error::custom("the pull request has no update"))?;
+    Ok(crate::Revision {
+        base: base.base_commit_hash,
+        head: latest.head_commit_hash.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -991,5 +1027,19 @@ mod tests {
         assert_eq!(pull_request_id(json, 6).unwrap(), None);
         assert_eq!(pull_request_id("[]", 5).unwrap(), None);
         assert!(pull_request_id("{}", 5).is_err());
+    }
+
+    #[test]
+    fn the_revision_is_the_base_and_the_head_of_the_latest_update() {
+        let pr = r#"{"id":74,"number":5,"baseCommitHash":"87a4a","title":"t"}"#;
+        let updates = r#"[
+            {"id":1,"headCommitHash":"old","targetHeadCommitHash":"t1","date":"d"},
+            {"id":2,"headCommitHash":"new","targetHeadCommitHash":"t2","date":"d"}]"#;
+        let r = revision_from_json(pr, updates).unwrap();
+        assert_eq!((r.base.as_str(), r.head.as_str()), ("87a4a", "new"));
+        assert!(revision_from_json(pr, "[]").is_err(), "no update");
+        assert!(revision_from_json("{}", updates).is_err(), "no base");
+        assert!(revision_from_json(pr, r#"[{"id":1}]"#).is_err(), "no head");
+        assert!(revision_from_json(pr, "{}").is_err());
     }
 }
