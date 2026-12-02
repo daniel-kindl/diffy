@@ -635,12 +635,10 @@ mod tests {
         assert_eq!(p.reference.instance, "https://h.example");
         assert_eq!(p.title, "Q49 run");
         assert!(p.open);
-        let merged = json.replace("OPEN", "MERGED");
-        assert!(
-            !pull_request_from_json(&merged, &i, "team/app")
-                .unwrap()
-                .open
-        );
+        for closed in ["MERGED", "DISCARDED", ""] {
+            let json = json.replace("OPEN", closed);
+            assert!(!pull_request_from_json(&json, &i, "team/app").unwrap().open);
+        }
         assert!(pull_request_from_json("{}", &i, "x").is_err());
     }
 }
