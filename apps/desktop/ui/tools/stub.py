@@ -24,7 +24,6 @@ def make_stub(theme=""):
     list_sessions: [{ id: 2, name: 'main.rs ↔ main.rs (2026-12-01 16:40)' }, { id: 1, name: 'old.rs ↔ new.rs (2026-11-30 09:00)' }],
     live_status: { status: 'live', paused: false, waiting: false, error: null },
     review_overview: { files_total: 5, files_reviewed: 3, findings_total: 4, findings_unresolved: 3, blockers_unresolved: 1, outdated: 2, progress_percent: 60 },
-    save_session: 3,
     delete_session: null,
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
     save_profile: null,
@@ -48,6 +47,8 @@ def make_stub(theme=""):
     unregisterCallback: () => {},
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
+      // A test reads what the page asked for: window.__calls.
+      (window.__calls = window.__calls || []).push([cmd, args]);
       if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
       if (cmd === 'restore_session' && window.__repo) return { restored: true, left: 'unchanged', right: 'unchanged', left_path: '/home/me/project', right_path: '/home/me/project', view: 'side', intraline: 'word', collapse: true, scroll_line: 0, repository: true, selected_file: 'src/main.rs', note: 'src/old.rs is no longer changed' };
       if (cmd === 'apply_profile') {
@@ -61,6 +62,7 @@ def make_stub(theme=""):
         if (args.ignore) c.hunks = [c.hunks[1]];
         return c;
       }
+      if (cmd === 'save_session') { data.list_sessions.unshift({ id: 3, name: args.input.name }); return 3; }
       if (cmd === 'compare_revisions') return args.base === 'bad' ? Promise.reject('no-such-branch: not found') : null;
       if (cmd === 'compare_worktree') return null;
       if (cmd === 'detect_renames') return { renames: 1, complete: true, cancelled: false, not_applicable: false };

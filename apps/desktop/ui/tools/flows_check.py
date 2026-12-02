@@ -5,7 +5,9 @@ the page clicks and types like a person would (DOM clicks, input and change
 events: the controls here are plain buttons, inputs and selects, not Monaco) and
 checks what the page shows after each step: the file list and its search and
 filters, opening a file, Pause live, the view and context toggles, the ignore
-blank lines box, the paste dialog and the revision form. It exits with 1 when a
+blank lines box, the go to line dialog, marking a file reviewed, adding a finding,
+saving and renaming a session, saving and applying a profile, the paste dialog and
+the revision form. The stub records what the page asked for (window.__calls). It exits with 1 when a
 step fails. The keyboard and the editor selection have their own tools
 (keys_check.py, memory_check.py).
 
@@ -40,6 +42,8 @@ SCENARIO = r"""
     try { const r = await fn(); results.push({ name, ok: r === true, detail: r === true ? '' : String(r) }); }
     catch (e) { results.push({ name, ok: false, detail: 'threw ' + e }); }
   };
+  const called = (cmd) => (window.__calls || []).filter((c) => c[0] === cmd).map((c) => c[1]);
+  const lastCall = (cmd) => called(cmd).slice(-1)[0];
   const lines = (side) => document.querySelectorAll('#' + side + ' .view-line').length;
   const changed = () => document.querySelectorAll('#right .diffy-line-modified, #right .diffy-line-added').length;
 
@@ -91,6 +95,56 @@ SCENARIO = r"""
     const marked = changed();
     $('ignore-blank').click(); await sleep(1500);
     return (before === 2 && marked === 1 && changed() === 2) || 'before ' + before + ', ignored ' + marked + ', after ' + changed();
+  });
+  await step('Ctrl+G opens the go to line dialog, goes to the line and closes it', async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', ctrlKey: true, bubbles: true, cancelable: true }));
+    await sleep(500);
+    if (!$('goto').open) return 'the dialog did not open';
+    await type($('goto-line'), '34');
+    $('goto-go').click(); await sleep(800);
+    const active = document.querySelector('#right .line-numbers.active-line-number');
+    return (!$('goto').open && active && active.textContent.trim() === '34') || 'open: ' + $('goto').open + ', line: ' + (active && active.textContent);
+  });
+  await step('Mark as reviewed sends the path of the selected file', async () => {
+    [...document.querySelectorAll('#files button')].find((b) => b.textContent.includes('lib.rs')).click();
+    await sleep(1500);
+    $('mark-reviewed').click(); await sleep(600);
+    const c = lastCall('mark_file_reviewed');
+    return (c && c.path === 'src/lib.rs' && $('review-status').textContent.includes('Marked as reviewed')) || JSON.stringify(c) + ' / ' + $('review-status').textContent;
+  });
+  await step('Add finding sends what the form holds', async () => {
+    await type($('f-start'), '3'); await type($('f-end'), '4'); await type($('f-notes'), 'check this');
+    $('finding-form').requestSubmit(); await sleep(800);
+    const c = lastCall('add_review_finding');
+    const i = c && c.input;
+    return (i && i.path === 'src/lib.rs' && i.start_line === 3 && i.end_line === 4 && i.notes === 'check this' && $('review-status').textContent.includes('Finding added')) || JSON.stringify(c) + ' / ' + $('review-status').textContent;
+  });
+  await step('Save session sends the view settings', async () => {
+    $('save-session').click(); await sleep(800);
+    const c = lastCall('save_session');
+    return (c && c.input.view === 'side' && c.input.collapse === true && $('session-status').textContent.includes('Saved:')) || JSON.stringify(c) + ' / ' + $('session-status').textContent;
+  });
+  await step('Rename session sends the id and the new name', async () => {
+    $('rename-session').click(); await sleep(400);
+    if (!$('rename').open) return 'the dialog did not open';
+    await type($('rename-name'), 'a new name');
+    $('rename-save').click(); await sleep(800);
+    const c = lastCall('rename_session');
+    return (c && c.name === 'a new name' && Number.isInteger(c.id) && !$('rename').open && $('session-status').textContent.includes('Renamed: a new name')) || JSON.stringify(c) + ' / ' + $('session-status').textContent;
+  });
+  await step('Save as profile sends the name and the view settings', async () => {
+    $('profile-save').click(); await sleep(400);
+    if (!$('profile-dialog').open) return 'the dialog did not open';
+    await type($('profile-name'), 'my profile');
+    $('profile-confirm').click(); await sleep(800);
+    const c = lastCall('save_profile');
+    return (c && c.input.name === 'my profile' && c.input.whitespace === 'exact' && !$('profile-dialog').open) || JSON.stringify(c) + ' / open: ' + $('profile-dialog').open;
+  });
+  await step('Choosing a profile applies it', async () => {
+    await type($('profile-select'), 'strict');
+    await sleep(500);
+    const c = lastCall('apply_profile');
+    return (c && c.name === 'strict' && $('whitespace-mode').value === 'all') || JSON.stringify(c) + ' / ' + $('whitespace-mode').value;
   });
   await step('the paste dialog compares two texts', async () => {
     $('paste-open').click(); await sleep(400);
