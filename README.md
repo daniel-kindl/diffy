@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. The domain code, the Tauri shell and a first renderer exist. Much of the v0.1 plan does not exist yet. Pull request review, the GitHub and OneDev providers, live review and the packages are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md).
+Diffy is in early development and has no release. You can compare files, folders, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. The GitHub and OneDev providers, the publication of findings, the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -34,12 +34,31 @@ Without the `tauri/custom-protocol` feature, a debug build loads the development
 The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 
 - `diffy <left> <right>` compares two files, or two folders.
-- `diffy <repo-path>` opens a Git repository and lists its changed files. Select a file to compare it with `HEAD`.
+- `diffy <repo-path>` opens a Git repository and lists its changed files as a folder tree. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** freezes what you see until you resume. The status shows live, paused, stale or error.
 - Select **Paste text** to compare two text inputs without opening files. Select a changed file again
   to mark it as reviewed or add a finding.
 - `diffy --help` and `diffy --version` print the usage and the version.
 
 Diffy only reads. It does not change a file or a repository.
+
+### Compare two revisions
+
+In the file list, open **Compare revisions**, type a base and a head, and select **Compare**. A name can be a branch, a tag, a commit id or an expression such as `HEAD~2`. Diffy resolves each name to a commit when the comparison opens, so a branch that moves later does not change what you see. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. A search of more than 1,000,000 file pairs is skipped. **Back to the worktree** returns to the changes of the folder. A comparison of two revisions has its own review, and you cannot save it as a session yet.
+
+### View options
+
+These change what the view shows. They never change the canonical diff, the anchors of a finding or a publication.
+
+- **Whitespace**: exact, ignore trailing, ignore amount or ignore all.
+- **Ignore CR at line end** and **Ignore blank lines**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
+- **Changes in a line**: words, characters or off.
+- **Context**: collapse the unchanged lines or show all.
+- **Profile**: save the settings under a name, apply them later and delete them.
+- **Save session**: keep a comparison (two files, or a changed file of a repository with its review) and restore, rename or delete it later.
+
+### Files that Git filters, and submodules
+
+Diffy runs no filter and no `git-lfs` program. A file that Git stores with LFS counts as unchanged when the pointer that Diffy builds from the worktree file equals the stored pointer. A changed LFS file, and a file with any other `filter` attribute, opens with a limitation and no content diff. A changed submodule opens as its two commit ids, as `git diff` shows it.
 
 For a side, you can select a legacy encoding. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. The Swap button swaps the sides, and each source stays with its input.
 
@@ -71,7 +90,10 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
   A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. The test has not been run with the app itself. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. That has not been tried.
 - To compare files or folders outside a repository, open them from the command line. There is no file dialog yet.
 - The AppImage is about 113 MB and is not signed. It has no updater and no release channel yet.
-- The window has been built and started on Linux only. The Windows build compiles in CI, and nobody has run it.
+- The window has been built and started on Linux only. The Windows build compiles and its tests run in CI, and nobody has run the app there. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
+- A comparison of two revisions cannot be saved as a session. The live status still reads "Live" while it is shown, though the two commits do not change.
+- The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.
+- The search for renamed files uses its own similarity measure. It agrees with Git on the tests, and it can differ on files with few or very long lines. It looks for renames only between two revisions, not in the worktree. Copies are not detected.
 - The canonical diff matches `git diff --histogram`. On a large file with many scattered changes this algorithm is slow. See [the benchmarks](docs/benchmarks.md).
 
 ## Contribute
