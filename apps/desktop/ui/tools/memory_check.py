@@ -72,7 +72,6 @@ def read(then):
 
 def normalized(state):
     """The state without the page offset: the header can wrap differently after a load."""
-    rects = state["selected"] + state["cursors"]
     top = min([t for t, _ in state["selected"]] + [c[1] for c in state["cursors"]] or [0])
     return {
         "selected": sorted((round(t - top), round(w)) for t, w in state["selected"]),

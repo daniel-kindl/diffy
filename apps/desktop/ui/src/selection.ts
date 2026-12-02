@@ -19,7 +19,10 @@ export interface Pos {
 
 /**
  * The selection as lines of a side, or `undefined` when there is none or an end
- * is on a row with no line (a marker row of a folded run).
+ * is on a row with no line (a marker row of a folded run). Known limits: a
+ * caret alone keeps its line and not its column; in the unified view a selection
+ * from a removed row to an added row has no line of one side for an end, so only
+ * the cursor line is kept; only the editor that has the focus is remembered.
  */
 export function selectionToLines(
   anchor: Pos,
