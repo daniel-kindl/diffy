@@ -278,17 +278,32 @@ SCENARIO = r"""
   await step('Remove needs a second click, and a click that comes too fast does nothing', async () => {
     const button = () => $('servers-list').querySelector('button');
     button().click();                       // arms
+    const focusKept = document.activeElement === button();
     button().click(); await sleep(100);     // too fast: ignored
     const early = called('remove_instance').length;
     const armed = button().textContent;
     await sleep(500);
     button().click(); await sleep(800);     // confirms
     const c = lastCall('remove_instance');
-    return (early === 0 && armed.includes('again') && c && c.url === 'https://onedev.example') || early + ' ' + armed + ' ' + JSON.stringify(c);
+    return (focusKept && early === 0 && armed.includes('again') && c && c.url === 'https://onedev.example') || focusKept + ' ' + early + ' ' + armed + ' ' + JSON.stringify(c);
   });
-  await step('the servers dialog closes and clears the token', async () => {
+  await step('after a removal the focus is on a Remove button, not lost', async () => {
+    return (document.activeElement && document.activeElement.tagName === 'BUTTON' && $('servers-list').contains(document.activeElement)) || String(document.activeElement && document.activeElement.tagName);
+  });
+  await step('a failed add shows the error, keeps the dialog and the token field is empty', async () => {
+    window.__fail = ['add_onedev_instance'];
+    await type($('servers-url'), 'https://bad.example');
+    await type($('servers-token'), 'secret-token-xyz');
+    $('servers-add').click(); await sleep(800);
+    window.__fail = [];
+    const shown = $('servers-status').textContent;
+    const page = document.body.innerHTML;
+    return ($('servers').open && $('servers-token').value === '' && shown.includes('a test') && !shown.includes('secret-token-xyz') && !page.includes('secret-token-xyz')) || $('servers-token').value + ' / ' + shown;
+  });
+  await step('Close clears a token that was typed', async () => {
+    await type($('servers-token'), 'tok-typed');
     $('servers-close').click(); await sleep(400);
-    return (!$('servers').open && $('servers-token').value === '') || 'open: ' + $('servers').open;
+    return (!$('servers').open && $('servers-token').value === '') || 'open: ' + $('servers').open + ' token: ' + $('servers-token').value;
   });
   await step('the revision form reports what it compares', async () => {
     $('revisions').open = true;

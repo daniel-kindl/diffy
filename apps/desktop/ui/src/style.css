@@ -302,8 +302,8 @@ dialog textarea {
   background: var(--s-surface);
   border: 1px solid var(--s-border);
 }
-dialog input[type="text"],
-dialog input[type="password"] {
+#servers input[type="text"],
+#servers input[type="password"] {
   display: block;
   width: 100%;
   box-sizing: border-box;

@@ -1493,16 +1493,21 @@ const serversClose = document.getElementById("servers-close") as HTMLButtonEleme
 const serverRemoveConfirm = new Confirm();
 let serversBusy = false;
 let serversShown: ServerInstance[] = [];
+// Each list request has a number, so an older reply cannot replace a newer one.
+let serversListSeq = 0;
 
 function setServersBusy(busy: boolean): void {
   serversBusy = busy;
+  // Close and Escape stay on while busy: a credential store that waits for an
+  // unlock prompt must not lock the app. The token is already cleared.
   if (serversAdd) serversAdd.disabled = busy;
-  if (serversClose) serversClose.disabled = busy;
   if (serversUrl) serversUrl.readOnly = busy;
   if (serversToken) serversToken.readOnly = busy;
 }
 
-function drawServers(): void {
+/** Draw the list. `focusIndex` gives the focus to the Remove button of that
+ * server again: the list is built anew, and the focus would be lost. */
+function drawServers(focusIndex?: number): void {
   if (!serversList) return;
   serversList.replaceChildren();
   serversEmpty?.toggleAttribute("hidden", serversShown.length > 0);
@@ -1529,14 +1534,22 @@ function drawServers(): void {
     }
     serversList.append(item);
   });
+  if (focusIndex !== undefined) {
+    serversList.querySelectorAll("button")[focusIndex]?.focus();
+  }
 }
 
-function refreshServers(): Promise<void> {
+/** Read the list again. After a removal the focus goes to the first Remove
+ * button, or to the address field when no server is left. */
+function refreshServers(focusFirst = false): Promise<void> {
+  const seq = ++serversListSeq;
   return invoke<ServerInstance[]>("list_instances")
     .then((list) => {
+      if (seq !== serversListSeq) return;
       serversShown = list;
       serverRemoveConfirm.disarm();
-      drawServers();
+      drawServers(focusFirst && list.length > 0 ? 0 : undefined);
+      if (focusFirst && list.length === 0) serversUrl?.focus();
     })
     .catch((e) => {
       if (serversStatus) serversStatus.textContent = String(e);
@@ -1548,7 +1561,7 @@ function removeServer(index: number): void {
   if (!server || serversBusy) return;
   const press = serverRemoveConfirm.press(index, performance.now());
   if (press !== "confirm") {
-    drawServers();
+    drawServers(index);
     if (press === "arm" && serversStatus) {
       serversStatus.textContent = `Click Remove again to remove ${server.url} and its token.`;
     }
@@ -1558,7 +1571,7 @@ function removeServer(index: number): void {
   invoke("remove_instance", { url: server.url })
     .then(() => {
       if (serversStatus) serversStatus.textContent = `Removed ${server.url}.`;
-      return refreshServers();
+      return refreshServers(true);
     })
     .catch((e) => {
       if (serversStatus) serversStatus.textContent = String(e);
@@ -1568,17 +1581,14 @@ function removeServer(index: number): void {
 
 serversOpen?.addEventListener("click", () => {
   if (serversDialog?.open) return;
-  if (serversStatus) serversStatus.textContent = "";
+  if (serversStatus) {
+    serversStatus.textContent = serversBusy ? "Still working on the last request…" : "";
+  }
   serversDialog?.showModal();
   serversUrl?.focus();
   void refreshServers();
 });
-serversClose?.addEventListener("click", () => {
-  if (!serversBusy) serversDialog?.close();
-});
-serversDialog?.addEventListener("cancel", (event) => {
-  if (serversBusy) event.preventDefault();
-});
+serversClose?.addEventListener("click", () => serversDialog?.close());
 serversDialog?.addEventListener("close", () => {
   if (serversToken) serversToken.value = "";
   if (serversHttp) serversHttp.checked = false;
