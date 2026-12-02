@@ -662,6 +662,34 @@ impl RepoState {
         })
     }
 
+    /// Apply the renames that the similarity search found (Q67): the added file
+    /// becomes a renamed file that remembers its old path, and the deleted file
+    /// leaves the list. It returns whether the list changed. Only a comparison of
+    /// two revisions has renames to apply.
+    pub fn apply_renames(&mut self, renames: &[(String, String)]) -> bool {
+        let Some(revisions) = self.revisions.as_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        for (from, to) in renames {
+            let is =
+                |f: &ChangedFile, path: &str, status: Status| f.path == path && f.status == status;
+            // Both files must still be in the list as they were found.
+            if !self.files.iter().any(|f| is(f, from, Status::Deleted))
+                || !self.files.iter().any(|f| is(f, to, Status::Added))
+            {
+                continue;
+            }
+            self.files.retain(|f| !is(f, from, Status::Deleted));
+            if let Some(file) = self.files.iter_mut().find(|f| is(f, to, Status::Added)) {
+                file.status = Status::Renamed;
+            }
+            revisions.renamed_from.insert(to.clone(), from.clone());
+            changed = true;
+        }
+        changed
+    }
+
     /// The worktree comparison of this repository again, with the same folder and
     /// database.
     pub fn back_to_worktree(&self) -> Result<Self, String> {

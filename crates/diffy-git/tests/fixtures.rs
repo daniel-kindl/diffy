@@ -522,3 +522,165 @@ fn a_submodule_has_a_recorded_commit_and_a_checked_out_commit() {
     fs::create_dir(outer.join("sub")).unwrap();
     assert_eq!(repo.submodule_worktree_commit("sub").unwrap(), None);
 }
+
+fn numbered(n: usize, edit: Option<usize>) -> String {
+    (0..n)
+        .map(|i| match edit {
+            Some(e) if i == e => format!("line {i} edited\n"),
+            _ => format!("line {i}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn the_similarity_search_pairs_an_added_and_a_deleted_file_like_git() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join("old.txt"), numbered(20, None)).unwrap();
+    fs::write(p.join("other.txt"), "completely\ndifferent\ntext\nhere\n").unwrap();
+    fs::write(
+        p.join("gone.txt"),
+        numbered(30, None).replace("line", "gone"),
+    )
+    .unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    // old.txt is renamed with one edited line, so it is not an exact rename;
+    // gone.txt is deleted; fresh.txt is new and unlike any deleted file.
+    fs::remove_file(p.join("old.txt")).unwrap();
+    fs::remove_file(p.join("gone.txt")).unwrap();
+    fs::write(p.join("new.txt"), numbered(20, Some(5))).unwrap();
+    fs::write(p.join("fresh.txt"), "brand\nnew\ncontent\n").unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    // The exact search finds no rename: the edit makes the blobs differ.
+    assert!(
+        changes
+            .iter()
+            .all(|c| !matches!(c.kind, ChangeKind::Renamed { .. }))
+    );
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert!(found.complete);
+    assert_eq!(
+        found.renames,
+        [("old.txt".to_owned(), "new.txt".to_owned())]
+    );
+    // Git agrees on the pair.
+    let git_out = git(p, &["diff", "--name-status", "-M50%", "HEAD~1", "HEAD"]);
+    assert!(
+        git_out
+            .lines()
+            .any(|l| l.starts_with('R') && l.ends_with("old.txt\tnew.txt")),
+        "{git_out}"
+    );
+}
+
+#[test]
+fn the_similarity_search_uses_each_file_once_and_can_be_cancelled() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    // Two deleted files that are alike, and two added files that are alike.
+    fs::write(p.join("a.txt"), numbered(40, None)).unwrap();
+    fs::write(p.join("b.txt"), numbered(40, Some(1))).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::remove_file(p.join("a.txt")).unwrap();
+    fs::remove_file(p.join("b.txt")).unwrap();
+    fs::write(p.join("c.txt"), numbered(40, Some(2))).unwrap();
+    fs::write(p.join("d.txt"), numbered(40, Some(3))).unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.renames.len(), 2);
+    let froms: std::collections::HashSet<_> = found.renames.iter().map(|r| &r.0).collect();
+    let tos: std::collections::HashSet<_> = found.renames.iter().map(|r| &r.1).collect();
+    assert_eq!((froms.len(), tos.len()), (2, 2), "{:?}", found.renames);
+    // The same input gives the same result.
+    let again = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(again, found);
+    // A cancel before the search ends gives no result, and a cancel after a few
+    // checks gives none either.
+    assert!(
+        repo.find_renames("HEAD~1", "HEAD", &changes, &|| true)
+            .unwrap()
+            .is_none()
+    );
+    let calls = std::cell::Cell::new(0);
+    let late = || {
+        calls.set(calls.get() + 1);
+        calls.get() > 5
+    };
+    assert!(
+        repo.find_renames("HEAD~1", "HEAD", &changes, &late)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_change_with_too_many_pairs_is_not_searched_and_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    for i in 0..1001 {
+        fs::write(p.join(format!("old{i}.txt")), format!("same\nlines\n{i}\n")).unwrap();
+    }
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    for i in 0..1001 {
+        fs::remove_file(p.join(format!("old{i}.txt"))).unwrap();
+        fs::write(
+            p.join(format!("new{i}.txt")),
+            format!("other\nlines\n{i}\n"),
+        )
+        .unwrap();
+    }
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert!(!found.complete);
+    assert!(found.renames.is_empty());
+}
+
+#[test]
+fn a_file_without_a_final_newline_is_paired_with_the_file_that_has_one_more_line() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let text: String = (0..20).map(|i| format!("line {i}\n")).collect();
+    // No final newline, and then the same text with one extra line.
+    fs::write(p.join("a.txt"), text.trim_end()).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::remove_file(p.join("a.txt")).unwrap();
+    fs::write(p.join("b.txt"), format!("{text}extra\n")).unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.renames, [("a.txt".to_owned(), "b.txt".to_owned())]);
+}

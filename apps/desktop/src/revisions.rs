@@ -4,7 +4,12 @@
 //! commits. It reads Git only: nothing in the repository is written.
 
 use crate::ipc::{Open, RepoState, Repository};
+use diffy_git::{Change, ChangeKind, Repo};
+use diffy_review::explorer::Status;
+use serde::Serialize;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tauri::Manager;
 
 /// A state with only the folder and the database of the open repository, so the
 /// Git reads that build the new state run with no lock held.
@@ -72,6 +77,134 @@ pub fn worktree_in(
     replace(repository, open, new, before_replace)
 }
 
+/// The running rename search (Q67). A search is current while its number is the
+/// latest: a new search, a cancel and each switch of the comparison make the
+/// older ones stale, and a stale search stops at its next check.
+#[derive(Default)]
+pub struct RenameJob(AtomicU64);
+
+impl RenameJob {
+    fn start(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn cancel(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn is_stale(&self, mine: u64) -> bool {
+        self.0.load(Ordering::SeqCst) != mine
+    }
+}
+
+/// What the search did, for the page.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct RenameOutcome {
+    /// The renames that were applied to the list.
+    pub renames: usize,
+    /// `false` when the search stopped at its limit and may have missed some.
+    pub complete: bool,
+    /// The search was cancelled or became stale: nothing was changed.
+    pub cancelled: bool,
+    /// There is no comparison of two revisions, so there was nothing to search.
+    pub not_applicable: bool,
+}
+
+/// The similarity rename search of the open revision comparison (Q67). The list
+/// shows first with exact renames only; this finds the renames that also have
+/// edits and turns an added and a deleted file into one renamed file. It reads
+/// Git with no lock held, and applies the result only if the comparison is
+/// still the one it searched and `cancelled` is false.
+pub fn detect_in(
+    repository: &Mutex<Option<RepoState>>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<RenameOutcome, String> {
+    let none = |cancelled, not_applicable| RenameOutcome {
+        renames: 0,
+        complete: true,
+        cancelled,
+        not_applicable,
+    };
+    let (root, key, base, head, changes) = {
+        let guard = repository
+            .lock()
+            .map_err(|_| "the repository is locked".to_owned())?;
+        let Some(state) = guard.as_ref() else {
+            return Ok(none(false, true));
+        };
+        let Some(revisions) = &state.revisions else {
+            return Ok(none(false, true));
+        };
+        let changes: Vec<Change> = state
+            .files
+            .iter()
+            .filter_map(|f| {
+                match f.status {
+                    Status::Added => Some(ChangeKind::Added),
+                    Status::Deleted => Some(ChangeKind::Deleted),
+                    _ => None,
+                }
+                .map(|kind| Change {
+                    path: f.path.clone(),
+                    kind,
+                })
+            })
+            .collect();
+        (
+            state.root.clone(),
+            state.review_key,
+            revisions.base.clone(),
+            revisions.head.clone(),
+            changes,
+        )
+    };
+    let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
+    let Some(found) = repo
+        .find_renames(&base, &head, &changes, cancelled)
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(none(true, false));
+    };
+    let mut guard = repository
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    // The check is made inside the lock: a switch holds it while it replaces the
+    // state, and it makes this search stale before that.
+    let Some(state) = guard.as_mut().filter(|s| s.review_key == key) else {
+        return Ok(none(true, false));
+    };
+    if cancelled() {
+        return Ok(none(true, false));
+    }
+    let applied = state.apply_renames(&found.renames);
+    if applied {
+        state.files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+    Ok(RenameOutcome {
+        renames: found.renames.len(),
+        complete: found.complete,
+        cancelled: false,
+        not_applicable: false,
+    })
+}
+
+#[tauri::command]
+pub async fn detect_renames(app: tauri::AppHandle) -> Result<RenameOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repository = app.state::<Repository>();
+        let job = app.state::<RenameJob>();
+        let mine = job.start();
+        detect_in(&repository.0, &|| job.is_stale(mine))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_renames(job: tauri::State<'_, RenameJob>) {
+    job.cancel();
+}
+
 /// The folder of the open repository.
 fn root_of(repository: &Mutex<Option<RepoState>>) -> Result<std::path::PathBuf, String> {
     repository
@@ -97,7 +230,6 @@ async fn switch(
     + 'static,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use tauri::Manager;
         let repository = app.state::<Repository>();
         let open = app.state::<Open>();
         let root = root_of(&repository.0)?;
@@ -122,6 +254,9 @@ pub async fn compare_revisions(
         compare_in(repository, open, &base, &head, || {
             *stale = true;
             crate::live::invalidate(app);
+            // Only a switch that goes ahead stops the search of the comparison
+            // that is replaced: a refused name leaves both as they are.
+            app.state::<RenameJob>().cancel();
         })
     })
     .await
@@ -133,6 +268,7 @@ pub async fn compare_worktree(app: tauri::AppHandle) -> Result<(), String> {
         worktree_in(repository, open, || {
             *stale = true;
             crate::live::invalidate(app);
+            app.state::<RenameJob>().cancel();
         })
     })
     .await
@@ -293,5 +429,116 @@ mod tests {
         let none = Mutex::new(None);
         assert!(compare_in(&none, &Open::default(), "a", "b", || {}).is_err());
         assert!(worktree_in(&none, &Open::default(), || {}).is_err());
+    }
+
+    /// A file that is renamed with an edit, and one that is only deleted.
+    fn rename_fixture() -> (tempfile::TempDir, Mutex<Option<RepoState>>, Open) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        let text: String = (0..20).map(|i| format!("line {i}\n")).collect();
+        fs::write(p.join("old.txt"), &text).unwrap();
+        fs::write(p.join("gone.txt"), "completely\nunrelated\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "c1"]);
+        fs::remove_file(p.join("old.txt")).unwrap();
+        fs::remove_file(p.join("gone.txt")).unwrap();
+        fs::write(p.join("new.txt"), text.replace("line 5", "line five")).unwrap();
+        git(p, &["add", "-A"]);
+        git(p, &["commit", "-q", "-m", "c2"]);
+        let mut state = RepoState::open(p).unwrap();
+        state.db = Some(p.join("review.db"));
+        (d, Mutex::new(Some(state)), Open::default())
+    }
+
+    #[test]
+    fn the_similarity_search_turns_an_added_and_a_deleted_file_into_a_rename() {
+        let (_d, repository, open) = rename_fixture();
+        compare_in(&repository, &open, "HEAD~1", "HEAD", || {}).unwrap();
+        // The list shows first with the exact renames only: an edit is no exact rename.
+        assert_eq!(
+            paths(&repository),
+            [
+                ("gone.txt".into(), "Deleted".into()),
+                ("new.txt".into(), "Added".into()),
+                ("old.txt".into(), "Deleted".into()),
+            ]
+        );
+        let outcome = detect_in(&repository, &|| false).unwrap();
+        assert_eq!(
+            outcome,
+            RenameOutcome {
+                renames: 1,
+                complete: true,
+                cancelled: false,
+                not_applicable: false
+            }
+        );
+        assert_eq!(
+            paths(&repository),
+            [
+                ("gone.txt".into(), "Deleted".into()),
+                ("new.txt".into(), "Renamed".into()),
+            ]
+        );
+        // The renamed file compares its old content with the new one.
+        let guard = repository.lock().unwrap();
+        let c = guard
+            .as_ref()
+            .unwrap()
+            .session_for("new.txt")
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert!(c.base.contains("line 5\n") && c.head.contains("line five\n"));
+        assert_eq!(c.hunks.len(), 1);
+    }
+
+    #[test]
+    fn a_cancelled_or_stale_search_changes_nothing() {
+        let (_d, repository, open) = rename_fixture();
+        compare_in(&repository, &open, "HEAD~1", "HEAD", || {}).unwrap();
+        let before = paths(&repository);
+        let cancelled = detect_in(&repository, &|| true).unwrap();
+        assert!(cancelled.cancelled && cancelled.renames == 0);
+        assert_eq!(paths(&repository), before);
+        // The comparison is replaced while the search runs: its result is dropped.
+        let (_d2, other, open2) = rename_fixture();
+        compare_in(&other, &open2, "HEAD~1", "HEAD", || {}).unwrap();
+        let replaced = detect_in(&other, &|| {
+            // The first check is made by the search itself: replace the state then.
+            let mut guard = other.lock().unwrap();
+            if let Some(state) = guard.as_mut() {
+                state.review_key += 1;
+            }
+            false
+        })
+        .unwrap();
+        assert!(replaced.cancelled, "{replaced:?}");
+        assert_eq!(paths(&other).len(), 3);
+    }
+
+    #[test]
+    fn the_worktree_has_no_similarity_search() {
+        let (_d, repository, _open) = rename_fixture();
+        let outcome = detect_in(&repository, &|| false).unwrap();
+        assert!(outcome.not_applicable);
+        assert!(
+            detect_in(&Mutex::new(None), &|| false)
+                .unwrap()
+                .not_applicable
+        );
+    }
+
+    #[test]
+    fn a_rename_that_no_longer_matches_the_list_is_skipped() {
+        let (_d, repository, open) = rename_fixture();
+        compare_in(&repository, &open, "HEAD~1", "HEAD", || {}).unwrap();
+        let mut guard = repository.lock().unwrap();
+        let state = guard.as_mut().unwrap();
+        // A pair whose files are not in the list as an added and a deleted file.
+        assert!(!state.apply_renames(&[("missing.txt".into(), "new.txt".into())]));
+        assert!(!state.apply_renames(&[("old.txt".into(), "gone.txt".into())]));
+        assert_eq!(state.files.len(), 3);
     }
 }

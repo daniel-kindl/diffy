@@ -244,6 +244,92 @@ impl Repo {
         Ok(out)
     }
 
+    /// The similarity rename detection of Q67, for the added and the deleted
+    /// files of `changes` between two revisions. The change list shows first with
+    /// exact renames only; this pass can take long, so it asks `cancelled` between
+    /// the files and the pairs, and returns `None` when it was cancelled.
+    ///
+    /// A deleted and an added file are a rename when at least half of the bytes
+    /// of the larger one are in lines that both have (Git's default similarity
+    /// of 50 percent). Each file is used once, the most similar pairs first. The
+    /// search stops at `RENAME_BYTE_BUDGET` bytes read and says it is incomplete.
+    pub fn find_renames(
+        &self,
+        base: &str,
+        head: &str,
+        changes: &[Change],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<RenameSearch>, GitError> {
+        let mut read = 0usize;
+        let mut complete = true;
+        let mut signature = |rev: &str, path: &str| -> Result<Option<LineSignature>, GitError> {
+            if cancelled() {
+                return Ok(None);
+            }
+            if read > RENAME_BYTE_BUDGET {
+                complete = false;
+                return Ok(Some(LineSignature::default()));
+            }
+            let bytes = self.read_file(rev, path)?.unwrap_or_default();
+            read += bytes.len();
+            Ok(Some(LineSignature::of(&bytes)))
+        };
+        let mut deleted = Vec::new();
+        let mut added = Vec::new();
+        for change in changes {
+            match change.kind {
+                ChangeKind::Deleted => {
+                    let Some(sig) = signature(base, &change.path)? else {
+                        return Ok(None);
+                    };
+                    deleted.push((change.path.as_str(), sig));
+                }
+                ChangeKind::Added => {
+                    let Some(sig) = signature(head, &change.path)? else {
+                        return Ok(None);
+                    };
+                    added.push((change.path.as_str(), sig));
+                }
+                _ => {}
+            }
+        }
+        // Git's rename limit (1000 files each way, so 1,000,000 pairs): a larger
+        // change is not searched, and the result says so.
+        if added.len().saturating_mul(deleted.len()) > RENAME_PAIR_LIMIT {
+            return Ok(Some(RenameSearch {
+                renames: Vec::new(),
+                complete: false,
+            }));
+        }
+        let mut pairs = Vec::new();
+        for (to, new) in &added {
+            for (from, old) in &deleted {
+                if cancelled() {
+                    return Ok(None);
+                }
+                let score = old.similarity(new);
+                if score >= RENAME_MIN_SCORE {
+                    pairs.push((score, *from, *to));
+                }
+            }
+        }
+        // The most similar pairs first; the paths decide a tie, so the result
+        // does not depend on the order of the changes.
+        pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)));
+        let mut used_from = std::collections::HashSet::new();
+        let mut used_to = std::collections::HashSet::new();
+        let mut renames = Vec::new();
+        for (_, from, to) in pairs {
+            if !used_from.contains(from) && !used_to.contains(to) {
+                used_from.insert(from);
+                used_to.insert(to);
+                renames.push((from.to_owned(), to.to_owned()));
+            }
+        }
+        renames.sort();
+        Ok(Some(RenameSearch { renames, complete }))
+    }
+
     /// The staged, unstaged and untracked files. It only reads. It runs no
     /// filter, because the `filter` sections are removed when the repository
     /// opens. A bare repository has no worktree and returns an error.
@@ -650,6 +736,71 @@ pub fn lfs_unchanged(stored: &[u8], worktree: &[u8]) -> bool {
     };
     let current = parse_lfs_pointer(worktree).or_else(|| parse_lfs_pointer(&lfs_pointer(worktree)));
     current == Some(stored)
+}
+
+/// The bytes that the similarity rename search reads at most (Q67). A larger
+/// change list is searched in part, and the result says so.
+const RENAME_BYTE_BUDGET: usize = 256 * 1024 * 1024;
+
+/// The most pairs of an added and a deleted file that are compared (Q67): the
+/// rename limit of Git, 1000 files each way. A larger change is not searched.
+const RENAME_PAIR_LIMIT: usize = 1_000_000;
+
+/// The least similarity of two files that makes a rename: half (Git's default).
+const RENAME_MIN_SCORE: f64 = 0.5;
+
+/// The result of the similarity rename search.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RenameSearch {
+    /// The old path and the new path of each rename found, by old path.
+    pub renames: Vec<(String, String)>,
+    /// `false` when the search stopped at its byte budget.
+    pub complete: bool,
+}
+
+/// A file as the bytes of each of its lines (the line is hashed, a line end
+/// counts), for the similarity of two files.
+#[derive(Default)]
+struct LineSignature {
+    lines: std::collections::HashMap<u64, usize>,
+    len: usize,
+}
+
+impl LineSignature {
+    fn of(bytes: &[u8]) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut lines: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            line.hash(&mut hasher);
+            *lines.entry(hasher.finish()).or_default() += line.len();
+        }
+        Self {
+            lines,
+            len: bytes.len(),
+        }
+    }
+
+    /// The share of the larger file that is in lines both have: 0 to 1. An empty
+    /// file is no rename.
+    fn similarity(&self, other: &Self) -> f64 {
+        let larger = self.len.max(other.len);
+        let smaller = self.len.min(other.len);
+        // The shared bytes cannot be more than the smaller file.
+        if smaller == 0 || (smaller as f64) / (larger as f64) < RENAME_MIN_SCORE {
+            return 0.0;
+        }
+        let (few, many) = if self.lines.len() <= other.lines.len() {
+            (&self.lines, &other.lines)
+        } else {
+            (&other.lines, &self.lines)
+        };
+        let shared: usize = few
+            .iter()
+            .filter_map(|(k, a)| many.get(k).map(|b| *a.min(b)))
+            .sum();
+        shared as f64 / larger as f64
+    }
 }
 
 #[cfg(test)]
