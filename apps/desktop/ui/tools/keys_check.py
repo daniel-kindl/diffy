@@ -7,7 +7,8 @@ the next and previous change (F3, Shift+F3, Alt+Down, Alt+Up) must move the
 cursor to the next and previous changed line and must not open Monaco's find
 widget, Ctrl+F must open the find widget, Ctrl+G must open the go to line
 dialog, F6 must move the focus to the other editor, and Tab must move the focus
-out of the editor (no keyboard trap), and the control that Tab focuses next shows a
+out of the editor (no keyboard trap), the polite live region names the side, the line and
+the change kind of the caret line (Q85), and the control that Tab focuses next shows a
 visible outline. It exits with 1 when a key fails.
 
 Needs PyGObject with GTK 3 and WebKit2 4.1, and a display (X11, XWayland or Xvfb).
@@ -43,6 +44,7 @@ STATE = """(() => {
     goto: !!document.querySelector('dialog#goto[open]'),
     inLeft: inside('left'), inRight: inside('right'),
     tag: focused ? focused.tagName : null,
+    caret: (document.getElementById('caret-status') || {}).textContent || '',
   });
 })()"""
 
@@ -177,8 +179,8 @@ def focus_step(next_step):
 
 
 steps = [
-    check("F3 goes to the first change", Gdk.KEY_F3, 0, lambda s: s["line"] == "20" and not s["find"]),
-    check("F3 goes to the next change", Gdk.KEY_F3, 0, lambda s: s["line"] == "34" and not s["find"]),
+    check("F3 goes to the first change and the live region names it", Gdk.KEY_F3, 0, lambda s: s["line"] == "20" and not s["find"] and s["caret"] == "Head, line 20, modified"),
+    check("F3 goes to the next change and the live region names it", Gdk.KEY_F3, 0, lambda s: s["line"] == "34" and not s["find"] and s["caret"] == "Head, line 34, added"),
     check("Shift+F3 goes back", Gdk.KEY_F3, SHIFT, lambda s: s["line"] == "20" and not s["find"]),
     check("Alt+Down goes to the next change", Gdk.KEY_Down, ALT, lambda s: s["line"] == "34"),
     check("Alt+Up goes back", Gdk.KEY_Up, ALT, lambda s: s["line"] == "20"),
