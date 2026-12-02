@@ -346,6 +346,42 @@ pub fn pull_request_from_json(
     })
 }
 
+/// The status of one reviewer of a pull request (Q71).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewStatus {
+    Pending,
+    Approved,
+    RequestedForChanges,
+    /// A status that the Q49 run did not record.
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewJson {
+    user_id: u64,
+    status: String,
+}
+
+/// Read `GET /~api/pulls/{id}/reviews` (the fields come from the recorded Q49
+/// run) and give the status of one user. `None` means that the user is not a
+/// reviewer, so the publish dialog offers comments only (Q71).
+pub fn reviewer_status(
+    json: &str,
+    user_id: u64,
+) -> Result<Option<ReviewStatus>, serde_json::Error> {
+    let reviews: Vec<ReviewJson> = serde_json::from_str(json)?;
+    Ok(reviews
+        .iter()
+        .find(|r| r.user_id == user_id)
+        .map(|r| match r.status.as_str() {
+            "PENDING" => ReviewStatus::Pending,
+            "APPROVED" => ReviewStatus::Approved,
+            "REQUESTED_FOR_CHANGES" => ReviewStatus::RequestedForChanges,
+            _ => ReviewStatus::Other,
+        }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,5 +676,23 @@ mod tests {
             assert!(!pull_request_from_json(&json, &i, "team/app").unwrap().open);
         }
         assert!(pull_request_from_json("{}", &i, "x").is_err());
+    }
+
+    #[test]
+    fn the_reviews_tell_whether_a_user_is_a_reviewer() {
+        // Shape of the Q49 record: requestId, status, statusDate, userId.
+        let json = r#"[
+            {"requestId":74,"userId":2,"status":"PENDING","statusDate":"d"},
+            {"requestId":74,"userId":3,"status":"APPROVED","statusDate":"d"},
+            {"requestId":74,"userId":4,"status":"REQUESTED_FOR_CHANGES","statusDate":"d"},
+            {"requestId":74,"userId":5,"status":"EXCLUDED","statusDate":"d"}]"#;
+        let s = |id| reviewer_status(json, id).unwrap();
+        assert_eq!(s(2), Some(ReviewStatus::Pending));
+        assert_eq!(s(3), Some(ReviewStatus::Approved));
+        assert_eq!(s(4), Some(ReviewStatus::RequestedForChanges));
+        assert_eq!(s(5), Some(ReviewStatus::Other));
+        assert_eq!(s(1), None, "the submitter is not a reviewer");
+        assert_eq!(reviewer_status("[]", 1).unwrap(), None);
+        assert!(reviewer_status("{}", 1).is_err());
     }
 }
