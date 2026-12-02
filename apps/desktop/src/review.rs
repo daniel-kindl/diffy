@@ -373,12 +373,14 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
         }
         // A deleted file has no lines now: its findings refer to the lines it had.
         let judged = f.status != diffy_review::explorer::Status::Deleted;
+        // The file is split once for all its findings.
+        let lines = diffy_review::lines_of(&bytes);
         for finding in session
             .findings()
             .iter()
             .filter(|x| judged && x.anchor.path == f.path)
         {
-            if let Some(fits) = finding.anchor.text_still_in(&bytes) {
+            if let Some(fits) = finding.anchor.text_in_lines(&lines) {
                 text_fits.insert(finding.id, fits);
             }
         }

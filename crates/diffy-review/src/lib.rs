@@ -187,6 +187,22 @@ pub struct Anchor {
     pub text: Option<String>,
 }
 
+/// The lines of a file without their line endings (`\n` or `\r\n`); a final
+/// line ending does not start an empty line, and an empty file has no line.
+pub fn lines_of(content: &[u8]) -> Vec<&[u8]> {
+    if content.is_empty() {
+        return Vec::new();
+    }
+    let mut lines: Vec<&[u8]> = content
+        .split(|b| *b == b'\n')
+        .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
+        .collect();
+    if content.ends_with(b"\n") {
+        lines.pop();
+    }
+    lines
+}
+
 /// The most bytes of anchor text that a finding keeps.
 pub const MAX_ANCHOR_TEXT_BYTES: usize = 64 * 1024;
 
@@ -218,14 +234,9 @@ impl Anchor {
         if lines.is_empty() || content.contains(&0) {
             return None;
         }
-        let all: Vec<&[u8]> = content.split(|b| *b == b'\n').collect();
-        // A final newline ends the last line; it does not start an empty one.
-        let count = if content.ends_with(b"\n") {
-            all.len() - 1
-        } else {
-            all.len()
-        };
-        if lines.end as usize > count {
+        // The same lines as the page and the overview count (an empty file has none).
+        let all = lines_of(content);
+        if lines.end as usize > all.len() {
             return None;
         }
         let mut out = String::new();
@@ -233,7 +244,6 @@ impl Anchor {
             .iter()
             .enumerate()
         {
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
             if n > 0 {
                 out.push('\n');
             }
@@ -242,27 +252,29 @@ impl Anchor {
                 return None;
             }
         }
-        Some(out)
+        // Blank lines only would be found at any blank line of the file, so they
+        // say nothing about the anchor: no text is kept, and the length check stays.
+        (!out.trim().is_empty()).then_some(out)
     }
 
     /// Does the text that the finding was made on still occur in `current`, as
     /// those lines one after the other, at any place? `None` when the finding
     /// kept no text. A line is compared without its line ending (Q64). A text
     /// that is found elsewhere has moved, so the anchor is not outdated.
+    ///
+    /// The text is found by its lines, not by its place, so a short text such as
+    /// `}` that occurs elsewhere keeps the anchor "not outdated" even if the
+    /// anchored copy was edited. That is a known limit of the check.
     pub fn text_still_in(&self, current: &[u8]) -> Option<bool> {
+        self.text_in_lines(&lines_of(current))
+    }
+
+    /// The same as `text_still_in` for a file that is already split into lines
+    /// with `lines_of`, so one file is split once for all its findings.
+    pub fn text_in_lines(&self, lines: &[&[u8]]) -> Option<bool> {
         let text = self.text.as_ref()?;
         let wanted: Vec<&[u8]> = text.split('\n').map(str::as_bytes).collect();
-        let mut lines: Vec<&[u8]> = current
-            .split(|b| *b == b'\n')
-            .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
-            .collect();
-        if current.ends_with(b"\n") {
-            lines.pop();
-        }
-        Some(
-            lines.len() >= wanted.len()
-                && lines.windows(wanted.len()).any(|w| w == wanted.as_slice()),
-        )
+        Some(lines.len() >= wanted.len() && lines.windows(wanted.len()).any(|w| w == wanted))
     }
 
     /// Move the anchor to a later revision with the M0 mapping (Q45). The
@@ -607,5 +619,30 @@ mod tests {
         assert_eq!(a.text_still_in(b""), Some(false));
         // No text kept: the answer is not known.
         assert_eq!(anchor(None).text_still_in(b"two\nthree\n"), None);
+    }
+
+    #[test]
+    fn an_empty_file_and_blank_lines_keep_no_text_and_a_short_text_is_a_known_limit() {
+        // An empty file has no line, as the page counts it; blank lines say nothing.
+        assert_eq!(Anchor::text_of(b"", &(0..1)), None);
+        assert_eq!(Anchor::text_of(b"\n\n  \n", &(0..3)), None);
+        assert_eq!(
+            Anchor::text_of(b"a\n\nb\n", &(0..3)).as_deref(),
+            Some("a\n\nb")
+        );
+        // A short text that occurs elsewhere keeps the anchor "not outdated", even
+        // when the anchored copy was edited: the check is by text, not by place.
+        let a = Anchor {
+            path: "f".into(),
+            revision: "r".into(),
+            lines: 1..2,
+            text: Some("}".into()),
+        };
+        assert_eq!(a.text_still_in(b"fn a() {\n    changed\n}\n"), Some(true));
+        // A file that became binary no longer holds the text.
+        assert_eq!(a.text_still_in(b"\0\x01\x02"), Some(false));
+        // A file split once gives the same answer for each finding.
+        let lines = lines_of(b"x\n}\n");
+        assert_eq!(a.text_in_lines(&lines), a.text_still_in(b"x\n}\n"));
     }
 }
