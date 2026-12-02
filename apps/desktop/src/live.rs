@@ -112,6 +112,8 @@ pub fn refresh_in(
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?;
         match guard.as_ref() {
+            // Two commits do not change with the worktree: nothing to read again.
+            Some(state) if state.revisions.is_some() => return Ok(Some(false)),
             Some(state) => state.root.clone(),
             None => return Ok(Some(false)),
         }
@@ -130,7 +132,7 @@ pub fn refresh_in(
             return Ok(Some(false));
         };
         // Another repository may have been opened since the scan.
-        if state.root != root || cancelled() {
+        if state.root != root || state.revisions.is_some() || cancelled() {
             return Ok(None);
         }
         let changed = state.replace_files(files);
@@ -172,7 +174,7 @@ pub fn refresh_in(
     Ok(Some(changed))
 }
 
-fn emit_status(app: &tauri::AppHandle, dto: &LiveDto) {
+fn emit_status<R: tauri::Runtime>(app: &tauri::AppHandle<R>, dto: &LiveDto) {
     use tauri::Emitter;
     let _ = app.emit("diffy-live-status", dto);
 }
@@ -181,7 +183,7 @@ fn emit_status(app: &tauri::AppHandle, dto: &LiveDto) {
 /// calm reconcile: it says nothing unless something changed or went wrong, so a
 /// quiet repository does not flash "stale" every 30 s. A refresh of an older
 /// generation (an earlier repository) is dropped.
-fn refresh_and_tell(app: &tauri::AppHandle, generation: u64, announce: bool) {
+fn refresh_and_tell<R: tauri::Runtime>(app: &tauri::AppHandle<R>, generation: u64, announce: bool) {
     use tauri::{Emitter, Manager};
     let live = app.state::<Live>();
     let superseded = || live.generation.load(Ordering::SeqCst) != generation;
@@ -212,7 +214,7 @@ fn refresh_and_tell(app: &tauri::AppHandle, generation: u64, announce: bool) {
 }
 
 /// Watch `root`, and stop watching what an earlier call watched.
-pub fn start(app: &tauri::AppHandle, root: PathBuf) {
+pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, root: PathBuf) {
     use tauri::Manager;
     let live = app.state::<Live>();
     let generation = live.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -290,9 +292,37 @@ pub fn start(app: &tauri::AppHandle, root: PathBuf) {
     });
 }
 
+/// Read the repository now and tell the page, for the repository of a tab that was
+/// not watched while it was in the background. It runs on the caller's thread.
+pub fn refresh_now<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    let generation = app.state::<Live>().generation.load(Ordering::SeqCst);
+    refresh_and_tell(app, generation, true);
+}
+
+impl Live {
+    /// The live status, or `None` when nothing is watched.
+    #[cfg(test)]
+    pub fn status(&self) -> Option<LiveDto> {
+        self.state.lock().ok()?.as_ref().map(LiveState::dto)
+    }
+}
+
+/// Watch nothing: the refresh jobs are made stale, the status is cleared and the
+/// page hides its live controls. For an active tab that shows no repository.
+pub fn stop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::{Emitter, Manager};
+    let live = app.state::<Live>();
+    live.generation.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut guard) = live.state.lock() {
+        *guard = None;
+    }
+    let _ = app.emit("diffy-live-status", ());
+}
+
 /// Make the running refresh jobs stale. Call it before the repository is
 /// replaced, so a refresh of the old one cancels before it can write.
-pub fn invalidate(app: &tauri::AppHandle) {
+pub fn invalidate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
     app.state::<Live>()
         .generation
@@ -609,5 +639,358 @@ mod tests {
     fn with_no_repository_a_refresh_does_nothing() {
         let repo = Mutex::new(None);
         assert!(!refresh(&repo, &Open::default()));
+    }
+
+    /// The time from a cancel to the end of a refresh job, on a repository of 1,000
+    /// changed files and one changed file of 50 MB that is open (the job rebuilds
+    /// it). The job checks the cancel between its steps, so the longest step is the
+    /// time to the answer. The target of spec section 18 is under 250 ms:
+    /// `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_cancel`
+    #[test]
+    #[ignore = "a timing, run it in release mode"]
+    fn perf_cancel_acknowledgement() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::Instant;
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        for i in 0..1000 {
+            let dir = d.path().join(format!("dir{}", i % 50));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(format!("f{i}.txt")),
+                "one\ntwo\nthree\n".repeat(50),
+            )
+            .unwrap();
+        }
+        // 50 MB of lines of 80 bytes, all different.
+        let big: String = (0..655_360).map(|i| format!("{i:078}\n")).collect();
+        std::fs::write(d.path().join("big.txt"), &big).unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "first"]);
+        for i in 0..1000 {
+            let path = d
+                .path()
+                .join(format!("dir{}", i % 50))
+                .join(format!("f{i}.txt"));
+            std::fs::write(path, "one\nTWO\nthree\n".repeat(50)).unwrap();
+        }
+        std::fs::write(
+            d.path().join("big.txt"),
+            big.replacen("0000000000", "9999999999", 100),
+        )
+        .unwrap();
+        let state = RepoState::open(d.path()).unwrap();
+        assert_eq!(state.files.len(), 1001);
+        let session = state.session_for("big.txt").unwrap();
+        let repo = Mutex::new(Some(state));
+        let open = Open(Mutex::new(Some(session)));
+        // The job without a cancel, to know how long it runs.
+        let t = Instant::now();
+        refresh_in(&repo, &open, &|| false).unwrap();
+        let full = t.elapsed().as_secs_f64() * 1000.0;
+        let (mut acks, mut finished_first) = (Vec::new(), 0);
+        for k in 0..40 {
+            let flag = AtomicBool::new(false);
+            let offset = full * (f64::from(k) + 0.5) / 40.0;
+            std::thread::scope(|scope| {
+                let job = scope.spawn(|| {
+                    let r = refresh_in(&repo, &open, &|| flag.load(Ordering::SeqCst));
+                    (r, Instant::now())
+                });
+                std::thread::sleep(std::time::Duration::from_secs_f64(offset / 1000.0));
+                let cancelled_at = Instant::now();
+                flag.store(true, Ordering::SeqCst);
+                let (result, done) = job.join().unwrap();
+                match result {
+                    Ok(None) => acks.push(done.duration_since(cancelled_at).as_secs_f64() * 1000.0),
+                    _ => finished_first += 1,
+                }
+            });
+        }
+        assert!(
+            !acks.is_empty(),
+            "no run was cancelled: the job is too short ({full} ms)"
+        );
+        acks.sort_by(f64::total_cmp);
+        let at = |q: f64| acks[((acks.len() as f64 * q).ceil() as usize).clamp(1, acks.len()) - 1];
+        println!(
+            "{{\"case\":\"cancel acknowledgement of a refresh\",\"job_ms\":{full:.0},\"cancelled\":{},\"finished_first\":{finished_first},\"median_ms\":{:.0},\"p95_ms\":{:.0},\"max_ms\":{:.0}}}",
+            acks.len(),
+            at(0.5),
+            at(0.95),
+            acks[acks.len() - 1],
+        );
+    }
+
+    /// The watcher thread with a mock app: no window, the real thread.
+    mod thread {
+        use super::*;
+        use crate::ipc::Repository;
+        use std::time::{Duration, Instant};
+        use tauri::Manager;
+
+        fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+            let app = tauri::test::mock_app();
+            app.manage(Live::default());
+            app.manage(Repository::default());
+            app.manage(Open::default());
+            app
+        }
+
+        fn clean_repo() -> tempfile::TempDir {
+            let d = tempfile::tempdir().unwrap();
+            git(d.path(), &["init", "-q", "-b", "main"]);
+            std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+            git(d.path(), &["add", "."]);
+            git(d.path(), &["commit", "-q", "-m", "first"]);
+            d
+        }
+
+        fn open_in(app: &tauri::App<tauri::test::MockRuntime>, dir: &std::path::Path) {
+            let state = RepoState::open(dir).unwrap();
+            *app.state::<Repository>().0.lock().unwrap() = Some(state);
+        }
+
+        fn listed(app: &tauri::App<tauri::test::MockRuntime>) -> usize {
+            app.state::<Repository>()
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map_or(0, |r| r.files.len())
+        }
+
+        fn status(app: &tauri::App<tauri::test::MockRuntime>) -> Option<LiveDto> {
+            app.state::<Live>()
+                .state
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(LiveState::dto)
+        }
+
+        /// The time until `done` is true, or `None` after `limit`.
+        fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> Option<Duration> {
+            let start = Instant::now();
+            loop {
+                if done() {
+                    return Some(start.elapsed());
+                }
+                if start.elapsed() > limit {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        /// The watcher needs a moment to start before it sees a write.
+        const STARTED: Duration = Duration::from_millis(300);
+
+        /// Write the file again, with other content each time, until `done` is true
+        /// or `limit` has passed. A write that comes before the watcher is installed
+        /// is lost, so a slow runner gets another write instead of a failure.
+        fn write_until(
+            path: &std::path::Path,
+            limit: Duration,
+            mut done: impl FnMut() -> bool,
+        ) -> bool {
+            let start = Instant::now();
+            let mut n = 0;
+            while start.elapsed() < limit {
+                n += 1;
+                std::fs::write(path, format!("changed {n}\n")).unwrap();
+                if wait_until(Duration::from_millis(1500), &mut done).is_some() {
+                    return true;
+                }
+            }
+            false
+        }
+
+        #[test]
+        fn the_watcher_thread_refreshes_the_list_after_a_change_and_ends_live() {
+            let d = clean_repo();
+            let app = mock_app();
+            open_in(&app, d.path());
+            assert_eq!(listed(&app), 0);
+            start(app.handle(), d.path().to_path_buf());
+            std::thread::sleep(STARTED);
+            assert!(
+                write_until(&d.path().join("a.txt"), Duration::from_secs(15), || listed(
+                    &app
+                ) == 1),
+                "the list did not follow the change"
+            );
+            // The refresh ends with the status live again, with no error.
+            assert!(
+                wait_until(Duration::from_secs(5), || status(&app)
+                    .is_some_and(|s| s.status == "live"))
+                .is_some(),
+                "{:?}",
+                status(&app)
+            );
+            invalidate(app.handle());
+        }
+
+        #[test]
+        fn a_pause_keeps_the_list_and_a_resume_reads_the_current_state() {
+            let d = clean_repo();
+            let app = mock_app();
+            open_in(&app, d.path());
+            start(app.handle(), d.path().to_path_buf());
+            std::thread::sleep(STARTED);
+            // Pause, as the command does, then change a file.
+            app.state::<Live>()
+                .state
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .pause();
+            assert!(
+                write_until(&d.path().join("a.txt"), Duration::from_secs(15), || {
+                    status(&app).is_some_and(|s| s.paused && s.waiting)
+                }),
+                "a change while paused must be waiting: {:?}",
+                status(&app)
+            );
+            assert_eq!(listed(&app), 0, "a pause freezes what is shown");
+            // Resume, as the command does: it reads the current state before it returns.
+            app.state::<Live>()
+                .state
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .resume();
+            let generation = app.state::<Live>().generation.load(Ordering::SeqCst);
+            refresh_and_tell(app.handle(), generation, true);
+            assert_eq!(listed(&app), 1, "a resume reconciles the current state");
+            // A late event of the scan can make the status stale for a moment: it
+            // ends not paused and not waiting.
+            assert!(
+                wait_until(Duration::from_secs(5), || status(&app)
+                    .is_some_and(|s| !s.paused && !s.waiting))
+                .is_some(),
+                "{:?}",
+                status(&app)
+            );
+            invalidate(app.handle());
+        }
+
+        #[test]
+        fn a_new_repository_gets_its_own_watcher_and_the_old_one_stops() {
+            use std::sync::Arc;
+            use std::sync::atomic::AtomicUsize;
+            use tauri::Listener;
+            let first = clean_repo();
+            let second = clean_repo();
+            let app = mock_app();
+            open_in(&app, first.path());
+            start(app.handle(), first.path().to_path_buf());
+            std::thread::sleep(STARTED);
+            // Another repository replaces it, as a restore or a switch does.
+            invalidate(app.handle());
+            open_in(&app, second.path());
+            start(app.handle(), second.path().to_path_buf());
+            std::thread::sleep(STARTED);
+            // Every status event of a watcher is counted. A change in the old
+            // repository must make none: a thread of the old watcher that was still
+            // running would call on_change and send one.
+            let events = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&events);
+            app.listen("diffy-live-status", move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            for n in 0..3 {
+                std::fs::write(first.path().join("a.txt"), format!("old repo {n}\n")).unwrap();
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            assert_eq!(
+                events.load(Ordering::SeqCst),
+                0,
+                "the old watcher must stay silent"
+            );
+            assert_eq!(listed(&app), 0);
+            // A change in the new repository does reach the list.
+            assert!(
+                write_until(
+                    &second.path().join("a.txt"),
+                    Duration::from_secs(15),
+                    || listed(&app) == 1
+                ),
+                "the new watcher did not refresh"
+            );
+            assert!(
+                events.load(Ordering::SeqCst) > 0,
+                "the new watcher sends its status"
+            );
+            invalidate(app.handle());
+        }
+
+        #[test]
+        fn stopping_clears_the_status_and_silences_the_watcher() {
+            use std::sync::Arc;
+            use std::sync::atomic::AtomicUsize;
+            use tauri::Listener;
+            let d = clean_repo();
+            let app = mock_app();
+            open_in(&app, d.path());
+            start(app.handle(), d.path().to_path_buf());
+            std::thread::sleep(STARTED);
+            assert!(status(&app).is_some());
+            // A tab with no repository: nothing is watched, and the page hides its controls.
+            stop(app.handle());
+            assert!(status(&app).is_none());
+            let events = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&events);
+            app.listen("diffy-live-status", move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            for n in 0..3 {
+                std::fs::write(d.path().join("a.txt"), format!("after stop {n}\n")).unwrap();
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            assert_eq!(
+                events.load(Ordering::SeqCst),
+                0,
+                "a stopped watcher must stay silent"
+            );
+            assert!(status(&app).is_none());
+        }
+
+        /// The time from a write to the list that shows it (the settle of 300 ms
+        /// and the refresh): `cargo test --release -p diffy-desktop -- --ignored
+        /// --nocapture perf_settled`. The target of spec section 18 is under 500 ms.
+        #[test]
+        #[ignore = "a timing, run it in release mode"]
+        fn perf_settled_live_refresh() {
+            let d = clean_repo();
+            let app = mock_app();
+            open_in(&app, d.path());
+            start(app.handle(), d.path().to_path_buf());
+            std::thread::sleep(STARTED);
+            let mut times = Vec::new();
+            for run in 0..10 {
+                // Alternate the content so each write is a change of the list.
+                let changed = run % 2 == 0;
+                let content = if changed { "two\n" } else { "one\n" };
+                std::fs::write(d.path().join("a.txt"), content).unwrap();
+                let want = usize::from(changed);
+                let took = wait_until(Duration::from_secs(10), || listed(&app) == want)
+                    .expect("the list followed the change");
+                times.push(took.as_secs_f64() * 1000.0);
+                // Let the status settle before the next write.
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            // With 10 runs the 95th percentile (nearest rank) is the maximum.
+            times.sort_by(f64::total_cmp);
+            println!(
+                "{{\"case\":\"settled live refresh\",\"runs\":{},\"median_ms\":{:.0},\"p95_ms\":{:.0},\"max_ms\":{:.0}}}",
+                times.len(),
+                times[times.len() / 2],
+                times[times.len() - 1],
+                times[times.len() - 1],
+            );
+        }
     }
 }

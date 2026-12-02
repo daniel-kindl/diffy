@@ -4,7 +4,9 @@ mod ipc;
 mod live;
 mod profiles;
 mod review;
+mod revisions;
 mod sessions;
+mod tabs;
 
 /// Turn a launch request into the state to show. It reads the inputs into
 /// snapshots, so the caller can return at once (Q74).
@@ -90,16 +92,24 @@ struct Startup {
 
 /// Give a repository the review database in the app data folder.
 fn attach_db(app: &tauri::AppHandle, repo: &mut ipc::RepoState) {
+    repo.db = review_db(app);
+}
+
+/// The path of the database in the app data folder, which is created if needed.
+fn review_db(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     use tauri::Manager;
     match app.path().app_data_dir() {
         Ok(dir) => {
             if let Err(e) = std::fs::create_dir_all(&dir) {
                 eprintln!("diffy: cannot create {}: {e}", dir.display());
-                return;
+                return None;
             }
-            repo.db = Some(dir.join("diffy.db"));
+            Some(dir.join("diffy.db"))
         }
-        Err(e) => eprintln!("diffy: no app data folder: {e}"),
+        Err(e) => {
+            eprintln!("diffy: no app data folder: {e}");
+            None
+        }
     }
 }
 
@@ -123,9 +133,26 @@ fn set_session_db(app: &tauri::AppHandle) {
 /// second instance loses its input after 10 s (Q74, Q75). The helper cannot
 /// report an error, so a failure goes to the log of this instance.
 fn forward(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
+    use tauri::Manager;
+    let db = review_db(app);
+    forward_in(app, argv, &cwd, db.as_deref());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_focus();
+    }
+}
+
+/// The input of a second `diffy` goes into a tab of its own (Q25), or selects the
+/// tab that already shows it. It takes the review database as a parameter and
+/// works for any Tauri runtime, so a test runs it with the mock runtime.
+fn forward_in<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    argv: Vec<String>,
+    cwd: &str,
+    db: Option<&std::path::Path>,
+) {
     use tauri::{Emitter, Manager};
     let args: Vec<String> = argv.into_iter().skip(1).collect();
-    let launch = match cli::parse(&args, std::path::Path::new(&cwd)) {
+    let launch = match cli::parse(&args, std::path::Path::new(cwd)) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("diffy: {e}");
@@ -134,30 +161,47 @@ fn forward(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     };
     match startup_for(launch) {
         Ok(start) => {
-            // A new repository replaces the old one: the running refresh jobs of
-            // the old one are made stale before anything is replaced.
-            if start.repository.is_some() {
+            // The running refresh jobs of the tab that was active are made stale
+            // before anything moves.
+            if start.session.is_some() || start.repository.is_some() {
                 live::invalidate(app);
-            }
-            if let (Some(s), Ok(mut open)) = (start.session, app.state::<ipc::Open>().0.lock()) {
-                *open = Some(s);
-            }
-            if let (Some(mut r), Ok(mut repo)) =
-                (start.repository, app.state::<ipc::Repository>().0.lock())
-            {
-                attach_db(app, &mut r);
-                let root = r.root.clone();
-                *repo = Some(r);
-                drop(repo);
-                // A new repository is watched, and the old one is not.
-                live::start(app, root);
+                let mut repository = start.repository;
+                if let Some(r) = repository.as_mut() {
+                    r.db = db.map(std::path::Path::to_path_buf);
+                }
+                let was_new = app.state::<tabs::Tabs>().open_in_tab(
+                    &app.state::<ipc::Repository>().0,
+                    &app.state::<ipc::Open>(),
+                    start.session,
+                    repository,
+                );
+                if let Err(e) = &was_new {
+                    eprintln!("diffy: {e}");
+                }
+                // The repository of the active tab is watched, and the old one is not.
+                // A tab that was selected, not opened, was not watched in the background:
+                // it is read again. A tab with no repository watches nothing.
+                let root = app
+                    .state::<ipc::Repository>()
+                    .0
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|r| r.root.clone()));
+                match root {
+                    Some(root) => {
+                        live::start(app, root);
+                        if matches!(was_new, Ok(false)) {
+                            let app = app.clone();
+                            std::thread::spawn(move || live::refresh_now(&app));
+                        }
+                    }
+                    None => live::stop(app),
+                }
+                let _ = app.emit("diffy-tabs-changed", ());
             }
             let _ = app.emit("diffy-changed", ());
         }
         Err(e) => eprintln!("diffy: {e}"),
-    }
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_focus();
     }
 }
 
@@ -171,6 +215,8 @@ fn run_app(launch: cli::Launch) {
         }))
         .manage(ipc::Open::default())
         .manage(ipc::Repository::default())
+        .manage(revisions::RenameJob::default())
+        .manage(tabs::Tabs::default())
         .manage(sessions::Db::default())
         .manage(live::Live::default())
         .setup(move |app| {
@@ -224,9 +270,18 @@ fn run_app(launch: cli::Launch) {
             ipc::select_encoding,
             ipc::select_whitespace,
             ipc::select_ignore_cr,
+            ipc::select_ignore_blank_lines,
             ipc::swap_sides,
             ipc::repository_files,
             ipc::open_repository_file,
+            revisions::compare_revisions,
+            revisions::compare_worktree,
+            revisions::detect_renames,
+            revisions::cancel_renames,
+            tabs::list_tabs,
+            tabs::new_tab,
+            tabs::select_tab,
+            tabs::close_tab,
             review::mark_file_reviewed,
             review::add_review_finding,
             review::review_findings,
@@ -299,5 +354,214 @@ mod tests {
         // running the app and checking that the page loads its comparison.
         let config = include_str!("../tauri.conf.json");
         assert!(config.contains(r#""freezePrototype": false"#));
+    }
+
+    /// The forwarded input, run on the mock runtime: the body of the single
+    /// instance callback, with no window and no second process.
+    mod forwarded {
+        use super::*;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::{Listener, Manager};
+
+        fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+            let app = tauri::test::mock_app();
+            app.manage(ipc::Open::default());
+            app.manage(ipc::Repository::default());
+            app.manage(revisions::RenameJob::default());
+            app.manage(tabs::Tabs::default());
+            app.manage(live::Live::default());
+            app
+        }
+
+        fn forward_args(
+            app: &tauri::App<tauri::test::MockRuntime>,
+            cwd: &std::path::Path,
+            args: &[&str],
+            db: Option<&std::path::Path>,
+        ) {
+            let mut argv = vec!["diffy".to_owned()];
+            argv.extend(args.iter().map(|a| (*a).to_owned()));
+            forward_in(app.handle(), argv, &cwd.display().to_string(), db);
+        }
+
+        fn titles(app: &tauri::App<tauri::test::MockRuntime>) -> Vec<(String, bool)> {
+            app.state::<tabs::Tabs>()
+                .list(&app.state::<ipc::Repository>().0, &app.state::<ipc::Open>())
+                .unwrap()
+                .tabs
+                .into_iter()
+                .map(|t| (t.title, t.active))
+                .collect()
+        }
+
+        fn counter(app: &tauri::App<tauri::test::MockRuntime>, event: &str) -> Arc<AtomicUsize> {
+            let n = Arc::new(AtomicUsize::new(0));
+            let c = Arc::clone(&n);
+            app.listen(event, move |_| {
+                c.fetch_add(1, Ordering::SeqCst);
+            });
+            n
+        }
+
+        fn git(dir: &std::path::Path, args: &[&str]) {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+
+        #[test]
+        fn a_forwarded_file_pair_opens_in_its_own_tab_and_the_same_pair_selects_it() {
+            let d = tempfile::tempdir().unwrap();
+            for (n, text) in [
+                ("a.txt", "a\n"),
+                ("b.txt", "b\n"),
+                ("c.txt", "c\n"),
+                ("d.txt", "d\n"),
+            ] {
+                std::fs::write(d.path().join(n), text).unwrap();
+            }
+            let app = mock_app();
+            let changed = counter(&app, "diffy-changed");
+            let tabs_changed = counter(&app, "diffy-tabs-changed");
+            // Relative paths are made absolute against the folder that the second
+            // diffy was started in (the cwd that the plugin forwards).
+            forward_args(&app, d.path(), &["a.txt", "b.txt"], None);
+            assert_eq!(titles(&app), [("a.txt \u{2194} b.txt".to_owned(), true)]);
+            forward_args(&app, d.path(), &["c.txt", "d.txt"], None);
+            assert_eq!(
+                titles(&app),
+                [
+                    ("a.txt \u{2194} b.txt".to_owned(), false),
+                    ("c.txt \u{2194} d.txt".to_owned(), true)
+                ]
+            );
+            // The first pair again selects the first tab: no third tab, and the
+            // open comparison is the first pair.
+            forward_args(&app, d.path(), &["a.txt", "b.txt"], None);
+            assert_eq!(titles(&app).len(), 2);
+            assert!(titles(&app)[0].1);
+            let open = app.state::<ipc::Open>();
+            let guard = open.0.lock().unwrap();
+            let c = guard.as_ref().unwrap().comparison().unwrap();
+            assert_eq!((c.base.as_str(), c.head.as_str()), ("a\n", "b\n"));
+            drop(guard);
+            // Every input tells the page twice: the strip, and the comparison.
+            assert_eq!(
+                (
+                    changed.load(Ordering::SeqCst),
+                    tabs_changed.load(Ordering::SeqCst)
+                ),
+                (3, 3)
+            );
+            // An input that cannot be read is logged and changes nothing.
+            forward_args(&app, d.path(), &["missing.txt", "b.txt"], None);
+            assert_eq!(titles(&app).len(), 2);
+        }
+
+        #[test]
+        fn a_forwarded_repository_gets_a_tab_a_database_and_a_watcher_and_a_file_pair_stops_it() {
+            let d = tempfile::tempdir().unwrap();
+            let repo = d.path().join("project");
+            std::fs::create_dir(&repo).unwrap();
+            git(&repo, &["init", "-q", "-b", "main"]);
+            std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+            git(&repo, &["add", "."]);
+            git(&repo, &["commit", "-q", "-m", "c1"]);
+            std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+            std::fs::write(d.path().join("x.txt"), "x\n").unwrap();
+            std::fs::write(d.path().join("y.txt"), "y\n").unwrap();
+            let db = d.path().join("diffy.db");
+            let app = mock_app();
+            forward_args(&app, d.path(), &["project"], Some(&db));
+            assert_eq!(titles(&app), [("project".to_owned(), true)]);
+            {
+                let repository = app.state::<ipc::Repository>();
+                let guard = repository.0.lock().unwrap();
+                let state = guard.as_ref().unwrap();
+                assert_eq!(state.files.len(), 1);
+                assert_eq!(state.db.as_deref(), Some(db.as_path()));
+            }
+            // The watcher of the repository runs: the live status exists.
+            assert!(app.state::<live::Live>().status().is_some());
+            // A file pair opens in a new tab: nothing is watched, the controls go.
+            forward_args(&app, d.path(), &["x.txt", "y.txt"], None);
+            assert_eq!(titles(&app).len(), 2);
+            assert!(app.state::<live::Live>().status().is_none());
+            // The repository again selects its tab and watches it again.
+            forward_args(&app, d.path(), &["project"], Some(&db));
+            assert_eq!(titles(&app).len(), 2);
+            assert!(titles(&app)[0].1);
+            assert!(app.state::<live::Live>().status().is_some());
+            live::invalidate(app.handle());
+        }
+
+        /// Real `git difftool` runs a command that copies the two files, and what it
+        /// received goes through the forward as a second `diffy "$LOCAL" "$REMOTE"`
+        /// would: it opens in a tab, with the committed text on the left and the
+        /// worktree text on the right (C-09, Q24, Q74).
+        #[cfg(unix)]
+        #[test]
+        fn what_git_difftool_passes_opens_in_a_tab_of_the_running_instance() {
+            let d = tempfile::tempdir().unwrap();
+            git(d.path(), &["init", "-q", "-b", "main"]);
+            std::fs::write(d.path().join("a.txt"), "one\ntwo\n").unwrap();
+            git(d.path(), &["add", "."]);
+            git(d.path(), &["commit", "-q", "-m", "first"]);
+            std::fs::write(d.path().join("a.txt"), "one\nTWO\n").unwrap();
+            let out = d.path().join("seen");
+            std::fs::create_dir(&out).unwrap();
+            let script = d.path().join("record.sh");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\ncp \"$1\" {0}/left\ncp \"$2\" {0}/right\n",
+                    out.display()
+                ),
+            )
+            .unwrap();
+            git(
+                d.path(),
+                &[
+                    "difftool",
+                    "--no-prompt",
+                    "-x",
+                    &format!("sh '{}'", script.display()),
+                ],
+            );
+            let app = mock_app();
+            // A comparison is open already: the difftool one must not replace it.
+            std::fs::write(d.path().join("p.txt"), "p\n").unwrap();
+            std::fs::write(d.path().join("q.txt"), "q\n").unwrap();
+            forward_args(&app, d.path(), &["p.txt", "q.txt"], None);
+            let (left, right) = (out.join("left"), out.join("right"));
+            forward_args(
+                &app,
+                d.path(),
+                &[&left.display().to_string(), &right.display().to_string()],
+                None,
+            );
+            let list = titles(&app);
+            assert_eq!(list.len(), 2, "the difftool input is a tab of its own");
+            assert_eq!(list[0], ("p.txt \u{2194} q.txt".to_owned(), false));
+            assert_eq!(list[1], ("left \u{2194} right".to_owned(), true));
+            let open = app.state::<ipc::Open>();
+            let guard = open.0.lock().unwrap();
+            let c = guard.as_ref().unwrap().comparison().unwrap();
+            assert_eq!(
+                (c.base.as_str(), c.head.as_str()),
+                ("one\ntwo\n", "one\nTWO\n")
+            );
+        }
     }
 }

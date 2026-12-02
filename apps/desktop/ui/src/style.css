@@ -33,6 +33,30 @@ body {
   color: var(--c-bar-fg);
   border-bottom: 1px solid var(--c-bar-border);
 }
+/* The tabs of the open comparisons (Q25): the active one is bold with a thick
+   underline, so it does not rely on color alone. */
+.tabs {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+#tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bar button.tab {
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bar button.tab.active {
+  font-weight: 600;
+  border-bottom: 3px solid var(--c-focus-ring);
+}
 .status {
   margin: 0;
   flex: 1;
@@ -154,6 +178,7 @@ input:focus-visible {
 }
 /* The other buttons look like buttons: a border, a background and padding. */
 .explorer section button,
+.explorer form button,
 .bar button {
   font: inherit;
   color: var(--c-explorer-fg);
@@ -163,7 +188,8 @@ input:focus-visible {
   padding: 2px 8px;
   cursor: pointer;
 }
-.explorer section button:disabled {
+.explorer section button:disabled,
+.explorer form button:disabled {
   cursor: default;
   opacity: 0.6;
 }
@@ -214,6 +240,18 @@ input:focus-visible {
 }
 .explorer input[type="number"] {
   width: 5em;
+}
+.explorer input[type="text"] {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: var(--s-text);
+  background: var(--s-surface);
+  border: 1px solid var(--s-border);
+}
+.explorer #rev-status {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
 }
 .explorer .reviewed::before {
   /* The text after the slash is the alternative text: empty, so it is not read

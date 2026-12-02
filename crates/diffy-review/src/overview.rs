@@ -64,6 +64,7 @@ mod tests {
             path: path.into(),
             revision: "r".into(),
             lines: 0..1,
+            text: None,
         }
     }
 

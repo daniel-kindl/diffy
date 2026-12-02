@@ -10,8 +10,12 @@ const ok: Restore = {
   view: "side",
   intraline: "word",
   collapse: true,
+  context_lines: 3,
+  show_generated: false,
+  generated_globs: [],
   scroll_line: 0,
   repository: false,
+  revisions: false,
   selected_file: null,
   note: null,
 };
