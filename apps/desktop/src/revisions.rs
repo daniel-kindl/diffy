@@ -88,7 +88,7 @@ impl RenameJob {
         self.0.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn cancel(&self) {
+    pub fn cancel(&self) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 

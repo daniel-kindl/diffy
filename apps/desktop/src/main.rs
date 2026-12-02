@@ -6,6 +6,7 @@ mod profiles;
 mod review;
 mod revisions;
 mod sessions;
+mod tabs;
 
 /// Turn a launch request into the state to show. It reads the inputs into
 /// snapshots, so the caller can return at once (Q74).
@@ -135,23 +136,44 @@ fn forward(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     };
     match startup_for(launch) {
         Ok(start) => {
-            // A new repository replaces the old one: the running refresh jobs of
-            // the old one are made stale before anything is replaced.
-            if start.repository.is_some() {
+            // The input opens in its own tab (Q25), or selects the tab that already
+            // shows it. The running refresh jobs of the tab that was active are made
+            // stale before anything moves.
+            if start.session.is_some() || start.repository.is_some() {
                 live::invalidate(app);
-            }
-            if let (Some(s), Ok(mut open)) = (start.session, app.state::<ipc::Open>().0.lock()) {
-                *open = Some(s);
-            }
-            if let (Some(mut r), Ok(mut repo)) =
-                (start.repository, app.state::<ipc::Repository>().0.lock())
-            {
-                attach_db(app, &mut r);
-                let root = r.root.clone();
-                *repo = Some(r);
-                drop(repo);
-                // A new repository is watched, and the old one is not.
-                live::start(app, root);
+                let mut repository = start.repository;
+                if let Some(r) = repository.as_mut() {
+                    attach_db(app, r);
+                }
+                let was_new = app.state::<tabs::Tabs>().open_in_tab(
+                    &app.state::<ipc::Repository>().0,
+                    &app.state::<ipc::Open>(),
+                    start.session,
+                    repository,
+                );
+                if let Err(e) = &was_new {
+                    eprintln!("diffy: {e}");
+                }
+                // The repository of the active tab is watched, and the old one is not.
+                // A tab that was selected, not opened, was not watched in the background:
+                // it is read again. A tab with no repository watches nothing.
+                let root = app
+                    .state::<ipc::Repository>()
+                    .0
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|r| r.root.clone()));
+                match root {
+                    Some(root) => {
+                        live::start(app, root);
+                        if matches!(was_new, Ok(false)) {
+                            let app = app.clone();
+                            std::thread::spawn(move || live::refresh_now(&app));
+                        }
+                    }
+                    None => live::stop(app),
+                }
+                let _ = app.emit("diffy-tabs-changed", ());
             }
             let _ = app.emit("diffy-changed", ());
         }
@@ -173,6 +195,7 @@ fn run_app(launch: cli::Launch) {
         .manage(ipc::Open::default())
         .manage(ipc::Repository::default())
         .manage(revisions::RenameJob::default())
+        .manage(tabs::Tabs::default())
         .manage(sessions::Db::default())
         .manage(live::Live::default())
         .setup(move |app| {
@@ -234,6 +257,10 @@ fn run_app(launch: cli::Launch) {
             revisions::compare_worktree,
             revisions::detect_renames,
             revisions::cancel_renames,
+            tabs::list_tabs,
+            tabs::new_tab,
+            tabs::select_tab,
+            tabs::close_tab,
             review::mark_file_reviewed,
             review::add_review_finding,
             review::review_findings,

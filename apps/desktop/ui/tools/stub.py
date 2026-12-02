@@ -63,6 +63,21 @@ def make_stub(theme=""):
         return c;
       }
       if (cmd === 'save_session') { data.list_sessions.unshift({ id: 3, name: args.input.name }); return 3; }
+      if (cmd === 'list_tabs' || cmd === 'new_tab' || cmd === 'select_tab' || cmd === 'close_tab') {
+        const tabs = window.__tabs = window.__tabs || [{ id: 1, title: 'main.rs \u2194 main.rs', active: true }];
+        if (cmd === 'new_tab') {
+          tabs.forEach((t) => { t.active = false; });
+          tabs.push({ id: Math.max(...tabs.map((t) => t.id)) + 1, title: 'New tab', active: true });
+        } else if (cmd === 'select_tab') {
+          tabs.forEach((t) => { t.active = t.id === args.id; });
+        } else if (cmd === 'close_tab' && tabs.length > 1) {
+          const at = tabs.findIndex((t) => t.id === args.id);
+          const wasActive = tabs[at].active;
+          tabs.splice(at, 1);
+          if (wasActive) tabs[Math.max(0, at - 1)].active = true;
+        }
+        return { tabs: tabs.map((t) => ({ ...t })) };
+      }
       if (cmd === 'compare_revisions') return args.base === 'bad' ? Promise.reject('no-such-branch: not found') : null;
       if (cmd === 'compare_worktree') return null;
       if (cmd === 'detect_renames') return { renames: 1, complete: true, cancelled: false, not_applicable: false };

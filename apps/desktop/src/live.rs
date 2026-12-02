@@ -292,6 +292,26 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, root: PathBuf) {
     });
 }
 
+/// Read the repository now and tell the page, for the repository of a tab that was
+/// not watched while it was in the background. It runs on the caller's thread.
+pub fn refresh_now<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    let generation = app.state::<Live>().generation.load(Ordering::SeqCst);
+    refresh_and_tell(app, generation, true);
+}
+
+/// Watch nothing: the refresh jobs are made stale, the status is cleared and the
+/// page hides its live controls. For an active tab that shows no repository.
+pub fn stop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::{Emitter, Manager};
+    let live = app.state::<Live>();
+    live.generation.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut guard) = live.state.lock() {
+        *guard = None;
+    }
+    let _ = app.emit("diffy-live-status", ());
+}
+
 /// Make the running refresh jobs stale. Call it before the repository is
 /// replaced, so a refresh of the old one cancels before it can write.
 pub fn invalidate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
@@ -816,6 +836,37 @@ mod tests {
                 "the new watcher sends its status"
             );
             invalidate(app.handle());
+        }
+
+        #[test]
+        fn stopping_clears_the_status_and_silences_the_watcher() {
+            use std::sync::Arc;
+            use std::sync::atomic::AtomicUsize;
+            use tauri::Listener;
+            let d = clean_repo();
+            let app = mock_app();
+            open_in(&app, d.path());
+            start(app.handle(), d.path().to_path_buf());
+            std::thread::sleep(STARTED);
+            assert!(status(&app).is_some());
+            // A tab with no repository: nothing is watched, and the page hides its controls.
+            stop(app.handle());
+            assert!(status(&app).is_none());
+            let events = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&events);
+            app.listen("diffy-live-status", move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            for n in 0..3 {
+                std::fs::write(d.path().join("a.txt"), format!("after stop {n}\n")).unwrap();
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            assert_eq!(
+                events.load(Ordering::SeqCst),
+                0,
+                "a stopped watcher must stay silent"
+            );
+            assert!(status(&app).is_none());
         }
 
         /// The time from a write to the list that shows it (the settle of 300 ms

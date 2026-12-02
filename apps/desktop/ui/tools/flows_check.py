@@ -3,7 +3,7 @@
 The page is loaded in WebKit with the stub backend (tools/stub.py). A script in
 the page clicks and types like a person would (DOM clicks, input and change
 events: the controls here are plain buttons, inputs and selects, not Monaco) and
-checks what the page shows after each step: a live refresh (selected file, ticked finding, scroll), the file list with its folders, search,
+checks what the page shows after each step: the tabs, a live refresh (selected file, ticked finding, scroll), the file list with its folders, search,
 filters and the generated files box, opening a file, Pause live, the view and context toggles, the ignore
 blank lines box, the go to line dialog, marking a file reviewed, adding a finding,
 saving and renaming a session, saving and applying a profile, the paste dialog and
@@ -190,6 +190,28 @@ SCENARIO = r"""
     $('collapse-mode').click(); await sleep(800);
     return (after === scrolled && Number(scrolled) > 1) || 'before ' + scrolled + ', after ' + after;
   });
+  await step('the tabs: a new tab is added and active, a tab can be selected and closed', async () => {
+    const tabs = () => [...document.querySelectorAll('#tablist [role="tab"]')];
+    if (tabs().length !== 1 || tabs()[0].getAttribute('aria-selected') !== 'true') return 'start: ' + tabs().length;
+    $('tab-new').click(); await sleep(1500);
+    const two = tabs();
+    if (two.length !== 2 || two[1].getAttribute('aria-selected') !== 'true' || two[0].getAttribute('aria-selected') !== 'false') return 'after new: ' + two.map((t) => t.textContent + t.getAttribute('aria-selected')).join(',');
+    two[0].click(); await sleep(1500);
+    const first = tabs();
+    if (first[0].getAttribute('aria-selected') !== 'true' || lastCall('select_tab').id !== 1) return 'after select: ' + first.map((t) => t.getAttribute('aria-selected')).join(',');
+    // The tab that is active again does nothing (no new select_tab call).
+    const selects = called('select_tab').length;
+    tabs()[0].click(); await sleep(600);
+    if (called('select_tab').length !== selects) return 'a click on the active tab asked Rust';
+    // The focus of a tab stays after the page asks for the tabs again.
+    tabs()[0].focus();
+    window.__fireEvent('diffy-live-refreshed'); await sleep(2500);
+    if (document.activeElement !== tabs()[0]) return 'the focus left the tab: ' + (document.activeElement && document.activeElement.tagName);
+    // The second tab is not active: select it, then close the active tab.
+    tabs()[1].click(); await sleep(1500);
+    $('tab-close').click(); await sleep(1500);
+    return (tabs().length === 1 && lastCall('close_tab').id === 2 && tabs()[0].getAttribute('aria-selected') === 'true') || 'after close: ' + tabs().length;
+  });
   await step('the paste dialog compares two texts', async () => {
     $('paste-open').click(); await sleep(400);
     if (!$('paste').open) return 'the dialog did not open';
@@ -242,6 +264,6 @@ def poll():
 
 
 GLib.timeout_add(4000, lambda: (view.run_javascript(SCENARIO, None, None), GLib.timeout_add(500, poll), False)[2])
-GLib.timeout_add(90000, Gtk.main_quit)
+GLib.timeout_add(240000, Gtk.main_quit)
 Gtk.main()
 sys.exit(code["exit"])
