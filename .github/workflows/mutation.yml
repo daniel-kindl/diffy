@@ -1,6 +1,6 @@
 name: mutation
 
-# The nightly cargo-mutants run on the domain crates (Q21). It changes the code in
+# The weekly cargo-mutants run (Sundays, 02:17 UTC) on the domain crates (Q21). It changes the code in
 # small ways and checks that a test fails. A change that no test catches is a
 # missed mutant: the run reports it and keeps the report, and it does not fail the
 # job, because the first runs will find many. It does not tag, release or publish.
@@ -11,7 +11,7 @@ name: mutation
 
 on:
   schedule:
-    - cron: "17 2 * * *"
+    - cron: "17 2 * * 0"
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -62,7 +62,7 @@ jobs:
       - name: Run the mutants
         run: |
           args=(-p diffy-comparison -p diffy-review --timeout-multiplier 3 --no-shuffle)
-          # A pull request runs one small shard. The nightly run runs all the mutants.
+          # A pull request runs one small shard. The weekly run runs all the mutants.
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             args+=(--shard 0/40)
           fi
