@@ -413,10 +413,9 @@ pub fn with_marker(body: &str, finding: &str, attempt: &str) -> Option<String> {
 }
 
 /// How many of the given comment contents have this marker as the whole last
-/// line. A retry reads
-/// the comments first: 0 means send, 1 means it was published, and more than 1
-/// means a duplicate that needs a person. A missing marker is an unknown
-/// result, not a failure (ADR 0003).
+/// line. A retry reads the comments first: 0 means send, 1 means it was
+/// published, and more than 1 means a duplicate that needs a person. A missing
+/// marker is an unknown result, not a failure (ADR 0003).
 pub fn count_marked<'a>(
     contents: impl IntoIterator<Item = &'a str>,
     finding: &str,
