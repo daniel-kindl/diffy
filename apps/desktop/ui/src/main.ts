@@ -1656,6 +1656,11 @@ let prsSeq = 0;
 // these, not what the form holds now.
 let prsListed: { url: string; project: string } | undefined;
 
+function showRevisionsSection(): void {
+  const section = document.getElementById("revisions");
+  if (section instanceof HTMLDetailsElement) section.open = true;
+}
+
 /** Open a pull request of the list: ask Rust for its two commits in the open
  * repository, then compare them as the revisions form does. */
 function openPullRequest(number: number): void {
@@ -1675,10 +1680,25 @@ function openPullRequest(number: number): void {
       ),
     (r) => {
       prsDialog?.close();
+      // The line that says what is shown is in the revisions section: open it
+      // first, so the line is seen and announced, and let the two fields hold
+      // the commits that are shown.
+      showRevisionsSection();
+      if (revBase) revBase.value = r.base;
+      if (revHead) revHead.value = r.head;
       inputChanged();
       startRenameSearch(describeOpened(number, r));
     },
-    (e) => setPrsStatus(`Pull request #${number} was not opened: ${String(e)}`),
+    (e) => {
+      const text = `Pull request #${number} was not opened: ${String(e)}`;
+      if (prsDialog?.open) {
+        setPrsStatus(text);
+      } else {
+        // The person closed the dialog while this ran: say it where it is seen.
+        showRevisionsSection();
+        sayRevisions(text);
+      }
+    },
   );
 }
 
