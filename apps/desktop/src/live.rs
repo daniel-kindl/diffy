@@ -641,6 +641,87 @@ mod tests {
         assert!(!refresh(&repo, &Open::default()));
     }
 
+    /// The time from a cancel to the end of a refresh job, on a repository of 1,000
+    /// changed files and one changed file of 50 MB that is open (the job rebuilds
+    /// it). The job checks the cancel between its steps, so the longest step is the
+    /// time to the answer. The target of spec section 18 is under 250 ms:
+    /// `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_cancel`
+    #[test]
+    #[ignore = "a timing, run it in release mode"]
+    fn perf_cancel_acknowledgement() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::Instant;
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        for i in 0..1000 {
+            let dir = d.path().join(format!("dir{}", i % 50));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(format!("f{i}.txt")),
+                "one\ntwo\nthree\n".repeat(50),
+            )
+            .unwrap();
+        }
+        // 50 MB of lines of 80 bytes, all different.
+        let big: String = (0..655_360).map(|i| format!("{i:078}\n")).collect();
+        std::fs::write(d.path().join("big.txt"), &big).unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "first"]);
+        for i in 0..1000 {
+            let path = d
+                .path()
+                .join(format!("dir{}", i % 50))
+                .join(format!("f{i}.txt"));
+            std::fs::write(path, "one\nTWO\nthree\n".repeat(50)).unwrap();
+        }
+        std::fs::write(
+            d.path().join("big.txt"),
+            big.replacen("0000000000", "9999999999", 100),
+        )
+        .unwrap();
+        let state = RepoState::open(d.path()).unwrap();
+        assert_eq!(state.files.len(), 1001);
+        let session = state.session_for("big.txt").unwrap();
+        let repo = Mutex::new(Some(state));
+        let open = Open(Mutex::new(Some(session)));
+        // The job without a cancel, to know how long it runs.
+        let t = Instant::now();
+        refresh_in(&repo, &open, &|| false).unwrap();
+        let full = t.elapsed().as_secs_f64() * 1000.0;
+        let (mut acks, mut finished_first) = (Vec::new(), 0);
+        for k in 0..40 {
+            let flag = AtomicBool::new(false);
+            let offset = full * (f64::from(k) + 0.5) / 40.0;
+            std::thread::scope(|scope| {
+                let job = scope.spawn(|| {
+                    let r = refresh_in(&repo, &open, &|| flag.load(Ordering::SeqCst));
+                    (r, Instant::now())
+                });
+                std::thread::sleep(std::time::Duration::from_secs_f64(offset / 1000.0));
+                let cancelled_at = Instant::now();
+                flag.store(true, Ordering::SeqCst);
+                let (result, done) = job.join().unwrap();
+                match result {
+                    Ok(None) => acks.push(done.duration_since(cancelled_at).as_secs_f64() * 1000.0),
+                    _ => finished_first += 1,
+                }
+            });
+        }
+        assert!(
+            !acks.is_empty(),
+            "no run was cancelled: the job is too short ({full} ms)"
+        );
+        acks.sort_by(f64::total_cmp);
+        let at = |q: f64| acks[((acks.len() as f64 * q).ceil() as usize).clamp(1, acks.len()) - 1];
+        println!(
+            "{{\"case\":\"cancel acknowledgement of a refresh\",\"job_ms\":{full:.0},\"cancelled\":{},\"finished_first\":{finished_first},\"median_ms\":{:.0},\"p95_ms\":{:.0},\"max_ms\":{:.0}}}",
+            acks.len(),
+            at(0.5),
+            at(0.95),
+            acks[acks.len() - 1],
+        );
+    }
+
     /// The watcher thread with a mock app: no window, the real thread.
     mod thread {
         use super::*;
