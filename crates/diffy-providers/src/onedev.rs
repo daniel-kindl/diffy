@@ -282,7 +282,9 @@ fn call(t: &dyn Transport, url: &str, token: &str) -> Result<Response, AddError>
 
 /// Read a OneDev pull request URL, `<instance>/<project>/~pulls/<number>`
 /// (O-02). The instance must be one that the person added, so a URL of another
-/// server is never sent a token. The URL shape is an assumption until O-06.
+/// server is never sent a token. A project part of `.`, `..` or with `%` is
+/// refused, and so is a sub-page URL such as `.../~pulls/1/changes`: the
+/// person pastes the pull request URL itself. The URL shape is an assumption until O-06.
 pub fn parse_pull_request_url(
     url: &str,
     instances: &[&InstanceUrl],
@@ -304,7 +306,7 @@ pub fn parse_pull_request_url(
     if project.is_empty()
         || project
             .split('/')
-            .any(|p| p.is_empty() || p.starts_with('~'))
+            .any(|p| p.is_empty() || p.starts_with('~') || p == "." || p == ".." || p.contains('%'))
     {
         return None;
     }
@@ -581,6 +583,11 @@ mod tests {
             "https://h.example/team/app/~issues/1",
             "https://h.example/team//app/~pulls/1",
             "https://h.examplex/team/app/~pulls/1",
+            "https://h.example/../~pulls/1",
+            "https://h.example/team/./app/~pulls/1",
+            "https://h.example/%2e%2e/app/~pulls/1",
+            "https://h.example/a%2Fb/~pulls/1",
+            "https://h.example/team/app/~pulls/1/changes",
             "not a url",
         ] {
             assert!(parse_pull_request_url(bad, &known).is_none(), "{bad}");
