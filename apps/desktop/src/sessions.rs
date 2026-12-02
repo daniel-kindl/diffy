@@ -362,7 +362,7 @@ pub fn save_session(
         .lock()
         .map_err(|_| "the repository is locked".to_owned())?
         .as_ref()
-        .map(|r| r.root.clone());
+        .map(|r| (r.root.clone(), r.revisions.is_some()));
     let guard = open
         .0
         .lock()
@@ -370,7 +370,12 @@ pub fn save_session(
     let session = guard.as_ref().ok_or("no comparison is open")?;
     // A changed file of a repository is saved as a repository review.
     if session.repo_path().is_some() {
-        let root = root.ok_or("the repository is not open")?;
+        let (root, comparing_revisions) = root.ok_or("the repository is not open")?;
+        // A saved repository session reopens the worktree, so a comparison of two
+        // revisions cannot be saved yet: it would restore as another comparison.
+        if comparing_revisions {
+            return Err("a comparison of two revisions cannot be saved yet".to_owned());
+        }
         return save_repo_in(&root, session, &path, &input);
     }
     save_in(session, &path, &input)

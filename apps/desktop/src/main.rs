@@ -4,6 +4,7 @@ mod ipc;
 mod live;
 mod profiles;
 mod review;
+mod revisions;
 mod sessions;
 
 /// Turn a launch request into the state to show. It reads the inputs into
@@ -228,6 +229,8 @@ fn run_app(launch: cli::Launch) {
             ipc::swap_sides,
             ipc::repository_files,
             ipc::open_repository_file,
+            revisions::compare_revisions,
+            revisions::compare_worktree,
             review::mark_file_reviewed,
             review::add_review_finding,
             review::review_findings,

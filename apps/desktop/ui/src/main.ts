@@ -233,6 +233,18 @@ function fail(e: unknown): void {
   if (status) status.textContent = `Diffy could not load the comparison: ${String(e)}`;
 }
 
+// Compare two revisions of the repository (R-01). Rust resolves the names to
+// commits and lists the changed files; the page only sends the two names.
+const revForm = document.getElementById("revisions-form") as HTMLFormElement | null;
+const revBase = document.getElementById("rev-base") as HTMLInputElement | null;
+const revHead = document.getElementById("rev-head") as HTMLInputElement | null;
+const revCompare = document.getElementById("rev-compare") as HTMLButtonElement | null;
+const revWorktree = document.getElementById("rev-worktree") as HTMLButtonElement | null;
+const revStatus = document.getElementById("rev-status");
+function sayRevisions(text: string): void {
+  if (revStatus) revStatus.textContent = text;
+}
+
 const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
@@ -242,6 +254,8 @@ function updateComparisonControls(): void {
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
   if (ignoreBlank) ignoreBlank.disabled = comparisonChangePending;
+  if (revCompare) revCompare.disabled = comparisonChangePending;
+  if (revWorktree) revWorktree.disabled = comparisonChangePending;
   updateProfileButtons();
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateDeleteButton();
@@ -661,6 +675,30 @@ function inputChanged(): void {
   say("");
   refreshFindings();
 }
+
+revForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const base = revBase?.value ?? "";
+  const head = revHead?.value ?? "";
+  changeComparison(
+    () => invoke<null>("compare_revisions", { base, head }),
+    () => {
+      sayRevisions(`Showing the changes from ${base.trim()} to ${head.trim()}.`);
+      inputChanged();
+    },
+    (e) => sayRevisions(`The revisions were not compared: ${String(e)}`),
+  );
+});
+revWorktree?.addEventListener("click", () => {
+  changeComparison(
+    () => invoke<null>("compare_worktree"),
+    () => {
+      sayRevisions("Showing the worktree.");
+      inputChanged();
+    },
+    (e) => sayRevisions(`The worktree was not opened: ${String(e)}`),
+  );
+});
 
 // A second `diffy` forwards its input to this window. Rust reads it into a
 // snapshot first, so the event only says "look again".

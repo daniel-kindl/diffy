@@ -154,6 +154,7 @@ input:focus-visible {
 }
 /* The other buttons look like buttons: a border, a background and padding. */
 .explorer section button,
+.explorer form button,
 .bar button {
   font: inherit;
   color: var(--c-explorer-fg);
@@ -163,7 +164,8 @@ input:focus-visible {
   padding: 2px 8px;
   cursor: pointer;
 }
-.explorer section button:disabled {
+.explorer section button:disabled,
+.explorer form button:disabled {
   cursor: default;
   opacity: 0.6;
 }
@@ -214,6 +216,18 @@ input:focus-visible {
 }
 .explorer input[type="number"] {
   width: 5em;
+}
+.explorer input[type="text"] {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: var(--s-text);
+  background: var(--s-surface);
+  border: 1px solid var(--s-border);
+}
+.explorer #rev-status {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
 }
 .explorer .reviewed::before {
   /* The text after the slash is the alternative text: empty, so it is not read

@@ -61,6 +61,8 @@ def make_stub(theme=""):
         if (args.ignore) c.hunks = [c.hunks[1]];
         return c;
       }
+      if (cmd === 'compare_revisions') return args.base === 'bad' ? Promise.reject('no-such-branch: not found') : null;
+      if (cmd === 'compare_worktree') return null;
       if (cmd === 'select_ignore_blank_lines') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.ignore_blank_lines = args.ignore;
