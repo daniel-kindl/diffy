@@ -3,6 +3,7 @@
 //! names GitHub or OneDev, and nothing here holds a credential.
 
 pub mod github;
+pub mod onedev;
 
 use diffy_review::Finding;
 
