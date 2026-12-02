@@ -390,6 +390,44 @@ pub fn reviewer_status(
         }))
 }
 
+/// The hidden marker at the end of each published comment (ADR 0003, Q34):
+/// `<!-- diffy:f=<finding-id> a=<attempt-id> -->`. The IDs are local. An ID
+/// with a character outside `A-Z a-z 0-9 _ -` is refused, so a marker never
+/// holds a path, a token or text that could end the comment early.
+pub fn marker(finding: &str, attempt: &str) -> Option<String> {
+    let ok = |id: &str| {
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    (ok(finding) && ok(attempt)).then(|| format!("<!-- diffy:f={finding} a={attempt} -->"))
+}
+
+/// A comment body with its marker on a line of its own at the end.
+pub fn with_marker(body: &str, finding: &str, attempt: &str) -> Option<String> {
+    let marker = marker(finding, attempt)?;
+    Some(format!("{}\n\n{marker}", body.trim_end()))
+}
+
+/// How many of the given comment contents end with this marker. A retry reads
+/// the comments first: 0 means send, 1 means it was published, and more than 1
+/// means a duplicate that needs a person. A missing marker is an unknown
+/// result, not a failure (ADR 0003).
+pub fn count_marked<'a>(
+    contents: impl IntoIterator<Item = &'a str>,
+    finding: &str,
+    attempt: &str,
+) -> Option<usize> {
+    let marker = marker(finding, attempt)?;
+    Some(
+        contents
+            .into_iter()
+            .filter(|c| c.trim_end().ends_with(&marker))
+            .count(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,5 +746,31 @@ mod tests {
         assert_eq!(s(1), None, "the submitter is not a reviewer");
         assert_eq!(reviewer_status("[]", 1).unwrap(), None);
         assert!(reviewer_status("{}", 1).is_err());
+    }
+
+    #[test]
+    fn a_marker_is_built_for_safe_ids_only_and_found_again() {
+        assert_eq!(
+            marker("F1", "a23ba812").as_deref(),
+            Some("<!-- diffy:f=F1 a=a23ba812 -->"),
+            "the format of the Q49 run"
+        );
+        for bad in ["", "a b", "a-->b", "../x", "a\nb", "tok=1"] {
+            assert!(
+                marker(bad, "a").is_none() && marker("f", bad).is_none(),
+                "{bad:?}"
+            );
+        }
+        let body = with_marker("A note.\n\n", "F1", "a1").unwrap();
+        assert_eq!(body, "A note.\n\n<!-- diffy:f=F1 a=a1 -->");
+        let others = ["x", "<!-- diffy:f=F1 a=a2 -->", "<!-- diffy:f=F2 a=a1 -->"];
+        let all = [body.as_str(), others[0], others[1], others[2]];
+        assert_eq!(count_marked(all, "F1", "a1"), Some(1));
+        assert_eq!(count_marked(all, "F9", "a1"), Some(0));
+        assert_eq!(
+            count_marked([body.as_str(), body.as_str()], "F1", "a1"),
+            Some(2)
+        );
+        assert_eq!(count_marked(all, "bad id", "a1"), None);
     }
 }
