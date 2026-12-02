@@ -64,6 +64,8 @@ jobs:
       # tools that are fixed here. The gtk and gstreamer plugin scripts are inside
       # the Tauri CLI package, which the lockfile of the UI fixes. A tool whose
       # file changes upstream fails this step: the hash is then changed on purpose.
+      # The AppImage plugin is a moving release (continuous), so it can fail this
+      # step on any run after an upstream update, on every branch.
       - name: Put the bundler tools in its cache, checked by SHA-256
         env:
           APPRUN_SHA256: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
@@ -72,7 +74,7 @@ jobs:
         run: |
           CACHE="$HOME/.cache/tauri"
           mkdir -p "$CACHE"
-          fetch() { curl -fsSL -o "$2" "$1" && echo "$3  $2" | sha256sum --check --strict; }
+          fetch() { curl -fsSL --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum --check --strict; }
           fetch "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64" "$CACHE/AppRun-x86_64" "$APPRUN_SHA256"
           fetch "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage" "$CACHE/linuxdeploy-plugin-appimage.AppImage" "$APPIMAGE_PLUGIN_SHA256"
           fetch "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage" "$CACHE/linuxdeploy-07333c6-x86_64.AppImage" "$LINUXDEPLOY_SHA256"
