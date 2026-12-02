@@ -177,6 +177,7 @@ mod tests {
                     path: "a".into(),
                     revision: "h".into(),
                     lines: 0..1,
+                    text: None,
                 },
                 severity: Severity::Nit,
                 category: Category::Style,

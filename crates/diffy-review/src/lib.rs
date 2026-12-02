@@ -181,7 +181,14 @@ pub struct Anchor {
     pub path: String,
     pub revision: String,
     pub lines: std::ops::Range<u32>,
+    /// The text of those lines when the finding was made, one line after the
+    /// other with `\n`. It never changes. `None` for a finding from before the
+    /// text was kept, or when the lines were not text or too long to keep.
+    pub text: Option<String>,
 }
+
+/// The most bytes of anchor text that a finding keeps.
+pub const MAX_ANCHOR_TEXT_BYTES: usize = 64 * 1024;
 
 /// The note of the reviewer. The original anchor never changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +210,61 @@ pub struct FindingEdit {
 }
 
 impl Anchor {
+    /// The text of the anchored lines in `content` (0-based lines, end exclusive),
+    /// to keep with the finding. A line is kept without its line ending, as the
+    /// anchor mapping compares it (Q64). `None` when the range is not inside the
+    /// file, the file is not text, or the text is longer than the limit.
+    pub fn text_of(content: &[u8], lines: &std::ops::Range<u32>) -> Option<String> {
+        if lines.is_empty() || content.contains(&0) {
+            return None;
+        }
+        let all: Vec<&[u8]> = content.split(|b| *b == b'\n').collect();
+        // A final newline ends the last line; it does not start an empty one.
+        let count = if content.ends_with(b"\n") {
+            all.len() - 1
+        } else {
+            all.len()
+        };
+        if lines.end as usize > count {
+            return None;
+        }
+        let mut out = String::new();
+        for (n, line) in all[lines.start as usize..lines.end as usize]
+            .iter()
+            .enumerate()
+        {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if n > 0 {
+                out.push('\n');
+            }
+            out.push_str(std::str::from_utf8(line).ok()?);
+            if out.len() > MAX_ANCHOR_TEXT_BYTES {
+                return None;
+            }
+        }
+        Some(out)
+    }
+
+    /// Does the text that the finding was made on still occur in `current`, as
+    /// those lines one after the other, at any place? `None` when the finding
+    /// kept no text. A line is compared without its line ending (Q64). A text
+    /// that is found elsewhere has moved, so the anchor is not outdated.
+    pub fn text_still_in(&self, current: &[u8]) -> Option<bool> {
+        let text = self.text.as_ref()?;
+        let wanted: Vec<&[u8]> = text.split('\n').map(str::as_bytes).collect();
+        let mut lines: Vec<&[u8]> = current
+            .split(|b| *b == b'\n')
+            .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
+            .collect();
+        if current.ends_with(b"\n") {
+            lines.pop();
+        }
+        Some(
+            lines.len() >= wanted.len()
+                && lines.windows(wanted.len()).any(|w| w == wanted.as_slice()),
+        )
+    }
+
     /// Move the anchor to a later revision with the M0 mapping (Q45). The
     /// result is `None` (outdated) when any line of the range is outdated or
     /// the mapped lines are not one consecutive range. The anchor is not
@@ -399,6 +461,7 @@ mod tests {
             path: "a.rs".into(),
             revision: "aaa".into(),
             lines: 3..5,
+            text: None,
         }
     }
 
@@ -450,6 +513,7 @@ mod tests {
             path: "f".into(),
             revision: "r1".into(),
             lines: 1..3,
+            text: None,
         };
         assert_eq!(a.map_to(old, b"x\na\nb\nc\nd\n"), Some(2..4));
         assert_eq!(a.map_to(old, b"a\nB\nc\nd\n"), None);
@@ -501,5 +565,47 @@ mod tests {
         let md = s.findings_markdown(Some(&[b]));
         assert!(md.contains("tidy") && !md.contains("line one"));
         let _ = a;
+    }
+
+    #[test]
+    fn the_text_of_the_anchored_lines_is_kept_without_line_endings() {
+        let text = |c: &[u8], r: std::ops::Range<u32>| Anchor::text_of(c, &r);
+        assert_eq!(text(b"a\nb\nc\n", 1..2).as_deref(), Some("b"));
+        assert_eq!(text(b"a\nb\nc\n", 0..3).as_deref(), Some("a\nb\nc"));
+        // CRLF, and a last line without a line end.
+        assert_eq!(text(b"a\r\nb\r\n", 0..2).as_deref(), Some("a\nb"));
+        assert_eq!(text(b"a\nb", 1..2).as_deref(), Some("b"));
+        // Not inside the file, an empty range, a binary file and text that is not UTF-8.
+        assert_eq!(text(b"a\nb\n", 1..3), None);
+        assert_eq!(text(b"a\nb\n", 1..1), None);
+        assert_eq!(text(b"a\0\nb\n", 0..1), None);
+        assert_eq!(text(b"\xff\xfe\n", 0..1), None);
+        // Text over the limit is not kept.
+        let long = format!("{}\n", "x".repeat(MAX_ANCHOR_TEXT_BYTES + 1));
+        assert_eq!(text(long.as_bytes(), 0..1), None);
+    }
+
+    #[test]
+    fn the_kept_text_is_found_wherever_the_lines_moved_to() {
+        let anchor = |text: Option<&str>| Anchor {
+            path: "f".into(),
+            revision: "r".into(),
+            lines: 1..3,
+            text: text.map(String::from),
+        };
+        let a = anchor(Some("two\nthree"));
+        // The same place, lower, in CRLF text, and a last line with no line end.
+        assert_eq!(a.text_still_in(b"one\ntwo\nthree\nfour\n"), Some(true));
+        assert_eq!(a.text_still_in(b"x\ny\nz\none\ntwo\nthree\n"), Some(true));
+        assert_eq!(a.text_still_in(b"two\r\nthree\r\n"), Some(true));
+        assert_eq!(a.text_still_in(b"one\ntwo\nthree"), Some(true));
+        // One line changed, the lines apart, in another order, and too short.
+        assert_eq!(a.text_still_in(b"one\ntwo\nTHREE\n"), Some(false));
+        assert_eq!(a.text_still_in(b"two\nx\nthree\n"), Some(false));
+        assert_eq!(a.text_still_in(b"three\ntwo\n"), Some(false));
+        assert_eq!(a.text_still_in(b"two\n"), Some(false));
+        assert_eq!(a.text_still_in(b""), Some(false));
+        // No text kept: the answer is not known.
+        assert_eq!(anchor(None).text_still_in(b"two\nthree\n"), None);
     }
 }
