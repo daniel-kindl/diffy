@@ -1,0 +1,122 @@
+name: appimage
+
+# Builds the Ubuntu 22.04 AppImage of the app (Q19) on a push to main, by hand, or
+# in a pull request that changes this file. It keeps it as an artifact for 7 days.
+# It does not tag, release, publish or sign. The Tauri configuration has the
+# bundle turned off, so the build turns on the AppImage target for this run only.
+
+on:
+  # A pull request builds it only when it changes this workflow. The app and the
+  # crates are built on a push to main and by hand, so the moving plugin release
+  # cannot fail the pull requests of other changes.
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/appimage.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/appimage.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appimage-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  appimage:
+    name: appimage (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the packages that the Tauri build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config libfuse2 file xdg-utils
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Install the UI dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci
+
+      # The bundler downloads these tools into its cache when they are missing.
+      # They are put there first, each checked by SHA-256, so the build uses the
+      # tools that are fixed here. The gtk and gstreamer plugin scripts are inside
+      # the Tauri CLI package, which the lockfile of the UI fixes. A tool whose
+      # file changes upstream fails this step: the hash is then changed on purpose.
+      # The AppImage plugin is a moving release (continuous), so it can fail this
+      # step on any run after an upstream update, on every branch.
+      - name: Put the bundler tools in its cache, checked by SHA-256
+        env:
+          APPRUN_SHA256: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
+          LINUXDEPLOY_SHA256: 36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
+          APPIMAGE_PLUGIN_SHA256: 31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098
+        run: |
+          CACHE="$HOME/.cache/tauri"
+          mkdir -p "$CACHE"
+          fetch() { curl -fsSL --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum --check --strict; }
+          fetch "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64" "$CACHE/AppRun-x86_64" "$APPRUN_SHA256"
+          fetch "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage" "$CACHE/linuxdeploy-plugin-appimage.AppImage" "$APPIMAGE_PLUGIN_SHA256"
+          fetch "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage" "$CACHE/linuxdeploy-07333c6-x86_64.AppImage" "$LINUXDEPLOY_SHA256"
+          # The bundler zeroes 3 bytes at offset 8 of linuxdeploy, so that it runs
+          # without FUSE: the same patch, made after the check of the original.
+          dd if=/dev/zero of="$CACHE/linuxdeploy-07333c6-x86_64.AppImage" bs=1 count=3 seek=8 conv=notrunc
+          chmod +x "$CACHE"/AppRun-x86_64 "$CACHE"/linuxdeploy-plugin-appimage.AppImage "$CACHE"/linuxdeploy-07333c6-x86_64.AppImage
+
+      # The Tauri CLI finds tauri.conf.json in the folder it runs in and below, so
+      # it runs in apps/desktop. Its beforeBuildCommand would run `npm run build`
+      # there, where there is no package.json, so the UI is built in its own step
+      # and the command is cleared for this run.
+      - name: Build the UI
+        working-directory: apps/desktop/ui
+        run: npm run build
+
+      # The linuxdeploy tool of the bundler runs without FUSE.
+      - name: Build the AppImage
+        working-directory: apps/desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]},"build":{"beforeBuildCommand":""}}'
+
+      # The build must not have replaced a tool. The linuxdeploy hash is the one of
+      # the patched file (the pinned original, with the 3 bytes zeroed).
+      - name: Check that the build used the pinned tools
+        run: |
+          cd "$HOME/.cache/tauri"
+          printf '%s\n' \
+            "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  AppRun-x86_64" \
+            "bd9521cd5ff3ca351fecb78cd9b236a4e37b3621014ac05cac0c2d767ffa0474  linuxdeploy-07333c6-x86_64.AppImage" \
+            "31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098  linuxdeploy-plugin-appimage.AppImage" \
+            | sha256sum --check --strict
+
+      - name: List the AppImage
+        run: ls -l target/release/bundle/appimage/
+
+      - name: Keep the AppImage as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diffy-appimage
+          path: target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
