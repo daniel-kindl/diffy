@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare files, folders, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. The GitHub and OneDev providers, the publication of findings, the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. The GitHub and OneDev providers, the publication of findings, the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -33,7 +33,7 @@ Without the `tauri/custom-protocol` feature, a debug build loads the development
 
 The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 
-- `diffy <left> <right>` compares two files, or two folders.
+- `diffy <left> <right>` compares two files. Two folders are accepted by the parser but not compared yet: the window opens empty.
 - `diffy <repo-path>` opens a Git repository and lists its changed files as a folder tree. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** freezes what you see until you resume. The status shows live, paused, stale or error.
 - Select **Paste text** to compare two text inputs without opening files. Select a changed file again
   to mark it as reviewed or add a finding.
@@ -54,7 +54,7 @@ These change what the view shows. They never change the canonical diff, the anch
 - **Changes in a line**: words, characters or off.
 - **Context**: collapse the unchanged lines or show all.
 - **Profile**: save the settings under a name, apply them later and delete them.
-- **Save session**: keep a comparison (two files, or a changed file of a repository with its review) and restore, rename or delete it later.
+- **Save session**: keep a comparison of two files, or a changed file of a repository with its review, and restore, rename or delete it later. A comparison of pasted text cannot be saved yet.
 
 ### Files that Git filters, and submodules
 
@@ -88,7 +88,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
   ```
 
   A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. The test has not been run with the app itself. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. That has not been tried.
-- To compare files or folders outside a repository, open them from the command line. There is no file dialog yet.
+- To compare files outside a repository, open them from the command line. There is no file dialog yet.
 - The AppImage is about 113 MB and is not signed. It has no updater and no release channel yet.
 - The window has been built and started on Linux only. The Windows build compiles and its tests run in CI, and nobody has run the app there. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
 - A comparison of two revisions cannot be saved as a session. The live status still reads "Live" while it is shown, though the two commits do not change.
