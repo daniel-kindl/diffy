@@ -3,8 +3,8 @@
 The page is loaded in WebKit with the stub backend (tools/stub.py). A script in
 the page clicks and types like a person would (DOM clicks, input and change
 events: the controls here are plain buttons, inputs and selects, not Monaco) and
-checks what the page shows after each step: the file list and its search and
-filters, opening a file, Pause live, the view and context toggles, the ignore
+checks what the page shows after each step: the file list with its folders, search,
+filters and the generated files box, opening a file, Pause live, the view and context toggles, the ignore
 blank lines box, the go to line dialog, marking a file reviewed, adding a finding,
 saving and renaming a session, saving and applying a profile, the paste dialog and
 the revision form. The stub records what the page asked for (window.__calls). It exits with 1 when a
@@ -55,6 +55,26 @@ SCENARIO = r"""
   await step('the status filter goes back to all', async () => { await type($('status-filter'), ''); return files().length === 5 || files().join('|'); });
   await step('the reviewed filter keeps the reviewed file', async () => { await type($('reviewed-filter'), 'yes'); return (files().length === 1 && files()[0].includes('main.rs')) || files().join('|'); });
   await step('the reviewed filter goes back to all', async () => { await type($('reviewed-filter'), ''); return files().length === 5 || files().join('|'); });
+  await step('the files are grouped in folders and a folder can be closed and opened', async () => {
+    const shown = (b) => (b.checkVisibility ? b.checkVisibility() : b.getBoundingClientRect().height > 0);
+    const visible = () => [...document.querySelectorAll('#files button')].filter(shown).length;
+    const folders = [...document.querySelectorAll('#files details')];
+    if (folders.length < 2) return 'folders: ' + folders.length;
+    const all = visible();
+    const first = folders[0];
+    const inside = first.querySelectorAll('button').length;
+    first.querySelector('summary').click(); await sleep(400);
+    const closed = visible();
+    first.querySelector('summary').click(); await sleep(400);
+    return (all === 5 && inside >= 1 && closed === all - inside && visible() === all) || 'all ' + all + ', inside ' + inside + ', closed ' + closed + ', open again ' + visible();
+  });
+  await step('Show generated files asks Rust for the generated files and back', async () => {
+    $('generated').click(); await sleep(600);
+    const on = lastCall('repository_files').input.show_generated;
+    $('generated').click(); await sleep(600);
+    const off = lastCall('repository_files').input.show_generated;
+    return (on === true && off === false) || 'on: ' + on + ', off: ' + off;
+  });
   await step('a click on a file opens it', async () => {
     [...document.querySelectorAll('#files button')].find((b) => b.textContent.includes('lib.rs')).click();
     await sleep(1500);
