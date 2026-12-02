@@ -684,3 +684,231 @@ fn a_file_without_a_final_newline_is_paired_with_the_file_that_has_one_more_line
         .unwrap();
     assert_eq!(found.renames, [("a.txt".to_owned(), "b.txt".to_owned())]);
 }
+
+/// The paths that `git status --porcelain=v1 -z` lists, with the new path of a
+/// rename, sorted.
+fn porcelain_paths(dir: &Path) -> Vec<String> {
+    let out = Command::new("git")
+        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let mut entries = out.stdout.split(|b| *b == 0).filter(|e| !e.is_empty());
+    let mut paths = Vec::new();
+    while let Some(entry) = entries.next() {
+        let text = String::from_utf8_lossy(entry).into_owned();
+        let (code, path) = text.split_at(3);
+        paths.push(path.to_owned());
+        // A rename or a copy has the old path as the next entry.
+        if code.contains('R') || code.contains('C') {
+            entries.next();
+        }
+    }
+    paths.sort();
+    paths
+}
+
+/// The file names that a platform accepts and that are hard for a parser: a
+/// space, non-ASCII text, a leading dash, a quote, a backslash, a tab, a hash.
+fn unusual_names() -> Vec<String> {
+    let mut names: Vec<String> = [
+        "with space.txt",
+        "ünï-çødé.txt",
+        "日本語.txt",
+        "-leading-dash.txt",
+        "#hash.txt",
+        "a,b;c.txt",
+        "emoji-😀.txt",
+        "dir with space/inner file.txt",
+        "ünï dir/ünï.txt",
+        ".hidden",
+    ]
+    .map(String::from)
+    .to_vec();
+    if cfg!(unix) {
+        // Characters that Windows does not allow in a name.
+        names.extend(
+            [
+                "quote\"d.txt",
+                "back\\slash.txt",
+                "tab\there.txt",
+                "star*and?.txt",
+                "new\nline.txt",
+            ]
+            .map(String::from),
+        );
+    }
+    names
+}
+
+fn write_names(dir: &Path, names: &[String], content: &str) {
+    for name in names {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+}
+
+#[test]
+fn unusual_file_names_are_listed_read_and_compared_like_git() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let names = unusual_names();
+    write_names(p, &names, "one\n");
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    write_names(p, &names, "two\n");
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    // Between the two commits: the same files as Git lists.
+    let mut got: Vec<String> = repo
+        .changes("HEAD~1", "HEAD")
+        .unwrap()
+        .into_iter()
+        .map(|c| c.path)
+        .collect();
+    got.sort();
+    let mut expected = names.clone();
+    expected.sort();
+    assert_eq!(got, expected);
+    // The bytes at a revision and in the worktree, for each name.
+    for name in &names {
+        assert_eq!(
+            repo.read_file("HEAD~1", name).unwrap().as_deref(),
+            Some(&b"one\n"[..]),
+            "{name:?} at HEAD~1"
+        );
+        assert_eq!(
+            repo.read_worktree_file(name).unwrap().as_deref(),
+            Some(&b"two\n"[..]),
+            "{name:?} in the worktree"
+        );
+    }
+    // The worktree state: a modified, a new and a deleted file with such names.
+    write_names(p, &names[..3], "three\n");
+    fs::write(p.join("new name ü.txt"), "new\n").unwrap();
+    fs::remove_file(p.join(&names[3])).unwrap();
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    assert_eq!(status.len(), 5);
+}
+
+#[test]
+fn a_binary_file_is_listed_and_read_as_it_is() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let first: Vec<u8> = (0..=255u8).collect();
+    let mut second = first.clone();
+    second[100] = 0;
+    fs::write(p.join("blob.bin"), &first).unwrap();
+    fs::write(p.join("empty.bin"), b"").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::write(p.join("blob.bin"), &second).unwrap();
+    fs::write(p.join("empty.bin"), [0u8]).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    fs::write(p.join("blob.bin"), &first).unwrap();
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    assert_eq!(
+        changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["blob.bin", "empty.bin"]
+    );
+    assert_eq!(repo.read_file("HEAD", "blob.bin").unwrap().unwrap(), second);
+    assert_eq!(repo.read_worktree_file("blob.bin").unwrap().unwrap(), first);
+    assert_eq!(repo.read_file("HEAD~1", "empty.bin").unwrap().unwrap(), b"");
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+}
+
+#[test]
+fn a_detached_head_has_a_worktree_status_and_a_comparison() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join("a.txt"), "one\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::write(p.join("a.txt"), "two\n").unwrap();
+    git(p, &["commit", "-q", "-am", "c2"]);
+    git(p, &["checkout", "-q", "--detach", "HEAD~1"]);
+    fs::write(p.join("a.txt"), "dirty\n").unwrap();
+    fs::write(p.join("untracked.txt"), "u\n").unwrap();
+    let repo = Repo::discover(p).unwrap();
+    assert!(matches!(repo.head().unwrap(), Head::Detached(_)));
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    // The commit of the detached head, and a comparison with the branch.
+    assert_eq!(
+        repo.head_commit().unwrap().unwrap(),
+        git(p, &["rev-parse", "HEAD"])
+    );
+    let changes = repo.changes("HEAD", "main").unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "a.txt");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mode_change_and_a_type_change_are_changes_like_in_git() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join("run.sh"), "echo hi\n").unwrap();
+    fs::write(p.join("file.txt"), "text\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    // The executable bit changes, and a file becomes a symbolic link.
+    fs::set_permissions(p.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_file(p.join("file.txt")).unwrap();
+    symlink("run.sh", p.join("file.txt")).unwrap();
+    let repo = Repo::discover(p).unwrap();
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    // Committed, the two are changes between the revisions too.
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let mut changed: Vec<String> = repo
+        .changes("HEAD~1", "HEAD")
+        .unwrap()
+        .into_iter()
+        .map(|c| c.path)
+        .collect();
+    changed.sort();
+    let git_names = git(p, &["diff", "--name-only", "HEAD~1", "HEAD"]);
+    let mut expected: Vec<String> = git_names.lines().map(String::from).collect();
+    expected.sort();
+    assert_eq!(changed, expected);
+}
