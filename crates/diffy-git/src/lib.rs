@@ -312,6 +312,12 @@ impl Repo {
     /// The real path of a regular worktree file, or `None` when it does not exist
     /// or is not a file. The same checks as `read_worktree_file`.
     fn worktree_file_path(&self, rel: &str) -> Result<Option<std::path::PathBuf>, GitError> {
+        Ok(self.worktree_real_path(rel)?.filter(|p| p.is_file()))
+    }
+
+    /// The real path of a worktree entry, or `None` when it does not exist. The
+    /// path must be relative and stay inside the worktree.
+    fn worktree_real_path(&self, rel: &str) -> Result<Option<std::path::PathBuf>, GitError> {
         let root = self
             .workdir()
             .ok_or_else(|| GitError("a bare repository has no worktree".into()))?
@@ -324,13 +330,42 @@ impl Repo {
         if rel.is_empty() || !safe {
             return Err(GitError(format!("not a path inside the worktree: {rel}")));
         }
-        let full = root.join(rel_path);
-        match full.canonicalize() {
-            Ok(real) if real.starts_with(&root) => Ok(real.is_file().then_some(real)),
+        match root.join(rel_path).canonicalize() {
+            Ok(real) if real.starts_with(&root) => Ok(Some(real)),
             Ok(_) => Err(GitError(format!("{rel} leaves the worktree"))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(err(e)),
         }
+    }
+
+    /// The commit id that a revision records for a submodule at `path`, or `None`
+    /// when the path is not a submodule there.
+    pub fn submodule_commit(&self, rev: &str, path: &str) -> Result<Option<String>, GitError> {
+        let tree = self.tree(rev)?;
+        let Some(entry) = tree.lookup_entry_by_path(path).map_err(err)? else {
+            return Ok(None);
+        };
+        Ok(entry.mode().is_commit().then(|| entry.id().to_string()))
+    }
+
+    /// The commit that `HEAD` of the checked-out submodule at `rel` points to, or
+    /// `None` when the folder is missing or holds no repository of its own. A
+    /// folder without its own `.git` is not opened: the search would find the
+    /// outer repository.
+    pub fn submodule_worktree_commit(&self, rel: &str) -> Result<Option<String>, GitError> {
+        let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
+            return Ok(None);
+        };
+        if std::fs::symlink_metadata(dir.join(".git")).is_err() {
+            return Ok(None);
+        }
+        let inner = Repo::discover(&dir)?;
+        // A broken `.git` must not fall back to the outer repository.
+        let own = inner
+            .workdir()
+            .and_then(|w| w.canonicalize().ok())
+            .is_some_and(|w| w == dir);
+        if own { inner.head_commit() } else { Ok(None) }
     }
 
     /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?
