@@ -242,7 +242,13 @@ intralineSelect?.addEventListener("change", () => {
 // The line of the caret, for a screen reader (Q85): a polite live region.
 const caretStatus = document.getElementById("caret-status");
 setCaretAnnouncer((text) => {
-  if (caretStatus) caretStatus.textContent = text;
+  if (!caretStatus) return;
+  // The same text twice is not announced again by every screen reader: clear it
+  // first, then write it.
+  caretStatus.textContent = "";
+  setTimeout(() => {
+    caretStatus.textContent = text;
+  }, 30);
 });
 
 function fail(e: unknown): void {

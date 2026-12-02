@@ -293,7 +293,7 @@ function buildEditors(
   path: string,
   collapsed: ReturnType<typeof collapseSideBySide> | undefined,
   expand: (run: number, line: number, side: "left" | "right") => void,
-  changes: readonly Hunk[] = hunks,
+  changes: readonly Hunk[],
 ): ComparisonView {
   const left = create(leftEl, base, "Base", path, true);
   const right = create(rightEl, head, "Head", path, true);
@@ -504,6 +504,8 @@ function buildEditors(
       intraLeft.clear();
       intraRight.clear();
       document.removeEventListener("keydown", onKey, true);
+      // A pending announcement belongs to the view that goes away.
+      clearTimeout(caretTimer);
       syncLeft.dispose();
       syncRight.dispose();
       l.clear();
@@ -721,6 +723,8 @@ export function showUnified(
     dispose() {
       intra.clear();
       document.removeEventListener("keydown", onKey, true);
+      // A pending announcement belongs to the view that goes away.
+      clearTimeout(caretTimer);
       collection.clear();
       editor.dispose();
     },
