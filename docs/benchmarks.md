@@ -17,6 +17,9 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - The steps are the open of the repository (the Git status and the attributes), the listing with the reviewed marks, and the review overview.
 - It prints one JSON line with the 95th percentile of each step.
 - The reference hardware is the Fedora host (Q38, Q56). A run on other hardware shows relative changes only.
+- The settled live refresh has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_settled`.
+- It starts the real watcher thread of the app on a temporary repository. The mock runtime of Tauri stands in for the window.
+- It writes a file and waits for the list to show it. It runs 10 times and prints one JSON line with the median, the 95th percentile and the maximum.
 
 ## Result on the reference host
 
@@ -56,7 +59,7 @@ The listing step is short because the test marks no file as reviewed. With marks
 | Cold launch, p95 under 2 s | Not measured | Needs the app window |
 | 60 FPS normal scrolling | Measured in the prototype on Windows and Fedora (Q54, Q59). Not measured in the app | Prototype only |
 | Cancel acknowledgement under 250 ms | Measured in the prototype (Q46): met for the line counts, missed for the open of a 50 MB file. Not measured in the app | Prototype only |
-| Typical settled live refresh under 500 ms | Not measured. The watcher settles after 300 ms of quiet, which is not the refresh time | Not measured |
+| Typical settled live refresh under 500 ms | 302 ms median and maximum over 10 runs: the 300 ms of quiet and about 2 ms of refresh, for one changed file, with the real watcher thread and no window (the 1,000-file refresh steps add about 42 ms) | Met, without the window |
 
 The change list time covers only what Rust does. The page then builds the folder tree and the Monaco editors, and that time is not measured.
 
@@ -75,5 +78,5 @@ The owner accepts a cancel time of up to 450 ms for a file of 50 MB or more (Q66
 ## Not measured yet
 
 - Memory beyond the peak, CPU use and stalls of the renderer.
-- The live refresh of option B on the Windows notebook, the read IPC time, and the settled time against 500 ms (Q79, Q59). Only the owner can run these.
+- The live refresh of option B on the Windows notebook, and the read IPC time (Q79, Q59). Only the owner can run these. The settled time against 500 ms is measured above, on Linux and without the window.
 - CI runs of the benchmark. They need a workflow change, so they wait for the owner.
