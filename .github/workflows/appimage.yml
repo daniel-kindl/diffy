@@ -1,17 +1,17 @@
 name: appimage
 
-# Builds the Ubuntu 22.04 AppImage of the app (Q19) and keeps it as an artifact for
-# 7 days. It does not tag, release, publish or sign. The Tauri configuration has the
+# Builds the Ubuntu 22.04 AppImage of the app (Q19) on a push to main, by hand, or
+# in a pull request that changes this file. It keeps it as an artifact for 7 days.
+# It does not tag, release, publish or sign. The Tauri configuration has the
 # bundle turned off, so the build turns on the AppImage target for this run only.
 
 on:
+  # A pull request builds it only when it changes this workflow. The app and the
+  # crates are built on a push to main and by hand, so the moving plugin release
+  # cannot fail the pull requests of other changes.
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
-      - "apps/desktop/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
       - ".github/workflows/appimage.yml"
   push:
     branches: [main]
@@ -21,6 +21,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/appimage.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
