@@ -317,6 +317,35 @@ pub fn parse_pull_request_url(
     })
 }
 
+/// The fields of `GET /~api/pulls/{id}` that Diffy uses. The names come from
+/// the recorded Q49 run on OneDev 17.2.4. The object has no project path, so
+/// the caller gives it (the URL of the pull request has it). The object has no
+/// head commit field in that record, so the revisions are not read here.
+#[derive(Deserialize)]
+struct PullJson {
+    number: u64,
+    title: String,
+    status: String,
+}
+
+/// Map a pull request object to the neutral type. Only `OPEN` is open.
+pub fn pull_request_from_json(
+    json: &str,
+    instance: &InstanceUrl,
+    repository: &str,
+) -> Result<crate::PullRequest, serde_json::Error> {
+    let p: PullJson = serde_json::from_str(json)?;
+    Ok(crate::PullRequest {
+        reference: crate::PullRequestRef {
+            instance: instance.as_str().to_string(),
+            repository: repository.to_string(),
+            number: p.number,
+        },
+        title: p.title,
+        open: p.status == "OPEN",
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +621,26 @@ mod tests {
         ] {
             assert!(parse_pull_request_url(bad, &known).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_recorded_pull_request_object_maps_to_the_neutral_type() {
+        // Shape of the Q49 record (OneDev 17.2.4), with extra fields.
+        let json = r#"{"id":74,"number":5,"status":"OPEN","title":"Q49 run",
+            "baseCommitHash":"87a4ad59","sourceBranch":"b","submitterId":1}"#;
+        let i = InstanceUrl::parse("https://h.example").unwrap();
+        let p = pull_request_from_json(json, &i, "team/app").unwrap();
+        assert_eq!(p.reference.number, 5);
+        assert_eq!(p.reference.repository, "team/app");
+        assert_eq!(p.reference.instance, "https://h.example");
+        assert_eq!(p.title, "Q49 run");
+        assert!(p.open);
+        let merged = json.replace("OPEN", "MERGED");
+        assert!(
+            !pull_request_from_json(&merged, &i, "team/app")
+                .unwrap()
+                .open
+        );
+        assert!(pull_request_from_json("{}", &i, "x").is_err());
     }
 }
