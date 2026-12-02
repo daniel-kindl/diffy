@@ -136,3 +136,19 @@ describe("collapseSideBySide", () => {
     expect(rowAtOrAfter(numbers, 22)).toBeNull();
   });
 });
+
+describe("collapseSideBySide with an ignored hunk", () => {
+  it("keeps the ignored mark on the hunk of the collapsed text", () => {
+    const base = numbered(20);
+    const head = base.replace("l10\n", "l10\n\n");
+    const c = collapseSideBySide(
+      base,
+      head,
+      [{ base: { start: 10, end: 10 }, head: { start: 10, end: 11 }, ignored: true }],
+      3,
+      new Set(),
+    );
+    expect(c.hunks).toHaveLength(1);
+    expect(c.hunks[0]?.ignored).toBe(true);
+  });
+});

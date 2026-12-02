@@ -159,6 +159,15 @@ impl Repo {
         Ok(self.inner.head_id().ok().map(|id| id.to_string()))
     }
 
+    /// The full id of the commit that a revision names (a branch, a tag, an
+    /// abbreviated id or an expression such as `HEAD~2`). A name that is not a
+    /// commit, or that does not exist, is an error.
+    pub fn resolve_commit(&self, rev: &str) -> Result<String, GitError> {
+        let id = self.inner.rev_parse_single(rev).map_err(err)?;
+        let commit = id.object().map_err(err)?.peel_to_commit().map_err(err)?;
+        Ok(commit.id().to_string())
+    }
+
     fn tree(&self, rev: &str) -> Result<gix::Tree<'_>, GitError> {
         self.inner
             .rev_parse_single(rev)
@@ -235,6 +244,92 @@ impl Repo {
         Ok(out)
     }
 
+    /// The similarity rename detection of Q67, for the added and the deleted
+    /// files of `changes` between two revisions. The change list shows first with
+    /// exact renames only; this pass can take long, so it asks `cancelled` between
+    /// the files and the pairs, and returns `None` when it was cancelled.
+    ///
+    /// A deleted and an added file are a rename when at least half of the bytes
+    /// of the larger one are in lines that both have (Git's default similarity
+    /// of 50 percent). Each file is used once, the most similar pairs first. The
+    /// search stops at `RENAME_BYTE_BUDGET` bytes read and says it is incomplete.
+    pub fn find_renames(
+        &self,
+        base: &str,
+        head: &str,
+        changes: &[Change],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<RenameSearch>, GitError> {
+        let mut read = 0usize;
+        let mut complete = true;
+        let mut signature = |rev: &str, path: &str| -> Result<Option<LineSignature>, GitError> {
+            if cancelled() {
+                return Ok(None);
+            }
+            if read > RENAME_BYTE_BUDGET {
+                complete = false;
+                return Ok(Some(LineSignature::default()));
+            }
+            let bytes = self.read_file(rev, path)?.unwrap_or_default();
+            read += bytes.len();
+            Ok(Some(LineSignature::of(&bytes)))
+        };
+        let mut deleted = Vec::new();
+        let mut added = Vec::new();
+        for change in changes {
+            match change.kind {
+                ChangeKind::Deleted => {
+                    let Some(sig) = signature(base, &change.path)? else {
+                        return Ok(None);
+                    };
+                    deleted.push((change.path.as_str(), sig));
+                }
+                ChangeKind::Added => {
+                    let Some(sig) = signature(head, &change.path)? else {
+                        return Ok(None);
+                    };
+                    added.push((change.path.as_str(), sig));
+                }
+                _ => {}
+            }
+        }
+        // Git's rename limit (1000 files each way, so 1,000,000 pairs): a larger
+        // change is not searched, and the result says so.
+        if added.len().saturating_mul(deleted.len()) > RENAME_PAIR_LIMIT {
+            return Ok(Some(RenameSearch {
+                renames: Vec::new(),
+                complete: false,
+            }));
+        }
+        let mut pairs = Vec::new();
+        for (to, new) in &added {
+            for (from, old) in &deleted {
+                if cancelled() {
+                    return Ok(None);
+                }
+                let score = old.similarity(new);
+                if score >= RENAME_MIN_SCORE {
+                    pairs.push((score, *from, *to));
+                }
+            }
+        }
+        // The most similar pairs first; the paths decide a tie, so the result
+        // does not depend on the order of the changes.
+        pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)));
+        let mut used_from = std::collections::HashSet::new();
+        let mut used_to = std::collections::HashSet::new();
+        let mut renames = Vec::new();
+        for (_, from, to) in pairs {
+            if !used_from.contains(from) && !used_to.contains(to) {
+                used_from.insert(from);
+                used_to.insert(to);
+                renames.push((from.to_owned(), to.to_owned()));
+            }
+        }
+        renames.sort();
+        Ok(Some(RenameSearch { renames, complete }))
+    }
+
     /// The staged, unstaged and untracked files. It only reads. It runs no
     /// filter, because the `filter` sections are removed when the repository
     /// opens. A bare repository has no worktree and returns an error.
@@ -303,6 +398,21 @@ impl Repo {
     /// an absolute path, or a symbolic link that leaves the worktree is an
     /// error. A file is read as it is, with no filter.
     pub fn read_worktree_file(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
+        match self.worktree_file_path(rel)? {
+            Some(real) => read_stable(&real).map(Some).map_err(err),
+            None => Ok(None),
+        }
+    }
+
+    /// The real path of a regular worktree file, or `None` when it does not exist
+    /// or is not a file. The same checks as `read_worktree_file`.
+    fn worktree_file_path(&self, rel: &str) -> Result<Option<std::path::PathBuf>, GitError> {
+        Ok(self.worktree_real_path(rel)?.filter(|p| p.is_file()))
+    }
+
+    /// The real path of a worktree entry, or `None` when it does not exist. The
+    /// path must be relative and stay inside the worktree.
+    fn worktree_real_path(&self, rel: &str) -> Result<Option<std::path::PathBuf>, GitError> {
         let root = self
             .workdir()
             .ok_or_else(|| GitError("a bare repository has no worktree".into()))?
@@ -315,19 +425,113 @@ impl Repo {
         if rel.is_empty() || !safe {
             return Err(GitError(format!("not a path inside the worktree: {rel}")));
         }
-        let full = root.join(rel_path);
-        match full.canonicalize() {
-            Ok(real) if real.starts_with(&root) => {
-                if real.is_file() {
-                    read_stable(&real).map(Some).map_err(err)
-                } else {
-                    Ok(None)
-                }
-            }
+        match root.join(rel_path).canonicalize() {
+            Ok(real) if real.starts_with(&root) => Ok(Some(real)),
             Ok(_) => Err(GitError(format!("{rel} leaves the worktree"))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(err(e)),
         }
+    }
+
+    /// The commit id that a revision records for a submodule at `path`, or `None`
+    /// when the path is not a submodule there.
+    pub fn submodule_commit(&self, rev: &str, path: &str) -> Result<Option<String>, GitError> {
+        let tree = self.tree(rev)?;
+        let Some(entry) = tree.lookup_entry_by_path(path).map_err(err)? else {
+            return Ok(None);
+        };
+        Ok(entry.mode().is_commit().then(|| entry.id().to_string()))
+    }
+
+    /// The commit that `HEAD` of the checked-out submodule at `rel` points to, or
+    /// `None` when the folder is missing or holds no repository of its own. A
+    /// folder without its own `.git` is not opened: the search would find the
+    /// outer repository.
+    pub fn submodule_worktree_commit(&self, rel: &str) -> Result<Option<String>, GitError> {
+        let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
+            return Ok(None);
+        };
+        // Only a regular `.git` file or a `.git` folder: not a link, and not a
+        // FIFO or a device that could block the read.
+        let own_git = std::fs::symlink_metadata(dir.join(".git"))
+            .map(|m| m.is_dir() || m.is_file())
+            .unwrap_or(false);
+        if !own_git {
+            return Ok(None);
+        }
+        let inner = Repo::discover(&dir)?;
+        // A broken `.git` must not fall back to the outer repository.
+        let own = inner
+            .workdir()
+            .and_then(|w| w.canonicalize().ok())
+            .is_some_and(|w| w == dir);
+        if own { inner.head_commit() } else { Ok(None) }
+    }
+
+    /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?
+    /// `stored` is the blob in Git. The size is compared first, so a file of a
+    /// different size is never read. Only a file of the same size is hashed, in a
+    /// stream, so a large file does not fill the memory. A missing file is changed.
+    pub fn lfs_worktree_unchanged(&self, rel: &str, stored: &[u8]) -> Result<bool, GitError> {
+        use std::io::Read;
+        let Some((oid, size)) = parse_lfs_pointer(stored) else {
+            return Ok(false);
+        };
+        let Some(real) = self.worktree_file_path(rel)? else {
+            return Ok(false);
+        };
+        let mut file = std::fs::File::open(&real).map_err(err)?;
+        let len = file.metadata().map_err(err)?.len();
+        // The file was not smudged: it holds the pointer itself.
+        if len <= 1024 {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).map_err(err)?;
+            return Ok(lfs_unchanged(stored, &bytes));
+        }
+        if len != size {
+            return Ok(false);
+        }
+        // The result of a file that did not change is kept, so a refresh does not
+        // hash it again (a repeated scan would read each large file each time).
+        let modified = file.metadata().map_err(err)?.modified().map_err(err)?;
+        let key = (real.clone(), modified, len, oid.clone());
+        if let Some(known) = lfs_cache().lock().ok().and_then(|c| c.get(&key).copied()) {
+            return Ok(known);
+        }
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 1 << 20];
+        // Read at most one byte more than the stored size: a file that another
+        // process keeps appending to ends the loop and is changed.
+        let mut limited = file.take(size + 1);
+        let mut read_total = 0u64;
+        loop {
+            let n = limited.read(&mut buffer).map_err(err)?;
+            if n == 0 {
+                break;
+            }
+            read_total += n as u64;
+            hasher.update(&buffer[..n]);
+        }
+        let hex: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let same = read_total == size && hex == oid;
+        // A file that changed in the last two seconds is not kept: a second
+        // write of the same size can have the same modification time (the racy
+        // timestamp problem of Git). An older file gets a new time when it changes.
+        let settled = modified
+            .elapsed()
+            .is_ok_and(|age| age >= std::time::Duration::from_secs(2));
+        if settled && let Ok(mut cache) = lfs_cache().lock() {
+            if cache.len() >= 4096 {
+                cache.clear();
+            }
+            cache.insert(key, same);
+        }
+        Ok(same)
     }
 
     /// Refuse an attribute file that a hostile repository could use to stall the
@@ -369,6 +573,39 @@ impl Repo {
         paths: &[String],
     ) -> Result<std::collections::HashMap<String, Option<bool>>, GitError> {
         use gix::attrs::StateRef;
+        self.attribute_values(paths, "linguist-generated", |state| match state {
+            StateRef::Set => Some(true),
+            StateRef::Unset => Some(false),
+            StateRef::Value(v) => match v.as_bstr().as_bytes() {
+                b"true" => Some(true),
+                b"false" => Some(false),
+                _ => None,
+            },
+            StateRef::Unspecified => None,
+        })
+    }
+
+    /// The `filter` attribute of each path (Q63): the name of the filter driver,
+    /// or `None` when the path has no filter. It reads the attribute files only.
+    /// No filter runs, and no file content is read.
+    pub fn filter_attribute(
+        &self,
+        paths: &[String],
+    ) -> Result<std::collections::HashMap<String, Option<String>>, GitError> {
+        use gix::attrs::StateRef;
+        self.attribute_values(paths, "filter", |state| match state {
+            StateRef::Value(v) => Some(v.as_bstr().to_string()),
+            _ => None,
+        })
+    }
+
+    /// One attribute of each path, read from the attribute files only.
+    fn attribute_values<T>(
+        &self,
+        paths: &[String],
+        name: &'static str,
+        value_of: impl Fn(gix::attrs::StateRef<'_>) -> Option<T>,
+    ) -> Result<std::collections::HashMap<String, Option<T>>, GitError> {
         self.check_attribute_files(paths)?;
         let index = self.inner.index_or_empty().map_err(err)?;
         let mut stack = self
@@ -379,7 +616,7 @@ impl Repo {
             )
             .map_err(err)?;
         let mut outcome = gix::attrs::search::Outcome::default();
-        outcome.initialize_with_selection(&Default::default(), ["linguist-generated"]);
+        outcome.initialize_with_selection(&Default::default(), [name]);
         let mut out = std::collections::HashMap::new();
         for path in paths {
             outcome.reset();
@@ -390,16 +627,7 @@ impl Repo {
             let value = outcome
                 .iter_selected()
                 .next()
-                .and_then(|m| match m.assignment.state {
-                    StateRef::Set => Some(true),
-                    StateRef::Unset => Some(false),
-                    StateRef::Value(v) => match v.as_bstr().as_bytes() {
-                        b"true" => Some(true),
-                        b"false" => Some(false),
-                        _ => None,
-                    },
-                    StateRef::Unspecified => None,
-                });
+                .and_then(|m| value_of(m.assignment.state));
             out.insert(path.clone(), value);
         }
         Ok(out)
@@ -445,6 +673,134 @@ fn entry(map: &mut BTreeMap<String, WorktreeEntry>, path: String) -> &mut Worktr
         unstaged: None,
         untracked: false,
     })
+}
+
+type LfsKey = (std::path::PathBuf, std::time::SystemTime, u64, String);
+
+fn lfs_cache() -> &'static std::sync::Mutex<std::collections::HashMap<LfsKey, bool>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<LfsKey, bool>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Are these bytes a Git LFS pointer of version 1?
+pub fn is_lfs_pointer(bytes: &[u8]) -> bool {
+    parse_lfs_pointer(bytes).is_some()
+}
+
+const LFS_VERSION: &str = "https://git-lfs.github.com/spec/v1";
+
+/// The Git LFS pointer of some content, built in this process from its SHA-256
+/// and its size (Q63). No `git-lfs` program runs.
+pub fn lfs_pointer(content: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(content);
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "version {LFS_VERSION}\noid sha256:{hex}\nsize {}\n",
+        content.len()
+    )
+    .into_bytes()
+}
+
+/// The object id and the size of a Git LFS pointer, or `None` when the bytes
+/// are not a pointer of version 1.
+fn parse_lfs_pointer(bytes: &[u8]) -> Option<(String, u64)> {
+    // A pointer is small. Anything larger is content.
+    if bytes.len() > 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != format!("version {LFS_VERSION}") {
+        return None;
+    }
+    let (mut oid, mut size) = (None, None);
+    for line in lines {
+        if let Some(v) = line.strip_prefix("oid sha256:") {
+            oid = Some(v.to_owned());
+        } else if let Some(v) = line.strip_prefix("size ") {
+            size = v.parse().ok();
+        }
+    }
+    Some((oid?, size?))
+}
+
+/// Is a file that Git stores with LFS unchanged? `stored` is the blob in Git (a
+/// pointer) and `worktree` is the file on disk: its content, or a pointer when
+/// the file was not smudged. The pointer of the worktree is compared with the
+/// stored one (Q63).
+pub fn lfs_unchanged(stored: &[u8], worktree: &[u8]) -> bool {
+    let Some(stored) = parse_lfs_pointer(stored) else {
+        return false;
+    };
+    let current = parse_lfs_pointer(worktree).or_else(|| parse_lfs_pointer(&lfs_pointer(worktree)));
+    current == Some(stored)
+}
+
+/// The bytes that the similarity rename search reads at most (Q67). A larger
+/// change list is searched in part, and the result says so.
+const RENAME_BYTE_BUDGET: usize = 256 * 1024 * 1024;
+
+/// The most pairs of an added and a deleted file that are compared (Q67): the
+/// rename limit of Git, 1000 files each way. A larger change is not searched.
+const RENAME_PAIR_LIMIT: usize = 1_000_000;
+
+/// The least similarity of two files that makes a rename: half (Git's default).
+const RENAME_MIN_SCORE: f64 = 0.5;
+
+/// The result of the similarity rename search.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RenameSearch {
+    /// The old path and the new path of each rename found, by old path.
+    pub renames: Vec<(String, String)>,
+    /// `false` when the search stopped at its byte budget.
+    pub complete: bool,
+}
+
+/// A file as the bytes of each of its lines (the line is hashed, a line end
+/// counts), for the similarity of two files.
+#[derive(Default)]
+struct LineSignature {
+    lines: std::collections::HashMap<u64, usize>,
+    len: usize,
+}
+
+impl LineSignature {
+    fn of(bytes: &[u8]) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut lines: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            line.hash(&mut hasher);
+            *lines.entry(hasher.finish()).or_default() += line.len();
+        }
+        Self {
+            lines,
+            len: bytes.len(),
+        }
+    }
+
+    /// The share of the larger file that is in lines both have: 0 to 1. An empty
+    /// file is no rename.
+    fn similarity(&self, other: &Self) -> f64 {
+        let larger = self.len.max(other.len);
+        let smaller = self.len.min(other.len);
+        // The shared bytes cannot be more than the smaller file.
+        if smaller == 0 || (smaller as f64) / (larger as f64) < RENAME_MIN_SCORE {
+            return 0.0;
+        }
+        let (few, many) = if self.lines.len() <= other.lines.len() {
+            (&self.lines, &other.lines)
+        } else {
+            (&other.lines, &self.lines)
+        };
+        let shared: usize = few
+            .iter()
+            .filter_map(|(k, a)| many.get(k).map(|b| *a.min(b)))
+            .sum();
+        shared as f64 / larger as f64
+    }
 }
 
 #[cfg(test)]

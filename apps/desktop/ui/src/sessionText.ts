@@ -9,10 +9,16 @@ export interface Restore {
   view: string;
   intraline: string;
   collapse: boolean;
+  /** The context lines, the generated-file visibility and the glob patterns of the profile. */
+  context_lines: number;
+  show_generated: boolean;
+  generated_globs: string[];
   /** The first visible head line to scroll to, 0 for the top. */
   scroll_line: number;
   /** The session is a repository review: the paths are the repository. */
   repository: boolean;
+  /** The restored repository shows two revisions, not the worktree. */
+  revisions: boolean;
   /** The changed file that the review had selected, if it is still changed. */
   selected_file: string | null;
   /** A thing to tell the person, for example a file that is no longer changed. */

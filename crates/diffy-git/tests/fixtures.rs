@@ -365,3 +365,592 @@ fn a_symlinked_or_oversized_attribute_file_is_refused() {
         assert!(repo.linguist_generated(&["a.txt".into()]).is_ok());
     }
 }
+
+#[test]
+fn filter_attribute_matches_git_check_attr() {
+    let d = fixture();
+    fs::create_dir(d.path().join("sub")).unwrap();
+    fs::write(
+        d.path().join(".gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n\
+         *.crypt filter=secret\n\
+         plain.bin -filter\n",
+    )
+    .unwrap();
+    fs::write(d.path().join("sub/.gitattributes"), "*.bin filter=other\n").unwrap();
+    let paths: Vec<String> = ["big.bin", "x.crypt", "plain.bin", "sub/y.bin", "a.txt"]
+        .map(String::from)
+        .to_vec();
+    let repo = Repo::discover(d.path()).unwrap();
+    let got = repo.filter_attribute(&paths).unwrap();
+    for p in &paths {
+        let out = git(d.path(), &["check-attr", "filter", "--", p]);
+        let value = out.rsplit(": ").next().unwrap();
+        let expected = match value {
+            "unspecified" | "unset" | "set" => None,
+            v => Some(v.to_owned()),
+        };
+        assert_eq!(got[p], expected, "{p}: {out}");
+    }
+    assert_eq!(got["big.bin"].as_deref(), Some("lfs"));
+}
+
+#[test]
+fn the_lfs_pointer_is_built_in_process_and_compared_with_the_stored_one() {
+    // The SHA-256 of "hello\n" is a known value.
+    let pointer = diffy_git::lfs_pointer(b"hello\n");
+    assert_eq!(
+        String::from_utf8(pointer.clone()).unwrap(),
+        "version https://git-lfs.github.com/spec/v1\n\
+         oid sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\n\
+         size 6\n"
+    );
+    // The worktree has the content: its pointer equals the stored one.
+    assert!(diffy_git::lfs_unchanged(&pointer, b"hello\n"));
+    // The worktree has another content, or the same size and other bytes.
+    assert!(!diffy_git::lfs_unchanged(&pointer, b"hello!\n"));
+    assert!(!diffy_git::lfs_unchanged(&pointer, b"jello\n"));
+    // The file was not smudged: the worktree holds the pointer itself.
+    assert!(diffy_git::lfs_unchanged(&pointer, &pointer));
+    assert!(!diffy_git::lfs_unchanged(
+        &pointer,
+        &diffy_git::lfs_pointer(b"other")
+    ));
+    // The stored blob is not a pointer: nothing is unchanged.
+    assert!(!diffy_git::lfs_unchanged(b"hello\n", b"hello\n"));
+    // A large file is hashed and sized, not parsed as a pointer.
+    let big = vec![b'x'; 5000];
+    assert!(diffy_git::lfs_unchanged(
+        &diffy_git::lfs_pointer(&big),
+        &big
+    ));
+}
+
+#[test]
+fn an_lfs_file_in_the_worktree_is_compared_by_its_pointer() {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    let content = vec![b'x'; 5000];
+    let pointer = diffy_git::lfs_pointer(&content);
+    fs::write(d.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+    fs::write(d.path().join("big.bin"), &pointer).unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "lfs"]);
+    let repo = Repo::discover(d.path()).unwrap();
+    // Smudged: the worktree has the content that the pointer describes.
+    fs::write(d.path().join("big.bin"), &content).unwrap();
+    assert!(repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    // The same size and other bytes.
+    let mut other = content.clone();
+    other[2500] = b'y';
+    fs::write(d.path().join("big.bin"), &other).unwrap();
+    assert!(!repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    // Another size is changed without hashing the file.
+    fs::write(d.path().join("big.bin"), vec![b'x'; 6000]).unwrap();
+    assert!(!repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    // Not smudged: the worktree holds the pointer.
+    fs::write(d.path().join("big.bin"), &pointer).unwrap();
+    assert!(repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    // A missing file, a path outside the worktree and a stored blob that is no pointer.
+    fs::remove_file(d.path().join("big.bin")).unwrap();
+    assert!(!repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    assert!(repo.lfs_worktree_unchanged("../x", &pointer).is_err());
+    assert!(!repo.lfs_worktree_unchanged("big.bin", b"text\n").unwrap());
+}
+
+#[test]
+fn a_smudged_lfs_file_is_hashed_once_while_it_does_not_change() {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    let content = vec![b'z'; 3000];
+    let pointer = diffy_git::lfs_pointer(&content);
+    fs::write(d.path().join("f.bin"), &content).unwrap();
+    let repo = Repo::discover(d.path()).unwrap();
+    assert!(repo.lfs_worktree_unchanged("f.bin", &pointer).unwrap());
+    // The same answer again, from the cache, and a change is seen: the size
+    // is part of the key, and a file that grew is not equal.
+    assert!(repo.lfs_worktree_unchanged("f.bin", &pointer).unwrap());
+    let mut longer = content.clone();
+    longer.push(b'!');
+    fs::write(d.path().join("f.bin"), &longer).unwrap();
+    assert!(!repo.lfs_worktree_unchanged("f.bin", &pointer).unwrap());
+}
+
+#[test]
+fn a_submodule_has_a_recorded_commit_and_a_checked_out_commit() {
+    let d = tempfile::tempdir().unwrap();
+    let (inner, outer) = (d.path().join("inner"), d.path().join("outer"));
+    fs::create_dir(&inner).unwrap();
+    fs::create_dir(&outer).unwrap();
+    git(&inner, &["init", "-q", "-b", "main"]);
+    fs::write(inner.join("f"), "a\n").unwrap();
+    git(&inner, &["add", "."]);
+    git(&inner, &["commit", "-q", "-m", "i1"]);
+    let first = git(&inner, &["rev-parse", "HEAD"]);
+    git(&outer, &["init", "-q", "-b", "main"]);
+    git(
+        &outer,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            inner.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    fs::write(outer.join("plain.txt"), "x\n").unwrap();
+    git(&outer, &["add", "."]);
+    git(&outer, &["commit", "-q", "-m", "s1"]);
+    fs::write(outer.join("sub/f"), "b\n").unwrap();
+    git(&outer.join("sub"), &["commit", "-q", "-am", "i2"]);
+    let second = git(&outer.join("sub"), &["rev-parse", "HEAD"]);
+    let repo = Repo::discover(&outer).unwrap();
+    assert_eq!(repo.submodule_commit("HEAD", "sub").unwrap(), Some(first));
+    assert_eq!(repo.submodule_commit("HEAD", "plain.txt").unwrap(), None);
+    assert_eq!(repo.submodule_commit("HEAD", "missing").unwrap(), None);
+    assert_eq!(repo.submodule_worktree_commit("sub").unwrap(), Some(second));
+    // A plain file and a missing path are no submodule, and a path that leaves
+    // the worktree is an error.
+    assert_eq!(repo.submodule_worktree_commit("plain.txt").unwrap(), None);
+    assert_eq!(repo.submodule_worktree_commit("missing").unwrap(), None);
+    assert!(repo.submodule_worktree_commit("../inner").is_err());
+    // A submodule folder that is not initialised holds no repository of its
+    // own: the commit of the outer repository must not be returned.
+    fs::remove_dir_all(outer.join("sub")).unwrap();
+    fs::create_dir(outer.join("sub")).unwrap();
+    assert_eq!(repo.submodule_worktree_commit("sub").unwrap(), None);
+}
+
+fn numbered(n: usize, edit: Option<usize>) -> String {
+    (0..n)
+        .map(|i| match edit {
+            Some(e) if i == e => format!("line {i} edited\n"),
+            _ => format!("line {i}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn the_similarity_search_pairs_an_added_and_a_deleted_file_like_git() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join("old.txt"), numbered(20, None)).unwrap();
+    fs::write(p.join("other.txt"), "completely\ndifferent\ntext\nhere\n").unwrap();
+    fs::write(
+        p.join("gone.txt"),
+        numbered(30, None).replace("line", "gone"),
+    )
+    .unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    // old.txt is renamed with one edited line, so it is not an exact rename;
+    // gone.txt is deleted; fresh.txt is new and unlike any deleted file.
+    fs::remove_file(p.join("old.txt")).unwrap();
+    fs::remove_file(p.join("gone.txt")).unwrap();
+    fs::write(p.join("new.txt"), numbered(20, Some(5))).unwrap();
+    fs::write(p.join("fresh.txt"), "brand\nnew\ncontent\n").unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    // The exact search finds no rename: the edit makes the blobs differ.
+    assert!(
+        changes
+            .iter()
+            .all(|c| !matches!(c.kind, ChangeKind::Renamed { .. }))
+    );
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert!(found.complete);
+    assert_eq!(
+        found.renames,
+        [("old.txt".to_owned(), "new.txt".to_owned())]
+    );
+    // Git agrees on the pair.
+    let git_out = git(p, &["diff", "--name-status", "-M50%", "HEAD~1", "HEAD"]);
+    assert!(
+        git_out
+            .lines()
+            .any(|l| l.starts_with('R') && l.ends_with("old.txt\tnew.txt")),
+        "{git_out}"
+    );
+}
+
+#[test]
+fn the_similarity_search_uses_each_file_once_and_can_be_cancelled() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    // Two deleted files that are alike, and two added files that are alike.
+    fs::write(p.join("a.txt"), numbered(40, None)).unwrap();
+    fs::write(p.join("b.txt"), numbered(40, Some(1))).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::remove_file(p.join("a.txt")).unwrap();
+    fs::remove_file(p.join("b.txt")).unwrap();
+    fs::write(p.join("c.txt"), numbered(40, Some(2))).unwrap();
+    fs::write(p.join("d.txt"), numbered(40, Some(3))).unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.renames.len(), 2);
+    let froms: std::collections::HashSet<_> = found.renames.iter().map(|r| &r.0).collect();
+    let tos: std::collections::HashSet<_> = found.renames.iter().map(|r| &r.1).collect();
+    assert_eq!((froms.len(), tos.len()), (2, 2), "{:?}", found.renames);
+    // The same input gives the same result.
+    let again = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(again, found);
+    // A cancel before the search ends gives no result, and a cancel after a few
+    // checks gives none either.
+    assert!(
+        repo.find_renames("HEAD~1", "HEAD", &changes, &|| true)
+            .unwrap()
+            .is_none()
+    );
+    let calls = std::cell::Cell::new(0);
+    let late = || {
+        calls.set(calls.get() + 1);
+        calls.get() > 5
+    };
+    assert!(
+        repo.find_renames("HEAD~1", "HEAD", &changes, &late)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_change_with_too_many_pairs_is_not_searched_and_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    for i in 0..1001 {
+        fs::write(p.join(format!("old{i}.txt")), format!("same\nlines\n{i}\n")).unwrap();
+    }
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    for i in 0..1001 {
+        fs::remove_file(p.join(format!("old{i}.txt"))).unwrap();
+        fs::write(
+            p.join(format!("new{i}.txt")),
+            format!("other\nlines\n{i}\n"),
+        )
+        .unwrap();
+    }
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert!(!found.complete);
+    assert!(found.renames.is_empty());
+}
+
+#[test]
+fn a_file_without_a_final_newline_is_paired_with_the_file_that_has_one_more_line() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let text: String = (0..20).map(|i| format!("line {i}\n")).collect();
+    // No final newline, and then the same text with one extra line.
+    fs::write(p.join("a.txt"), text.trim_end()).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::remove_file(p.join("a.txt")).unwrap();
+    fs::write(p.join("b.txt"), format!("{text}extra\n")).unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.renames, [("a.txt".to_owned(), "b.txt".to_owned())]);
+}
+
+/// The paths that `git status --porcelain=v1 -z` lists, with the new path of a
+/// rename, sorted.
+fn porcelain_paths(dir: &Path) -> Vec<String> {
+    let out = Command::new("git")
+        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let mut entries = out.stdout.split(|b| *b == 0).filter(|e| !e.is_empty());
+    let mut paths = Vec::new();
+    while let Some(entry) = entries.next() {
+        let text = String::from_utf8_lossy(entry).into_owned();
+        let (code, path) = text.split_at(3);
+        paths.push(path.to_owned());
+        // A rename or a copy has the old path as the next entry.
+        if code.contains('R') || code.contains('C') {
+            entries.next();
+        }
+    }
+    paths.sort();
+    paths
+}
+
+/// The file names that a platform accepts and that are hard for a parser: a
+/// space, non-ASCII text, a leading dash, a quote, a backslash, a tab, a hash.
+fn unusual_names() -> Vec<String> {
+    let mut names: Vec<String> = [
+        "with space.txt",
+        "ünï-çødé.txt",
+        "日本語.txt",
+        "-leading-dash.txt",
+        "#hash.txt",
+        "a,b;c.txt",
+        "emoji-😀.txt",
+        "dir with space/inner file.txt",
+        "ünï dir/ünï.txt",
+        ".hidden",
+    ]
+    .map(String::from)
+    .to_vec();
+    if cfg!(unix) {
+        // Characters that Windows does not allow in a name.
+        names.extend(
+            [
+                "quote\"d.txt",
+                "back\\slash.txt",
+                "tab\there.txt",
+                "star*and?.txt",
+                "new\nline.txt",
+            ]
+            .map(String::from),
+        );
+    }
+    names
+}
+
+fn write_names(dir: &Path, names: &[String], content: &str) {
+    for name in names {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+}
+
+#[test]
+fn unusual_file_names_are_listed_read_and_compared_like_git() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let names = unusual_names();
+    write_names(p, &names, "one\n");
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    write_names(p, &names, "two\n");
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    // Between the two commits: the same files as Git lists.
+    let mut got: Vec<String> = repo
+        .changes("HEAD~1", "HEAD")
+        .unwrap()
+        .into_iter()
+        .map(|c| c.path)
+        .collect();
+    got.sort();
+    let mut expected = names.clone();
+    expected.sort();
+    assert_eq!(got, expected);
+    // The bytes at a revision and in the worktree, for each name.
+    for name in &names {
+        assert_eq!(
+            repo.read_file("HEAD~1", name).unwrap().as_deref(),
+            Some(&b"one\n"[..]),
+            "{name:?} at HEAD~1"
+        );
+        assert_eq!(
+            repo.read_worktree_file(name).unwrap().as_deref(),
+            Some(&b"two\n"[..]),
+            "{name:?} in the worktree"
+        );
+    }
+    // The worktree state: a modified, a new and a deleted file with such names.
+    write_names(p, &names[..3], "three\n");
+    fs::write(p.join("new name ü.txt"), "new\n").unwrap();
+    fs::remove_file(p.join(&names[3])).unwrap();
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    assert_eq!(status.len(), 5);
+}
+
+#[test]
+fn a_binary_file_is_listed_and_read_as_it_is() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let first: Vec<u8> = (0..=255u8).collect();
+    let mut second = first.clone();
+    second[100] = 0;
+    fs::write(p.join("blob.bin"), &first).unwrap();
+    fs::write(p.join("empty.bin"), b"").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::write(p.join("blob.bin"), &second).unwrap();
+    fs::write(p.join("empty.bin"), [0u8]).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    fs::write(p.join("blob.bin"), &first).unwrap();
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    assert_eq!(
+        changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["blob.bin", "empty.bin"]
+    );
+    assert_eq!(repo.read_file("HEAD", "blob.bin").unwrap().unwrap(), second);
+    assert_eq!(repo.read_worktree_file("blob.bin").unwrap().unwrap(), first);
+    assert_eq!(repo.read_file("HEAD~1", "empty.bin").unwrap().unwrap(), b"");
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+}
+
+#[test]
+fn a_detached_head_has_a_worktree_status_and_a_comparison() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join("a.txt"), "one\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::write(p.join("a.txt"), "two\n").unwrap();
+    git(p, &["commit", "-q", "-am", "c2"]);
+    git(p, &["checkout", "-q", "--detach", "HEAD~1"]);
+    fs::write(p.join("a.txt"), "dirty\n").unwrap();
+    fs::write(p.join("untracked.txt"), "u\n").unwrap();
+    let repo = Repo::discover(p).unwrap();
+    assert!(matches!(repo.head().unwrap(), Head::Detached(_)));
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    // The commit of the detached head, and a comparison with the branch.
+    assert_eq!(
+        repo.head_commit().unwrap().unwrap(),
+        git(p, &["rev-parse", "HEAD"])
+    );
+    let changes = repo.changes("HEAD", "main").unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "a.txt");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mode_change_and_a_type_change_are_changes_like_in_git() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join("run.sh"), "echo hi\n").unwrap();
+    fs::write(p.join("file.txt"), "text\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    // The executable bit changes, and a file becomes a symbolic link.
+    fs::set_permissions(p.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_file(p.join("file.txt")).unwrap();
+    symlink("run.sh", p.join("file.txt")).unwrap();
+    let repo = Repo::discover(p).unwrap();
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    // Committed, the two are changes between the revisions too.
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let mut changed: Vec<String> = repo
+        .changes("HEAD~1", "HEAD")
+        .unwrap()
+        .into_iter()
+        .map(|c| c.path)
+        .collect();
+    changed.sort();
+    let git_names = git(p, &["diff", "--name-only", "HEAD~1", "HEAD"]);
+    let mut expected: Vec<String> = git_names.lines().map(String::from).collect();
+    expected.sort();
+    assert_eq!(changed, expected);
+}
+
+#[test]
+fn a_staged_rename_with_edits_is_one_rename_and_an_unstaged_one_is_not_like_git() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let text: String = (0..30).map(|i| format!("line {i}\n")).collect();
+    fs::write(p.join("old.txt"), &text).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    // Renamed and edited, and staged: Git shows one rename (similarity 50 percent).
+    git(p, &["mv", "old.txt", "new.txt"]);
+    fs::write(p.join("new.txt"), text.replace("line 7", "line seven")).unwrap();
+    git(p, &["add", "new.txt"]);
+    let repo = Repo::discover(p).unwrap();
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    assert_eq!(status, ["new.txt"], "one renamed file, as Git shows it");
+    // Not staged, Git detects no rename: a deleted file and an untracked one.
+    git(p, &["reset", "-q", "--hard", "HEAD"]);
+    fs::remove_file(p.join("old.txt")).unwrap();
+    fs::write(p.join("new.txt"), text.replace("line 7", "line seven")).unwrap();
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    assert_eq!(
+        status,
+        ["new.txt", "old.txt"],
+        "no rename without the index, as for Git"
+    );
+}

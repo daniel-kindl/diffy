@@ -17,6 +17,15 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - The steps are the open of the repository (the Git status and the attributes), the listing with the reviewed marks, and the review overview.
 - It prints one JSON line with the 95th percentile of each step.
 - The reference hardware is the Fedora host (Q38, Q56). A run on other hardware shows relative changes only.
+- The cancel of a refresh has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_cancel`.
+- It builds a repository with 1,000 changed files and one changed file of 50 MB that is open. It runs the refresh job 40 times and cancels it at 40 points of its run.
+- It prints the time from the cancel to the end of the job (median, 95th percentile, maximum). It also prints how many runs ended before the cancel.
+- The smoothness of scrolling has its own tool: `node apps/desktop/ui/tools/scroll_check.mjs`. Run `npm run build` first. It needs the headless Chromium that the tool folder describes.
+- It shows a comparison of 20,000 lines with a change in every 20th line. It scrolls it with real wheel input (a notch every 16 ms) for 4 s, and prints the frames per second and the longest frames.
+- The browser draws with the CPU, so this is a lower bound for the drawing. It is not the app window.
+- The settled live refresh has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_settled`.
+- It starts the real watcher thread of the app on a temporary repository. The mock runtime of Tauri stands in for the window.
+- It writes a file and waits for the list to show it. It runs 10 times and prints one JSON line with the median, the 95th percentile and the maximum. With 10 runs the 95th percentile is the maximum.
 
 ## Result on the reference host
 
@@ -24,15 +33,18 @@ The host has an AMD Ryzen 5 3600 and runs in the `rust-dev` container. The build
 
 All rows come from one run on 2026-12-01. The file cache was not controlled. The 10,000 changed lines case took 1,282 ms in an earlier run. That is 4 percent less than now. Read a figure as correct to a few percent.
 
-| Case | Hunks | Canonical diff (median, p95) | Anchor mapping | Peak memory |
-|---|---|---|---|---|
-| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 6.5 ms | 9 MiB |
-| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 1,374 ms | 59 MiB |
-| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 207 ms | 95 MiB |
-| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 1,171 ms | 412 MiB |
+| Case | Hunks | Canonical diff (median, p95) | Anchor mapping | Peak memory | CPU time of the case |
+|---|---|---|---|---|---|
+| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 6.5 ms | 9 MiB | 18 ms (clock 18 ms) |
+| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 1,374 ms | 59 MiB | 8,064 ms (clock 8,107 ms) |
+| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 207 ms | 95 MiB | 958 ms (clock 962 ms) |
+| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 1,171 ms | 412 MiB | 5,163 ms (clock 5,192 ms) |
 
 - With 5 runs the p95 is the maximum of the runs.
 - The time is the canonical diff only. It does not include the file read or the page.
+- The CPU time is that of the thread over the 5 runs and the anchor mapping together, from the schedule statistics (Linux).
+- It is the same as the time on the clock within 1 percent. So the diff is single-threaded, bound by the CPU, and waits on nothing.
+- The CPU time of the renderer is not measured.
 - The peak memory is the high-water mark of the process. It never goes down, so a row includes the earlier cases. The cases run from the smallest peak to the largest.
 
 The 1,000-file change list was timed with 10 runs. The p95 is the maximum of them. The three steps add up to about 42 ms.
@@ -54,9 +66,9 @@ The listing step is short because the test marks no file as reviewed. With marks
 | 1,000-file change list, p95 under 3 s | 17.3 ms, 1.4 ms and 23.3 ms for the three steps | Met |
 | 50 MB stress input and 10,000 changed lines (record memory and time) | 800 ms and 412 MiB; 1,358 ms and 59 MiB | Recorded |
 | Cold launch, p95 under 2 s | Not measured | Needs the app window |
-| 60 FPS normal scrolling | Measured in the prototype on Windows and Fedora (Q54, Q59). Not measured in the app | Prototype only |
-| Cancel acknowledgement under 250 ms | Measured in the prototype (Q46): met for the line counts, missed for the open of a 50 MB file. Not measured in the app | Prototype only |
-| Typical settled live refresh under 500 ms | Not measured. The watcher settles after 300 ms of quiet, which is not the refresh time | Not measured |
+| 60 FPS normal scrolling | 60 FPS, a median frame of 16.7 ms and no frame over 33 ms, while real wheel input scrolls a comparison of 20,000 lines for 4 s, in headless Chromium (the engine of WebView2) with CPU drawing and the stub backend. Not measured in the app window, in WebKitGTK or on Windows. The prototype measured it on Windows and Fedora (Q54, Q59) | Met in Chromium, not in the window |
+| Cancel acknowledgement under 250 ms | The cancel of a live refresh job, on 1,000 changed files and one changed file of 50 MB that is open: median 84 ms, 95th percentile 208 ms and maximum 215 ms over 38 cancels (the job runs 273 ms when it is not cancelled). The open of a file of 50 MB is not cancellable in the app: the prototype missed the target there (Q46) and Q66 accepts 450 ms | Met for the refresh, accepted for the open |
+| Typical settled live refresh under 500 ms | 302 ms median and maximum over 10 runs, on Linux, for one changed file in a small repository, with the real watcher thread and no window. The 300 ms of quiet are most of it; the rest is the event, the refresh and a 10 ms poll. The refresh of a change list of 1,000 files is not measured with the watcher (its open, list and overview steps take about 42 ms in the benchmark above) | Met on Linux, without the window |
 
 The change list time covers only what Rust does. The page then builds the folder tree and the Monaco editors, and that time is not measured.
 
@@ -74,6 +86,6 @@ The owner accepts a cancel time of up to 450 ms for a file of 50 MB or more (Q66
 
 ## Not measured yet
 
-- Memory beyond the peak, CPU use and stalls of the renderer.
-- The live refresh of option B on the Windows notebook, the read IPC time, and the settled time against 500 ms (Q79, Q59). Only the owner can run these.
+- Memory beyond the peak, and the CPU use of the renderer. The CPU time of the canonical diff is in the table. The stalls of the renderer are measured for scrolling only (above), in Chromium.
+- The live refresh of option B on the Windows notebook, and the read IPC time (Q79, Q59). Only the owner can run these. The settled time against 500 ms is measured above, on Linux and without the window.
 - CI runs of the benchmark. They need a workflow change, so they wait for the owner.

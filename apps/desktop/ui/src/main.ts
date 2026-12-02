@@ -1,7 +1,14 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { onGoToLine, setEditorTheme, showComparison, showUnified, type GoToResult } from "./editor";
+import {
+  onGoToLine,
+  setCaretAnnouncer,
+  setEditorTheme,
+  showComparison,
+  showUnified,
+  type GoToResult,
+} from "./editor";
 import { nextPreference, parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { LEGACY_ENCODINGS } from "./encodings";
 import {
@@ -15,6 +22,7 @@ import {
 import type { Hunk } from "./hunks";
 import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
+import { renameText, type RenameOutcome } from "./revisionText";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import { overviewText, type Overview } from "./overview";
@@ -57,6 +65,8 @@ interface Comparison {
   whitespace: string;
   /** A CR at the end of a line is ignored by the hunks. */
   ignore_cr: boolean;
+  /** A hunk of blank lines only is marked ignored. */
+  ignore_blank_lines: boolean;
 }
 
 // The frontend never names a file: Rust owns the inputs. With no input, a
@@ -77,6 +87,7 @@ function describe(side: Side | undefined, fallback: string): string {
 
 const whitespaceSelect = document.getElementById("whitespace-mode") as HTMLSelectElement | null;
 const ignoreCr = document.getElementById("ignore-cr") as HTMLInputElement | null;
+const ignoreBlank = document.getElementById("ignore-blank") as HTMLInputElement | null;
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 const status = document.getElementById("status");
@@ -102,6 +113,10 @@ let restoredSelection: string | null = null;
 let last: Comparison | undefined;
 let unifiedMode = false;
 let collapseMode = true;
+// The unchanged lines that stay around a change when the unchanged runs fold (Q82).
+let contextLines = 3;
+const MAX_CONTEXT_LINES = 50;
+const contextInput = document.getElementById("context-lines") as HTMLInputElement | null;
 let comparisonChangePending = false;
 let refreshAfterChange = false;
 // A live refresh came during a change of the person: read again after it, and keep the selection.
@@ -112,9 +127,12 @@ let pasteBusy = false;
 function show(c: Comparison): void {
   if (!left || !right) return;
   last = c;
+  // The title of the active tab follows what it shows.
+  refreshTabs();
   // The page shows the mode that Rust used, also after a forwarded input.
   if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
   if (ignoreCr) ignoreCr.checked = c.ignore_cr;
+  if (ignoreBlank) ignoreBlank.checked = c.ignore_blank_lines;
   // Remember where the user was, so a refresh keeps the place (L-04): the
   // scroll, the runs that were expanded and the cursor line.
   // A scroll that is still waiting for its first layout is the one to keep.
@@ -139,7 +157,7 @@ function show(c: Comparison): void {
   if (unifiedMode && unified && app) {
     app.hidden = true;
     unified.hidden = false;
-    view = showUnified(unified, c.base, c.head, c.hunks, path, collapseMode);
+    view = showUnified(unified, c.base, c.head, c.hunks, path, collapseMode, contextLines);
   } else {
     if (unified) unified.hidden = true;
     if (app) app.hidden = false;
@@ -152,6 +170,7 @@ function show(c: Comparison): void {
       path,
       collapseMode,
       restore.expanded,
+      contextLines,
     );
   }
   showIntraline();
@@ -161,6 +180,9 @@ function show(c: Comparison): void {
   // first frame does not lose it. A failed read or a new action clears it.
   const line = pendingScrollLine;
   const top = line > 0 ? 0 : scrollToRestore(memory, key);
+  // The place of this load, for the next refresh. It is set after the restore
+  // above has read the place of the load before.
+  memory = { key, scrollTop: 0, hunks, expanded: [], cursor: null };
   if (line > 0) {
     const shown = view;
     requestAnimationFrame(() => {
@@ -224,9 +246,173 @@ intralineSelect?.addEventListener("change", () => {
   showIntraline();
 });
 
-function fail(e: unknown): void {
+// The tabs (Q25): one for each comparison or review session. Rust keeps the state
+// of each tab and swaps it on a switch; the page only lists the tabs, and reads the
+// comparison and the file list again after a switch.
+interface TabInfo {
+  id: number;
+  title: string;
+  active: boolean;
+}
+interface TabsReply {
+  tabs: TabInfo[];
+}
+const tabList = document.getElementById("tablist");
+// Each list of the tabs has a number: an older reply never overwrites a newer one,
+// so the active mark, and the tab that Close tab closes, are never from an old reply.
+let tabsRequest = 0;
+let renderedTabs = "";
+const tabNew = document.getElementById("tab-new");
+const tabClose = document.getElementById("tab-close");
+let activeTab: number | undefined;
+
+function renderTabs(reply: TabsReply): void {
+  if (!tabList || !Array.isArray(reply.tabs)) return;
+  activeTab = reply.tabs.find((t) => t.active)?.id;
+  // The same tabs again (each comparison that is shown asks): leave the buttons
+  // alone, so the focus of a keyboard user stays where it is.
+  const same = JSON.stringify(reply.tabs);
+  if (same === renderedTabs) return;
+  renderedTabs = same;
+  const focused = (document.activeElement as HTMLElement | null)?.dataset["tabId"];
+  tabList.replaceChildren(
+    ...reply.tabs.map((t) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = t.active ? "tab active" : "tab";
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", String(t.active));
+      tab.tabIndex = t.active ? 0 : -1;
+      tab.textContent = t.title;
+      tab.title = t.title;
+      tab.dataset["tabId"] = String(t.id);
+      tab.addEventListener("click", () => switchTab(t.id));
+      return tab;
+    }),
+  );
+  // A tab that had the focus keeps it after the strip is drawn again.
+  if (focused !== undefined) {
+    tabList.querySelector<HTMLElement>(`[data-tab-id="${focused}"]`)?.focus();
+  }
+}
+
+// Arrow keys move the focus between the tabs (the tablist pattern of ARIA).
+tabList?.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End")
+    return;
+  const tabs = Array.from(tabList.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const at = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  const next =
+    e.key === "Home"
+      ? 0
+      : e.key === "End"
+        ? tabs.length - 1
+        : (at + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  tabs[next]?.focus();
+  e.preventDefault();
+});
+
+function refreshTabs(): void {
+  const request = ++tabsRequest;
+  invoke<TabsReply>("list_tabs")
+    .then((reply) => {
+      if (request === tabsRequest) renderTabs(reply);
+    })
+    .catch(fail);
+}
+
+function tabChanged(reply: TabsReply): void {
+  // The answer of a switch is the newest state: a list asked for before is stale now.
+  tabsRequest++;
+  renderTabs(reply);
+  // The search for renames of the tab that went away is over.
+  stopRenameSearch();
+  inputChanged();
+}
+
+function switchTab(id: number): void {
+  // The tab that is active already: nothing to read again, and the selection stays.
+  if (id === activeTab) return;
+  changeComparison(() => invoke<TabsReply>("select_tab", { id }), tabChanged);
+}
+function closeTab(id: number): void {
+  changeComparison(() => invoke<TabsReply>("close_tab", { id }), tabChanged);
+}
+function newTab(): void {
+  changeComparison(() => invoke<TabsReply>("new_tab"), tabChanged);
+}
+tabNew?.addEventListener("click", newTab);
+// Closes the tab that is active; the last tab is emptied, not removed.
+tabClose?.addEventListener("click", () => {
+  if (activeTab !== undefined) closeTab(activeTab);
+});
+
+// A forwarded input opens in a tab of its own: the strip is listed again.
+listen("diffy-tabs-changed", refreshTabs).catch(fail);
+refreshTabs();
+
+// The line of the caret, for a screen reader (Q85): a polite live region.
+const caretStatus = document.getElementById("caret-status");
+setCaretAnnouncer((text) => {
+  if (!caretStatus) return;
+  // The same text twice is not announced again by every screen reader: clear it
+  // first, then write it.
+  caretStatus.textContent = "";
+  setTimeout(() => {
+    caretStatus.textContent = text;
+  }, 30);
+});
+
+function fail(e: unknown, what = "the comparison"): void {
   pendingScrollLine = 0;
-  if (status) status.textContent = `Diffy could not load the comparison: ${String(e)}`;
+  if (status) status.textContent = `Diffy could not load ${what}: ${String(e)}`;
+}
+
+// Compare two revisions of the repository (R-01). Rust resolves the names to
+// commits and lists the changed files; the page only sends the two names.
+const revForm = document.getElementById("revisions-form") as HTMLFormElement | null;
+const revBase = document.getElementById("rev-base") as HTMLInputElement | null;
+const revHead = document.getElementById("rev-head") as HTMLInputElement | null;
+const revCompare = document.getElementById("rev-compare") as HTMLButtonElement | null;
+const revWorktree = document.getElementById("rev-worktree") as HTMLButtonElement | null;
+const revStatus = document.getElementById("rev-status");
+const revCancel = document.getElementById("rev-cancel") as HTMLButtonElement | null;
+function sayRevisions(text: string): void {
+  if (revStatus) revStatus.textContent = text;
+}
+
+// The similarity rename search (Q67) runs in the background after the list shows.
+// A newer search, a switch or a cancel makes an older answer stale.
+let renameToken = 0;
+function stopRenameSearch(): void {
+  renameToken++;
+  if (revCancel) revCancel.hidden = true;
+}
+function startRenameSearch(summary: string): void {
+  const token = ++renameToken;
+  if (revCancel) revCancel.hidden = false;
+  sayRevisions(`${summary} Looking for renamed files...`);
+  invoke<RenameOutcome>("detect_renames")
+    .then((o) => {
+      if (token !== renameToken) return;
+      if (revCancel) revCancel.hidden = true;
+      sayRevisions(`${summary} ${renameText(o)}`.trim());
+      if (o.renames > 0 && !o.cancelled) {
+        refreshListing();
+        // The old path of a rename left the list and the new path changed its
+        // kind: the open file may be one of them, so it is chosen again.
+        if (selectedPath !== undefined) {
+          selectFile(undefined);
+          sayRevisions(`${summary} ${renameText(o)} The list changed: choose the file again.`);
+        }
+      }
+    })
+    .catch((e: unknown) => {
+      if (token !== renameToken) return;
+      if (revCancel) revCancel.hidden = true;
+      sayRevisions(`${summary} The search for renames failed: ${String(e)}`);
+    });
 }
 
 const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
@@ -237,11 +423,14 @@ function updateComparisonControls(): void {
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
+  if (ignoreBlank) ignoreBlank.disabled = comparisonChangePending;
+  if (revCompare) revCompare.disabled = comparisonChangePending;
+  if (revWorktree) revWorktree.disabled = comparisonChangePending;
   updateProfileButtons();
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateDeleteButton();
   if (restoreSessionButton && sessionSelect) {
-    restoreSessionButton.disabled = comparisonChangePending || sessionSelect.options.length === 0;
+    restoreSessionButton.disabled = comparisonChangePending || !hasSessions();
   }
   updateReviewControls();
   for (const button of document.querySelectorAll<HTMLButtonElement>("#files button")) {
@@ -345,6 +534,24 @@ ignoreCr?.addEventListener("change", () => {
   };
   changeComparison(
     () => invoke<Comparison | null>("select_ignore_cr", { ignore: ignoreCr.checked }),
+    (c) => {
+      if (c === null) back();
+      showIfPresent(c);
+    },
+    (e) => {
+      back();
+      fail(e);
+    },
+  );
+});
+// Ignoring blank lines marks a hunk of blank lines only; the hunk stays for alignment.
+ignoreBlank?.addEventListener("change", () => {
+  markCustom();
+  const back = () => {
+    if (last) ignoreBlank.checked = last.ignore_blank_lines;
+  };
+  changeComparison(
+    () => invoke<Comparison | null>("select_ignore_blank_lines", { ignore: ignoreBlank.checked }),
     (c) => {
       if (c === null) back();
       showIfPresent(c);
@@ -561,7 +768,7 @@ function refreshListing(overview = true): void {
       // A bad pattern keeps the last list and says which pattern to fix.
       // Another error is shown as any other error.
       if (isGlobError(message)) setGlobsMessage(message);
-      else fail(e);
+      else fail(e, "the changed files");
     });
 }
 
@@ -571,13 +778,18 @@ function setGlobsMessage(message: string): void {
 }
 
 search?.addEventListener("input", () => refreshListing(false));
-generated?.addEventListener("change", () => refreshListing(false));
+generated?.addEventListener("change", () => {
+  markCustom();
+  refreshListing(false);
+});
 statusFilter?.addEventListener("change", () => refreshListing(false));
 reviewedFilter?.addEventListener("change", () => refreshListing(false));
 // The list follows the box while the user types, after a short pause. The
 // text is kept at once, so a crash does not lose it.
 let globsTimer: number | undefined;
 globsInput?.addEventListener("input", () => {
+  globsTypedByHand = true;
+  markCustom();
   try {
     window.localStorage.setItem(GLOBS_KEY, globsInput.value);
   } catch {
@@ -638,6 +850,37 @@ function inputChanged(): void {
   say("");
   refreshFindings();
 }
+
+revForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const base = revBase?.value ?? "";
+  const head = revHead?.value ?? "";
+  changeComparison(
+    () => invoke<null>("compare_revisions", { base, head }),
+    () => {
+      const summary = `Showing the changes from ${base.trim()} to ${head.trim()}.`;
+      inputChanged();
+      startRenameSearch(summary);
+    },
+    (e) => sayRevisions(`The revisions were not compared: ${String(e)}`),
+  );
+});
+revCancel?.addEventListener("click", () => {
+  stopRenameSearch();
+  invoke("cancel_renames").catch(fail);
+  sayRevisions("The search for renames was stopped.");
+});
+revWorktree?.addEventListener("click", () => {
+  changeComparison(
+    () => invoke<null>("compare_worktree"),
+    () => {
+      stopRenameSearch();
+      sayRevisions("Showing the worktree.");
+      inputChanged();
+    },
+    (e) => sayRevisions(`The worktree was not opened: ${String(e)}`),
+  );
+});
 
 // A second `diffy` forwards its input to this window. Rust reads it into a
 // snapshot first, so the event only says "look again".
@@ -754,6 +997,9 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
 
 let findingsRequest = 0;
 
+/** The start of the message that a failed load of the findings shows. */
+const LOAD_ERROR = "Could not load review findings:";
+
 function refreshFindings(): void {
   // A finding was added or resolved: the counts move.
   refreshOverview();
@@ -777,12 +1023,14 @@ function refreshFindings(): void {
       if (retryFindingsButton) retryFindingsButton.hidden = true;
       if (manualCopy) manualCopy.hidden = true;
       if (manualCopyText) manualCopyText.value = "";
-      say("");
+      // Clear only the message of an earlier failed load. A message about an action
+      // ("Finding added.") stays: the reload that follows it must not wipe it.
+      if (reviewStatus?.textContent?.startsWith(LOAD_ERROR)) say("");
     })
     .catch((e: unknown) => {
       if (request !== findingsRequest) return;
       if (review) review.hidden = false;
-      say(`Could not load review findings: ${String(e)}. Retry to try again.`);
+      say(`${LOAD_ERROR} ${String(e)}. Retry to try again.`);
       if (retryFindingsButton) retryFindingsButton.hidden = false;
     });
 }
@@ -900,17 +1148,33 @@ function saySession(message: string): void {
   if (sessionStatus) sessionStatus.textContent = message;
 }
 
+// With no saved session the list says so, in words. Its value is not a number, so
+// no action can take it for a session.
+const NO_SESSION = "none";
+function noSessionOption(): HTMLOptionElement {
+  const option = new Option("No saved sessions", NO_SESSION, true, true);
+  option.disabled = true;
+  return option;
+}
+function hasSessions(): boolean {
+  const first = sessionSelect?.options[0];
+  return first !== undefined && first.value !== NO_SESSION;
+}
+
 function refreshSessions(select?: number): Promise<void> {
+  const placeholder = noSessionOption();
   return invoke<SavedEntry[]>("list_sessions")
     .then((entries) => {
       if (!sessionSelect || !restoreSessionButton) return;
       sessionSelect.replaceChildren(
-        ...entries.map((e) => {
-          const option = new Option(e.name, String(e.id));
-          // The stored name, exact: option.text collapses white space.
-          option.dataset["name"] = e.name;
-          return option;
-        }),
+        ...(entries.length === 0
+          ? [placeholder]
+          : entries.map((e) => {
+              const option = new Option(e.name, String(e.id));
+              // The stored name, exact: option.text collapses white space.
+              option.dataset["name"] = e.name;
+              return option;
+            })),
       );
       if (select !== undefined) sessionSelect.value = String(select);
       sessionSelect.disabled = entries.length === 0;
@@ -985,8 +1249,7 @@ let deleting = false;
 
 function updateDeleteButton(): void {
   if (!deleteSessionButton || !sessionSelect) return;
-  deleteSessionButton.disabled =
-    deleting || comparisonChangePending || sessionSelect.options.length === 0;
+  deleteSessionButton.disabled = deleting || comparisonChangePending || !hasSessions();
   deleteSessionButton.textContent =
     deleteConfirm.armedId === undefined ? "Delete session" : "Click again to delete";
 }
@@ -1052,6 +1315,9 @@ saveSessionButton?.addEventListener("click", () => {
       view: unifiedMode ? "unified" : "side",
       intraline: intralineMode,
       collapse: collapseMode,
+      context_lines: contextLines,
+      show_generated: generated?.checked ?? false,
+      generated_globs: parseGlobs(globsInput?.value ?? ""),
       scroll_line: view?.topLine() ?? 0,
     },
   })
@@ -1077,6 +1343,8 @@ restoreSessionButton?.addEventListener("click", () => {
       intralineMode = parseMode(r.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(r.collapse, false);
+      setContextLines(r.context_lines, false);
+      setGeneratedSettings(r.show_generated, r.generated_globs);
       pendingScrollLine = r.scroll_line;
       if (r.repository) {
         // A restored repository replaces the review. The selected file is set
@@ -1084,6 +1352,10 @@ restoreSessionButton?.addEventListener("click", () => {
         // change clears the selection.
         restoredSelection = r.selected_file;
         inputChanged();
+        // Two restored revisions look for renamed files again, as a new comparison
+        // does. The status of the revision form is not about this restore.
+        if (r.revisions) startRenameSearch("Showing the revisions of the session.");
+        else sayRevisions("");
       } else {
         refreshComparison();
       }
@@ -1097,6 +1369,39 @@ restoreSessionButton?.addEventListener("click", () => {
 });
 
 refreshSessions();
+
+function setContextLines(n: number, redraw = true): void {
+  contextLines = Math.min(MAX_CONTEXT_LINES, Math.max(0, Math.round(Number.isFinite(n) ? n : 3)));
+  if (contextInput) contextInput.value = String(contextLines);
+  if (redraw && last) show(last);
+}
+
+contextInput?.addEventListener("change", () => {
+  markCustom();
+  // An empty field is not 0 lines: it is the default.
+  setContextLines(contextInput.value.trim() === "" ? 3 : Number(contextInput.value));
+});
+
+// The generated-file visibility and the user's patterns belong to a profile too
+// (Q82, Q81): they are set on the controls of the explorer, and the list is read again.
+//
+// A profile or a session with no patterns does not discard patterns that the person
+// typed and did not save: the text stays. Patterns that a profile set are replaced.
+let globsTypedByHand = false;
+function setGeneratedSettings(show: boolean, globs: readonly string[]): void {
+  if (generated) generated.checked = show;
+  const keep = globs.length === 0 && globsTypedByHand;
+  if (globsInput && !keep) {
+    globsTypedByHand = false;
+    globsInput.value = globs.join("\n");
+    try {
+      window.localStorage.setItem(GLOBS_KEY, globsInput.value);
+    } catch {
+      // The patterns stay on the page for this run.
+    }
+  }
+  refreshListing(false);
+}
 
 function setCollapseMode(collapse: boolean, redraw = true): void {
   collapseMode = collapse;
@@ -1278,6 +1583,9 @@ interface Applied {
   comparison: Comparison | null;
   intraline: string;
   collapse: boolean;
+  context_lines: number;
+  show_generated: boolean;
+  generated_globs: string[];
 }
 
 const profileSelect = document.getElementById("profile-select") as HTMLSelectElement | null;
@@ -1359,6 +1667,8 @@ profileSelect?.addEventListener("change", () => {
       intralineMode = parseMode(a.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(a.collapse, false);
+      setContextLines(a.context_lines, false);
+      setGeneratedSettings(a.show_generated, a.generated_globs);
       currentProfile = name ?? "";
       if (a.comparison) showIfPresent(a.comparison);
       else if (last) show(last);
@@ -1392,8 +1702,12 @@ profileForm?.addEventListener("submit", (event) => {
       name: profileName.value,
       whitespace: whitespaceSelect?.value ?? "exact",
       ignore_cr: ignoreCr?.checked ?? false,
+      ignore_blank_lines: ignoreBlank?.checked ?? false,
       intraline: intralineMode,
       collapse: collapseMode,
+      context_lines: contextLines,
+      show_generated: generated?.checked ?? false,
+      generated_globs: parseGlobs(globsInput?.value ?? ""),
     },
   })
     .then(() => {

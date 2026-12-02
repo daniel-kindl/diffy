@@ -30,7 +30,8 @@ THEMES = ["light", "dark"]
 # patterns open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
     ("page", ""),
-    ("patterns open", "document.querySelector('details').open = true;"),
+    ("patterns open", "document.querySelector('#explorer > details:not(#revisions)').open = true;"),
+    ("revisions open", "document.getElementById('revisions').open = true;"),
     ("go to line dialog", "document.getElementById('goto').showModal();"),
     ("rename dialog", "document.getElementById('rename').showModal();"),
     ("paste dialog", "document.getElementById('paste').showModal();"),
