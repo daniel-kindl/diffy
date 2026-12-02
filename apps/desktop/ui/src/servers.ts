@@ -58,6 +58,6 @@ export function listSummary(count: number): string {
   if (count === 0) return "No pull request found.";
   const noun = count === 1 ? "pull request" : "pull requests";
   return count >= PULL_REQUEST_PAGE
-    ? `The first ${count} pull requests are shown. More exist.`
+    ? `The first ${count} pull requests are shown. More may exist.`
     : `${count} ${noun}.`;
 }

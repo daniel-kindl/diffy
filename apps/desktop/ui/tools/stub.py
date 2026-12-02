@@ -60,6 +60,8 @@ def make_stub(theme=""):
       // Test flags, set before the page loads: window.__fail names commands that
       // fail, window.__empty empties the lists, window.__longPaths gives long paths.
       if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
+      // window.__delay maps a command to a delay in ms, so a test can close a dialog while a reply is on its way.
+      if (window.__delay && window.__delay[cmd]) await new Promise((r) => setTimeout(r, window.__delay[cmd]));
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };

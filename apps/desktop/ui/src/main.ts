@@ -1655,6 +1655,13 @@ function setPrsStatus(text: string): void {
   if (prsStatus) prsStatus.textContent = text;
 }
 
+/** Read the saved servers again, so "(signed out)" follows what Rust knows. */
+function refreshPrsServers(): void {
+  invoke<ServerInstance[]>("list_instances")
+    .then(fillPrsServers)
+    .catch((e) => setPrsStatus(String(e)));
+}
+
 function fillPrsServers(list: ServerInstance[]): void {
   if (!prsServer) return;
   const before = prsServer.value;
@@ -1674,15 +1681,17 @@ prsOpen?.addEventListener("click", () => {
   if (prsDialog?.open) return;
   setPrsStatus("");
   prsList?.replaceChildren();
+  // A request that was on its way when the dialog was closed must not leave
+  // the button off: fillPrsServers sets it again by the number of servers.
+  if (prsListButton) prsListButton.disabled = false;
   prsDialog?.showModal();
   prsProject?.focus();
-  invoke<ServerInstance[]>("list_instances")
-    .then(fillPrsServers)
-    .catch((e) => setPrsStatus(String(e)));
+  refreshPrsServers();
 });
 prsClose?.addEventListener("click", () => prsDialog?.close());
 prsDialog?.addEventListener("close", () => {
   prsSeq += 1; // a reply that comes later is dropped
+  if (prsListButton) prsListButton.disabled = false;
   prsOpen?.focus();
 });
 document.getElementById("prs-form")?.addEventListener("submit", (event) => {
@@ -1717,6 +1726,8 @@ document.getElementById("prs-form")?.addEventListener("submit", (event) => {
     .finally(() => {
       if (seq !== prsSeq) return;
       if (prsListButton) prsListButton.disabled = false;
+      // A 401 signs the server out and a good answer signs it in again.
+      refreshPrsServers();
     });
 });
 

@@ -72,7 +72,7 @@ describe("pull request list text", () => {
     expect(listSummary(1)).toBe("1 pull request.");
     expect(listSummary(7)).toBe("7 pull requests.");
     expect(listSummary(PULL_REQUEST_PAGE)).toBe(
-      "The first 100 pull requests are shown. More exist.",
+      "The first 100 pull requests are shown. More may exist.",
     );
   });
 });

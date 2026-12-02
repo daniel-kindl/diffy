@@ -308,6 +308,7 @@ SCENARIO = r"""
   await step('the pull requests dialog lists the servers and asks for the project first', async () => {
     $('prs-open').click(); await sleep(800);
     if (!$('prs').open) return 'the dialog did not open';
+    if (document.activeElement !== $('prs-project')) return 'the focus is not in the project field: ' + (document.activeElement && document.activeElement.id);
     const options = Array.from($('prs-server').options).map((o) => o.textContent);
     const before = called('list_onedev_pull_requests').length;
     $('prs-list-button').click(); await sleep(400);
@@ -330,6 +331,23 @@ SCENARIO = r"""
     $('prs-list-button').click(); await sleep(800);
     const c = lastCall('list_onedev_pull_requests');
     return (c && c.input.open_only === false) || JSON.stringify(c);
+  });
+  await step('after a list the saved servers are read again', async () => {
+    const before = called('list_instances').length;
+    $('prs-list-button').click(); await sleep(800);
+    return called('list_instances').length > before || 'list_instances was not asked again';
+  });
+  await step('a reply that comes after Close is dropped, and the button works when the dialog opens again', async () => {
+    window.__delay = { list_onedev_pull_requests: 1200 };
+    $('prs-list-button').click(); await sleep(200);
+    const offWhileBusy = $('prs-list-button').disabled;
+    $('prs-close').click(); await sleep(200);
+    $('prs-open').click(); await sleep(600);
+    const enabledAgain = !$('prs-list-button').disabled;
+    await sleep(1500);                      // the old reply has arrived by now
+    window.__delay = {};
+    const ok = offWhileBusy && enabledAgain && $('prs-list').children.length === 0 && $('prs-status').textContent === '';
+    return ok || offWhileBusy + ' ' + enabledAgain + ' ' + $('prs-list').children.length + ' / ' + $('prs-status').textContent;
   });
   await step('a failed list shows the error and no stale list', async () => {
     window.__fail = ['list_onedev_pull_requests'];
