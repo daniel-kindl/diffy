@@ -479,7 +479,9 @@ struct ReplyJson {
 /// `Mark.mapTo` looks the rows up in a map keyed by list index
 /// (`DiffUtils.mapLines`, v17.2.4). The neutral range is 0-based and half
 /// open, so `toRow` becomes `toRow + 1`. The comment is on the head side when
-/// its commit is the new commit of the compare context, else on the base side.
+/// its commit is the new commit of the compare context, and on the base side
+/// when it is the old commit. Any other commit, a range that ends before it
+/// starts and a row that cannot be ended are errors.
 /// OneDev gives the user as an ID only, so the author is `user <id>`. The
 /// record has no outdated flag, so `outdated` is false here.
 pub fn discussion_from_json(
@@ -488,11 +490,21 @@ pub fn discussion_from_json(
 ) -> Result<crate::Discussion, serde_json::Error> {
     let c: CodeCommentJson = serde_json::from_str(comment)?;
     let replies: Vec<ReplyJson> = serde_json::from_str(replies)?;
-    let lines = c.mark.range.from_row..c.mark.range.to_row.saturating_add(1);
+    use serde::de::Error;
+    let (from, to) = (c.mark.range.from_row, c.mark.range.to_row);
+    let end = to.checked_add(1).filter(|_| to >= from);
+    let lines = end
+        .map(|end| from..end)
+        .ok_or_else(|| serde_json::Error::custom("the comment range is not valid"))?;
     let side = if c.mark.commit_hash == c.compare_context.new_commit_hash {
         crate::Side::Head
-    } else {
+    } else if c.mark.commit_hash == c.compare_context.old_commit_hash {
         crate::Side::Base
+    } else {
+        // OneDev maps such a mark with its own rules (`Mark.permanentize`).
+        return Err(serde_json::Error::custom(
+            "the comment commit is neither compare commit",
+        ));
     };
     let comments = std::iter::once((c.id, c.user_id, c.content))
         .chain(replies.into_iter().map(|r| (r.id, r.user_id, r.content)))
@@ -907,6 +919,14 @@ mod tests {
             discussion_from_json(&base, "[]").unwrap().side,
             crate::Side::Base
         );
+        let other = comment.replace(r#""commitHash":"e29df""#, r#""commitHash":"zzz""#);
+        assert!(discussion_from_json(&other, "[]").is_err());
+        let inverted = comment.replace(r#""toRow":11"#, r#""toRow":7"#);
+        assert!(discussion_from_json(&inverted, "[]").is_err());
+        let max = comment.replace(r#""toRow":11"#, r#""toRow":4294967295"#);
+        assert!(discussion_from_json(&max, "[]").is_err());
+        let one = comment.replace(r#""toRow":11"#, r#""toRow":9"#);
+        assert_eq!(discussion_from_json(&one, "[]").unwrap().lines, 9..10);
         assert!(discussion_from_json("{}", "[]").is_err());
         assert!(discussion_from_json(comment, "{}").is_err());
     }
