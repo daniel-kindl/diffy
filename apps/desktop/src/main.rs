@@ -264,6 +264,7 @@ fn run_app(launch: cli::Launch) {
             remote::list_instances,
             remote::add_onedev_instance,
             remote::remove_instance,
+            remote::list_onedev_pull_requests,
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,
