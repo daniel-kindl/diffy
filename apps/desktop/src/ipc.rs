@@ -1109,7 +1109,7 @@ fn normalize_glob(g: &str) -> String {
 /// The user's patterns, trimmed, normalized and checked. A blank line is
 /// skipped. A bad pattern is an error that names it, so the page can say which
 /// one to fix.
-fn clean_globs(globs: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn clean_globs(globs: &[String]) -> Result<Vec<String>, String> {
     let fail = |message: String| format!("{GLOB_ERROR_PREFIX}{message}");
     let trimmed: Vec<&str> = globs
         .iter()
