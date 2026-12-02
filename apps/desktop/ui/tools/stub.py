@@ -92,6 +92,22 @@ def make_stub(theme=""):
         c.sides = [{ label: 'Pasted text (base)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (head)', encoding: 'UTF-8', encoding_override: null, first_error: null }];
         return c;
       }
+      if (cmd === 'repository_files') {
+        // The listing follows the filters of the page, as Rust does.
+        const i = args.input || {};
+        const all = data.repository_files.files;
+        const shown = all.filter((f) =>
+          (!i.search || f.path.toLowerCase().includes(i.search.toLowerCase())) &&
+          (!i.status || f.status === i.status) &&
+          (i.reviewed === null || i.reviewed === undefined || f.reviewed === i.reviewed) &&
+          (i.show_generated || !f.generated));
+        return { files: shown, total: all.length, hidden: all.length - shown.length, generated: 0 };
+      }
+      if (cmd === 'open_repository_file') {
+        const c = JSON.parse(JSON.stringify(data.current_comparison));
+        c.sides[1].label = args.path;
+        return c;
+      }
       if (cmd === 'intraline_marks') return [ { side: 'base', line: 20, ranges: [[19, 21]] }, { side: 'head', line: 20, ranges: [[19, 22]] } ];
       if (cmd in data) return data[cmd];
       if (cmd.startsWith("plugin:event")) return 0;

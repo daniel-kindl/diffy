@@ -1,0 +1,149 @@
+"""Check the main page flows with the stub backend (a developer tool).
+
+The page is loaded in WebKit with the stub backend (tools/stub.py). A script in
+the page clicks and types like a person would (DOM clicks, input and change
+events: the controls here are plain buttons, inputs and selects, not Monaco) and
+checks what the page shows after each step: the file list and its search and
+filters, opening a file, Pause live, the view and context toggles, the ignore
+blank lines box, the paste dialog and the revision form. It exits with 1 when a
+step fails. The keyboard and the editor selection have their own tools
+(keys_check.py, memory_check.py).
+
+Needs PyGObject with GTK 3 and WebKit2 4.1, and a display (X11, XWayland or Xvfb).
+
+    npm run build
+    (cd dist && python3 -m http.server 8765 --bind 127.0.0.1) &
+    GDK_BACKEND=x11 python3 tools/flows_check.py http://127.0.0.1:8765/
+"""
+import json
+import os
+import sys
+
+import gi
+gi.require_version('Gdk', '3.0'); gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1')
+from gi.repository import GLib, Gtk, WebKit2
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stub import make_stub
+
+URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
+
+# The scenario runs in the page. Each step does something and then tests the page.
+SCENARIO = r"""
+(async () => {
+  const results = [];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const $ = (id) => document.getElementById(id);
+  const files = () => [...document.querySelectorAll('#files button')].map((b) => b.textContent.replace(/\s+/g, ' ').trim());
+  const type = async (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); await sleep(500); };
+  const step = async (name, fn) => {
+    try { const r = await fn(); results.push({ name, ok: r === true, detail: r === true ? '' : String(r) }); }
+    catch (e) { results.push({ name, ok: false, detail: 'threw ' + e }); }
+  };
+  const lines = (side) => document.querySelectorAll('#' + side + ' .view-line').length;
+  const changed = () => document.querySelectorAll('#right .diffy-line-modified, #right .diffy-line-added').length;
+
+  await sleep(1500);
+  await step('the list shows the five changed files', async () => files().length === 5 || files().join('|'));
+  await step('the search keeps only the files that match', async () => { await type($('search'), 'lib'); return (files().length === 1 && files()[0].includes('lib.rs')) || files().join('|'); });
+  await step('an empty search shows all files again', async () => { await type($('search'), ''); return files().length === 5 || files().join('|'); });
+  await step('the status filter keeps the added files', async () => { await type($('status-filter'), 'added'); return files().length === 2 || files().join('|'); });
+  await step('the status filter goes back to all', async () => { await type($('status-filter'), ''); return files().length === 5 || files().join('|'); });
+  await step('the reviewed filter keeps the reviewed file', async () => { await type($('reviewed-filter'), 'yes'); return (files().length === 1 && files()[0].includes('main.rs')) || files().join('|'); });
+  await step('the reviewed filter goes back to all', async () => { await type($('reviewed-filter'), ''); return files().length === 5 || files().join('|'); });
+  await step('a click on a file opens it', async () => {
+    [...document.querySelectorAll('#files button')].find((b) => b.textContent.includes('lib.rs')).click();
+    await sleep(1500);
+    return ($('selected').textContent.includes('src/lib.rs') && $('status').textContent.includes('src/lib.rs')) || $('selected').textContent + ' / ' + $('status').textContent;
+  });
+  await step('Pause live pauses and Resume live resumes', async () => {
+    const t = $('live-toggle');
+    if (t.hidden || t.textContent !== 'Pause live') return 'start: ' + t.hidden + ' ' + t.textContent;
+    t.click(); await sleep(800);
+    if (t.textContent !== 'Resume live' || !$('live-status').textContent.startsWith('Paused')) return 'paused: ' + t.textContent + ' / ' + $('live-status').textContent;
+    t.click(); await sleep(800);
+    return (t.textContent === 'Pause live' && $('live-status').textContent === 'Live') || 'resumed: ' + t.textContent + ' / ' + $('live-status').textContent;
+  });
+  await step('the unified view shows and hides the side by side view', async () => {
+    $('view-mode').click(); await sleep(1500);
+    const unified = !$('unified').hidden && $('app').hidden && $('view-mode').textContent.includes('unified');
+    $('view-mode').click(); await sleep(1500);
+    return (unified && $('unified').hidden && !$('app').hidden) || 'unified: ' + unified + ', back: ' + $('view-mode').textContent;
+  });
+  await step('Context shows all lines and then folds them again', async () => {
+    const folded = lines('right');
+    $('collapse-mode').click(); await sleep(1500);
+    const all = lines('right');
+    const label = $('collapse-mode').textContent;
+    $('collapse-mode').click(); await sleep(1500);
+    return (all > folded && label.includes('all lines') && lines('right') === folded) || 'folded ' + folded + ', all ' + all + ', ' + label;
+  });
+  await step('the theme button changes the theme', async () => {
+    const before = $('theme').textContent;
+    $('theme').click(); await sleep(500);
+    const after = $('theme').textContent;
+    $('theme').click(); $('theme').click(); await sleep(300);
+    return (before !== after) || before;
+  });
+  await step('Ignore blank lines un-marks an ignored hunk (stub marks the first)', async () => {
+    const before = changed();
+    $('ignore-blank').click(); await sleep(1500);
+    const marked = changed();
+    $('ignore-blank').click(); await sleep(1500);
+    return (before === 2 && marked === 1 && changed() === 2) || 'before ' + before + ', ignored ' + marked + ', after ' + changed();
+  });
+  await step('the paste dialog compares two texts', async () => {
+    $('paste-open').click(); await sleep(400);
+    if (!$('paste').open) return 'the dialog did not open';
+    await type($('paste-base'), 'a\nb\n'); await type($('paste-head'), 'a\nc\n');
+    $('paste-compare').click(); await sleep(1500);
+    return (!$('paste').open && $('status').textContent.includes('Pasted text')) || 'open: ' + $('paste').open + ' / ' + $('status').textContent;
+  });
+  await step('the revision form reports what it compares', async () => {
+    $('revisions').open = true;
+    await type($('rev-base'), 'main'); await type($('rev-head'), 'topic');
+    $('rev-compare').click(); await sleep(2500);
+    return $('rev-status').textContent.includes('from main to topic') || $('rev-status').textContent;
+  });
+  await step('a refused revision name shows the error', async () => {
+    await type($('rev-base'), 'bad');
+    $('rev-compare').click(); await sleep(1500);
+    return $('rev-status').textContent.includes('not compared') || $('rev-status').textContent;
+  });
+  window.__flows = results;
+})();
+"""
+
+win = Gtk.OffscreenWindow()
+win.set_default_size(1280, 720)
+ucm = WebKit2.UserContentManager()
+ucm.add_script(WebKit2.UserScript(make_stub("light"), WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+                                  WebKit2.UserScriptInjectionTime.START, None, None))
+view = WebKit2.WebView.new_with_user_content_manager(ucm)
+win.add(view)
+win.show_all()
+view.load_uri(URL)
+code = {"exit": 1}
+
+
+def poll():
+    def done(v, res):
+        raw = v.run_javascript_finish(res).get_js_value().to_string()
+        if raw in ("undefined", "null"):
+            GLib.timeout_add(500, poll)
+            return
+        failed = 0
+        for r in json.loads(raw):
+            print(("ok   " if r["ok"] else "FAIL ") + r["name"] + ("" if r["ok"] else ": " + r["detail"]))
+            failed += 0 if r["ok"] else 1
+        print("FAIL: %d step(s)" % failed if failed else "ok: every flow works")
+        code["exit"] = 1 if failed else 0
+        Gtk.main_quit()
+    view.run_javascript("window.__flows ? JSON.stringify(window.__flows) : undefined", None, done)
+    return False
+
+
+GLib.timeout_add(4000, lambda: (view.run_javascript(SCENARIO, None, None), GLib.timeout_add(500, poll), False)[2])
+GLib.timeout_add(90000, Gtk.main_quit)
+Gtk.main()
+sys.exit(code["exit"])
