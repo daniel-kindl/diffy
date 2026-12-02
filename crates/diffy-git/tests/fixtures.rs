@@ -631,3 +631,56 @@ fn the_similarity_search_uses_each_file_once_and_can_be_cancelled() {
             .is_none()
     );
 }
+
+#[test]
+fn a_change_with_too_many_pairs_is_not_searched_and_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    for i in 0..1001 {
+        fs::write(p.join(format!("old{i}.txt")), format!("same\nlines\n{i}\n")).unwrap();
+    }
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    for i in 0..1001 {
+        fs::remove_file(p.join(format!("old{i}.txt"))).unwrap();
+        fs::write(
+            p.join(format!("new{i}.txt")),
+            format!("other\nlines\n{i}\n"),
+        )
+        .unwrap();
+    }
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert!(!found.complete);
+    assert!(found.renames.is_empty());
+}
+
+#[test]
+fn a_file_without_a_final_newline_is_paired_with_the_file_that_has_one_more_line() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let text: String = (0..20).map(|i| format!("line {i}\n")).collect();
+    // No final newline, and then the same text with one extra line.
+    fs::write(p.join("a.txt"), text.trim_end()).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    fs::remove_file(p.join("a.txt")).unwrap();
+    fs::write(p.join("b.txt"), format!("{text}extra\n")).unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "c2"]);
+    let repo = Repo::discover(p).unwrap();
+    let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    let found = repo
+        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.renames, [("a.txt".to_owned(), "b.txt".to_owned())]);
+}

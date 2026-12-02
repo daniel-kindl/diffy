@@ -293,6 +293,14 @@ impl Repo {
                 _ => {}
             }
         }
+        // Git's rename limit (1000 files each way, so 1,000,000 pairs): a larger
+        // change is not searched, and the result says so.
+        if added.len().saturating_mul(deleted.len()) > RENAME_PAIR_LIMIT {
+            return Ok(Some(RenameSearch {
+                renames: Vec::new(),
+                complete: false,
+            }));
+        }
         let mut pairs = Vec::new();
         for (to, new) in &added {
             for (from, old) in &deleted {
@@ -733,6 +741,10 @@ pub fn lfs_unchanged(stored: &[u8], worktree: &[u8]) -> bool {
 /// The bytes that the similarity rename search reads at most (Q67). A larger
 /// change list is searched in part, and the result says so.
 const RENAME_BYTE_BUDGET: usize = 256 * 1024 * 1024;
+
+/// The most pairs of an added and a deleted file that are compared (Q67): the
+/// rename limit of Git, 1000 files each way. A larger change is not searched.
+const RENAME_PAIR_LIMIT: usize = 1_000_000;
 
 /// The least similarity of two files that makes a rename: half (Git's default).
 const RENAME_MIN_SCORE: f64 = 0.5;

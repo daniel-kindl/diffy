@@ -263,7 +263,15 @@ function startRenameSearch(summary: string): void {
       if (token !== renameToken) return;
       if (revCancel) revCancel.hidden = true;
       sayRevisions(`${summary} ${renameText(o)}`.trim());
-      if (o.renames > 0 && !o.cancelled) refreshListing();
+      if (o.renames > 0 && !o.cancelled) {
+        refreshListing();
+        // The old path of a rename left the list and the new path changed its
+        // kind: the open file may be one of them, so it is chosen again.
+        if (selectedPath !== undefined) {
+          selectFile(undefined);
+          sayRevisions(`${summary} ${renameText(o)} The list changed: choose the file again.`);
+        }
+      }
     })
     .catch((e: unknown) => {
       if (token !== renameToken) return;

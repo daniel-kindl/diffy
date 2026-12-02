@@ -9,6 +9,7 @@ use diffy_review::explorer::Status;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use tauri::Manager;
 
 /// A state with only the folder and the database of the open repository, so the
 /// Git reads that build the new state run with no lock held.
@@ -190,7 +191,6 @@ pub fn detect_in(
 #[tauri::command]
 pub async fn detect_renames(app: tauri::AppHandle) -> Result<RenameOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use tauri::Manager;
         let repository = app.state::<Repository>();
         let job = app.state::<RenameJob>();
         let mine = job.start();
@@ -230,11 +230,8 @@ async fn switch(
     + 'static,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use tauri::Manager;
         let repository = app.state::<Repository>();
         let open = app.state::<Open>();
-        // A search of the comparison that is replaced must stop.
-        app.state::<RenameJob>().cancel();
         let root = root_of(&repository.0)?;
         let mut stale = false;
         let result = run(&repository.0, &open, &mut stale, &app);
@@ -257,6 +254,9 @@ pub async fn compare_revisions(
         compare_in(repository, open, &base, &head, || {
             *stale = true;
             crate::live::invalidate(app);
+            // Only a switch that goes ahead stops the search of the comparison
+            // that is replaced: a refused name leaves both as they are.
+            app.state::<RenameJob>().cancel();
         })
     })
     .await
@@ -268,6 +268,7 @@ pub async fn compare_worktree(app: tauri::AppHandle) -> Result<(), String> {
         worktree_in(repository, open, || {
             *stale = true;
             crate::live::invalidate(app);
+            app.state::<RenameJob>().cancel();
         })
     })
     .await
