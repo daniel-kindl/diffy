@@ -675,7 +675,27 @@ mod tests {
         }
 
         /// The watcher needs a moment to start before it sees a write.
-        const STARTED: Duration = Duration::from_millis(600);
+        const STARTED: Duration = Duration::from_millis(300);
+
+        /// Write the file again, with other content each time, until `done` is true
+        /// or `limit` has passed. A write that comes before the watcher is installed
+        /// is lost, so a slow runner gets another write instead of a failure.
+        fn write_until(
+            path: &std::path::Path,
+            limit: Duration,
+            mut done: impl FnMut() -> bool,
+        ) -> bool {
+            let start = Instant::now();
+            let mut n = 0;
+            while start.elapsed() < limit {
+                n += 1;
+                std::fs::write(path, format!("changed {n}\n")).unwrap();
+                if wait_until(Duration::from_millis(1500), &mut done).is_some() {
+                    return true;
+                }
+            }
+            false
+        }
 
         #[test]
         fn the_watcher_thread_refreshes_the_list_after_a_change_and_ends_live() {
@@ -685,9 +705,12 @@ mod tests {
             assert_eq!(listed(&app), 0);
             start(app.handle(), d.path().to_path_buf());
             std::thread::sleep(STARTED);
-            std::fs::write(d.path().join("a.txt"), "two\n").unwrap();
-            let took = wait_until(Duration::from_secs(10), || listed(&app) == 1);
-            assert!(took.is_some(), "the list did not follow the change");
+            assert!(
+                write_until(&d.path().join("a.txt"), Duration::from_secs(15), || listed(
+                    &app
+                ) == 1),
+                "the list did not follow the change"
+            );
             // The refresh ends with the status live again, with no error.
             assert!(
                 wait_until(Duration::from_secs(5), || status(&app)
@@ -696,6 +719,7 @@ mod tests {
                 "{:?}",
                 status(&app)
             );
+            invalidate(app.handle());
         }
 
         #[test]
@@ -713,12 +737,10 @@ mod tests {
                 .as_mut()
                 .unwrap()
                 .pause();
-            std::fs::write(d.path().join("a.txt"), "two\n").unwrap();
-            let waiting = wait_until(Duration::from_secs(10), || {
-                status(&app).is_some_and(|s| s.paused && s.waiting)
-            });
             assert!(
-                waiting.is_some(),
+                write_until(&d.path().join("a.txt"), Duration::from_secs(15), || {
+                    status(&app).is_some_and(|s| s.paused && s.waiting)
+                }),
                 "a change while paused must be waiting: {:?}",
                 status(&app)
             );
@@ -734,14 +756,23 @@ mod tests {
             let generation = app.state::<Live>().generation.load(Ordering::SeqCst);
             refresh_and_tell(app.handle(), generation, true);
             assert_eq!(listed(&app), 1, "a resume reconciles the current state");
-            assert_eq!(
-                status(&app).map(|s| (s.paused, s.waiting)),
-                Some((false, false))
+            // A late event of the scan can make the status stale for a moment: it
+            // ends not paused and not waiting.
+            assert!(
+                wait_until(Duration::from_secs(5), || status(&app)
+                    .is_some_and(|s| !s.paused && !s.waiting))
+                .is_some(),
+                "{:?}",
+                status(&app)
             );
+            invalidate(app.handle());
         }
 
         #[test]
         fn a_new_repository_gets_its_own_watcher_and_the_old_one_stops() {
+            use std::sync::Arc;
+            use std::sync::atomic::AtomicUsize;
+            use tauri::Listener;
             let first = clean_repo();
             let second = clean_repo();
             let app = mock_app();
@@ -753,16 +784,38 @@ mod tests {
             open_in(&app, second.path());
             start(app.handle(), second.path().to_path_buf());
             std::thread::sleep(STARTED);
-            // A change in the old repository does not reach the list of the new one.
-            std::fs::write(first.path().join("a.txt"), "old repo change\n").unwrap();
-            std::thread::sleep(Duration::from_millis(1200));
-            assert_eq!(listed(&app), 0, "the old watcher must not write");
-            // A change in the new repository does.
-            std::fs::write(second.path().join("a.txt"), "two\n").unwrap();
+            // Every status event of a watcher is counted. A change in the old
+            // repository must make none: a thread of the old watcher that was still
+            // running would call on_change and send one.
+            let events = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&events);
+            app.listen("diffy-live-status", move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            for n in 0..3 {
+                std::fs::write(first.path().join("a.txt"), format!("old repo {n}\n")).unwrap();
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            assert_eq!(
+                events.load(Ordering::SeqCst),
+                0,
+                "the old watcher must stay silent"
+            );
+            assert_eq!(listed(&app), 0);
+            // A change in the new repository does reach the list.
             assert!(
-                wait_until(Duration::from_secs(10), || listed(&app) == 1).is_some(),
+                write_until(
+                    &second.path().join("a.txt"),
+                    Duration::from_secs(15),
+                    || listed(&app) == 1
+                ),
                 "the new watcher did not refresh"
             );
+            assert!(
+                events.load(Ordering::SeqCst) > 0,
+                "the new watcher sends its status"
+            );
+            invalidate(app.handle());
         }
 
         /// The time from a write to the list that shows it (the settle of 300 ms
@@ -789,6 +842,7 @@ mod tests {
                 // Let the status settle before the next write.
                 std::thread::sleep(Duration::from_millis(700));
             }
+            // With 10 runs the 95th percentile (nearest rank) is the maximum.
             times.sort_by(f64::total_cmp);
             println!(
                 "{{\"case\":\"settled live refresh\",\"runs\":{},\"median_ms\":{:.0},\"p95_ms\":{:.0},\"max_ms\":{:.0}}}",

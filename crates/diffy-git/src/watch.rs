@@ -7,7 +7,7 @@
 //! the Git index and the refs.
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -164,6 +164,12 @@ impl RepoWatcher {
         let mut watcher =
             notify::recommended_watcher(move |res: notify::Result<Event>| match res {
                 Ok(ev) => {
+                    // Reading a file or the index is not a change. The refresh that
+                    // a change starts reads them, so counting an access would make
+                    // each refresh start the next one, for ever.
+                    if matches!(ev.kind, EventKind::Access(_)) {
+                        return;
+                    }
                     for p in ev.paths {
                         if relevant(&r, &ignore, &p) {
                             q.push(p);

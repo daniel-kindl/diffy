@@ -19,7 +19,7 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - The reference hardware is the Fedora host (Q38, Q56). A run on other hardware shows relative changes only.
 - The settled live refresh has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_settled`.
 - It starts the real watcher thread of the app on a temporary repository. The mock runtime of Tauri stands in for the window.
-- It writes a file and waits for the list to show it. It runs 10 times and prints one JSON line with the median, the 95th percentile and the maximum.
+- It writes a file and waits for the list to show it. It runs 10 times and prints one JSON line with the median, the 95th percentile and the maximum. With 10 runs the 95th percentile is the maximum.
 
 ## Result on the reference host
 
@@ -59,7 +59,7 @@ The listing step is short because the test marks no file as reviewed. With marks
 | Cold launch, p95 under 2 s | Not measured | Needs the app window |
 | 60 FPS normal scrolling | Measured in the prototype on Windows and Fedora (Q54, Q59). Not measured in the app | Prototype only |
 | Cancel acknowledgement under 250 ms | Measured in the prototype (Q46): met for the line counts, missed for the open of a 50 MB file. Not measured in the app | Prototype only |
-| Typical settled live refresh under 500 ms | 302 ms median and maximum over 10 runs: the 300 ms of quiet and about 2 ms of refresh, for one changed file, with the real watcher thread and no window (the 1,000-file refresh steps add about 42 ms) | Met, without the window |
+| Typical settled live refresh under 500 ms | 302 ms median and maximum over 10 runs, on Linux, for one changed file in a small repository, with the real watcher thread and no window. The 300 ms of quiet are most of it; the rest is the event, the refresh and a 10 ms poll. The refresh of a change list of 1,000 files is not measured with the watcher (its open, list and overview steps take about 42 ms in the benchmark above) | Met on Linux, without the window |
 
 The change list time covers only what Rust does. The page then builds the folder tree and the Monaco editors, and that time is not measured.
 

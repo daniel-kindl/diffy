@@ -163,3 +163,54 @@ fn a_full_queue_is_an_overflow_that_is_not_idle() {
         "a lost event must not look like the calm reconcile"
     );
 }
+
+#[test]
+fn reading_the_files_and_the_index_is_not_a_change() {
+    use std::io::Read;
+    let d = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(d.path())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    run(&["init", "-q"]);
+    fs::write(d.path().join("a.txt"), "one\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-q", "-m", "first"]);
+    let w = RepoWatcher::start(d.path(), 1000).unwrap();
+    // The watcher is installed, and what the commit left is taken away.
+    std::thread::sleep(Duration::from_millis(400));
+    let _ = w.queue.take(Duration::from_millis(100));
+    // A refresh reads the worktree files and the index, as the scan of the app does.
+    for _ in 0..5 {
+        let mut text = String::new();
+        fs::File::open(d.path().join("a.txt"))
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        let mut index = Vec::new();
+        fs::File::open(d.path().join(".git/index"))
+            .unwrap()
+            .read_to_end(&mut index)
+            .unwrap();
+    }
+    let b = w.queue.take(Duration::from_millis(500));
+    assert!(
+        b.paths.is_empty() && !b.overflow,
+        "a read must not queue a path: {:?}",
+        b.paths
+    );
+    // A write is still a change.
+    fs::write(d.path().join("a.txt"), "two\n").unwrap();
+    assert!(wait_for(&w, "a.txt"), "a write is still seen");
+}
