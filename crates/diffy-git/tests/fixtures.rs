@@ -365,3 +365,95 @@ fn a_symlinked_or_oversized_attribute_file_is_refused() {
         assert!(repo.linguist_generated(&["a.txt".into()]).is_ok());
     }
 }
+
+#[test]
+fn filter_attribute_matches_git_check_attr() {
+    let d = fixture();
+    fs::create_dir(d.path().join("sub")).unwrap();
+    fs::write(
+        d.path().join(".gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n\
+         *.crypt filter=secret\n\
+         plain.bin -filter\n",
+    )
+    .unwrap();
+    fs::write(d.path().join("sub/.gitattributes"), "*.bin filter=other\n").unwrap();
+    let paths: Vec<String> = ["big.bin", "x.crypt", "plain.bin", "sub/y.bin", "a.txt"]
+        .map(String::from)
+        .to_vec();
+    let repo = Repo::discover(d.path()).unwrap();
+    let got = repo.filter_attribute(&paths).unwrap();
+    for p in &paths {
+        let out = git(d.path(), &["check-attr", "filter", "--", p]);
+        let value = out.rsplit(": ").next().unwrap();
+        let expected = match value {
+            "unspecified" | "unset" | "set" => None,
+            v => Some(v.to_owned()),
+        };
+        assert_eq!(got[p], expected, "{p}: {out}");
+    }
+    assert_eq!(got["big.bin"].as_deref(), Some("lfs"));
+}
+
+#[test]
+fn the_lfs_pointer_is_built_in_process_and_compared_with_the_stored_one() {
+    // The SHA-256 of "hello\n" is a known value.
+    let pointer = diffy_git::lfs_pointer(b"hello\n");
+    assert_eq!(
+        String::from_utf8(pointer.clone()).unwrap(),
+        "version https://git-lfs.github.com/spec/v1\n\
+         oid sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\n\
+         size 6\n"
+    );
+    // The worktree has the content: its pointer equals the stored one.
+    assert!(diffy_git::lfs_unchanged(&pointer, b"hello\n"));
+    // The worktree has another content, or the same size and other bytes.
+    assert!(!diffy_git::lfs_unchanged(&pointer, b"hello!\n"));
+    assert!(!diffy_git::lfs_unchanged(&pointer, b"jello\n"));
+    // The file was not smudged: the worktree holds the pointer itself.
+    assert!(diffy_git::lfs_unchanged(&pointer, &pointer));
+    assert!(!diffy_git::lfs_unchanged(
+        &pointer,
+        &diffy_git::lfs_pointer(b"other")
+    ));
+    // The stored blob is not a pointer: nothing is unchanged.
+    assert!(!diffy_git::lfs_unchanged(b"hello\n", b"hello\n"));
+    // A large file is hashed and sized, not parsed as a pointer.
+    let big = vec![b'x'; 5000];
+    assert!(diffy_git::lfs_unchanged(
+        &diffy_git::lfs_pointer(&big),
+        &big
+    ));
+}
+
+#[test]
+fn an_lfs_file_in_the_worktree_is_compared_by_its_pointer() {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    let content = vec![b'x'; 5000];
+    let pointer = diffy_git::lfs_pointer(&content);
+    fs::write(d.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+    fs::write(d.path().join("big.bin"), &pointer).unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "lfs"]);
+    let repo = Repo::discover(d.path()).unwrap();
+    // Smudged: the worktree has the content that the pointer describes.
+    fs::write(d.path().join("big.bin"), &content).unwrap();
+    assert!(repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    // The same size and other bytes.
+    let mut other = content.clone();
+    other[2500] = b'y';
+    fs::write(d.path().join("big.bin"), &other).unwrap();
+    assert!(!repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    // Another size is changed without hashing the file.
+    fs::write(d.path().join("big.bin"), vec![b'x'; 6000]).unwrap();
+    assert!(!repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    // Not smudged: the worktree holds the pointer.
+    fs::write(d.path().join("big.bin"), &pointer).unwrap();
+    assert!(repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    // A missing file, a path outside the worktree and a stored blob that is no pointer.
+    fs::remove_file(d.path().join("big.bin")).unwrap();
+    assert!(!repo.lfs_worktree_unchanged("big.bin", &pointer).unwrap());
+    assert!(repo.lfs_worktree_unchanged("../x", &pointer).is_err());
+    assert!(!repo.lfs_worktree_unchanged("big.bin", b"text\n").unwrap());
+}

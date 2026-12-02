@@ -499,8 +499,16 @@ pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, Str
         eprintln!("diffy: the attributes are not used: {e}");
         std::collections::HashMap::new()
     });
+    let filters = repo.filter_attribute(&paths).unwrap_or_else(|e| {
+        eprintln!("diffy: the filter attributes are not used: {e}");
+        std::collections::HashMap::new()
+    });
     Ok(entries
         .into_iter()
+        // A file that Git stores with LFS is unchanged when the pointer of the
+        // worktree file equals the stored pointer (Q63). Git reports it as
+        // modified, because the worktree holds the content and not the pointer.
+        .filter(|e| !lfs_file_is_unchanged(&repo, &filters, e))
         .map(|e| {
             let kind = e.unstaged.or(e.staged);
             ChangedFile {
@@ -520,6 +528,44 @@ pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, Str
             }
         })
         .collect())
+}
+
+/// Is this changed entry an LFS file whose content did not change (Q63)? Only a
+/// tracked file that Git reports as modified can be: an added or a deleted file
+/// is a change.
+fn lfs_file_is_unchanged(
+    repo: &Repo,
+    filters: &std::collections::HashMap<String, Option<String>>,
+    entry: &diffy_git::WorktreeEntry,
+) -> bool {
+    let is_lfs = filters.get(&entry.path).and_then(|f| f.as_deref()) == Some("lfs");
+    if !is_lfs || entry.untracked || entry.staged.is_some() {
+        return false;
+    }
+    if entry.unstaged != Some(WorktreeKind::Modified) {
+        return false;
+    }
+    let Ok(Some(stored)) = repo.read_file("HEAD", &entry.path) else {
+        return false;
+    };
+    repo.lfs_worktree_unchanged(&entry.path, &stored)
+        .unwrap_or(false)
+}
+
+/// The limitation of a file that a filter driver changes when Git reads it: the
+/// content diff is not shown (Q63). `None` for a file without a filter.
+fn filter_limitation(repo: &Repo, path: &str) -> Option<String> {
+    let filters = repo.filter_attribute(&[path.to_owned()]).ok()?;
+    let name = filters.get(path)?.as_deref()?;
+    Some(if name == "lfs" {
+        format!(
+            "{path} is stored with Git LFS and it changed. Diffy compares the LFS pointer and shows no content diff."
+        )
+    } else {
+        format!(
+            "{path} has the filter driver {name}, which changes it when Git reads it. Diffy runs no filter and shows no content diff."
+        )
+    })
 }
 
 impl RepoState {
@@ -559,6 +605,9 @@ impl RepoState {
             return Err(format!("{path} is not a changed file"));
         }
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        if let Some(limitation) = filter_limitation(&repo, path) {
+            return Err(limitation);
+        }
         let base = repo
             .read_file("HEAD", path)
             .map_err(|e| e.to_string())?
@@ -616,6 +665,47 @@ mod repo_path_tests {
 
         assert_eq!(state.root, first.canonicalize().unwrap());
         assert_ne!(state.root, alias.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn an_lfs_file_with_the_same_pointer_is_not_a_change_and_a_filter_file_has_no_diff() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        let content = vec![b'x'; 5000];
+        std::fs::write(
+            dir.join(".gitattributes"),
+            "*.bin filter=lfs\n*.crypt filter=secret\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("big.bin"), diffy_git::lfs_pointer(&content)).unwrap();
+        std::fs::write(dir.join("kept.bin"), diffy_git::lfs_pointer(&content)).unwrap();
+        std::fs::write(dir.join("s.crypt"), "one\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "first"]);
+        // big.bin is smudged to its content, kept.bin changes, the others change.
+        std::fs::write(dir.join("big.bin"), &content).unwrap();
+        std::fs::write(dir.join("kept.bin"), vec![b'y'; 5000]).unwrap();
+        std::fs::write(dir.join("s.crypt"), "two\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+        let state = RepoState::open(dir).unwrap();
+        let paths: Vec<&str> = state.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["a.txt", "kept.bin", "s.crypt"],
+            "big.bin is unchanged"
+        );
+        // The changed LFS file and the filter file show a limitation, no diff.
+        let lfs = state.session_for("kept.bin").err().unwrap();
+        assert!(
+            lfs.contains("Git LFS") && lfs.contains("no content diff"),
+            "{lfs}"
+        );
+        let other = state.session_for("s.crypt").err().unwrap();
+        assert!(other.contains("filter driver secret"), "{other}");
+        // A file without a filter opens as before.
+        assert!(state.session_for("a.txt").is_ok());
     }
 }
 

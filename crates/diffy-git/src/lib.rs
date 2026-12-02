@@ -303,6 +303,15 @@ impl Repo {
     /// an absolute path, or a symbolic link that leaves the worktree is an
     /// error. A file is read as it is, with no filter.
     pub fn read_worktree_file(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
+        match self.worktree_file_path(rel)? {
+            Some(real) => read_stable(&real).map(Some).map_err(err),
+            None => Ok(None),
+        }
+    }
+
+    /// The real path of a regular worktree file, or `None` when it does not exist
+    /// or is not a file. The same checks as `read_worktree_file`.
+    fn worktree_file_path(&self, rel: &str) -> Result<Option<std::path::PathBuf>, GitError> {
         let root = self
             .workdir()
             .ok_or_else(|| GitError("a bare repository has no worktree".into()))?
@@ -317,17 +326,54 @@ impl Repo {
         }
         let full = root.join(rel_path);
         match full.canonicalize() {
-            Ok(real) if real.starts_with(&root) => {
-                if real.is_file() {
-                    read_stable(&real).map(Some).map_err(err)
-                } else {
-                    Ok(None)
-                }
-            }
+            Ok(real) if real.starts_with(&root) => Ok(real.is_file().then_some(real)),
             Ok(_) => Err(GitError(format!("{rel} leaves the worktree"))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(err(e)),
         }
+    }
+
+    /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?
+    /// `stored` is the blob in Git. The size is compared first, so a file of a
+    /// different size is never read. Only a file of the same size is hashed, in a
+    /// stream, so a large file does not fill the memory. A missing file is changed.
+    pub fn lfs_worktree_unchanged(&self, rel: &str, stored: &[u8]) -> Result<bool, GitError> {
+        use std::io::Read;
+        let Some((oid, size)) = parse_lfs_pointer(stored) else {
+            return Ok(false);
+        };
+        let Some(real) = self.worktree_file_path(rel)? else {
+            return Ok(false);
+        };
+        let mut file = std::fs::File::open(&real).map_err(err)?;
+        let len = file.metadata().map_err(err)?.len();
+        // The file was not smudged: it holds the pointer itself.
+        if len <= 1024 {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).map_err(err)?;
+            return Ok(lfs_unchanged(stored, &bytes));
+        }
+        if len != size {
+            return Ok(false);
+        }
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 1 << 20];
+        let mut read_total = 0u64;
+        loop {
+            let n = file.read(&mut buffer).map_err(err)?;
+            if n == 0 {
+                break;
+            }
+            read_total += n as u64;
+            hasher.update(&buffer[..n]);
+        }
+        let hex: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Ok(read_total == size && hex == oid)
     }
 
     /// Refuse an attribute file that a hostile repository could use to stall the
@@ -369,6 +415,39 @@ impl Repo {
         paths: &[String],
     ) -> Result<std::collections::HashMap<String, Option<bool>>, GitError> {
         use gix::attrs::StateRef;
+        self.attribute_values(paths, "linguist-generated", |state| match state {
+            StateRef::Set => Some(true),
+            StateRef::Unset => Some(false),
+            StateRef::Value(v) => match v.as_bstr().as_bytes() {
+                b"true" => Some(true),
+                b"false" => Some(false),
+                _ => None,
+            },
+            StateRef::Unspecified => None,
+        })
+    }
+
+    /// The `filter` attribute of each path (Q63): the name of the filter driver,
+    /// or `None` when the path has no filter. It reads the attribute files only.
+    /// No filter runs, and no file content is read.
+    pub fn filter_attribute(
+        &self,
+        paths: &[String],
+    ) -> Result<std::collections::HashMap<String, Option<String>>, GitError> {
+        use gix::attrs::StateRef;
+        self.attribute_values(paths, "filter", |state| match state {
+            StateRef::Value(v) => Some(v.as_bstr().to_string()),
+            _ => None,
+        })
+    }
+
+    /// One attribute of each path, read from the attribute files only.
+    fn attribute_values<T>(
+        &self,
+        paths: &[String],
+        name: &'static str,
+        value_of: impl Fn(gix::attrs::StateRef<'_>) -> Option<T>,
+    ) -> Result<std::collections::HashMap<String, Option<T>>, GitError> {
         self.check_attribute_files(paths)?;
         let index = self.inner.index_or_empty().map_err(err)?;
         let mut stack = self
@@ -379,7 +458,7 @@ impl Repo {
             )
             .map_err(err)?;
         let mut outcome = gix::attrs::search::Outcome::default();
-        outcome.initialize_with_selection(&Default::default(), ["linguist-generated"]);
+        outcome.initialize_with_selection(&Default::default(), [name]);
         let mut out = std::collections::HashMap::new();
         for path in paths {
             outcome.reset();
@@ -390,16 +469,7 @@ impl Repo {
             let value = outcome
                 .iter_selected()
                 .next()
-                .and_then(|m| match m.assignment.state {
-                    StateRef::Set => Some(true),
-                    StateRef::Unset => Some(false),
-                    StateRef::Value(v) => match v.as_bstr().as_bytes() {
-                        b"true" => Some(true),
-                        b"false" => Some(false),
-                        _ => None,
-                    },
-                    StateRef::Unspecified => None,
-                });
+                .and_then(|m| value_of(m.assignment.state));
             out.insert(path.clone(), value);
         }
         Ok(out)
@@ -563,4 +633,54 @@ mod stable_read_tests {
         let e = read_stable(&d.path().join("none")).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
     }
+}
+
+const LFS_VERSION: &str = "https://git-lfs.github.com/spec/v1";
+
+/// The Git LFS pointer of some content, built in this process from its SHA-256
+/// and its size (Q63). No `git-lfs` program runs.
+pub fn lfs_pointer(content: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(content);
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "version {LFS_VERSION}\noid sha256:{hex}\nsize {}\n",
+        content.len()
+    )
+    .into_bytes()
+}
+
+/// The object id and the size of a Git LFS pointer, or `None` when the bytes
+/// are not a pointer of version 1.
+fn parse_lfs_pointer(bytes: &[u8]) -> Option<(String, u64)> {
+    // A pointer is small. Anything larger is content.
+    if bytes.len() > 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != format!("version {LFS_VERSION}") {
+        return None;
+    }
+    let (mut oid, mut size) = (None, None);
+    for line in lines {
+        if let Some(v) = line.strip_prefix("oid sha256:") {
+            oid = Some(v.to_owned());
+        } else if let Some(v) = line.strip_prefix("size ") {
+            size = v.parse().ok();
+        }
+    }
+    Some((oid?, size?))
+}
+
+/// Is a file that Git stores with LFS unchanged? `stored` is the blob in Git (a
+/// pointer) and `worktree` is the file on disk: its content, or a pointer when
+/// the file was not smudged. The pointer of the worktree is compared with the
+/// stored one (Q63).
+pub fn lfs_unchanged(stored: &[u8], worktree: &[u8]) -> bool {
+    let Some(stored) = parse_lfs_pointer(stored) else {
+        return false;
+    };
+    let current = parse_lfs_pointer(worktree).or_else(|| parse_lfs_pointer(&lfs_pointer(worktree)));
+    current == Some(stored)
 }
