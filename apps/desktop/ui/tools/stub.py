@@ -84,7 +84,7 @@ def make_stub(theme=""):
         window.__loads = (window.__loads || 0) + 1;
         if (window.__loads > 1) {
           const c = JSON.parse(JSON.stringify(data.current_comparison));
-          c.sides[0].encoding = 'REFRESHED';
+          c.sides[0].encoding = 'REFRESHED ' + window.__loads;  // differs each load, so the page rebuilds the editors
           if (window.__other) c.sides[1].label = 'src/other.rs';
           return c;
         }
@@ -112,10 +112,17 @@ def make_stub(theme=""):
       }
       if (cmd === 'intraline_marks') return [ { side: 'base', line: 20, ranges: [[19, 21]] }, { side: 'head', line: 20, ranges: [[19, 22]] } ];
       if (cmd in data) return data[cmd];
+      if (cmd === 'plugin:event|listen') {
+        // Remember who listens to which event, so a test can fire one by name.
+        window.__listeners = window.__listeners || {};
+        (window.__listeners[args.event] = window.__listeners[args.event] || []).push(args.handler);
+        return args.handler;
+      }
       if (cmd.startsWith("plugin:event")) return 0;
       return null;
     },
   };
+  window.__fireEvent = (name, payload) => ((window.__listeners || {})[name] || []).forEach((id) => window.__callbacks[id - 1]({ event: name, id: 0, payload: payload === undefined ? null : payload }));
   window.__fire = () => (window.__callbacks || []).forEach((cb) => cb({ event: 'diffy-changed', id: 0, payload: null }));
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
   """ + ("try { localStorage.setItem('diffy.theme','%s'); } catch (e) {}" % theme if theme else "") + """
