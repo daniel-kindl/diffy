@@ -53,8 +53,8 @@ jobs:
         run: cargo test --workspace --locked
 
   # The line coverage gates of Q21. cargo-llvm-cov runs the tests once and then
-  # reports twice: the domain crates need 90 percent of lines, and the adapters
-  # and the desktop app need 75 percent. The vendored gix-imara-diff copy is not
+  # reports: the domain crates need 90 percent of lines and 85 percent of branches,
+  # and the adapters and the desktop app need 75 percent of lines. The vendored gix-imara-diff copy is not
   # Diffy's own code and is left out of both. The job has a tool that is fixed by
   # version and SHA-256, no secret and no write permission.
   coverage:
@@ -72,8 +72,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config
 
-      - name: Install the stable Rust toolchain with the LLVM tools
-        run: rustup toolchain install stable --profile minimal --component llvm-tools-preview
+      # Branch coverage needs a nightly compiler. The date is fixed, so a new
+      # nightly cannot change the result.
+      - name: Install the nightly Rust toolchain with the LLVM tools
+        run: rustup toolchain install nightly-2026-11-30 --profile minimal --component llvm-tools-preview
 
       # The binary is fixed by version and SHA-256, as the tools of validate.yml are.
       - name: Install cargo-llvm-cov
@@ -88,11 +90,18 @@ jobs:
           tar -xzf "$ARCHIVE" -C "$HOME/.cargo/bin" cargo-llvm-cov
 
       - name: Run the tests with coverage
-        run: cargo llvm-cov --workspace --locked --no-report
+        run: cargo +nightly-2026-11-30 llvm-cov --workspace --locked --branch --no-report
 
       - name: Gate the domain crates (90 percent of lines)
-        run: cargo llvm-cov report --fail-under-lines 90 --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-providers|diffy-storage)|apps/)'
+        run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 90 --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-providers|diffy-storage)|apps/)'
 
       - name: Gate the adapters and the desktop app (75 percent of lines)
-        run: cargo llvm-cov report --fail-under-lines 75 --ignore-filename-regex 'crates/(gix-imara-diff|diffy-comparison|diffy-core|diffy-review)'
+        run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 75 --ignore-filename-regex 'crates/(gix-imara-diff|diffy-comparison|diffy-core|diffy-review)'
 
+      # cargo-llvm-cov has no gate for branches, so the share is read from the
+      # JSON summary of the same domain crates and compared with jq.
+      - name: Gate the branches of the domain crates (85 percent)
+        run: |
+          pct=$(cargo +nightly-2026-11-30 llvm-cov report --branch --json --summary-only --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-providers|diffy-storage)|apps/)' | jq '.data[0].totals.branches.percent')
+          echo "Branch coverage of the domain crates: $pct percent"
+          jq -n --argjson p "$pct" '$p >= 85' | grep -qx true
