@@ -68,6 +68,11 @@ const MIGRATION_SQL: &[&str] = &[
         PRIMARY KEY (session_id, number, path),
         FOREIGN KEY (session_id, number) REFERENCES checkpoints(session_id, number) ON DELETE CASCADE
     ) STRICT;",
+    // 4: the text of the lines a finding points to, when the finding was made
+    // (R-06). It lets the review overview tell an anchor that moved from one that
+    // is gone. A finding from before this migration has NULL and keeps the check
+    // by the length of the file. The column is added; nothing else changes.
+    "ALTER TABLE findings ADD COLUMN anchor_text TEXT;",
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -248,5 +253,39 @@ mod tests {
                 "{c}"
             );
         }
+    }
+
+    #[test]
+    fn the_anchor_text_column_is_added_and_an_older_finding_keeps_null() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diffy.db");
+        // A database of version 3 (before the anchor text) with one finding.
+        {
+            let mut c = Connection::open(&path).unwrap();
+            migrations().to_version(&mut c, 3).unwrap();
+            c.execute(
+                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
+                 VALUES ('/r', 'head', '', 'abc', 1)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'abc', 1, 2, 'major', 'security', 'old', 0)",
+                [],
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        assert_eq!(version(&conn), MIGRATION_SQL.len() as u32);
+        assert!(
+            backup_path(&path, 3).exists(),
+            "a copy is made before the migration"
+        );
+        let (notes, text): (String, Option<String>) = conn
+            .query_row("SELECT notes, anchor_text FROM findings", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((notes.as_str(), text), ("old", None));
     }
 }

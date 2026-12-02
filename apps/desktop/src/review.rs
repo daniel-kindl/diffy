@@ -198,11 +198,19 @@ pub fn add_finding(r: &RepoState, input: &AddFindingInput) -> Result<u64, String
     session.update_source(SourceState {
         head_revision: revision.clone(),
     });
+    let lines = (input.start_line - 1)..input.end_line;
+    // Keep the text of the lines, so the overview can tell a moved anchor from one
+    // that is gone. A file that cannot be read keeps none: the finding is still added.
+    let text = Repo::discover(&r.root)
+        .ok()
+        .and_then(|repo| r.current_bytes(&repo, &input.path).ok().flatten())
+        .and_then(|bytes| Anchor::text_of(&bytes, &lines));
     let id = session.add_finding(
         Anchor {
             path: input.path.clone(),
             revision,
-            lines: (input.start_line - 1)..input.end_line,
+            lines,
+            text,
         },
         severity,
         category,
@@ -355,10 +363,26 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
     // worktree lines (a finding on it refers to the lines it had), and a binary
     // file has no lines: neither is judged by its length.
     let mut lengths = std::collections::HashMap::new();
+    // For a finding that kept its text: does the text still occur in the file now,
+    // at any place? A moved anchor is not outdated, a gone one is.
+    let mut text_fits = std::collections::HashMap::new();
     for f in &r.files {
         let bytes = r.current_bytes(&repo, &f.path)?.unwrap_or_default();
         if f.status != diffy_review::explorer::Status::Deleted && !bytes.contains(&0) {
             lengths.insert(f.path.clone(), line_count(&bytes));
+        }
+        // A deleted file has no lines now: its findings refer to the lines it had.
+        let judged = f.status != diffy_review::explorer::Status::Deleted;
+        // The file is split once for all its findings.
+        let lines = diffy_review::lines_of(&bytes);
+        for finding in session
+            .findings()
+            .iter()
+            .filter(|x| judged && x.anchor.path == f.path)
+        {
+            if let Some(fits) = finding.anchor.text_in_lines(&lines) {
+                text_fits.insert(finding.id, fits);
+            }
         }
         current.insert(
             f.path.clone(),
@@ -369,6 +393,11 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
         if !current.contains_key(&f.anchor.path) {
             // The file is no longer changed.
             return true;
+        }
+        // A finding with its text is judged by the text. An older one has none and
+        // is judged by the length of the file.
+        if let Some(fits) = text_fits.get(&f.id) {
+            return !fits;
         }
         lengths
             .get(&f.anchor.path)
@@ -574,6 +603,77 @@ mod tests {
         fs::write(d.path().join("a.txt"), "one\nTHREE\n").unwrap();
         let o = overview_of(&state).unwrap();
         assert_eq!((o.files_reviewed, o.progress_percent), (0, 0));
+    }
+
+    #[test]
+    fn a_finding_that_kept_its_text_is_outdated_only_when_the_text_is_gone() {
+        let (d, _db, state) = fixture();
+        // Three lines, and a finding on line 2: the text of that line is kept.
+        fs::write(d.path().join("a.txt"), "one\nTWO\nthree\n").unwrap();
+        let state = RepoState::open(d.path())
+            .map(|mut s| {
+                s.db = state.db.clone();
+                s
+            })
+            .unwrap();
+        let mut note = input("a.txt");
+        note.start_line = 2;
+        note.end_line = 2;
+        let id = add_finding(&state, &note).unwrap();
+        let outdated = |s: &RepoState| overview_of(s).unwrap().outdated;
+        assert_eq!(outdated(&state), 0, "the text is where it was");
+        // Lines are added above: the finding moved. The old length check cannot
+        // tell, but the text can: it is not outdated.
+        fs::write(d.path().join("a.txt"), "zero\nzero2\none\nTWO\nthree\n").unwrap();
+        assert_eq!(outdated(&state), 0, "the text moved down, it is not gone");
+        // A change of line endings is not a change of the text (Q64).
+        fs::write(d.path().join("a.txt"), "one\r\nTWO\r\nthree\r\n").unwrap();
+        assert_eq!(outdated(&state), 0);
+        // The line itself changes: the anchor no longer fits, though the file is
+        // as long as before.
+        fs::write(d.path().join("a.txt"), "one\nTWO changed\nthree\n").unwrap();
+        assert_eq!(outdated(&state), 1, "the text is gone");
+        // A resolved finding is not counted.
+        set_resolved(&state, id, true).unwrap();
+        assert_eq!(outdated(&state), 0);
+    }
+
+    #[test]
+    fn a_finding_without_text_keeps_the_check_by_the_length_of_the_file() {
+        let (_d, _db, state) = fixture();
+        // A finding of the version before the text was kept: no text.
+        let (mut conn, mut session) = load(&state).unwrap();
+        session.add_finding(
+            Anchor {
+                path: "a.txt".into(),
+                revision: head_commit(&state).unwrap(),
+                lines: 1..3,
+                text: None,
+            },
+            parse_severity("major").unwrap(),
+            parse_category("security").unwrap(),
+            "old finding".into(),
+        );
+        save(&mut conn, &session).unwrap();
+        // Lines 2-3 of a two-line file: past the end, so outdated (as before).
+        assert_eq!(overview_of(&state).unwrap().outdated, 1);
+    }
+
+    #[test]
+    fn a_finding_on_a_binary_file_or_past_the_end_keeps_no_text() {
+        let (d, _db, state) = fixture();
+        // Lines 2-3 of a two-line file are not inside it: no text, and outdated by length.
+        add_finding(&state, &input("a.txt")).unwrap();
+        let (_, session) = load(&state).unwrap();
+        assert_eq!(session.findings()[0].anchor.text, None);
+        // A line inside the file keeps its text.
+        let mut inside = input("a.txt");
+        inside.start_line = 2;
+        inside.end_line = 2;
+        add_finding(&state, &inside).unwrap();
+        let (_, session) = load(&state).unwrap();
+        assert_eq!(session.findings()[1].anchor.text.as_deref(), Some("TWO"));
+        let _ = d;
     }
 
     #[test]
