@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addProblem,
+  describeOpened,
   describePullRequest,
   describeServer,
   listProblem,
@@ -73,6 +74,15 @@ describe("pull request list text", () => {
     expect(listSummary(7)).toBe("7 pull requests.");
     expect(listSummary(PULL_REQUEST_PAGE)).toBe(
       "The first 100 pull requests are shown. More may exist.",
+    );
+  });
+});
+
+describe("opened pull request text", () => {
+  it("names the pull request and the two commits, shortened", () => {
+    const text = describeOpened(5, { base: "a".repeat(40), head: "b".repeat(40) });
+    expect(text).toBe(
+      "Showing pull request #5: the changes from the merge base aaaaaaaaaaaa to bbbbbbbbbbbb.",
     );
   });
 });

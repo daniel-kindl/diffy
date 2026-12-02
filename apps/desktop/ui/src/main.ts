@@ -27,12 +27,14 @@ import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import {
   addProblem,
+  describeOpened,
   describePullRequest,
   describeServer,
   listProblem,
   listSummary,
   plainHttpNote,
   type PullRequestInfo,
+  type PullRequestRevisions,
   type ServerInstance,
 } from "./servers";
 import { overviewText, type Overview } from "./overview";
@@ -1650,6 +1652,35 @@ const prsListButton = document.getElementById("prs-list-button") as HTMLButtonEl
 const prsClose = document.getElementById("prs-close") as HTMLButtonElement | null;
 // Each request has a number, so an older reply cannot replace a newer one.
 let prsSeq = 0;
+// The server and the project of the list that is shown: an Open button uses
+// these, not what the form holds now.
+let prsListed: { url: string; project: string } | undefined;
+
+/** Open a pull request of the list: ask Rust for its two commits in the open
+ * repository, then compare them as the revisions form does. */
+function openPullRequest(number: number): void {
+  const listed = prsListed;
+  if (!listed) return;
+  if (comparisonChangePending) {
+    setPrsStatus("Another change is in progress. Try again in a moment.");
+    return;
+  }
+  setPrsStatus(`Opening pull request #${number}…`);
+  changeComparison(
+    () =>
+      invoke<PullRequestRevisions>("onedev_pull_request_revisions", {
+        input: { url: listed.url, project: listed.project, number },
+      }).then((r) =>
+        invoke<null>("compare_revisions", { base: r.base, head: r.head }).then(() => r),
+      ),
+    (r) => {
+      prsDialog?.close();
+      inputChanged();
+      startRenameSearch(describeOpened(number, r));
+    },
+    (e) => setPrsStatus(`Pull request #${number} was not opened: ${String(e)}`),
+  );
+}
 
 function setPrsStatus(text: string): void {
   if (prsStatus) prsStatus.textContent = text;
@@ -1705,6 +1736,7 @@ document.getElementById("prs-form")?.addEventListener("submit", (event) => {
     return;
   }
   const seq = ++prsSeq;
+  prsListed = { url, project: project.trim() };
   if (prsListButton) prsListButton.disabled = true;
   setPrsStatus("Asking the server…");
   prsList?.replaceChildren();
@@ -1715,7 +1747,14 @@ document.getElementById("prs-form")?.addEventListener("submit", (event) => {
       if (seq !== prsSeq) return;
       for (const p of list) {
         const item = document.createElement("li");
-        item.textContent = describePullRequest(p);
+        const text = document.createElement("span");
+        text.textContent = describePullRequest(p);
+        const open = document.createElement("button");
+        open.type = "button";
+        open.textContent = "Open";
+        open.setAttribute("aria-label", `Open pull request #${p.number}`);
+        open.addEventListener("click", () => openPullRequest(p.number));
+        item.append(text, " ", open);
         prsList?.append(item);
       }
       setPrsStatus(listSummary(list.length));
