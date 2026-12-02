@@ -912,3 +912,45 @@ fn a_mode_change_and_a_type_change_are_changes_like_in_git() {
     expected.sort();
     assert_eq!(changed, expected);
 }
+
+#[test]
+fn a_staged_rename_with_edits_is_one_rename_and_an_unstaged_one_is_not_like_git() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    let text: String = (0..30).map(|i| format!("line {i}\n")).collect();
+    fs::write(p.join("old.txt"), &text).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "c1"]);
+    // Renamed and edited, and staged: Git shows one rename (similarity 50 percent).
+    git(p, &["mv", "old.txt", "new.txt"]);
+    fs::write(p.join("new.txt"), text.replace("line 7", "line seven")).unwrap();
+    git(p, &["add", "new.txt"]);
+    let repo = Repo::discover(p).unwrap();
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    assert_eq!(status, ["new.txt"], "one renamed file, as Git shows it");
+    // Not staged, Git detects no rename: a deleted file and an untracked one.
+    git(p, &["reset", "-q", "--hard", "HEAD"]);
+    fs::remove_file(p.join("old.txt")).unwrap();
+    fs::write(p.join("new.txt"), text.replace("line 7", "line seven")).unwrap();
+    let mut status: Vec<String> = repo
+        .worktree_status()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    status.sort();
+    assert_eq!(status, porcelain_paths(p));
+    assert_eq!(
+        status,
+        ["new.txt", "old.txt"],
+        "no rename without the index, as for Git"
+    );
+}
