@@ -305,6 +305,61 @@ SCENARIO = r"""
     $('servers-close').click(); await sleep(400);
     return (!$('servers').open && $('servers-token').value === '') || 'open: ' + $('servers').open + ' token: ' + $('servers-token').value;
   });
+  await step('the pull requests dialog lists the servers and asks for the project first', async () => {
+    $('prs-open').click(); await sleep(800);
+    if (!$('prs').open) return 'the dialog did not open';
+    if (document.activeElement !== $('prs-project')) return 'the focus is not in the project field: ' + (document.activeElement && document.activeElement.id);
+    const options = Array.from($('prs-server').options).map((o) => o.textContent);
+    const before = called('list_onedev_pull_requests').length;
+    $('prs-list-button').click(); await sleep(400);
+    return (options.length === 2 && options[1].includes('signed out') && $('prs-status').textContent.includes('Type the path')
+      && called('list_onedev_pull_requests').length === before) || options.join('|') + ' / ' + $('prs-status').textContent;
+  });
+  await step('listing sends the server, the project and the open flag and shows the titles as text', async () => {
+    await type($('prs-project'), ' team/app ');
+    $('prs-list-button').click(); await sleep(800);
+    const c = lastCall('list_onedev_pull_requests');
+    const i = c && c.input;
+    const text = $('prs-list').textContent;
+    const ok = i && i.url === 'https://onedev.example' && i.project === 'team/app' && i.open_only === true
+      && text.includes('#5 Fix the parser (open)') && text.includes('<b>Old</b> idea (closed)')
+      && $('prs-list').querySelector('b') === null && $('prs-status').textContent.includes('2 pull requests');
+    return ok || JSON.stringify(c) + ' / ' + text + ' / ' + $('prs-status').textContent;
+  });
+  await step('unchecking Open pull requests only sends open_only false', async () => {
+    $('prs-open-only').click(); await sleep(200);
+    $('prs-list-button').click(); await sleep(800);
+    const c = lastCall('list_onedev_pull_requests');
+    return (c && c.input.open_only === false) || JSON.stringify(c);
+  });
+  await step('after a list the saved servers are read again', async () => {
+    const before = called('list_instances').length;
+    $('prs-list-button').click(); await sleep(800);
+    return called('list_instances').length > before || 'list_instances was not asked again';
+  });
+  await step('a reply that comes after Close is dropped, and the button works when the dialog opens again', async () => {
+    window.__delay = { list_onedev_pull_requests: 1200 };
+    $('prs-list-button').click(); await sleep(200);
+    const offWhileBusy = $('prs-list-button').disabled;
+    $('prs-close').click(); await sleep(200);
+    $('prs-open').click(); await sleep(600);
+    const enabledAgain = !$('prs-list-button').disabled;
+    await sleep(1500);                      // the old reply has arrived by now
+    window.__delay = {};
+    const ok = offWhileBusy && enabledAgain && $('prs-list').children.length === 0 && $('prs-status').textContent === '';
+    return ok || offWhileBusy + ' ' + enabledAgain + ' ' + $('prs-list').children.length + ' / ' + $('prs-status').textContent;
+  });
+  await step('a failed list shows the error and no stale list', async () => {
+    window.__fail = ['list_onedev_pull_requests'];
+    $('prs-list-button').click(); await sleep(800);
+    window.__fail = [];
+    return ($('prs-status').textContent.includes('a test') && $('prs-list').children.length === 0 && !$('prs-list-button').disabled)
+      || $('prs-status').textContent + ' / ' + $('prs-list').children.length;
+  });
+  await step('the pull requests dialog closes and gives the focus back', async () => {
+    $('prs-close').click(); await sleep(400);
+    return (!$('prs').open && document.activeElement === $('prs-open')) || 'open: ' + $('prs').open + ' focus: ' + (document.activeElement && document.activeElement.id);
+  });
   await step('the revision form reports what it compares', async () => {
     $('revisions').open = true;
     await type($('rev-base'), 'main'); await type($('rev-head'), 'topic');

@@ -32,6 +32,9 @@ def make_stub(theme=""):
       { url: 'http://lab.example:6610', provider: 'onedev', version: '17.2.4', user: 'bob', signed_in: false, plain_http: true }],
     add_onedev_instance: { url: 'https://new.example', provider: 'onedev', version: '17.2.4', user: 'eve', signed_in: true, plain_http: false },
     remove_instance: null,
+    list_onedev_pull_requests: [
+      { number: 5, title: 'Fix the parser', open: true },
+      { number: 4, title: '<b>Old</b> idea', open: false }],
     delete_profile: null,
     rename_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40, repository: false, selected_file: null, note: null },
@@ -57,10 +60,12 @@ def make_stub(theme=""):
       // Test flags, set before the page loads: window.__fail names commands that
       // fail, window.__empty empties the lists, window.__longPaths gives long paths.
       if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
+      // window.__delay maps a command to a delay in ms, so a test can close a dialog while a reply is on its way.
+      if (window.__delay && window.__delay[cmd]) await new Promise((r) => setTimeout(r, window.__delay[cmd]));
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };
-        if (cmd === 'list_sessions' || cmd === 'list_profiles' || cmd === 'list_instances') return [];
+        if (cmd === 'list_sessions' || cmd === 'list_profiles' || cmd === 'list_instances' || cmd === 'list_onedev_pull_requests') return [];
         if (cmd === 'review_overview') return { files_total: 0, files_reviewed: 0, findings_total: 0, findings_unresolved: 0, blockers_unresolved: 0, outdated: 0, progress_percent: 0 };
       }
       if (window.__big && cmd === 'current_comparison') {

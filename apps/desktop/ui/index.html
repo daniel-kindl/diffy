@@ -20,6 +20,7 @@
       <button id="swap" type="button">Swap sides</button>
       <button id="paste-open" type="button">Paste text</button>
       <button id="servers-open" type="button">Servers</button>
+      <button id="prs-open" type="button">Pull requests</button>
       <button id="save-session" type="button">Save session</button>
       <select id="sessions" aria-label="Saved sessions" disabled></select>
       <button id="restore-session" type="button" disabled>Restore session</button>
@@ -136,6 +137,24 @@
         <button type="submit" id="servers-add">Add server</button>
         <button type="button" id="servers-close">Close</button>
       </form>
+    </dialog>
+    <dialog id="prs" aria-labelledby="prs-title">
+      <h2 id="prs-title">Pull requests</h2>
+      <form id="prs-form">
+        <label
+          >Server
+          <select id="prs-server"></select
+        ></label>
+        <label
+          >Project path
+          <input id="prs-project" type="text" autocomplete="off" placeholder="team/app"
+        /></label>
+        <label><input id="prs-open-only" type="checkbox" checked /> Open pull requests only</label>
+        <p id="prs-status" role="status"></p>
+        <button type="submit" id="prs-list-button">List pull requests</button>
+        <button type="button" id="prs-close">Close</button>
+      </form>
+      <ul id="prs-list" aria-label="Pull requests"></ul>
     </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
       <details id="revisions">

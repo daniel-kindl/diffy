@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. You can add a OneDev server. Listing and opening its pull requests, the GitHub provider, the publication of findings, the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. You can add a OneDev server and list the pull requests of a project on it. Opening a pull request, the GitHub provider, the publication of findings, the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -98,7 +98,9 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 - One account for each address, and any number of servers. Adding the same address again replaces its token.
 - Diffy does not follow a redirect, so the token cannot go to another host.
 - **Remove** needs a second click. It deletes the token and the entry.
-- A server that rejects the token (401) is not added. The list can show a server as signed out, but nothing calls a server after it is added yet, so nothing sets that state. Listing and opening its pull requests are not built.
+- A server that rejects the token (401) is not added. A saved server that rejects its token later is shown as signed out, and the next good answer signs it in again.
+
+**Pull requests** lists the pull requests of a project on a server that you added. Choose the server and type the path of the project, for example `team/app`. Then choose whether only open pull requests are listed. The list shows the number, the title and the state, and only the first 100. Diffy asks the server with the token from the credential store, so the page never holds the token. A project path must name one project. A path that ends in `/` or has `*` or `?` is refused, because OneDev would match other projects too. Opening a pull request to review it is not built yet.
 
 ## Known limitations
 - `git difftool` passes two paths, so it works with `diffy <local> <remote>`. Set it up once:

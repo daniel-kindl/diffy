@@ -25,7 +25,16 @@ import { selectedIdsForRefresh } from "./findingSelection";
 import { renameText, type RenameOutcome } from "./revisionText";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
-import { addProblem, describeServer, plainHttpNote, type ServerInstance } from "./servers";
+import {
+  addProblem,
+  describePullRequest,
+  describeServer,
+  listProblem,
+  listSummary,
+  plainHttpNote,
+  type PullRequestInfo,
+  type ServerInstance,
+} from "./servers";
 import { overviewText, type Overview } from "./overview";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
@@ -1624,6 +1633,101 @@ document.getElementById("servers-form")?.addEventListener("submit", (event) => {
     .finally(() => {
       setServersBusy(false);
       serversToken?.focus();
+    });
+});
+
+// The pull requests of a project on a server that was added (O-02). Rust
+// asks the server with the token of the credential store: the page has no
+// token here. What the server says (the titles) is shown as text only.
+const prsDialog = document.getElementById("prs") as HTMLDialogElement | null;
+const prsOpen = document.getElementById("prs-open") as HTMLButtonElement | null;
+const prsServer = document.getElementById("prs-server") as HTMLSelectElement | null;
+const prsProject = document.getElementById("prs-project") as HTMLInputElement | null;
+const prsOpenOnly = document.getElementById("prs-open-only") as HTMLInputElement | null;
+const prsStatus = document.getElementById("prs-status");
+const prsList = document.getElementById("prs-list");
+const prsListButton = document.getElementById("prs-list-button") as HTMLButtonElement | null;
+const prsClose = document.getElementById("prs-close") as HTMLButtonElement | null;
+// Each request has a number, so an older reply cannot replace a newer one.
+let prsSeq = 0;
+
+function setPrsStatus(text: string): void {
+  if (prsStatus) prsStatus.textContent = text;
+}
+
+/** Read the saved servers again, so "(signed out)" follows what Rust knows. */
+function refreshPrsServers(): void {
+  invoke<ServerInstance[]>("list_instances")
+    .then(fillPrsServers)
+    .catch((e) => setPrsStatus(String(e)));
+}
+
+function fillPrsServers(list: ServerInstance[]): void {
+  if (!prsServer) return;
+  const before = prsServer.value;
+  prsServer.replaceChildren();
+  for (const server of list) {
+    const option = document.createElement("option");
+    option.value = server.url;
+    option.textContent = server.signed_in ? server.url : `${server.url} (signed out)`;
+    prsServer.append(option);
+  }
+  if (list.some((s) => s.url === before)) prsServer.value = before;
+  if (prsListButton) prsListButton.disabled = list.length === 0;
+  if (list.length === 0) setPrsStatus("No server is added yet. Add one in Servers first.");
+}
+
+prsOpen?.addEventListener("click", () => {
+  if (prsDialog?.open) return;
+  setPrsStatus("");
+  prsList?.replaceChildren();
+  // A request that was on its way when the dialog was closed must not leave
+  // the button off: fillPrsServers sets it again by the number of servers.
+  if (prsListButton) prsListButton.disabled = false;
+  prsDialog?.showModal();
+  prsProject?.focus();
+  refreshPrsServers();
+});
+prsClose?.addEventListener("click", () => prsDialog?.close());
+prsDialog?.addEventListener("close", () => {
+  prsSeq += 1; // a reply that comes later is dropped
+  if (prsListButton) prsListButton.disabled = false;
+  prsOpen?.focus();
+});
+document.getElementById("prs-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!prsDialog?.open) return;
+  const url = prsServer?.value ?? "";
+  const project = prsProject?.value ?? "";
+  const problem = listProblem(url, project);
+  if (problem) {
+    setPrsStatus(problem);
+    return;
+  }
+  const seq = ++prsSeq;
+  if (prsListButton) prsListButton.disabled = true;
+  setPrsStatus("Asking the server…");
+  prsList?.replaceChildren();
+  invoke<PullRequestInfo[]>("list_onedev_pull_requests", {
+    input: { url, project: project.trim(), open_only: prsOpenOnly?.checked ?? false },
+  })
+    .then((list) => {
+      if (seq !== prsSeq) return;
+      for (const p of list) {
+        const item = document.createElement("li");
+        item.textContent = describePullRequest(p);
+        prsList?.append(item);
+      }
+      setPrsStatus(listSummary(list.length));
+    })
+    .catch((e) => {
+      if (seq === prsSeq) setPrsStatus(String(e));
+    })
+    .finally(() => {
+      if (seq !== prsSeq) return;
+      if (prsListButton) prsListButton.disabled = false;
+      // A 401 signs the server out and a good answer signs it in again.
+      refreshPrsServers();
     });
 });
 
