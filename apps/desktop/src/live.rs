@@ -112,6 +112,8 @@ pub fn refresh_in(
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?;
         match guard.as_ref() {
+            // Two commits do not change with the worktree: nothing to read again.
+            Some(state) if state.revisions.is_some() => return Ok(Some(false)),
             Some(state) => state.root.clone(),
             None => return Ok(Some(false)),
         }
@@ -130,7 +132,7 @@ pub fn refresh_in(
             return Ok(Some(false));
         };
         // Another repository may have been opened since the scan.
-        if state.root != root || cancelled() {
+        if state.root != root || state.revisions.is_some() || cancelled() {
             return Ok(None);
         }
         let changed = state.replace_files(files);

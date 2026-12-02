@@ -102,6 +102,18 @@
       </form>
     </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
+      <details id="revisions">
+        <summary>Compare revisions</summary>
+        <form id="revisions-form">
+          <label
+            >Base <input id="rev-base" type="text" placeholder="main, a tag or a commit"
+          /></label>
+          <label>Head <input id="rev-head" type="text" placeholder="HEAD" /></label>
+          <button id="rev-compare" type="submit">Compare</button>
+          <button id="rev-worktree" type="button">Back to the worktree</button>
+          <p id="rev-status" role="status"></p>
+        </form>
+      </details>
       <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
       <label
         >Status

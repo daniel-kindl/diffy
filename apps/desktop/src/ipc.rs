@@ -486,6 +486,19 @@ pub struct RepoState {
     pub files: Vec<ChangedFile>,
     /// The database of the review state. `None` until the app sets it.
     pub db: Option<std::path::PathBuf>,
+    /// `Some` when the repository shows two revisions and not the worktree.
+    pub revisions: Option<Revisions>,
+}
+
+/// Two commits of the repository that are compared (R-01). The ids are the full
+/// ids that the names had when the comparison opened, so a branch that moves
+/// later does not change what is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revisions {
+    pub base: String,
+    pub head: String,
+    /// The old path of each renamed file, by its new path.
+    pub renamed_from: std::collections::HashMap<String, String>,
 }
 
 /// The changed files of the worktree of `root`, with the attribute that marks a
@@ -593,7 +606,78 @@ impl RepoState {
             root,
             files,
             db: None,
+            revisions: None,
         })
+    }
+
+    /// The comparison of two revisions of this repository: a new state with the
+    /// same folder and database and its own review identity. The changed files
+    /// come from the two trees, with exact renames only (Q67). It reads Git only.
+    pub fn compare_revisions(&self, base: &str, head: &str) -> Result<Self, String> {
+        let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        let base = repo
+            .resolve_commit(base.trim())
+            .map_err(|e| format!("{base}: {e}"))?;
+        let head = repo
+            .resolve_commit(head.trim())
+            .map_err(|e| format!("{head}: {e}"))?;
+        let changes = repo.changes(&base, &head).map_err(|e| e.to_string())?;
+        let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
+        let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
+            eprintln!("diffy: the attributes are not used: {e}");
+            std::collections::HashMap::new()
+        });
+        let mut renamed_from = std::collections::HashMap::new();
+        let files = changes
+            .into_iter()
+            .map(|c| {
+                let status = match &c.kind {
+                    diffy_git::ChangeKind::Added => Status::Added,
+                    diffy_git::ChangeKind::Deleted => Status::Deleted,
+                    diffy_git::ChangeKind::Modified => Status::Modified,
+                    diffy_git::ChangeKind::Renamed { from } => {
+                        renamed_from.insert(c.path.clone(), from.clone());
+                        Status::Renamed
+                    }
+                };
+                ChangedFile {
+                    generated_attribute: attributes.get(&c.path).copied().flatten(),
+                    path: c.path,
+                    status,
+                    reviewed: false,
+                }
+            })
+            .collect();
+        static NEXT_REVIEW_KEY: AtomicU64 = AtomicU64::new(1 << 32);
+        Ok(Self {
+            review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
+            root: self.root.clone(),
+            files,
+            db: self.db.clone(),
+            revisions: Some(Revisions {
+                base,
+                head,
+                renamed_from,
+            }),
+        })
+    }
+
+    /// The worktree comparison of this repository again, with the same folder and
+    /// database.
+    pub fn back_to_worktree(&self) -> Result<Self, String> {
+        let mut state = Self::open(&self.root)?;
+        state.db = self.db.clone();
+        Ok(state)
+    }
+
+    /// The bytes of a changed file on the head side: the file in the worktree, or
+    /// the file in the head commit when two revisions are compared. `None` when
+    /// the file does not exist there.
+    pub fn current_bytes(&self, repo: &Repo, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match &self.revisions {
+            Some(r) => repo.read_file(&r.head, path).map_err(|e| e.to_string()),
+            None => repo.read_worktree_file(path).map_err(|e| e.to_string()),
+        }
     }
 
     /// Read the changed files again. The review key and the database stay, so
@@ -618,6 +702,31 @@ impl RepoState {
             return Err(format!("{path} is not a changed file"));
         }
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        if let Some(r) = &self.revisions {
+            // Two revisions: both sides come from the commits, and a renamed
+            // file has its old path on the base side.
+            let from = r.renamed_from.get(path).map_or(path, String::as_str);
+            let short = |id: &str| id.chars().take(7).collect::<String>();
+            let base = repo
+                .read_file(&r.base, from)
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            let head = repo
+                .read_file(&r.head, path)
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            return Ok(Session::new(
+                Snapshot::new(
+                    diffy_comparison::Source::GitObject(format!("{}:{from}", short(&r.base))),
+                    base,
+                ),
+                Snapshot::new(
+                    diffy_comparison::Source::GitObject(format!("{}:{path}", short(&r.head))),
+                    head,
+                ),
+            )
+            .with_repo_path(path));
+        }
         // A submodule is compared by its commit, as `git diff` shows it. A side
         // that is not a submodule keeps its own content: a submodule that was
         // replaced by a file, or a file by a submodule, shows both as they are.

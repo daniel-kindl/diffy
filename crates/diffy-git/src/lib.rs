@@ -159,6 +159,15 @@ impl Repo {
         Ok(self.inner.head_id().ok().map(|id| id.to_string()))
     }
 
+    /// The full id of the commit that a revision names (a branch, a tag, an
+    /// abbreviated id or an expression such as `HEAD~2`). A name that is not a
+    /// commit, or that does not exist, is an error.
+    pub fn resolve_commit(&self, rev: &str) -> Result<String, GitError> {
+        let id = self.inner.rev_parse_single(rev).map_err(err)?;
+        let commit = id.object().map_err(err)?.peel_to_commit().map_err(err)?;
+        Ok(commit.id().to_string())
+    }
+
     fn tree(&self, rev: &str) -> Result<gix::Tree<'_>, GitError> {
         self.inner
             .rev_parse_single(rev)

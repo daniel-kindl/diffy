@@ -88,6 +88,9 @@ fn db_path(r: &RepoState) -> Result<&std::path::Path, String> {
 }
 
 fn head_commit(r: &RepoState) -> Result<String, String> {
+    if let Some(revisions) = &r.revisions {
+        return Ok(revisions.head.clone());
+    }
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     // An unborn branch has no commit: the revision is empty then.
     Ok(repo
@@ -97,23 +100,24 @@ fn head_commit(r: &RepoState) -> Result<String, String> {
 }
 
 fn repository_id(r: &RepoState) -> RepositoryId {
-    RepositoryId(
-        r.root
-            .canonicalize()
-            .unwrap_or_else(|_| r.root.clone())
-            .display()
-            .to_string(),
-    )
+    let root = r
+        .root
+        .canonicalize()
+        .unwrap_or_else(|_| r.root.clone())
+        .display()
+        .to_string();
+    // A comparison of two revisions has its own review, apart from the worktree's.
+    RepositoryId(match &r.revisions {
+        Some(v) => format!("{root}@{}..{}", v.base, v.head),
+        None => root,
+    })
 }
 
 /// The content identity of a worktree file now. A missing file has the identity
 /// of empty content, so a deleted file can be reviewed.
 fn content_id(r: &RepoState, path: &str) -> Result<ContentId, String> {
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
-    let bytes = repo
-        .read_worktree_file(path)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
+    let bytes = r.current_bytes(&repo, path)?.unwrap_or_default();
     Ok(Snapshot::new(Source::File(path.to_owned()), bytes).id())
 }
 
@@ -161,10 +165,7 @@ pub fn reviewed_paths(r: &RepoState) -> Result<HashSet<String>, String> {
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     let mut out = HashSet::new();
     for (path, saved) in marked {
-        let bytes = repo
-            .read_worktree_file(path)
-            .map_err(|e| e.to_string())?
-            .unwrap_or_default();
+        let bytes = r.current_bytes(&repo, path)?.unwrap_or_default();
         if Snapshot::new(Source::File(path.to_owned()), bytes).id() == saved {
             out.insert(path.to_owned());
         }
@@ -355,10 +356,7 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
     // file has no lines: neither is judged by its length.
     let mut lengths = std::collections::HashMap::new();
     for f in &r.files {
-        let bytes = repo
-            .read_worktree_file(&f.path)
-            .map_err(|e| e.to_string())?
-            .unwrap_or_default();
+        let bytes = r.current_bytes(&repo, &f.path)?.unwrap_or_default();
         if f.status != diffy_review::explorer::Status::Deleted && !bytes.contains(&0) {
             lengths.insert(f.path.clone(), line_count(&bytes));
         }
@@ -400,6 +398,7 @@ pub fn review_overview(state: tauri::State<'_, Repository>) -> Result<Option<Ove
             root: r.root.clone(),
             files: r.files.clone(),
             db: r.db.clone(),
+            revisions: r.revisions.clone(),
         })
     };
     copy.as_ref().map(overview_of).transpose()
