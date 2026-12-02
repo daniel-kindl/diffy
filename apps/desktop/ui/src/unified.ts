@@ -33,6 +33,20 @@ export function unifiedLines(base: string, head: string, hunks: readonly Hunk[])
       i++;
       j++;
     }
+    if (h.ignored) {
+      // Blank lines only: shown as context, with the head text.
+      const n = h.base.end - h.base.start;
+      for (let k = 0; j < h.head.end; k++, j++) {
+        out.push({
+          kind: "context",
+          text: b[j] ?? "",
+          base: k < n ? h.base.start + k + 1 : null,
+          head: j + 1,
+        });
+      }
+      i = h.base.end;
+      continue;
+    }
     for (; i < h.base.end; i++) {
       out.push({ kind: "removed", text: a[i] ?? "", base: i + 1, head: null });
     }

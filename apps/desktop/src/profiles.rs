@@ -17,6 +17,7 @@ pub struct ProfileDto {
     pub name: String,
     pub whitespace: &'static str,
     pub ignore_cr: bool,
+    pub ignore_blank_lines: bool,
     pub intraline: &'static str,
     pub collapse: bool,
 }
@@ -27,6 +28,7 @@ pub struct SaveProfile {
     pub name: String,
     pub whitespace: String,
     pub ignore_cr: bool,
+    pub ignore_blank_lines: bool,
     pub intraline: String,
     pub collapse: bool,
 }
@@ -49,6 +51,7 @@ fn dto(p: &Profile) -> ProfileDto {
         name: p.name.clone(),
         whitespace: whitespace_label(p.whitespace),
         ignore_cr: p.ignore_cr_at_eol,
+        ignore_blank_lines: p.ignore_blank_lines,
         intraline: mode_label(p.intraline),
         collapse: p.collapse_unchanged,
     }
@@ -74,6 +77,7 @@ pub fn save_in(db: &Path, input: &SaveProfile) -> Result<(), String> {
         name: name.to_owned(),
         whitespace: parse_whitespace(&input.whitespace)?,
         ignore_cr_at_eol: input.ignore_cr,
+        ignore_blank_lines: input.ignore_blank_lines,
         intraline: parse_mode(&input.intraline)?,
         collapse_unchanged: input.collapse,
         ..Profile::default()
@@ -103,6 +107,7 @@ pub fn apply_in(open: &Open, db: Option<&Path>, name: Option<&str>) -> Result<Ap
     let comparison = with_session(open, |s| {
         s.set_whitespace(profile.whitespace);
         s.set_ignore_cr(profile.ignore_cr_at_eol);
+        s.set_ignore_blank_lines(profile.ignore_blank_lines);
         s.comparison()
     })?;
     Ok(Applied {
@@ -160,6 +165,7 @@ mod tests {
             name: name.into(),
             whitespace: "amount".into(),
             ignore_cr: true,
+            ignore_blank_lines: true,
             intraline: "character".into(),
             collapse: false,
         }
@@ -176,6 +182,7 @@ mod tests {
                 name: "quiet".into(),
                 whitespace: "amount",
                 ignore_cr: true,
+                ignore_blank_lines: true,
                 intraline: "character",
                 collapse: false,
             }]

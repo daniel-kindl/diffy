@@ -27,7 +27,11 @@ export function viewKey(labels: readonly (string | undefined)[], unified: boolea
 
 /** The identity of the changes: two loads with the same hunks fold the same runs. */
 export function hunksKey(hunks: readonly Hunk[]): string {
-  return hunks.map((h) => `${h.base.start}-${h.base.end}:${h.head.start}-${h.head.end}`).join(",");
+  return hunks
+    .map(
+      (h) => `${h.base.start}-${h.base.end}:${h.head.start}-${h.head.end}${h.ignored ? "i" : ""}`,
+    )
+    .join(",");
 }
 
 /** The scroll to restore for a new load, or 0 when it is another place. */

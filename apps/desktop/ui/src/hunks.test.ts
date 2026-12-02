@@ -73,3 +73,26 @@ describe("gaps", () => {
     expect(last.base.end + offsetBase).toBe(last.head.end + offsetHead);
   });
 });
+
+describe("ignored hunks (blank lines only)", () => {
+  const hunks: Hunk[] = [
+    { base: { start: 1, end: 1 }, head: { start: 1, end: 3 }, ignored: true },
+    { base: { start: 5, end: 6 }, head: { start: 7, end: 8 } },
+  ];
+
+  it("gives an ignored hunk no change mark", () => {
+    const d = decorations(hunks);
+    expect(d.left).toEqual([{ startLine: 6, endLine: 6, kind: "modified" }]);
+    expect(d.right).toEqual([{ startLine: 8, endLine: 8, kind: "modified" }]);
+  });
+
+  it("still gives the blank space that aligns the two sides", () => {
+    expect(gaps(hunks)).toContainEqual({ side: "base", afterLine: 1, lines: 2 });
+  });
+
+  it("skips an ignored hunk when it goes to the next change", () => {
+    expect(nextHunkLine(hunks, 0, 1)).toBe(8);
+    expect(nextHunkLine(hunks, 8, 1)).toBe(8);
+    expect(nextHunkLine([hunks[0] as Hunk], 0, 1)).toBeUndefined();
+  });
+});

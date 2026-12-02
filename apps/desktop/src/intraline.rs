@@ -50,6 +50,10 @@ pub fn marks(base: &str, head: &str, hunks: &[HunkDto], mode: Intraline) -> Vec<
     let mut out = Vec::new();
     let mut pairs = 0;
     for h in hunks {
+        // A hunk of blank lines only is not shown as a change: no mark inside it.
+        if h.ignored {
+            continue;
+        }
         let removed = (h.base.end - h.base.start) as usize;
         let added = (h.head.end - h.head.start) as usize;
         for k in 0..removed.min(added) {
@@ -112,6 +116,7 @@ mod tests {
 
     fn hunk(b: (u32, u32), h: (u32, u32)) -> HunkDto {
         HunkDto {
+            ignored: false,
             base: Range {
                 start: b.0,
                 end: b.1,
@@ -153,6 +158,14 @@ mod tests {
         let h = [hunk((1, 2), (1, 2))];
         assert!(marks("a\nb\n", "a\nc\n", &h, Intraline::Off).is_empty());
         assert!(marks("a\n", "a\nb\n", &[hunk((1, 1), (1, 2))], Intraline::Word).is_empty());
+    }
+
+    #[test]
+    fn an_ignored_hunk_has_no_marks() {
+        let mut ignored = hunk((1, 2), (1, 2));
+        ignored.ignored = true;
+        let m = marks(" \n", "\t\n", &[ignored], Intraline::Character);
+        assert!(m.is_empty());
     }
 
     #[test]
