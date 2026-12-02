@@ -70,8 +70,12 @@ jobs:
         run: |
           python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/server.log" 2>&1 &
           server=$!
-          sleep 2
+          # Wait for the server, for 20 seconds at most.
+          for _ in $(seq 1 40); do
+            curl -fsS -o /dev/null http://127.0.0.1:8765/ && break
+            sleep 0.5
+          done
           code=0
           xvfb-run -a python3 tools/axe_check.py http://127.0.0.1:8765/ || code=$?
-          kill "$server"
+          kill "$server" || true
           exit "$code"
