@@ -457,3 +457,21 @@ fn an_lfs_file_in_the_worktree_is_compared_by_its_pointer() {
     assert!(repo.lfs_worktree_unchanged("../x", &pointer).is_err());
     assert!(!repo.lfs_worktree_unchanged("big.bin", b"text\n").unwrap());
 }
+
+#[test]
+fn a_smudged_lfs_file_is_hashed_once_while_it_does_not_change() {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    let content = vec![b'z'; 3000];
+    let pointer = diffy_git::lfs_pointer(&content);
+    fs::write(d.path().join("f.bin"), &content).unwrap();
+    let repo = Repo::discover(d.path()).unwrap();
+    assert!(repo.lfs_worktree_unchanged("f.bin", &pointer).unwrap());
+    // The same answer again, from the cache, and a change is seen: the size
+    // is part of the key, and a file that grew is not equal.
+    assert!(repo.lfs_worktree_unchanged("f.bin", &pointer).unwrap());
+    let mut longer = content.clone();
+    longer.push(b'!');
+    fs::write(d.path().join("f.bin"), &longer).unwrap();
+    assert!(!repo.lfs_worktree_unchanged("f.bin", &pointer).unwrap());
+}

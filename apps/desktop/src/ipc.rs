@@ -555,17 +555,30 @@ fn lfs_file_is_unchanged(
 /// The limitation of a file that a filter driver changes when Git reads it: the
 /// content diff is not shown (Q63). `None` for a file without a filter.
 fn filter_limitation(repo: &Repo, path: &str) -> Option<String> {
-    let filters = repo.filter_attribute(&[path.to_owned()]).ok()?;
+    let filters = match repo.filter_attribute(&[path.to_owned()]) {
+        Ok(filters) => filters,
+        Err(e) => {
+            eprintln!("diffy: the filter attribute of {path} is not used: {e}");
+            return None;
+        }
+    };
     let name = filters.get(path)?.as_deref()?;
-    Some(if name == "lfs" {
-        format!(
-            "{path} is stored with Git LFS and it changed. Diffy compares the LFS pointer and shows no content diff."
-        )
+    if name == "lfs" {
+        // A file that was committed before LFS tracking has a real blob in
+        // HEAD, so a content diff is still possible.
+        if let Ok(Some(stored)) = repo.read_file("HEAD", path)
+            && !diffy_git::is_lfs_pointer(&stored)
+        {
+            return None;
+        }
+        Some(format!(
+            "{path} is stored with Git LFS. Diffy compares the LFS pointer and shows no content diff."
+        ))
     } else {
-        format!(
+        Some(format!(
             "{path} has the filter driver {name}, which changes it when Git reads it. Diffy runs no filter and shows no content diff."
-        )
-    })
+        ))
+    }
 }
 
 impl RepoState {
@@ -706,6 +719,28 @@ mod repo_path_tests {
         assert!(other.contains("filter driver secret"), "{other}");
         // A file without a filter opens as before.
         assert!(state.session_for("a.txt").is_ok());
+    }
+
+    #[test]
+    fn a_new_lfs_file_is_listed_and_an_lfs_path_without_a_pointer_still_has_a_diff() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        // old.bin was committed as plain text, before the LFS attribute.
+        std::fs::write(dir.join("old.bin"), "one\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "first"]);
+        std::fs::write(dir.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        std::fs::write(dir.join("old.bin"), "two\n").unwrap();
+        std::fs::write(dir.join("new.bin"), "x").unwrap();
+        let state = RepoState::open(dir).unwrap();
+        let mut paths: Vec<&str> = state.files.iter().map(|f| f.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, [".gitattributes", "new.bin", "old.bin"]);
+        // The new file has no stored blob: it shows the limitation. The old
+        // file has a real blob in HEAD, so its diff opens.
+        assert!(state.session_for("new.bin").is_err());
+        assert!(state.session_for("old.bin").is_ok());
     }
 }
 

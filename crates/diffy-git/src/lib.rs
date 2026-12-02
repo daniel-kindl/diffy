@@ -356,12 +356,22 @@ impl Repo {
         if len != size {
             return Ok(false);
         }
+        // The result of a file that did not change is kept, so a refresh does not
+        // hash it again (a repeated scan would read each large file each time).
+        let modified = file.metadata().map_err(err)?.modified().map_err(err)?;
+        let key = (real.clone(), modified, len, oid.clone());
+        if let Some(known) = lfs_cache().lock().ok().and_then(|c| c.get(&key).copied()) {
+            return Ok(known);
+        }
         use sha2::{Digest, Sha256};
         let mut hasher = Sha256::new();
         let mut buffer = vec![0u8; 1 << 20];
+        // Read at most one byte more than the stored size: a file that another
+        // process keeps appending to ends the loop and is changed.
+        let mut limited = file.take(size + 1);
         let mut read_total = 0u64;
         loop {
-            let n = file.read(&mut buffer).map_err(err)?;
+            let n = limited.read(&mut buffer).map_err(err)?;
             if n == 0 {
                 break;
             }
@@ -373,7 +383,14 @@ impl Repo {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        Ok(read_total == size && hex == oid)
+        let same = read_total == size && hex == oid;
+        if let Ok(mut cache) = lfs_cache().lock() {
+            if cache.len() >= 4096 {
+                cache.clear();
+            }
+            cache.insert(key, same);
+        }
+        Ok(same)
     }
 
     /// Refuse an attribute file that a hostile repository could use to stall the
@@ -515,6 +532,19 @@ fn entry(map: &mut BTreeMap<String, WorktreeEntry>, path: String) -> &mut Worktr
         unstaged: None,
         untracked: false,
     })
+}
+
+type LfsKey = (std::path::PathBuf, std::time::SystemTime, u64, String);
+
+fn lfs_cache() -> &'static std::sync::Mutex<std::collections::HashMap<LfsKey, bool>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<LfsKey, bool>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Are these bytes a Git LFS pointer of version 1?
+pub fn is_lfs_pointer(bytes: &[u8]) -> bool {
+    parse_lfs_pointer(bytes).is_some()
 }
 
 const LFS_VERSION: &str = "https://git-lfs.github.com/spec/v1";
