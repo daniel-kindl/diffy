@@ -293,6 +293,29 @@ impl Tabs {
                 return Ok(false);
             }
         }
+        // The active tab shows nothing (an app started with no input, or a tab just
+        // opened): the input fills it, and no empty tab is left behind.
+        let empty = {
+            let repo = repository
+                .lock()
+                .map_err(|_| "the repository is locked".to_owned())?;
+            let current = open
+                .0
+                .lock()
+                .map_err(|_| "the session is locked".to_owned())?;
+            repo.is_none() && current.is_none()
+        };
+        if empty {
+            put_active(
+                repository,
+                open,
+                Stash {
+                    session,
+                    repository: new_repository,
+                },
+            )?;
+            return Ok(true);
+        }
         let kept = take_active(repository, open)?;
         let active = list.active;
         if let Some(t) = list.tabs.iter_mut().find(|t| t.id == active) {
@@ -639,6 +662,32 @@ mod tests {
         assert!(
             titles[1].0.starts_with("project: ") && titles[1].0.contains(".."),
             "{titles:?}"
+        );
+    }
+
+    #[test]
+    fn an_input_from_outside_fills_an_empty_active_tab_and_leaves_no_empty_tab() {
+        let f = fixture();
+        // Nothing is open (the app started with no input): the input fills the tab.
+        assert!(
+            f.tabs
+                .open_in_tab(&f.repository, &f.open, Some(files("/a", "/b")), None)
+                .unwrap()
+        );
+        assert_eq!(f.titles(), [("a \u{2194} b".to_owned(), true)]);
+        // A new tab is empty, so the next input fills it too, not a third tab.
+        f.tabs.new_tab(&f.repository, &f.open).unwrap();
+        assert!(
+            f.tabs
+                .open_in_tab(&f.repository, &f.open, Some(files("/c", "/d")), None)
+                .unwrap()
+        );
+        assert_eq!(
+            f.titles(),
+            [
+                ("a \u{2194} b".to_owned(), false),
+                ("c \u{2194} d".to_owned(), true)
+            ]
         );
     }
 }

@@ -300,6 +300,14 @@ pub fn refresh_now<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     refresh_and_tell(app, generation, true);
 }
 
+impl Live {
+    /// The live status, or `None` when nothing is watched.
+    #[cfg(test)]
+    pub fn status(&self) -> Option<LiveDto> {
+        self.state.lock().ok()?.as_ref().map(LiveState::dto)
+    }
+}
+
 /// Watch nothing: the refresh jobs are made stale, the status is cleared and the
 /// page hides its live controls. For an active tab that shows no repository.
 pub fn stop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
