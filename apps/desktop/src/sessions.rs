@@ -5,7 +5,7 @@
 
 use crate::cli;
 use crate::intraline::parse_mode;
-use crate::ipc::{Open, Session, Side};
+use crate::ipc::{Open, Revisions, Session, Side};
 use diffy_comparison::profile::{Intraline, Profile};
 use diffy_storage::sessions::{self, InputStatus, Navigation, SavedSession};
 use serde::{Deserialize, Serialize};
@@ -118,14 +118,28 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
     let (left, right) = session
         .file_inputs()
         .ok_or("only a comparison of two files can be saved")?;
-    save_row(db, input, session, left, right, None)
+    save_row(db, input, session, left, right, None, String::new())
 }
 
 /// Save the review of a repository: the repository folder and the changed file
 /// that is open, with the view settings. The two sources are the repository
 /// marker, so no migration is needed (provisional, see `REPOSITORY_MARKER`).
+/// The baseline of a repository session: empty for the worktree (against `HEAD`),
+/// or the two commits of a comparison of two revisions, as `base..head` (full ids).
+fn baseline_of(revisions: Option<&Revisions>) -> String {
+    revisions.map_or_else(String::new, |v| format!("{}..{}", v.base, v.head))
+}
+
+/// The two commits of a saved baseline, if it names two revisions.
+fn revisions_of(baseline: &str) -> Option<(&str, &str)> {
+    baseline
+        .split_once("..")
+        .filter(|(b, h)| !b.is_empty() && !h.is_empty())
+}
+
 pub fn save_repo_in(
     root: &Path,
+    revisions: Option<&Revisions>,
     session: &Session,
     db: &Path,
     input: &SaveInput,
@@ -144,6 +158,7 @@ pub fn save_repo_in(
         source.clone(),
         source,
         Some(file.to_owned()),
+        baseline_of(revisions),
     )
 }
 
@@ -154,6 +169,7 @@ fn save_row(
     left: sessions::SavedInput,
     right: sessions::SavedInput,
     selected_file: Option<String>,
+    baseline: String,
 ) -> Result<i64, String> {
     let name = clean_name(&input.name)?;
     if input.view != "side" && input.view != "unified" {
@@ -175,7 +191,7 @@ fn save_row(
             generated_globs: crate::ipc::clean_globs(&input.generated_globs)?,
             ..Profile::default()
         },
-        baseline: String::new(),
+        baseline,
         navigation: Navigation {
             selected_file,
             scroll_line: input.scroll_line.min(MAX_SCROLL_LINE),
@@ -312,11 +328,23 @@ pub fn restore_any_in(
     }
     let mut state = crate::ipc::RepoState::open(Path::new(&root))?;
     state.db = Some(db.to_path_buf());
+    let mut note = None;
+    // A baseline of two commits opens that comparison again. If a commit is gone,
+    // the worktree shows and the note says so.
+    if let Some((base, head)) = revisions_of(&r.session.baseline) {
+        match state.compare_revisions(base, head) {
+            Ok(compared) => state = compared,
+            Err(e) => {
+                note = Some(format!(
+                    "The two revisions of this session could not be opened ({e}): the worktree is shown"
+                ));
+            }
+        }
+    }
     // The open comparison belongs to the repository: build the new one first,
     // then replace both at once. With no file to open there is no comparison,
     // so the file list of this repository is never shown with a file of another.
     let mut selected_file = None;
-    let mut note = None;
     let mut new_open = None;
     if let Some(file) = &nav.selected_file {
         if state.files.iter().any(|f| f.path == *file) {
@@ -383,7 +411,7 @@ pub fn save_session(
         .lock()
         .map_err(|_| "the repository is locked".to_owned())?
         .as_ref()
-        .map(|r| (r.root.clone(), r.revisions.is_some()));
+        .map(|r| (r.root.clone(), r.revisions.clone()));
     let guard = open
         .0
         .lock()
@@ -391,13 +419,9 @@ pub fn save_session(
     let session = guard.as_ref().ok_or("no comparison is open")?;
     // A changed file of a repository is saved as a repository review.
     if session.repo_path().is_some() {
-        let (root, comparing_revisions) = root.ok_or("the repository is not open")?;
-        // A saved repository session reopens the worktree, so a comparison of two
-        // revisions cannot be saved yet: it would restore as another comparison.
-        if comparing_revisions {
-            return Err("a comparison of two revisions cannot be saved yet".to_owned());
-        }
-        return save_repo_in(&root, session, &path, &input);
+        let (root, revisions) = root.ok_or("the repository is not open")?;
+        // The two commits of a comparison of two revisions are the baseline.
+        return save_repo_in(&root, revisions.as_ref(), session, &path, &input);
     }
     save_in(session, &path, &input)
 }
@@ -764,6 +788,119 @@ mod tests {
         (d, state)
     }
 
+    /// A repository with two commits and a change in the worktree.
+    fn repo_with_two_commits() -> (tempfile::TempDir, crate::ipc::RepoState) {
+        let d = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(d.path())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(d.path().join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "c1"]);
+        fs::write(d.path().join("a.txt"), "two\n").unwrap();
+        git(&["commit", "-q", "-am", "c2"]);
+        fs::write(d.path().join("a.txt"), "worktree\n").unwrap();
+        let state = crate::ipc::RepoState::open(d.path()).unwrap();
+        (d, state)
+    }
+
+    #[test]
+    fn a_comparison_of_two_revisions_is_saved_with_its_baseline_and_restored() {
+        let (_d, state) = repo_with_two_commits();
+        let compared = state.compare_revisions("HEAD~1", "HEAD").unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let id = save_repo_in(
+            &compared.root,
+            compared.revisions.as_ref(),
+            &compared.session_for("a.txt").unwrap(),
+            &db,
+            &input("revisions"),
+        )
+        .unwrap();
+        // A fresh start: the two commits come back, not the worktree.
+        let open = Open::default();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&open, &repository, &db, id, || {}).unwrap();
+        assert!(r.restored && r.repository, "{r:?}");
+        assert_eq!(r.note, None);
+        assert_eq!(r.selected_file.as_deref(), Some("a.txt"));
+        let guard = repository.lock().unwrap();
+        let restored = guard.as_ref().unwrap();
+        assert_eq!(restored.revisions, compared.revisions);
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!((c.base.as_str(), c.head.as_str()), ("one\n", "two\n"));
+    }
+
+    #[test]
+    fn a_session_of_two_revisions_whose_commit_is_gone_shows_the_worktree_and_says_so() {
+        let (_d, state) = repo_with_two_commits();
+        let missing = crate::ipc::Revisions {
+            base: "0".repeat(40),
+            head: "1".repeat(40),
+            renamed_from: std::collections::HashMap::new(),
+        };
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let id = save_repo_in(
+            &state.root,
+            Some(&missing),
+            &state.session_for("a.txt").unwrap(),
+            &db,
+            &input("gone"),
+        )
+        .unwrap();
+        let open = Open::default();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&open, &repository, &db, id, || {}).unwrap();
+        assert!(r.restored, "the worktree is shown");
+        assert!(
+            r.note
+                .as_deref()
+                .is_some_and(|n| n.contains("could not be opened")),
+            "{:?}",
+            r.note
+        );
+        assert!(
+            repository
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .revisions
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_baseline_text_is_two_commits_or_empty() {
+        assert_eq!(baseline_of(None), "");
+        assert_eq!(revisions_of(""), None);
+        assert_eq!(revisions_of("abc..def"), Some(("abc", "def")));
+        assert_eq!(revisions_of("..def"), None);
+        assert_eq!(revisions_of("abc.."), None);
+        assert_eq!(revisions_of("HEAD"), None);
+    }
+
     #[test]
     fn a_repository_review_is_saved_and_restored_with_its_selected_file() {
         let (d, state) = repo_with_changes();
@@ -771,7 +908,7 @@ mod tests {
         let db = db_dir.path().join("db");
         let mut shown = state.session_for("b.txt").unwrap();
         shown.set_whitespace(diffy_comparison::profile::Whitespace::All);
-        let id = save_repo_in(&state.root, &shown, &db, &input("review")).unwrap();
+        let id = save_repo_in(&state.root, None, &shown, &db, &input("review")).unwrap();
         // A fresh start: nothing is open.
         let open = Open::default();
         let repository = Mutex::new(None);
@@ -811,6 +948,7 @@ mod tests {
         let db = db_dir.path().join("db");
         let id = save_repo_in(
             &state.root,
+            None,
             &state.session_for("b.txt").unwrap(),
             &db,
             &input("r"),
@@ -838,6 +976,7 @@ mod tests {
         let db = db_dir.path().join("db");
         let id = save_repo_in(
             &state.root,
+            None,
             &state.session_for("a.txt").unwrap(),
             &db,
             &input("r"),
@@ -865,7 +1004,8 @@ mod tests {
         assert!(r.restored && !r.repository && r.selected_file.is_none());
         // A comparison that is not a file of a repository has no repository to save.
         let guard = open.0.lock().unwrap();
-        let e = save_repo_in(d.path(), guard.as_ref().unwrap(), &db, &input("x")).unwrap_err();
+        let e =
+            save_repo_in(d.path(), None, guard.as_ref().unwrap(), &db, &input("x")).unwrap_err();
         assert!(e.contains("no changed file of a repository"), "{e}");
     }
 
