@@ -12,7 +12,14 @@ import "monaco-editor/editor/contrib/readOnlyMessage/browser/contribution.js";
 import "./grammars";
 import { asHex, buildTheme } from "./monacoTheme";
 import { selectionToLines, selectionToRows } from "./selection";
-import { decorations, gaps, nextHunkLine, type Hunk, type LineDecoration } from "./hunks";
+import {
+  describeCaret,
+  decorations,
+  gaps,
+  nextHunkLine,
+  type Hunk,
+  type LineDecoration,
+} from "./hunks";
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
@@ -171,6 +178,22 @@ function pageOwnsKey(e: KeyboardEvent): boolean {
   return !(e.target as Element | null)?.closest?.(".find-widget");
 }
 
+// The caret line for a screen reader (Q85): the page sets a function that writes it
+// into a polite live region. The editors call it when the caret moves, so it is
+// debounced, and only for an editor that has the focus (a restored cursor after a
+// refresh is not announced).
+let caretAnnouncer: ((text: string) => void) | undefined;
+let caretTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function setCaretAnnouncer(announce: ((text: string) => void) | undefined): void {
+  caretAnnouncer = announce;
+}
+
+function announceCaret(text: string): void {
+  clearTimeout(caretTimer);
+  caretTimer = setTimeout(() => caretAnnouncer?.(text), 150);
+}
+
 /**
  * Show a comparison: raw text of each side and the canonical hunks. Long
  * unchanged runs collapse to a marker row (Q82). A click on a marker, or Enter
@@ -218,6 +241,9 @@ export function showComparison(
           editor.focus();
         });
       },
+      // The change kind of a line comes from the hunks of the files, not from the
+      // collapsed rows.
+      hunks,
     );
     view.setIntraline(marks);
     return view;
@@ -267,6 +293,7 @@ function buildEditors(
   path: string,
   collapsed: ReturnType<typeof collapseSideBySide> | undefined,
   expand: (run: number, line: number, side: "left" | "right") => void,
+  changes: readonly Hunk[] = hunks,
 ): ComparisonView {
   const left = create(leftEl, base, "Base", path, true);
   const right = create(rightEl, head, "Head", path, true);
@@ -378,6 +405,20 @@ function buildEditors(
     Array.from({ length: text.split("\n").length }, (_, i) => i + 1);
   const baseNumbers = collapsed?.baseNumbers ?? identity(base);
   const headNumbers = collapsed?.headNumbers ?? identity(head);
+  const announce = (side: "base" | "head", row: number) => {
+    const line = (side === "base" ? baseNumbers : headNumbers)[row - 1];
+    announceCaret(line == null ? "Folded unchanged lines" : describeCaret(side, line, changes));
+  };
+  left.onDidChangeCursorPosition((e) => {
+    if (left.hasTextFocus()) announce("base", e.position.lineNumber);
+  });
+  right.onDidChangeCursorPosition((e) => {
+    if (right.hasTextFocus()) announce("head", e.position.lineNumber);
+  });
+  // An editor that takes the focus says where its caret is, also after a jump
+  // that set the position before the focus came (the next change key).
+  left.onDidFocusEditorText(() => announce("base", left.getPosition()?.lineNumber ?? 1));
+  right.onDidFocusEditorText(() => announce("head", right.getPosition()?.lineNumber ?? 1));
   const intraLeft = left.createDecorationsCollection();
   const intraRight = right.createDecorationsCollection();
   return {
@@ -569,6 +610,24 @@ export function showUnified(
     }
   };
   document.addEventListener("keydown", onKey, true);
+  const announceRow = (row: number) => {
+    const l = lines[row - 1];
+    if (!l) return;
+    // A removed row is a line of the base, an added row one of the head.
+    announceCaret(
+      l.kind === "removed" && l.base != null
+        ? `Base, line ${String(l.base)}, removed`
+        : l.kind === "added" && l.head != null
+          ? `Head, line ${String(l.head)}, added`
+          : l.head != null
+            ? `Head, line ${String(l.head)}, unchanged`
+            : "Folded unchanged lines",
+    );
+  };
+  editor.onDidChangeCursorPosition((e) => {
+    if (editor.hasTextFocus()) announceRow(e.position.lineNumber);
+  });
+  editor.onDidFocusEditorText(() => announceRow(editor.getPosition()?.lineNumber ?? 1));
   const intra = editor.createDecorationsCollection();
   return {
     editor,

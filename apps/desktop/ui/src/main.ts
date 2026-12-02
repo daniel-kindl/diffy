@@ -1,7 +1,14 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { onGoToLine, setEditorTheme, showComparison, showUnified, type GoToResult } from "./editor";
+import {
+  onGoToLine,
+  setCaretAnnouncer,
+  setEditorTheme,
+  showComparison,
+  showUnified,
+  type GoToResult,
+} from "./editor";
 import { nextPreference, parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { LEGACY_ENCODINGS } from "./encodings";
 import {
@@ -230,6 +237,12 @@ intralineSelect?.addEventListener("change", () => {
     // The choice then lasts for this run only.
   }
   showIntraline();
+});
+
+// The line of the caret, for a screen reader (Q85): a polite live region.
+const caretStatus = document.getElementById("caret-status");
+setCaretAnnouncer((text) => {
+  if (caretStatus) caretStatus.textContent = text;
 });
 
 function fail(e: unknown): void {

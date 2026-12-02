@@ -81,3 +81,21 @@ export function gaps(hunks: readonly Hunk[]): Gap[] {
   }
   return out;
 }
+
+/**
+ * What a screen reader hears for the line of the caret (Q85): the side, the line
+ * number as shown, and the kind of change. The line is 1-based and the hunks are
+ * in 0-based lines of the file, as Rust gives them. A hunk of blank lines that
+ * the view ignores is named so, since the page does not mark it.
+ */
+export function describeCaret(side: "base" | "head", line: number, hunks: readonly Hunk[]): string {
+  const name = side === "base" ? "Base" : "Head";
+  const at = line - 1;
+  const hit = hunks.find((h) => {
+    const r = side === "base" ? h.base : h.head;
+    return at >= r.start && at < r.end;
+  });
+  if (!hit) return `${name}, line ${String(line)}, unchanged`;
+  if (hit.ignored) return `${name}, line ${String(line)}, blank lines ignored`;
+  return `${name}, line ${String(line)}, ${kindOf(hit)}`;
+}

@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("./editor", () => ({
   onGoToLine: vi.fn(),
   setEditorTheme: vi.fn(),
+  setCaretAnnouncer: vi.fn(),
   showComparison: render,
   showUnified: vi.fn(),
 }));
