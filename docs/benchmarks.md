@@ -33,15 +33,18 @@ The host has an AMD Ryzen 5 3600 and runs in the `rust-dev` container. The build
 
 All rows come from one run on 2026-12-01. The file cache was not controlled. The 10,000 changed lines case took 1,282 ms in an earlier run. That is 4 percent less than now. Read a figure as correct to a few percent.
 
-| Case | Hunks | Canonical diff (median, p95) | Anchor mapping | Peak memory |
-|---|---|---|---|---|
-| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 6.5 ms | 9 MiB |
-| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 1,374 ms | 59 MiB |
-| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 207 ms | 95 MiB |
-| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 1,171 ms | 412 MiB |
+| Case | Hunks | Canonical diff (median, p95) | Anchor mapping | Peak memory | CPU time of the case |
+|---|---|---|---|---|---|
+| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 6.5 ms | 9 MiB | 18 ms (clock 18 ms) |
+| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 1,374 ms | 59 MiB | 8,064 ms (clock 8,107 ms) |
+| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 207 ms | 95 MiB | 958 ms (clock 962 ms) |
+| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 1,171 ms | 412 MiB | 5,163 ms (clock 5,192 ms) |
 
 - With 5 runs the p95 is the maximum of the runs.
 - The time is the canonical diff only. It does not include the file read or the page.
+- The CPU time is that of the thread over the 5 runs and the anchor mapping together, from the schedule statistics (Linux).
+- It is the same as the time on the clock within 1 percent. So the diff is single-threaded, bound by the CPU, and waits on nothing.
+- The CPU time of the renderer is not measured.
 - The peak memory is the high-water mark of the process. It never goes down, so a row includes the earlier cases. The cases run from the smallest peak to the largest.
 
 The 1,000-file change list was timed with 10 runs. The p95 is the maximum of them. The three steps add up to about 42 ms.
@@ -83,6 +86,6 @@ The owner accepts a cancel time of up to 450 ms for a file of 50 MB or more (Q66
 
 ## Not measured yet
 
-- Memory beyond the peak and CPU use. The stalls of the renderer are measured for scrolling only (above), in Chromium.
+- Memory beyond the peak, and the CPU use of the renderer. The CPU time of the canonical diff is in the table. The stalls of the renderer are measured for scrolling only (above), in Chromium.
 - The live refresh of option B on the Windows notebook, and the read IPC time (Q79, Q59). Only the owner can run these. The settled time against 500 ms is measured above, on Linux and without the window.
 - CI runs of the benchmark. They need a workflow change, so they wait for the owner.
