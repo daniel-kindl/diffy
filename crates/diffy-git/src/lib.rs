@@ -424,7 +424,13 @@ impl Repo {
             .map(|b| format!("{b:02x}"))
             .collect();
         let same = read_total == size && hex == oid;
-        if let Ok(mut cache) = lfs_cache().lock() {
+        // A file that changed in the last two seconds is not kept: a second
+        // write of the same size can have the same modification time (the racy
+        // timestamp problem of Git). An older file gets a new time when it changes.
+        let settled = modified
+            .elapsed()
+            .is_ok_and(|age| age >= std::time::Duration::from_secs(2));
+        if settled && let Ok(mut cache) = lfs_cache().lock() {
             if cache.len() >= 4096 {
                 cache.clear();
             }
