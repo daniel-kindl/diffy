@@ -22,6 +22,51 @@ pub enum UrlError {
     NoHost,
     /// A user name, a password, a query or a fragment in the URL.
     Extra,
+    /// The host or the port is not valid.
+    Host,
+}
+
+/// Split `host[:port]`. The host is a name or a bracketed IPv6 address.
+fn split_host(authority: &str) -> Result<(&str, Option<u16>), UrlError> {
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let end = rest.find(']').ok_or(UrlError::Host)?;
+        let inner = &rest[..end];
+        let ok = inner.contains(':')
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.');
+        let after = &rest[end + 1..];
+        let port = match after.strip_prefix(':') {
+            Some(p) => Some(p),
+            None if after.is_empty() => None,
+            None => return Err(UrlError::Host),
+        };
+        if !ok {
+            return Err(UrlError::Host);
+        }
+        (&authority[..end + 2], port)
+    } else {
+        let (h, p) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        let ok = !h.is_empty()
+            && h.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '_');
+        if !ok {
+            return Err(UrlError::Host);
+        }
+        (h, p)
+    };
+    let port = match port {
+        None => None,
+        Some(p) if p.bytes().all(|b| b.is_ascii_digit()) => match p.parse::<u16>() {
+            Ok(n) if n != 0 => Some(n),
+            _ => return Err(UrlError::Host),
+        },
+        Some(_) => return Err(UrlError::Host),
+    };
+    Ok((host, port))
 }
 
 impl InstanceUrl {
@@ -48,10 +93,19 @@ impl InstanceUrl {
         if host.is_empty() {
             return Err(UrlError::NoHost);
         }
+        let (name, port) = split_host(host)?;
+        let default = if scheme == "https" { 443 } else { 80 };
+        let port = match port {
+            Some(p) if p != default => format!(":{p}"),
+            _ => String::new(),
+        };
+        if path.contains(['\\', ' ']) || path.chars().any(char::is_control) {
+            return Err(UrlError::Extra);
+        }
         let path = path.trim_end_matches('/');
         Ok(Self(format!(
-            "{scheme}://{}{path}",
-            host.to_ascii_lowercase()
+            "{scheme}://{}{port}{path}",
+            name.to_ascii_lowercase()
         )))
     }
 
@@ -75,7 +129,8 @@ pub struct Response {
 }
 
 /// An HTTP GET with the token. HTTPS checks the certificate against the OS
-/// trust store, and an implementation has no option to skip the check.
+/// trust store, and an implementation has no option to skip the check. An
+/// error string must not contain the token.
 pub trait Transport {
     fn get(&self, url: &str, token: &str) -> Result<Response, String>;
 }
@@ -152,14 +207,33 @@ impl Accounts {
         if instance.is_plain_http() && !accept_plain_http {
             return Err(AddError::PlainHttpNotAccepted);
         }
-        let version = call(transport, &instance.api("server/version"), token)?;
-        let me = call(transport, &instance.api("users/me"), token)?;
+        let fetched = call(transport, &instance.api("server/version"), token)
+            .and_then(|v| Ok((v, call(transport, &instance.api("users/me"), token)?)));
+        let (version, me) = match fetched {
+            Err(AddError::Unauthorized) => {
+                // A token that is now rejected signs out an account that exists.
+                self.mark_unauthorized(&instance);
+                return Err(AddError::Unauthorized);
+            }
+            other => other?,
+        };
+        let version = version.body.trim().trim_matches('"').to_string();
+        let plausible = !version.is_empty()
+            && version.len() <= 64
+            && version
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-+_".contains(c));
+        if !plausible {
+            return Err(AddError::Unavailable(
+                "the version answer is not a version".into(),
+            ));
+        }
         let me: Me = serde_json::from_str(&me.body)
             .map_err(|_| AddError::Unavailable("the user answer is not JSON".into()))?;
         store.save(&instance, token).map_err(AddError::Store)?;
         let account = Account {
             instance: instance.clone(),
-            version: version.body.trim().trim_matches('"').to_string(),
+            version,
             user: me.name,
             status: Status::SignedIn,
         };
@@ -275,6 +349,64 @@ mod tests {
         assert_eq!(e("https://u:p@h"), UrlError::Extra);
         assert_eq!(e("https://h/?a=1"), UrlError::Extra);
         assert_eq!(e("https://h/#f"), UrlError::Extra);
+    }
+
+    #[test]
+    fn the_host_and_the_port_are_checked_and_the_default_port_is_dropped() {
+        let n = |s| InstanceUrl::parse(s).unwrap().as_str().to_string();
+        assert_eq!(n("https://H:443/"), "https://h");
+        assert_eq!(n("http://h:80"), "http://h");
+        assert_eq!(n("https://h:8443/od"), "https://h:8443/od");
+        assert_eq!(n("https://[::1]:8443/"), "https://[::1]:8443");
+        for bad in [
+            "https://[::1",
+            "https://h:abc",
+            "https://h:",
+            "https://:443",
+            "https://h h/x",
+            "https://h\\.evil.com",
+            "https://h:0",
+            "https://h:70000",
+            "https://[]",
+            "https://[::1]x",
+            "https://h/a b",
+        ] {
+            assert!(InstanceUrl::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_version_answer_that_is_not_a_version_is_refused() {
+        struct Html;
+        impl Transport for Html {
+            fn get(&self, _: &str, _: &str) -> Result<Response, String> {
+                Ok(Response {
+                    status: 200,
+                    body: "<html>login</html>".into(),
+                })
+            }
+        }
+        let mut accounts = Accounts::default();
+        let r = accounts.add("https://h", "t", false, &Html, &Mem::default());
+        assert!(matches!(r.unwrap_err(), AddError::Unavailable(_)));
+    }
+
+    #[test]
+    fn a_401_from_the_version_call_stores_nothing_and_signs_out_a_known_account() {
+        let (s, mut accounts) = (Mem::default(), Accounts::default());
+        accounts
+            .add("https://h", "good", false, &Fake::ok(), &s)
+            .unwrap();
+        let t = Fake {
+            version_status: 401,
+            me_status: 200,
+            ..Default::default()
+        };
+        let r = accounts.add("https://h", "bad", false, &t, &s);
+        assert_eq!(r.unwrap_err(), AddError::Unauthorized);
+        assert_eq!(accounts.list()[0].status, Status::SignedOut);
+        let key = InstanceUrl::parse("https://h").unwrap();
+        assert_eq!(s.load(&key).unwrap().as_deref(), Some("good"));
     }
 
     #[test]
