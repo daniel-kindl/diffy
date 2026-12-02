@@ -155,6 +155,7 @@ fn save_row(
         profile: Profile {
             whitespace: session.whitespace(),
             ignore_cr_at_eol: session.ignore_cr(),
+            ignore_blank_lines: session.ignore_blank_lines(),
             intraline: parse_mode(&input.intraline)?,
             collapse_unchanged: input.collapse,
             ..Profile::default()
@@ -229,6 +230,7 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         session.set_encoding(Side::Right, &nav.right_encoding)?;
         session.set_whitespace(r.session.profile.whitespace);
         session.set_ignore_cr(r.session.profile.ignore_cr_at_eol);
+        session.set_ignore_blank_lines(r.session.profile.ignore_blank_lines);
         *open
             .0
             .lock()
@@ -303,6 +305,7 @@ pub fn restore_any_in(
                     session.set_encoding(Side::Right, &nav.right_encoding)?;
                     session.set_whitespace(r.session.profile.whitespace);
                     session.set_ignore_cr(r.session.profile.ignore_cr_at_eol);
+                    session.set_ignore_blank_lines(r.session.profile.ignore_blank_lines);
                     new_open = Some(session);
                     selected_file = Some(file.clone());
                 }

@@ -151,3 +151,14 @@ describe("collapseUnchanged", () => {
     expect(collapseUnchanged([], 3)).toEqual([]);
   });
 });
+
+describe("an ignored hunk in the unified view", () => {
+  it("shows the blank lines as context with the head text", () => {
+    const lines = unifiedLines("a\nb\n", "a\n\n\nb\n", [
+      { base: { start: 1, end: 1 }, head: { start: 1, end: 3 }, ignored: true },
+    ]);
+    expect(lines.map((l) => l.kind)).toEqual(["context", "context", "context", "context"]);
+    expect(lines.map((l) => l.head)).toEqual([1, 2, 3, 4]);
+    expect(lines.map((l) => l.base)).toEqual([1, null, null, 2]);
+  });
+});

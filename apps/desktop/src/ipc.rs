@@ -33,6 +33,10 @@ pub struct Range {
 pub struct HunkDto {
     pub base: Range,
     pub head: Range,
+    /// Every line of the hunk is blank on both sides and the view ignores blank
+    /// lines. The hunk stays so the two sides stay aligned, and the page does
+    /// not mark it as a change.
+    pub ignored: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -47,6 +51,8 @@ pub struct Comparison {
     pub whitespace: &'static str,
     /// A carriage return at the end of a line is ignored by the view hunks.
     pub ignore_cr: bool,
+    /// A hunk of blank lines only is marked as ignored (`git diff --ignore-blank-lines`).
+    pub ignore_blank_lines: bool,
 }
 
 /// How the view reads the lines to find its hunks: the whitespace mode and
@@ -55,6 +61,7 @@ pub struct Comparison {
 pub struct ViewOptions {
     pub whitespace: Whitespace,
     pub ignore_cr: bool,
+    pub ignore_blank_lines: bool,
 }
 
 impl Default for ViewOptions {
@@ -62,6 +69,7 @@ impl Default for ViewOptions {
         Self {
             whitespace: Whitespace::Exact,
             ignore_cr: false,
+            ignore_blank_lines: false,
         }
     }
 }
@@ -71,6 +79,7 @@ impl From<Whitespace> for ViewOptions {
         Self {
             whitespace,
             ignore_cr: false,
+            ignore_blank_lines: false,
         }
     }
 }
@@ -151,9 +160,19 @@ pub fn compare_view(
             normalized(&input.head, &profile).as_bytes(),
         )
     };
+    let base_lines: Vec<&str> = input.base.split_inclusive('\n').collect();
+    let head_lines: Vec<&str> = input.head.split_inclusive('\n').collect();
+    let blank = |lines: &[&str], r: &std::ops::Range<u32>| {
+        lines
+            .get(r.start as usize..r.end as usize)
+            .is_some_and(|l| l.iter().all(|line| line.trim().is_empty()))
+    };
     let hunks = raw
         .into_iter()
         .map(|h| HunkDto {
+            ignored: options.ignore_blank_lines
+                && blank(&base_lines, &h.base)
+                && blank(&head_lines, &h.head),
             base: Range {
                 start: h.base.start,
                 end: h.base.end,
@@ -171,6 +190,7 @@ pub fn compare_view(
         sides: Vec::new(),
         whitespace: whitespace_label(options.whitespace),
         ignore_cr: options.ignore_cr,
+        ignore_blank_lines: options.ignore_blank_lines,
     })
 }
 
@@ -184,6 +204,7 @@ pub struct Session {
     right_encoding: Option<&'static Encoding>,
     whitespace: Whitespace,
     ignore_cr: bool,
+    ignore_blank_lines: bool,
     /// The changed file of the repository that this comparison shows, so a live
     /// refresh can read it again. `None` for files and pasted text.
     repo_path: Option<String>,
@@ -200,6 +221,7 @@ impl Session {
             right_encoding: None,
             whitespace: Whitespace::Exact,
             ignore_cr: false,
+            ignore_blank_lines: false,
             repo_path: None,
             swapped: false,
         }
@@ -228,6 +250,7 @@ impl Session {
         }
         self.whitespace = earlier.whitespace;
         self.ignore_cr = earlier.ignore_cr;
+        self.ignore_blank_lines = earlier.ignore_blank_lines;
         self.left_encoding = earlier.left_encoding;
         self.right_encoding = earlier.right_encoding;
     }
@@ -248,6 +271,16 @@ impl Session {
 
     pub fn set_ignore_cr(&mut self, ignore: bool) {
         self.ignore_cr = ignore;
+    }
+
+    /// Whether the view marks a hunk of blank lines only as ignored. It never
+    /// changes the snapshots, the canonical diff or the anchors.
+    pub fn ignore_blank_lines(&self) -> bool {
+        self.ignore_blank_lines
+    }
+
+    pub fn set_ignore_blank_lines(&mut self, ignore: bool) {
+        self.ignore_blank_lines = ignore;
     }
 
     /// Select the legacy encoding of one side by its label. There is no
@@ -313,6 +346,7 @@ impl Session {
             ViewOptions {
                 whitespace: self.whitespace,
                 ignore_cr: self.ignore_cr,
+                ignore_blank_lines: self.ignore_blank_lines,
             },
         )?;
         comparison.sides = vec![left, right];
@@ -413,6 +447,17 @@ pub fn select_ignore_cr(
 ) -> Result<Option<Comparison>, String> {
     with_session(&state, |s| {
         s.set_ignore_cr(ignore);
+        s.comparison()
+    })
+}
+
+#[tauri::command]
+pub fn select_ignore_blank_lines(
+    state: tauri::State<'_, Open>,
+    ignore: bool,
+) -> Result<Option<Comparison>, String> {
+    with_session(&state, |s| {
+        s.set_ignore_blank_lines(ignore);
         s.comparison()
     })
 }
@@ -756,10 +801,11 @@ fn keep_whitespace(open: &Open, mut session: Session) -> Result<Session, String>
         .lock()
         .map_err(|_| "the session is locked".to_owned())?
         .as_ref()
-        .map(|s| (s.whitespace(), s.ignore_cr()));
-    if let Some((mode, ignore_cr)) = kept {
+        .map(|s| (s.whitespace(), s.ignore_cr(), s.ignore_blank_lines()));
+    if let Some((mode, ignore_cr, ignore_blank)) = kept {
         session.set_whitespace(mode);
         session.set_ignore_cr(ignore_cr);
+        session.set_ignore_blank_lines(ignore_blank);
     }
     Ok(session)
 }
@@ -858,6 +904,7 @@ mod tests {
                 ViewOptions {
                     whitespace: Whitespace::Exact,
                     ignore_cr,
+                    ..ViewOptions::default()
                 },
             )
             .unwrap()
@@ -887,6 +934,7 @@ mod tests {
                 ViewOptions {
                     whitespace,
                     ignore_cr,
+                    ..ViewOptions::default()
                 },
             )
             .unwrap()
@@ -1478,5 +1526,56 @@ mod tests {
         .comparison()
         .unwrap();
         assert!(c.hunks.is_empty());
+    }
+
+    #[test]
+    fn a_hunk_of_blank_lines_only_is_ignored_and_kept_for_alignment() {
+        let view = |base: &str, head: &str, ignore_blank_lines: bool| {
+            compare_view(
+                CompareInput {
+                    base: base.into(),
+                    head: head.into(),
+                },
+                ViewOptions {
+                    ignore_blank_lines,
+                    ..ViewOptions::default()
+                },
+            )
+            .unwrap()
+        };
+        // Blank lines are added, and a line changes: two hunks, one is blank only.
+        let (base, head) = ("a\nb\nc\n", "a\n\n  \nb\nC\n");
+        let off = view(base, head, false);
+        assert_eq!(off.hunks.len(), 2);
+        assert!(off.hunks.iter().all(|h| !h.ignored) && !off.ignore_blank_lines);
+        let on = view(base, head, true);
+        // The hunks are the same: the option marks, it does not remove.
+        assert_eq!(on.hunks.len(), 2);
+        assert!(on.ignore_blank_lines);
+        assert_eq!(
+            on.hunks.iter().map(|h| h.ignored).collect::<Vec<_>>(),
+            vec![true, false]
+        );
+        // A removed blank line is ignored too, and a changed line next to a
+        // blank one is not (its hunk has a non-blank line).
+        assert!(view("a\n\nb\n", "a\nb\n", true).hunks[0].ignored);
+        assert!(!view("a\n\nb\n", "a\nx\nb\n", true).hunks[0].ignored);
+        // A blank line replaced by another blank line is ignored, one replaced
+        // by text is not.
+        assert!(view("a\n\nb\n", "a\n \nb\n", true).hunks[0].ignored);
+        assert!(!view("a\n\nb\n", "a\nz\nb\n", true).hunks[0].ignored);
+    }
+
+    #[test]
+    fn the_blank_lines_option_stays_with_the_session_and_a_refresh() {
+        let l = Snapshot::new(Source::File("l".into()), b"a\n".to_vec());
+        let r = Snapshot::new(Source::File("r".into()), b"a\n\n".to_vec());
+        let mut first = Session::new(l.clone(), r.clone());
+        assert!(!first.comparison().unwrap().hunks[0].ignored);
+        first.set_ignore_blank_lines(true);
+        assert!(first.comparison().unwrap().hunks[0].ignored);
+        let mut next = Session::new(l, r);
+        next.keep_choices_of(&first);
+        assert!(next.ignore_blank_lines());
     }
 }

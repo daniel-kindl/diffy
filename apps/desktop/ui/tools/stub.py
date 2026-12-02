@@ -16,7 +16,7 @@ def make_stub(theme=""):
   headLines.splice(33, 0, "    let extra = 0;");
   const head = headLines.join("\\n") + "\\n";
   const data = {
-    current_comparison: { whitespace: 'exact', ignore_cr: false, base, head, sides: [
+    current_comparison: { whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, base, head, sides: [
       { label: "HEAD:src/main.rs", encoding: "UTF-8", encoding_override: "", first_error: null },
       { label: "src/main.rs", encoding: "UTF-8", encoding_override: "", first_error: null }],
       hunks: [ { base: {start: 19, end: 20}, head: {start: 19, end: 20} },
@@ -59,6 +59,12 @@ def make_stub(theme=""):
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.ignore_cr = args.ignore;
         if (args.ignore) c.hunks = [c.hunks[1]];
+        return c;
+      }
+      if (cmd === 'select_ignore_blank_lines') {
+        const c = JSON.parse(JSON.stringify(data.current_comparison));
+        c.ignore_blank_lines = args.ignore;
+        if (args.ignore) c.hunks[0].ignored = true;
         return c;
       }
       if (cmd === 'select_whitespace') {

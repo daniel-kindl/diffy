@@ -2,6 +2,8 @@
 export interface Hunk {
   base: { start: number; end: number };
   head: { start: number; end: number };
+  /** Blank lines only, and the view ignores blank lines: kept for alignment, not marked. */
+  ignored?: boolean;
 }
 
 export type ChangeKind = "added" | "removed" | "modified";
@@ -29,6 +31,7 @@ export function decorations(hunks: readonly Hunk[]): {
   const left: LineDecoration[] = [];
   const right: LineDecoration[] = [];
   for (const h of hunks) {
+    if (h.ignored) continue;
     const kind = kindOf(h);
     if (h.base.end > h.base.start) {
       left.push({ startLine: h.base.start + 1, endLine: h.base.end, kind });
@@ -46,8 +49,8 @@ export function nextHunkLine(
   currentHeadLine: number,
   direction: 1 | -1,
 ): number | undefined {
-  if (hunks.length === 0) return undefined;
-  const starts = hunks.map((h) => h.head.start + 1);
+  const starts = hunks.filter((h) => !h.ignored).map((h) => h.head.start + 1);
+  if (starts.length === 0) return undefined;
   if (direction === 1) {
     return starts.find((s) => s > currentHeadLine) ?? starts[0];
   }

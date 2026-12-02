@@ -57,6 +57,8 @@ interface Comparison {
   whitespace: string;
   /** A CR at the end of a line is ignored by the hunks. */
   ignore_cr: boolean;
+  /** A hunk of blank lines only is marked ignored. */
+  ignore_blank_lines: boolean;
 }
 
 // The frontend never names a file: Rust owns the inputs. With no input, a
@@ -77,6 +79,7 @@ function describe(side: Side | undefined, fallback: string): string {
 
 const whitespaceSelect = document.getElementById("whitespace-mode") as HTMLSelectElement | null;
 const ignoreCr = document.getElementById("ignore-cr") as HTMLInputElement | null;
+const ignoreBlank = document.getElementById("ignore-blank") as HTMLInputElement | null;
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 const status = document.getElementById("status");
@@ -115,6 +118,7 @@ function show(c: Comparison): void {
   // The page shows the mode that Rust used, also after a forwarded input.
   if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
   if (ignoreCr) ignoreCr.checked = c.ignore_cr;
+  if (ignoreBlank) ignoreBlank.checked = c.ignore_blank_lines;
   // Remember where the user was, so a refresh keeps the place (L-04): the
   // scroll, the runs that were expanded and the cursor line.
   // A scroll that is still waiting for its first layout is the one to keep.
@@ -237,6 +241,7 @@ function updateComparisonControls(): void {
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
+  if (ignoreBlank) ignoreBlank.disabled = comparisonChangePending;
   updateProfileButtons();
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateDeleteButton();
@@ -345,6 +350,24 @@ ignoreCr?.addEventListener("change", () => {
   };
   changeComparison(
     () => invoke<Comparison | null>("select_ignore_cr", { ignore: ignoreCr.checked }),
+    (c) => {
+      if (c === null) back();
+      showIfPresent(c);
+    },
+    (e) => {
+      back();
+      fail(e);
+    },
+  );
+});
+// Ignoring blank lines marks a hunk of blank lines only; the hunk stays for alignment.
+ignoreBlank?.addEventListener("change", () => {
+  markCustom();
+  const back = () => {
+    if (last) ignoreBlank.checked = last.ignore_blank_lines;
+  };
+  changeComparison(
+    () => invoke<Comparison | null>("select_ignore_blank_lines", { ignore: ignoreBlank.checked }),
     (c) => {
       if (c === null) back();
       showIfPresent(c);
@@ -1392,6 +1415,7 @@ profileForm?.addEventListener("submit", (event) => {
       name: profileName.value,
       whitespace: whitespaceSelect?.value ?? "exact",
       ignore_cr: ignoreCr?.checked ?? false,
+      ignore_blank_lines: ignoreBlank?.checked ?? false,
       intraline: intralineMode,
       collapse: collapseMode,
     },
