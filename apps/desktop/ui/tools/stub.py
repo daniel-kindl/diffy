@@ -49,6 +49,20 @@ def make_stub(theme=""):
     invoke: async (cmd, args) => {
       // A test reads what the page asked for: window.__calls.
       (window.__calls = window.__calls || []).push([cmd, args]);
+      // Test flags, set before the page loads: window.__fail names commands that
+      // fail, window.__empty empties the lists, window.__longPaths gives long paths.
+      if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
+      if (window.__empty) {
+        if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
+        if (cmd === 'review_findings') return { review_key: 0, findings: [] };
+        if (cmd === 'list_sessions' || cmd === 'list_profiles') return [];
+        if (cmd === 'review_overview') return { files_total: 0, files_reviewed: 0, findings_total: 0, findings_unresolved: 0, blockers_unresolved: 0, outdated: 0, progress_percent: 0 };
+      }
+      if (window.__longPaths && cmd === 'repository_files') {
+        const deep = 'very-long-directory-name-that-keeps-going-' + 'x'.repeat(60) + '/another-extremely-long-folder-' + 'y'.repeat(60) + '/';
+        const files = data.repository_files.files.map((f, i) => ({ ...f, path: deep + (i % 2 ? 'nested-' + 'z'.repeat(40) + '/' : '') + 'a-file-with-a-name-that-is-far-too-long-' + 'w'.repeat(80) + '-' + i + '.rs' }));
+        return { files, total: files.length, hidden: 0, generated: 0 };
+      }
       if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
       if (cmd === 'restore_session' && window.__repo) return { restored: true, left: 'unchanged', right: 'unchanged', left_path: '/home/me/project', right_path: '/home/me/project', view: 'side', intraline: 'word', collapse: true, scroll_line: 0, repository: true, selected_file: 'src/main.rs', note: 'src/old.rs is no longer changed' };
       if (cmd === 'apply_profile') {

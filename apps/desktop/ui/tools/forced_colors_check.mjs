@@ -17,117 +17,15 @@
 //     FORCED=off node tools/forced_colors_check.mjs   (a control: it must fail)
 //
 // It prints each result and exits with 0 when every check passes, 1 otherwise.
-import { execFileSync, spawn } from "node:child_process";
-import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { extname, join, normalize } from "node:path";
-import { fileURLToPath } from "node:url";
+import { writeFileSync } from "node:fs";
+import { sleep, startPage } from "./cdp.mjs";
 
-const here = fileURLToPath(new URL(".", import.meta.url));
-const dist = join(here, "..", "dist");
-const chrome = process.env.CHROME ?? "/usr/lib64/chromium-browser/headless_shell";
 const out = process.argv[2];
 const theme = process.env.THEME ?? "light";
-
-// The stub backend (shared with the other tools), as a script for every page.
-const stub = execFileSync(
-  "python3",
-  [
-    "-c",
-    `import sys; sys.path.insert(0, ${JSON.stringify(here)}); from stub import make_stub; print(make_stub(${JSON.stringify(theme)}))`,
-  ],
-  { encoding: "utf8" },
-);
-
-// A static server for dist, on a free port, so the page has a real origin.
-const types = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".ttf": "font/ttf",
-  ".woff2": "font/woff2",
-  ".json": "application/json",
-  ".svg": "image/svg+xml",
-};
-const server = createServer((req, res) => {
-  const path = normalize(decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/")).replace(
-    /^(\.\.[/\\])+/,
-    "",
-  );
-  let file = join(dist, path === "/" ? "index.html" : path);
-  try {
-    if (statSync(file).isDirectory()) file = join(file, "index.html");
-    res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
-    res.end(readFileSync(file));
-  } catch {
-    res.writeHead(404).end();
-  }
-});
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const url = `http://127.0.0.1:${server.address().port}/`;
-
-// Chromium with a DevTools port that it picks itself and prints.
-const profile = mkdtempSync(join(tmpdir(), "diffy-forced-"));
-const browser = spawn(
-  chrome,
-  [
-    "--no-sandbox",
-    "--disable-gpu",
-    "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`,
-    "--window-size=1280,720",
-    "about:blank",
-  ],
-  { stdio: ["ignore", "ignore", "pipe"] },
-);
-const port = await new Promise((resolve, reject) => {
-  let text = "";
-  browser.stderr.on("data", (d) => {
-    text += d;
-    const m = text.match(/ws:\/\/127\.0\.0\.1:(\d+)\//);
-    if (m) resolve(m[1]);
-  });
-  browser.on("exit", () => reject(new Error("the browser stopped: " + text.slice(0, 300))));
-  setTimeout(() => reject(new Error("the browser did not start")), 15000);
-});
-const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-const ws = new WebSocket(list.find((t) => t.type === "page").webSocketDebuggerUrl);
-await new Promise((r) => ws.addEventListener("open", r));
-let id = 0;
-const waiting = new Map();
-ws.addEventListener("message", (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id && waiting.has(m.id)) waiting.get(m.id)(m);
-});
-const send = (method, params = {}) =>
-  new Promise((resolve, reject) => {
-    const n = ++id;
-    waiting.set(n, (m) =>
-      m.error ? reject(new Error(method + ": " + m.error.message)) : resolve(m.result),
-    );
-    ws.send(JSON.stringify({ id: n, method, params }));
-  });
-const evaluate = async (expression) => {
-  const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-  if (r.exceptionDetails)
-    throw new Error(r.exceptionDetails.exception?.description ?? "the script failed");
-  return r.result.value;
-};
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-await send("Page.enable");
-await send("Runtime.enable");
-await send("Page.addScriptToEvaluateOnNewDocument", { source: stub });
 // FORCED=off leaves the emulation out: a control that must fail the first check.
-await send("Emulation.setEmulatedMedia", {
-  features: [
-    { name: "forced-colors", value: process.env.FORCED === "off" ? "none" : "active" },
-    { name: "prefers-color-scheme", value: theme },
-  ],
-});
-await send("Page.navigate", { url });
-await sleep(4000);
+const page = await startPage({ theme, forced: process.env.FORCED !== "off" });
+const { send, evaluate } = page;
+await page.load();
 
 // The measures run in the page. A color is read from the computed style, which
 // is the forced color when the system has replaced it.
@@ -232,6 +130,5 @@ expect(
   `the focus has an outline of ${focus.width}px with a contrast of ${focus.ratio.toFixed(1)}:1 (${focus.tag}#${focus.id})`,
 );
 
-browser.kill();
-server.close();
+page.close();
 process.exit(failures.length ? 1 : 0);
