@@ -73,6 +73,17 @@ const MIGRATION_SQL: &[&str] = &[
     // is gone. A finding from before this migration has NULL and keeps the check
     // by the length of the file. The column is added; nothing else changes.
     "ALTER TABLE findings ADD COLUMN anchor_text TEXT;",
+    // 5: the remote instances that the person added (O-01, Q86): one row for
+    // each instance URL. The token is not here: it is in the OS credential
+    // store, under the URL.
+    "CREATE TABLE remote_instances (
+        url TEXT PRIMARY KEY NOT NULL,
+        provider TEXT NOT NULL,
+        version TEXT NOT NULL,
+        user_name TEXT NOT NULL,
+        signed_in INTEGER NOT NULL,
+        plain_http INTEGER NOT NULL
+    ) STRICT;",
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -144,6 +155,7 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
     Ok(conn)
 }
 
+pub mod instances;
 pub mod profiles;
 pub mod review_store;
 pub mod sessions;
@@ -287,5 +299,38 @@ mod tests {
             })
             .unwrap();
         assert_eq!((notes.as_str(), text), ("old", None));
+    }
+
+    #[test]
+    fn the_instances_table_is_added_and_a_version_four_database_keeps_its_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diffy.db");
+        // A database of version 4 (before the instances) with one finding.
+        {
+            let mut c = Connection::open(&path).unwrap();
+            migrations().to_version(&mut c, 4).unwrap();
+            c.execute(
+                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
+                 VALUES ('/r', 'head', '', 'abc', 1)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'abc', 1, 2, 'major', 'security', 'old', 0, NULL)",
+                [],
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        assert_eq!(version(&conn), MIGRATION_SQL.len() as u32);
+        assert!(
+            backup_path(&path, 4).exists(),
+            "a copy is made before the migration"
+        );
+        let notes: String = conn
+            .query_row("SELECT notes FROM findings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(notes, "old");
+        assert!(crate::instances::list(&conn).unwrap().is_empty());
     }
 }

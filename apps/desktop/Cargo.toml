@@ -14,6 +14,7 @@ diffy-comparison = { path = "../../crates/diffy-comparison" }
 diffy-git = { path = "../../crates/diffy-git" }
 diffy-review = { path = "../../crates/diffy-review" }
 diffy-providers = { path = "../../crates/diffy-providers" }
+diffy-remote = { path = "../../crates/diffy-remote" }
 diffy-storage = { path = "../../crates/diffy-storage" }
 tauri = "2.12.7"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -24,6 +25,7 @@ rusqlite = "0.43"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+keyring-core = "1.1.0"
 # The mock runtime runs the watcher thread in a test without a window.
 tauri = { version = "2.12.7", features = ["test"] }
 
