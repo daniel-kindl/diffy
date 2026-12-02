@@ -58,6 +58,19 @@ def make_stub(theme=""):
         if (cmd === 'list_sessions' || cmd === 'list_profiles') return [];
         if (cmd === 'review_overview') return { files_total: 0, files_reviewed: 0, findings_total: 0, findings_unresolved: 0, blockers_unresolved: 0, outdated: 0, progress_percent: 0 };
       }
+      if (window.__big && cmd === 'current_comparison') {
+        // A large comparison: window.__big lines, a change in every 20th line.
+        const n = window.__big;
+        const baseLines = Array.from({ length: n }, (_, i) => '    let value_' + i + ' = ' + i + ';');
+        const headLines = baseLines.slice();
+        const hunks = [];
+        for (let i = 10; i < n; i += 20) {
+          headLines[i] = headLines[i] + ' // changed';
+          hunks.push({ base: { start: i, end: i + 1 }, head: { start: i, end: i + 1 } });
+        }
+        return { whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, base: baseLines.join('\\n') + '\\n', head: headLines.join('\\n') + '\\n',
+          sides: [{ label: 'HEAD:big.rs', encoding: 'UTF-8', encoding_override: '', first_error: null }, { label: 'big.rs', encoding: 'UTF-8', encoding_override: '', first_error: null }], hunks };
+      }
       if (window.__longPaths && cmd === 'repository_files') {
         const deep = 'very-long-directory-name-that-keeps-going-' + 'x'.repeat(60) + '/another-extremely-long-folder-' + 'y'.repeat(60) + '/';
         const files = data.repository_files.files.map((f, i) => ({ ...f, path: deep + (i % 2 ? 'nested-' + 'z'.repeat(40) + '/' : '') + 'a-file-with-a-name-that-is-far-too-long-' + 'w'.repeat(80) + '-' + i + '.rs' }));
