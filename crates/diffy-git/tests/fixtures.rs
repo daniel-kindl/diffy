@@ -475,3 +475,50 @@ fn a_smudged_lfs_file_is_hashed_once_while_it_does_not_change() {
     fs::write(d.path().join("f.bin"), &longer).unwrap();
     assert!(!repo.lfs_worktree_unchanged("f.bin", &pointer).unwrap());
 }
+
+#[test]
+fn a_submodule_has_a_recorded_commit_and_a_checked_out_commit() {
+    let d = tempfile::tempdir().unwrap();
+    let (inner, outer) = (d.path().join("inner"), d.path().join("outer"));
+    fs::create_dir(&inner).unwrap();
+    fs::create_dir(&outer).unwrap();
+    git(&inner, &["init", "-q", "-b", "main"]);
+    fs::write(inner.join("f"), "a\n").unwrap();
+    git(&inner, &["add", "."]);
+    git(&inner, &["commit", "-q", "-m", "i1"]);
+    let first = git(&inner, &["rev-parse", "HEAD"]);
+    git(&outer, &["init", "-q", "-b", "main"]);
+    git(
+        &outer,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            inner.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    fs::write(outer.join("plain.txt"), "x\n").unwrap();
+    git(&outer, &["add", "."]);
+    git(&outer, &["commit", "-q", "-m", "s1"]);
+    fs::write(outer.join("sub/f"), "b\n").unwrap();
+    git(&outer.join("sub"), &["commit", "-q", "-am", "i2"]);
+    let second = git(&outer.join("sub"), &["rev-parse", "HEAD"]);
+    let repo = Repo::discover(&outer).unwrap();
+    assert_eq!(repo.submodule_commit("HEAD", "sub").unwrap(), Some(first));
+    assert_eq!(repo.submodule_commit("HEAD", "plain.txt").unwrap(), None);
+    assert_eq!(repo.submodule_commit("HEAD", "missing").unwrap(), None);
+    assert_eq!(repo.submodule_worktree_commit("sub").unwrap(), Some(second));
+    // A plain file and a missing path are no submodule, and a path that leaves
+    // the worktree is an error.
+    assert_eq!(repo.submodule_worktree_commit("plain.txt").unwrap(), None);
+    assert_eq!(repo.submodule_worktree_commit("missing").unwrap(), None);
+    assert!(repo.submodule_worktree_commit("../inner").is_err());
+    // A submodule folder that is not initialised holds no repository of its
+    // own: the commit of the outer repository must not be returned.
+    fs::remove_dir_all(outer.join("sub")).unwrap();
+    fs::create_dir(outer.join("sub")).unwrap();
+    assert_eq!(repo.submodule_worktree_commit("sub").unwrap(), None);
+}
