@@ -206,7 +206,9 @@ pub fn list_pull_requests_in(
     match response.status {
         200 => {}
         401 => {
-            instances::set_signed_in(&conn, instance.as_str(), false).map_err(|e| e.to_string())?;
+            // The person must hear about the 401 also when the mark cannot be
+            // saved, so a failed write is not the answer.
+            let _ = instances::set_signed_in(&conn, instance.as_str(), false);
             return Err("the server did not accept the token (401): add a new token".to_owned());
         }
         status => return Err(format!("the server answered with the status {status}")),
@@ -614,5 +616,31 @@ mod tests {
             e.contains("connection refused") && !e.contains("tok-1"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn the_state_and_the_offset_go_into_the_query() {
+        let (_d, path) = db();
+        let s = store();
+        added(&path, &s);
+        let t = Recording::new(200, "[]");
+        let mut all = list_input("team/app");
+        all.open_only = false;
+        all.offset = 100;
+        list_pull_requests_in(&path, &all, &t, &s).unwrap();
+        list_pull_requests_in(&path, &list_input("team/app"), &t, &s).unwrap();
+        let seen = t.seen.lock().unwrap();
+        assert!(
+            !seen[0].0.contains("open%20and"),
+            "all states: {}",
+            seen[0].0
+        );
+        assert!(
+            seen[0].0.ends_with("&offset=100&count=100"),
+            "{}",
+            seen[0].0
+        );
+        assert!(seen[1].0.contains("open%20and"), "open only: {}", seen[1].0);
+        assert!(seen[1].0.ends_with("&offset=0&count=100"), "{}", seen[1].0);
     }
 }
