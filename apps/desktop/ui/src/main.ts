@@ -166,6 +166,9 @@ function show(c: Comparison): void {
   // first frame does not lose it. A failed read or a new action clears it.
   const line = pendingScrollLine;
   const top = line > 0 ? 0 : scrollToRestore(memory, key);
+  // The place of this load, for the next refresh. It is set after the restore
+  // above has read the place of the load before.
+  memory = { key, scrollTop: 0, hunks, expanded: [], cursor: null };
   if (line > 0) {
     const shown = view;
     requestAnimationFrame(() => {
