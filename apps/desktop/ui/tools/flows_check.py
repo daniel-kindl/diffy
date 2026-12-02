@@ -3,7 +3,7 @@
 The page is loaded in WebKit with the stub backend (tools/stub.py). A script in
 the page clicks and types like a person would (DOM clicks, input and change
 events: the controls here are plain buttons, inputs and selects, not Monaco) and
-checks what the page shows after each step: the file list with its folders, search,
+checks what the page shows after each step: a live refresh (selected file, ticked finding, scroll), the file list with its folders, search,
 filters and the generated files box, opening a file, Pause live, the view and context toggles, the ignore
 blank lines box, the go to line dialog, marking a file reviewed, adding a finding,
 saving and renaming a session, saving and applying a profile, the paste dialog and
@@ -165,6 +165,30 @@ SCENARIO = r"""
     await sleep(500);
     const c = lastCall('apply_profile');
     return (c && c.name === 'strict' && $('whitespace-mode').value === 'all') || JSON.stringify(c) + ' / ' + $('whitespace-mode').value;
+  });
+  await step('a live refresh keeps the selected file and a ticked finding, and reads the comparison again', async () => {
+    [...document.querySelectorAll('#files button')].find((b) => b.textContent.includes('lib.rs')).click();
+    await sleep(1500);
+    const box = document.querySelector('#findings input[type="checkbox"]');
+    if (!box) return 'no finding in the list';
+    box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true }));
+    const before = $('status').textContent;
+    window.__fireEvent('diffy-live-refreshed'); await sleep(2500);
+    const again = document.querySelector('#findings input[type="checkbox"]');
+    return ($('selected').textContent.includes('src/lib.rs') && again && again.checked && $('status').textContent !== before && $('status').textContent.includes('REFRESHED')) || 'selected: ' + $('selected').textContent + ', ticked: ' + (again && again.checked) + ', status: ' + $('status').textContent;
+  });
+  await step('a live refresh keeps the scroll position', async () => {
+    // All lines, so the editor is long enough to scroll.
+    if ($('collapse-mode').textContent.includes('collapsed')) { $('collapse-mode').click(); await sleep(1500); }
+    const firstLine = () => { const n = document.querySelector('#right .margin-view-overlays .line-numbers'); return n ? n.textContent.trim() : null; };
+    const editor = document.querySelector('#right .monaco-editor');
+    editor.dispatchEvent(new WheelEvent('wheel', { deltaY: 800, bubbles: true, cancelable: true })); await sleep(800);
+    const scrolled = firstLine();
+    if (!scrolled || scrolled === '1') return 'the editor did not scroll: ' + scrolled;
+    window.__fireEvent('diffy-live-refreshed'); await sleep(2500);
+    const after = firstLine();
+    $('collapse-mode').click(); await sleep(800);
+    return (after === scrolled && Number(scrolled) > 1) || 'before ' + scrolled + ', after ' + after;
   });
   await step('the paste dialog compares two texts', async () => {
     $('paste-open').click(); await sleep(400);
