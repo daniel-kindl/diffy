@@ -168,6 +168,22 @@ impl Repo {
         Ok(commit.id().to_string())
     }
 
+    /// The best common ancestor of two revisions, as a full commit id. Two
+    /// histories with no common commit are an error. A pull request is
+    /// compared against the merge base of its head and the target head.
+    pub fn merge_base(&self, a: &str, b: &str) -> Result<String, GitError> {
+        let commit = |rev: &str| -> Result<gix::ObjectId, GitError> {
+            let id = self.inner.rev_parse_single(rev).map_err(err)?;
+            Ok(id.object().map_err(err)?.peel_to_commit().map_err(err)?.id)
+        };
+        let base = self
+            .inner
+            .merge_base(commit(a)?, commit(b)?)
+            .map_err(err)?
+            .ok_or_else(|| err(format!("{a} and {b} have no common commit")))?;
+        Ok(base.to_string())
+    }
+
     fn tree(&self, rev: &str) -> Result<gix::Tree<'_>, GitError> {
         self.inner
             .rev_parse_single(rev)

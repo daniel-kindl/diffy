@@ -954,3 +954,50 @@ fn a_staged_rename_with_edits_is_one_rename_and_an_unstaged_one_is_not_like_git(
         "no rename without the index, as for Git"
     );
 }
+
+#[test]
+fn the_merge_base_is_the_commit_where_two_branches_part() {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    fs::write(d.path().join("a.txt"), "one\n").unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "root"]);
+    let root = git(d.path(), &["rev-parse", "HEAD"]);
+    git(d.path(), &["checkout", "-q", "-b", "topic"]);
+    fs::write(d.path().join("t.txt"), "topic\n").unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "topic work"]);
+    git(d.path(), &["checkout", "-q", "main"]);
+    fs::write(d.path().join("m.txt"), "main\n").unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "main work"]);
+    let repo = Repo::discover(d.path()).unwrap();
+    assert_eq!(repo.merge_base("topic", "main").unwrap(), root);
+    assert_eq!(
+        repo.merge_base("main", "topic").unwrap(),
+        root,
+        "the order does not matter"
+    );
+    // A commit and its own ancestor: the base is the ancestor.
+    assert_eq!(repo.merge_base("topic", &root).unwrap(), root);
+    // The same commit twice: the base is that commit.
+    let tip = git(d.path(), &["rev-parse", "main"]);
+    assert_eq!(repo.merge_base("main", &tip).unwrap(), tip);
+    // A name that does not exist is an error.
+    assert!(repo.merge_base("topic", "no-such-branch").is_err());
+}
+
+#[test]
+fn histories_with_no_common_commit_have_no_merge_base() {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    fs::write(d.path().join("a.txt"), "one\n").unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "root"]);
+    git(d.path(), &["checkout", "-q", "--orphan", "other"]);
+    fs::write(d.path().join("b.txt"), "two\n").unwrap();
+    git(d.path(), &["add", "b.txt"]);
+    git(d.path(), &["commit", "-q", "-m", "unrelated"]);
+    let repo = Repo::discover(d.path()).unwrap();
+    assert!(repo.merge_base("main", "other").is_err());
+}

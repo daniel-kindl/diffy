@@ -534,24 +534,43 @@ pub fn discussion_from_json(
 
 /// The URL that finds the ID of a pull request from its number (O-02).
 /// OneDev's pull request calls take the internal ID, not the number
-/// (`PullRequestResource`, v17.2.4). The query `"Number" is "<project>#<n>"`
-/// is the form that the resource documents for this. The project path must
-/// not hold a character that ends the quoted text.
+/// (`PullRequestResource`, v17.2.4). The query is the bare reference
+/// `<project>#<n>`: the grammar has a `Reference` token for it
+/// (`PullRequestQuery.g4`), and `ReferenceCriteria` matches the project by
+/// its path (the match ignores case) and the number. The form `"Number" is "<project>#<n>"` from the help
+/// text of the resource does NOT work on this version: `NumberCriteria` reads
+/// the value with `Long.parseLong`, so it answers 406, and it has no project.
+/// The project path must fit the token: letters, digits, `_`, `-`, `.` and `/`,
+/// starting and ending with a letter, a digit or `_`, and plain (no empty
+/// segment). OneDev allows a project name that ends in `-` or `.`, but the
+/// token cannot match it, so such a project cannot be looked up (Diffy refuses
+/// exactly what the grammar refuses). A project that does not exist answers
+/// 400 (`ValidationException`, "Reference project not found").
 pub fn number_lookup_url(instance: &InstanceUrl, repository: &str, number: u64) -> Option<String> {
     // A number is a positive Java `long`, so Diffy refuses 0 and a larger one.
-    if number == 0
-        || number > i64::MAX as u64
-        || repository.is_empty()
-        || repository.contains(['"', '#', '\\'])
-        || repository.chars().any(char::is_control)
-    {
+    if number == 0 || number > i64::MAX as u64 || !reference_project_path(repository) {
         return None;
     }
-    let query = format!("\"Number\" is \"{repository}#{number}\"");
+    let query = format!("{repository}#{number}");
     Some(instance.api(&format!(
         "pulls?query={}&offset=0&count=1",
         percent_encode(&query)
     )))
+}
+
+/// A project path that fits the `Reference` token of the query grammar:
+/// `[a-zA-Z0-9_]([a-zA-Z0-9_\-/.]*[a-zA-Z0-9_])?`, and plain.
+fn reference_project_path(path: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let (Some(first), Some(last)) = (path.chars().next(), path.chars().next_back()) else {
+        return false;
+    };
+    word(first)
+        && word(last)
+        && path
+            .chars()
+            .all(|c| word(c) || matches!(c, '-' | '/' | '.'))
+        && plain_project_path(path)
 }
 
 /// Percent-encode a query value: every byte that is not unreserved.
@@ -652,6 +671,11 @@ pub fn pull_requests_from_json(
             open: p.status == "OPEN",
         })
         .collect())
+}
+
+/// The URL of the updates of a pull request, by its internal ID (O-02).
+pub fn updates_url(instance: &InstanceUrl, id: u64) -> String {
+    instance.api(&format!("pulls/{id}/updates"))
 }
 
 #[derive(Deserialize)]
@@ -1122,14 +1146,37 @@ mod tests {
         let i = InstanceUrl::parse("https://h.example/od").unwrap();
         assert_eq!(
             number_lookup_url(&i, "team/app", 5).unwrap(),
-            "https://h.example/od/~api/pulls?query=%22Number%22%20is%20%22team%2Fapp%235%22&offset=0&count=1"
+            "https://h.example/od/~api/pulls?query=team%2Fapp%235&offset=0&count=1",
+            "the bare reference, not the Number field"
         );
-        for bad in ["", "a\"b", "a#b", "a\\b", "a\nb"] {
+        for bad in [
+            "",
+            "a\"b",
+            "a#b",
+            "a\\b",
+            "a\nb",
+            "team/",
+            "/team",
+            "a//b",
+            "a b",
+            "a/ b",
+            "team/app?",
+            "team/*",
+            "-a",
+            "a-",
+            ".a",
+            "a.",
+            "caf\u{e9}",
+            "a;b",
+        ] {
             assert!(number_lookup_url(&i, bad, 5).is_none(), "{bad:?}");
         }
         assert!(number_lookup_url(&i, "a", 0).is_none());
         assert!(number_lookup_url(&i, "a", i64::MAX as u64 + 1).is_none());
         assert!(number_lookup_url(&i, "a", i64::MAX as u64).is_some());
+        for good in ["a", "team/app", "team-1/app.rs", "a_b/c-d/e.f", "A/B"] {
+            assert!(number_lookup_url(&i, good, 1).is_some(), "{good:?}");
+        }
         // The recorded Q49 object: number 5 has the ID 74.
         let json = r#"[{"id":74,"number":5,"status":"OPEN"}]"#;
         assert_eq!(pull_request_id(json, 5).unwrap(), Some(74));
@@ -1195,5 +1242,14 @@ mod tests {
         assert!(pull_requests_from_json("[]", &i, "x").unwrap().is_empty());
         assert!(pull_requests_from_json("{}", &i, "x").is_err());
         assert!(pull_requests_from_json(r#"[{"number":1}]"#, &i, "x").is_err());
+    }
+
+    #[test]
+    fn the_updates_of_a_pull_request_are_asked_for_by_its_id() {
+        let i = InstanceUrl::parse("https://h.example/od").unwrap();
+        assert_eq!(
+            updates_url(&i, 74),
+            "https://h.example/od/~api/pulls/74/updates"
+        );
     }
 }
