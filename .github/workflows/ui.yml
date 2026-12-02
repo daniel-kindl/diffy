@@ -52,3 +52,26 @@ jobs:
 
       - name: Check the format
         run: npm run format
+
+      # The accessibility check of the page (D-02): axe-core in WebKit, with the
+      # stub backend, in the light and the dark theme and in six states. It runs
+      # on Linux only: it needs WebKitGTK, PyGObject and a virtual display.
+      - name: Install WebKit, PyGObject and Xvfb for the axe check
+        if: ${{ runner.os == 'Linux' }}
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb
+
+      - name: Check the accessibility with axe-core
+        if: ${{ runner.os == 'Linux' }}
+        env:
+          GDK_BACKEND: x11
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/server.log" 2>&1 &
+          server=$!
+          sleep 2
+          code=0
+          xvfb-run -a python3 tools/axe_check.py http://127.0.0.1:8765/ || code=$?
+          kill "$server"
+          exit "$code"
