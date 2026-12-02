@@ -34,6 +34,8 @@ impl UreqTransport {
             .http_status_as_error(false)
             // A redirect would send the token to the target of the redirect.
             .max_redirects(0)
+            // The proxy comes from the environment, as ureq does by default. A
+            // plain `http` instance is clear text on the whole path anyway (ADR 0006).
             .timeout_global(Some(Duration::from_secs(30)))
             .build();
         Self {
@@ -82,37 +84,7 @@ impl KeyringStore {
     /// available, for example a Linux session with no Secret Service (spec
     /// section 13): the app then says so and keeps no token.
     pub fn native() -> Result<Self, StoreError> {
-        #[cfg(target_os = "macos")]
-        let store: Arc<KeyringApi> =
-            apple_native_keyring_store::keychain::Store::new().map_err(map_err)?;
-        #[cfg(target_os = "windows")]
-        let store: Arc<KeyringApi> = windows_native_keyring_store::Store::new().map_err(map_err)?;
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        let store: Arc<KeyringApi> =
-            zbus_secret_service_keyring_store::Store::new().map_err(map_err)?;
-        #[cfg(any(
-            target_os = "macos",
-            target_os = "windows",
-            all(
-                unix,
-                not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-            )
-        ))]
-        return Ok(Self { store });
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "windows",
-            all(
-                unix,
-                not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-            )
-        )))]
-        Err(StoreError::Unavailable(
-            "this OS has no credential store".into(),
-        ))
+        native_store().map(|store| Self { store })
     }
 
     fn entry(&self, instance: &InstanceUrl) -> Result<keyring_core::Entry, StoreError> {
@@ -144,4 +116,41 @@ impl CredentialStore for KeyringStore {
             Err(e) => Err(map_err(e)),
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn native_store() -> Result<Arc<KeyringApi>, StoreError> {
+    let store: Arc<KeyringApi> =
+        apple_native_keyring_store::keychain::Store::new().map_err(map_err)?;
+    Ok(store)
+}
+
+#[cfg(target_os = "windows")]
+fn native_store() -> Result<Arc<KeyringApi>, StoreError> {
+    let store: Arc<KeyringApi> = windows_native_keyring_store::Store::new().map_err(map_err)?;
+    Ok(store)
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+fn native_store() -> Result<Arc<KeyringApi>, StoreError> {
+    let store: Arc<KeyringApi> =
+        zbus_secret_service_keyring_store::Store::new().map_err(map_err)?;
+    Ok(store)
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    )
+)))]
+fn native_store() -> Result<Arc<KeyringApi>, StoreError> {
+    Err(StoreError::Unavailable(
+        "this OS has no credential store".into(),
+    ))
 }

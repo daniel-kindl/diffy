@@ -189,3 +189,17 @@ fn a_401_from_a_real_request_stores_nothing() {
         None
     );
 }
+
+#[test]
+fn a_body_that_ends_early_is_an_error_without_the_token() {
+    // The head promises 100 bytes and the server closes after 5.
+    let reply =
+        "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort".to_string();
+    let (url, _, server) = serve(vec![reply]);
+    let e = UreqTransport::new()
+        .get(&format!("{url}/x"), "secret-token-xyz")
+        .err()
+        .expect("a short body must be an error");
+    server.join().unwrap();
+    assert!(!e.contains("secret-token-xyz"), "{e}");
+}

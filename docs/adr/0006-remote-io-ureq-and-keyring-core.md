@@ -1,9 +1,9 @@
 # ADR 0006: Remote providers use ureq for HTTP and keyring-core for tokens
 
-Status: Accepted
+Status: Proposed
 Affects: crates/diffy-remote
 
-The owner approved this choice on 2026-12-02 with the words "go with your recommendations", as an answer to the question which HTTP client and credential-store crates to add. The record is on [issue 147](https://github.com/daniel-kindl/diffy/issues/147#issuecomment-7353378099). The adapters exist, so the Status is Accepted.
+The owner answered the question which HTTP client and credential-store crates to add on 2026-12-02 with the words "go with your recommendations". The record is on [issue 147](https://github.com/daniel-kindl/diffy/issues/147#issuecomment-7353378099). It names `ureq` 3 and `keyring` 4. The agent then chose `keyring-core` with the store crates in place of `keyring` 4 (see Decision). That refinement is not yet confirmed by the owner, so the Status stays Proposed. It becomes Accepted when the owner confirms it on the issue.
 
 ## Context
 
@@ -26,6 +26,7 @@ The workspace had no TLS stack. Tauri brings `reqwest` with no TLS feature.
 
 ## Consequences
 
+- A request through a proxy from the environment (`HTTP_PROXY`) is allowed. For `https` the proxy only tunnels the connection. For plain `http` the token is in clear text on the whole path, as the warning for a plain `http` instance says (Q86).
 - All new packages have a license that ADR 0001 allows: MIT, Apache-2.0, ISC, BSD-3-Clause and `Apache-2.0 AND ISC` (ring). `webpki-root-certs` (CDLA-Permissive-2.0) is in the lock file, but only as a dependency for the `wasm32` target of `rustls-platform-verifier`. No Diffy target compiles it. A license check must use the build targets, or allow the license for that crate only.
 - Code that needs a token in a test uses `keyring_core::mock`. No test needs a Secret Service, a network or a display.
 - A Linux session with no Secret Service gives `StoreError::Unavailable`. The app must say so and keep no token (specification section 13).
