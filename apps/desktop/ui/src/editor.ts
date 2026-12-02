@@ -165,6 +165,12 @@ export interface ComparisonView {
   dispose(): void;
 }
 
+/** Does the page handle this key, or does a modal dialog or Monaco's find widget own it? */
+function pageOwnsKey(e: KeyboardEvent): boolean {
+  if (document.querySelector("dialog[open]")) return false;
+  return !(e.target as Element | null)?.closest?.(".find-widget");
+}
+
 /**
  * Show a comparison: raw text of each side and the canonical hunks. Long
  * unchanged runs collapse to a marker row (Q82). A click on a marker, or Enter
@@ -333,7 +339,16 @@ function buildEditors(
   const onKey = (e: KeyboardEvent) => {
     const action = actionFor(e);
     if (!action) return;
+    // Monaco finds on its own when an editor has the focus (and keeps the focus in
+    // the find widget); the page finds only for a focus outside the editors.
+    if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor")) return;
+    // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
+    // F3 for its own next match.
+    if (!pageOwnsKey(e)) return;
+    // The capture phase and stopPropagation keep Monaco from also acting on the
+    // key: it binds F3 to find next and Alt+Up and Alt+Down to its own commands.
     e.preventDefault();
+    e.stopPropagation();
     switch (action) {
       case "nextChange":
       case "previousChange": {
@@ -357,7 +372,7 @@ function buildEditors(
         break;
     }
   };
-  document.addEventListener("keydown", onKey);
+  document.addEventListener("keydown", onKey, true);
   // Rows map to original lines, also when a run is folded.
   const identity = (text: string) =>
     Array.from({ length: text.split("\n").length }, (_, i) => i + 1);
@@ -447,7 +462,7 @@ function buildEditors(
     dispose() {
       intraLeft.clear();
       intraRight.clear();
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       syncLeft.dispose();
       syncRight.dispose();
       l.clear();
@@ -518,7 +533,16 @@ export function showUnified(
   const onKey = (e: KeyboardEvent) => {
     const action = actionFor(e);
     if (!action) return;
+    // Monaco finds on its own when an editor has the focus (and keeps the focus in
+    // the find widget); the page finds only for a focus outside the editors.
+    if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor")) return;
+    // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
+    // F3 for its own next match.
+    if (!pageOwnsKey(e)) return;
+    // The capture phase and stopPropagation keep Monaco from also acting on the
+    // key: it binds F3 to find next and Alt+Up and Alt+Down to its own commands.
     e.preventDefault();
+    e.stopPropagation();
     switch (action) {
       case "nextChange":
       case "previousChange": {
@@ -544,7 +568,7 @@ export function showUnified(
         break;
     }
   };
-  document.addEventListener("keydown", onKey);
+  document.addEventListener("keydown", onKey, true);
   const intra = editor.createDecorationsCollection();
   return {
     editor,
@@ -637,7 +661,7 @@ export function showUnified(
     },
     dispose() {
       intra.clear();
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       collection.clear();
       editor.dispose();
     },
