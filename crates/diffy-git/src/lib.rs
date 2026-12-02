@@ -517,6 +517,56 @@ fn entry(map: &mut BTreeMap<String, WorktreeEntry>, path: String) -> &mut Worktr
     })
 }
 
+const LFS_VERSION: &str = "https://git-lfs.github.com/spec/v1";
+
+/// The Git LFS pointer of some content, built in this process from its SHA-256
+/// and its size (Q63). No `git-lfs` program runs.
+pub fn lfs_pointer(content: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(content);
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "version {LFS_VERSION}\noid sha256:{hex}\nsize {}\n",
+        content.len()
+    )
+    .into_bytes()
+}
+
+/// The object id and the size of a Git LFS pointer, or `None` when the bytes
+/// are not a pointer of version 1.
+fn parse_lfs_pointer(bytes: &[u8]) -> Option<(String, u64)> {
+    // A pointer is small. Anything larger is content.
+    if bytes.len() > 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != format!("version {LFS_VERSION}") {
+        return None;
+    }
+    let (mut oid, mut size) = (None, None);
+    for line in lines {
+        if let Some(v) = line.strip_prefix("oid sha256:") {
+            oid = Some(v.to_owned());
+        } else if let Some(v) = line.strip_prefix("size ") {
+            size = v.parse().ok();
+        }
+    }
+    Some((oid?, size?))
+}
+
+/// Is a file that Git stores with LFS unchanged? `stored` is the blob in Git (a
+/// pointer) and `worktree` is the file on disk: its content, or a pointer when
+/// the file was not smudged. The pointer of the worktree is compared with the
+/// stored one (Q63).
+pub fn lfs_unchanged(stored: &[u8], worktree: &[u8]) -> bool {
+    let Some(stored) = parse_lfs_pointer(stored) else {
+        return false;
+    };
+    let current = parse_lfs_pointer(worktree).or_else(|| parse_lfs_pointer(&lfs_pointer(worktree)));
+    current == Some(stored)
+}
+
 #[cfg(test)]
 mod stable_read_tests {
     use super::*;
@@ -633,54 +683,4 @@ mod stable_read_tests {
         let e = read_stable(&d.path().join("none")).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
     }
-}
-
-const LFS_VERSION: &str = "https://git-lfs.github.com/spec/v1";
-
-/// The Git LFS pointer of some content, built in this process from its SHA-256
-/// and its size (Q63). No `git-lfs` program runs.
-pub fn lfs_pointer(content: &[u8]) -> Vec<u8> {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(content);
-    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    format!(
-        "version {LFS_VERSION}\noid sha256:{hex}\nsize {}\n",
-        content.len()
-    )
-    .into_bytes()
-}
-
-/// The object id and the size of a Git LFS pointer, or `None` when the bytes
-/// are not a pointer of version 1.
-fn parse_lfs_pointer(bytes: &[u8]) -> Option<(String, u64)> {
-    // A pointer is small. Anything larger is content.
-    if bytes.len() > 1024 {
-        return None;
-    }
-    let text = std::str::from_utf8(bytes).ok()?;
-    let mut lines = text.lines();
-    if lines.next()? != format!("version {LFS_VERSION}") {
-        return None;
-    }
-    let (mut oid, mut size) = (None, None);
-    for line in lines {
-        if let Some(v) = line.strip_prefix("oid sha256:") {
-            oid = Some(v.to_owned());
-        } else if let Some(v) = line.strip_prefix("size ") {
-            size = v.parse().ok();
-        }
-    }
-    Some((oid?, size?))
-}
-
-/// Is a file that Git stores with LFS unchanged? `stored` is the blob in Git (a
-/// pointer) and `worktree` is the file on disk: its content, or a pointer when
-/// the file was not smudged. The pointer of the worktree is compared with the
-/// stored one (Q63).
-pub fn lfs_unchanged(stored: &[u8], worktree: &[u8]) -> bool {
-    let Some(stored) = parse_lfs_pointer(stored) else {
-        return false;
-    };
-    let current = parse_lfs_pointer(worktree).or_else(|| parse_lfs_pointer(&lfs_pointer(worktree)));
-    current == Some(stored)
 }
