@@ -979,6 +979,9 @@ mod tests {
         for bad in ["", "a\"b", "a#b", "a\\b", "a\nb"] {
             assert!(number_lookup_url(&i, bad, 5).is_none(), "{bad:?}");
         }
+        assert!(number_lookup_url(&i, "a", 0).is_none());
+        assert!(number_lookup_url(&i, "a", i64::MAX as u64 + 1).is_none());
+        assert!(number_lookup_url(&i, "a", i64::MAX as u64).is_some());
         // The recorded Q49 object: number 5 has the ID 74.
         let json = r#"[{"id":74,"number":5,"status":"OPEN"}]"#;
         assert_eq!(pull_request_id(json, 5).unwrap(), Some(74));
