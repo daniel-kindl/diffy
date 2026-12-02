@@ -31,6 +31,14 @@ pub struct SaveInput {
     pub collapse: bool,
     /// The first visible line of the head side, 1-based. 0 is the top.
     pub scroll_line: u32,
+    /// The context lines, the generated-file visibility and the user's glob
+    /// patterns of the profile (Q82, Q81). A session from an older page has none.
+    #[serde(default = "crate::profiles::default_context_lines")]
+    pub context_lines: u32,
+    #[serde(default)]
+    pub show_generated: bool,
+    #[serde(default)]
+    pub generated_globs: Vec<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -52,6 +60,10 @@ pub struct Restore {
     /// The intraline mode and the collapse of the saved profile.
     pub intraline: &'static str,
     pub collapse: bool,
+    /// The context lines, the generated-file visibility and the glob patterns of the profile.
+    pub context_lines: u32,
+    pub show_generated: bool,
+    pub generated_globs: Vec<String>,
     /// The first visible line of the head side to scroll to, 0 for the top.
     pub scroll_line: u32,
     /// The session is a repository review: the paths above are the repository.
@@ -158,6 +170,9 @@ fn save_row(
             ignore_blank_lines: session.ignore_blank_lines(),
             intraline: parse_mode(&input.intraline)?,
             collapse_unchanged: input.collapse,
+            context_lines: input.context_lines.min(crate::profiles::MAX_CONTEXT_LINES),
+            collapse_generated: !input.show_generated,
+            generated_globs: crate::ipc::clean_globs(&input.generated_globs)?,
             ..Profile::default()
         },
         baseline: String::new(),
@@ -245,6 +260,9 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         view: r.session.navigation.view,
         intraline: mode_label(r.session.profile.intraline),
         collapse: r.session.profile.collapse_unchanged,
+        context_lines: r.session.profile.context_lines,
+        show_generated: !r.session.profile.collapse_generated,
+        generated_globs: r.session.profile.generated_globs.clone(),
         scroll_line: r.session.navigation.scroll_line,
         repository: false,
         selected_file: None,
@@ -277,6 +295,9 @@ pub fn restore_any_in(
         view: nav.view.clone(),
         intraline: mode_label(r.session.profile.intraline),
         collapse: r.session.profile.collapse_unchanged,
+        context_lines: r.session.profile.context_lines,
+        show_generated: !r.session.profile.collapse_generated,
+        generated_globs: r.session.profile.generated_globs.clone(),
         scroll_line: nav.scroll_line,
         repository: true,
         selected_file: None,
@@ -435,6 +456,9 @@ mod tests {
             intraline: "word".into(),
             collapse: true,
             scroll_line: 0,
+            context_lines: 3,
+            show_generated: false,
+            generated_globs: Vec::new(),
         }
     }
 
@@ -917,5 +941,62 @@ mod tests {
             Snapshot::new(Source::Text("b".into()), b"b".to_vec()),
         );
         assert!(save_in(&text, &db, &input("s")).is_err());
+    }
+
+    #[test]
+    fn a_session_keeps_the_context_the_generated_files_and_the_patterns() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let id = save_in(
+            open.0.lock().unwrap().as_ref().unwrap(),
+            &db,
+            &SaveInput {
+                context_lines: 9,
+                show_generated: true,
+                generated_globs: vec!["  gen/**  ".into()],
+                ..input("wide")
+            },
+        )
+        .unwrap();
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!(r.context_lines, 9);
+        assert!(r.show_generated);
+        assert_eq!(r.generated_globs, ["gen/**"]);
+        // A context above the limit is cut to it, and a bad pattern is an error.
+        let id = save_in(
+            open.0.lock().unwrap().as_ref().unwrap(),
+            &db,
+            &SaveInput {
+                context_lines: 500,
+                ..input("too wide")
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            restore_in(&open, &db, id).unwrap().context_lines,
+            crate::profiles::MAX_CONTEXT_LINES
+        );
+        let bad = SaveInput {
+            generated_globs: vec!["[".into()],
+            ..input("bad")
+        };
+        assert!(save_in(open.0.lock().unwrap().as_ref().unwrap(), &db, &bad).is_err());
+    }
+
+    #[test]
+    fn an_input_without_the_view_settings_gets_the_defaults() {
+        // A page from before these fields sends none: the defaults of the plan.
+        let old: SaveInput = serde_json::from_str(
+            r#"{"name":"n","view":"side","intraline":"word","collapse":true,"scroll_line":0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                old.context_lines,
+                old.show_generated,
+                old.generated_globs.len()
+            ),
+            (3, false, 0)
+        );
     }
 }

@@ -9,6 +9,10 @@ export interface Restore {
   view: string;
   intraline: string;
   collapse: boolean;
+  /** The context lines, the generated-file visibility and the glob patterns of the profile. */
+  context_lines: number;
+  show_generated: boolean;
+  generated_globs: string[];
   /** The first visible head line to scroll to, 0 for the top. */
   scroll_line: number;
   /** The session is a repository review: the paths are the repository. */

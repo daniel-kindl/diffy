@@ -81,7 +81,7 @@ def make_stub(theme=""):
       if (cmd === 'apply_profile') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.whitespace = args.name ? 'all' : 'exact'; c.hunks = args.name ? [c.hunks[1]] : c.hunks;
-        return { comparison: c, intraline: args.name ? 'character' : 'word', collapse: !args.name };
+        return { comparison: c, intraline: args.name ? 'character' : 'word', collapse: !args.name, context_lines: args.name ? 5 : 3, show_generated: !!args.name, generated_globs: args.name ? ['vendor/**'] : [] };
       }
       if (cmd === 'select_ignore_cr') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));

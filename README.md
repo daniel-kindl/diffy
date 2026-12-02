@@ -62,8 +62,8 @@ These change what the view shows. They never change the canonical diff, the anch
 - **Whitespace**: exact, ignore trailing, ignore amount or ignore all.
 - **Ignore CR at line end** and **Ignore blank lines**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
 - **Changes in a line**: words, characters or off.
-- **Context**: collapse the unchanged lines or show all.
-- **Profile**: save the settings under a name, apply them later and delete them.
+- **Context**: collapse the unchanged lines or show all. **Context lines** sets how many unchanged lines stay around a change (0 to 50, 3 by default).
+- **Profile**: save the settings under a name, apply them later and delete them. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
 - **Save session**: keep a comparison of two files, or a changed file of a repository with its review, and restore, rename or delete it later. A comparison of pasted text cannot be saved yet.
 
 ### Files that Git filters, and submodules

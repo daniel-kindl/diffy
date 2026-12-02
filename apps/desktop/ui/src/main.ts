@@ -113,6 +113,10 @@ let restoredSelection: string | null = null;
 let last: Comparison | undefined;
 let unifiedMode = false;
 let collapseMode = true;
+// The unchanged lines that stay around a change when the unchanged runs fold (Q82).
+let contextLines = 3;
+const MAX_CONTEXT_LINES = 50;
+const contextInput = document.getElementById("context-lines") as HTMLInputElement | null;
 let comparisonChangePending = false;
 let refreshAfterChange = false;
 // A live refresh came during a change of the person: read again after it, and keep the selection.
@@ -153,7 +157,7 @@ function show(c: Comparison): void {
   if (unifiedMode && unified && app) {
     app.hidden = true;
     unified.hidden = false;
-    view = showUnified(unified, c.base, c.head, c.hunks, path, collapseMode);
+    view = showUnified(unified, c.base, c.head, c.hunks, path, collapseMode, contextLines);
   } else {
     if (unified) unified.hidden = true;
     if (app) app.hidden = false;
@@ -166,6 +170,7 @@ function show(c: Comparison): void {
       path,
       collapseMode,
       restore.expanded,
+      contextLines,
     );
   }
   showIntraline();
@@ -773,13 +778,18 @@ function setGlobsMessage(message: string): void {
 }
 
 search?.addEventListener("input", () => refreshListing(false));
-generated?.addEventListener("change", () => refreshListing(false));
+generated?.addEventListener("change", () => {
+  markCustom();
+  refreshListing(false);
+});
 statusFilter?.addEventListener("change", () => refreshListing(false));
 reviewedFilter?.addEventListener("change", () => refreshListing(false));
 // The list follows the box while the user types, after a short pause. The
 // text is kept at once, so a crash does not lose it.
 let globsTimer: number | undefined;
 globsInput?.addEventListener("input", () => {
+  globsTypedByHand = true;
+  markCustom();
   try {
     window.localStorage.setItem(GLOBS_KEY, globsInput.value);
   } catch {
@@ -1305,6 +1315,9 @@ saveSessionButton?.addEventListener("click", () => {
       view: unifiedMode ? "unified" : "side",
       intraline: intralineMode,
       collapse: collapseMode,
+      context_lines: contextLines,
+      show_generated: generated?.checked ?? false,
+      generated_globs: parseGlobs(globsInput?.value ?? ""),
       scroll_line: view?.topLine() ?? 0,
     },
   })
@@ -1330,6 +1343,8 @@ restoreSessionButton?.addEventListener("click", () => {
       intralineMode = parseMode(r.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(r.collapse, false);
+      setContextLines(r.context_lines, false);
+      setGeneratedSettings(r.show_generated, r.generated_globs);
       pendingScrollLine = r.scroll_line;
       if (r.repository) {
         // A restored repository replaces the review. The selected file is set
@@ -1350,6 +1365,39 @@ restoreSessionButton?.addEventListener("click", () => {
 });
 
 refreshSessions();
+
+function setContextLines(n: number, redraw = true): void {
+  contextLines = Math.min(MAX_CONTEXT_LINES, Math.max(0, Math.round(Number.isFinite(n) ? n : 3)));
+  if (contextInput) contextInput.value = String(contextLines);
+  if (redraw && last) show(last);
+}
+
+contextInput?.addEventListener("change", () => {
+  markCustom();
+  // An empty field is not 0 lines: it is the default.
+  setContextLines(contextInput.value.trim() === "" ? 3 : Number(contextInput.value));
+});
+
+// The generated-file visibility and the user's patterns belong to a profile too
+// (Q82, Q81): they are set on the controls of the explorer, and the list is read again.
+//
+// A profile or a session with no patterns does not discard patterns that the person
+// typed and did not save: the text stays. Patterns that a profile set are replaced.
+let globsTypedByHand = false;
+function setGeneratedSettings(show: boolean, globs: readonly string[]): void {
+  if (generated) generated.checked = show;
+  const keep = globs.length === 0 && globsTypedByHand;
+  if (globsInput && !keep) {
+    globsTypedByHand = false;
+    globsInput.value = globs.join("\n");
+    try {
+      window.localStorage.setItem(GLOBS_KEY, globsInput.value);
+    } catch {
+      // The patterns stay on the page for this run.
+    }
+  }
+  refreshListing(false);
+}
 
 function setCollapseMode(collapse: boolean, redraw = true): void {
   collapseMode = collapse;
@@ -1531,6 +1579,9 @@ interface Applied {
   comparison: Comparison | null;
   intraline: string;
   collapse: boolean;
+  context_lines: number;
+  show_generated: boolean;
+  generated_globs: string[];
 }
 
 const profileSelect = document.getElementById("profile-select") as HTMLSelectElement | null;
@@ -1612,6 +1663,8 @@ profileSelect?.addEventListener("change", () => {
       intralineMode = parseMode(a.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(a.collapse, false);
+      setContextLines(a.context_lines, false);
+      setGeneratedSettings(a.show_generated, a.generated_globs);
       currentProfile = name ?? "";
       if (a.comparison) showIfPresent(a.comparison);
       else if (last) show(last);
@@ -1648,6 +1701,9 @@ profileForm?.addEventListener("submit", (event) => {
       ignore_blank_lines: ignoreBlank?.checked ?? false,
       intraline: intralineMode,
       collapse: collapseMode,
+      context_lines: contextLines,
+      show_generated: generated?.checked ?? false,
+      generated_globs: parseGlobs(globsInput?.value ?? ""),
     },
   })
     .then(() => {

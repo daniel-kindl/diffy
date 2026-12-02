@@ -3,7 +3,7 @@
 The page is loaded in WebKit with the stub backend (tools/stub.py). A script in
 the page clicks and types like a person would (DOM clicks, input and change
 events: the controls here are plain buttons, inputs and selects, not Monaco) and
-checks what the page shows after each step: the tabs, a live refresh (selected file, ticked finding, scroll), the file list with its folders, search,
+checks what the page shows after each step: the context lines and the profile settings, the tabs, a live refresh (selected file, ticked finding, scroll), the file list with its folders, search,
 filters and the generated files box, opening a file, Pause live, the view and context toggles, the ignore
 blank lines box, the go to line dialog, marking a file reviewed, adding a finding,
 saving and renaming a session, saving and applying a profile, the paste dialog and
@@ -211,6 +211,39 @@ SCENARIO = r"""
     tabs()[1].click(); await sleep(1500);
     $('tab-close').click(); await sleep(1500);
     return (tabs().length === 1 && lastCall('close_tab').id === 2 && tabs()[0].getAttribute('aria-selected') === 'true') || 'after close: ' + tabs().length;
+  });
+  await step('the context lines are set, folded runs follow, and a value is kept in range', async () => {
+    // The context is all lines or collapsed: set the collapsed mode first.
+    if ($('collapse-mode').textContent.includes('all lines')) { $('collapse-mode').click(); await sleep(1500); }
+    // The default context first, so the count below is measured from a known state.
+    await type($('context-lines'), '3'); await sleep(1200);
+    const before = lines('right');
+    await type($('context-lines'), '0'); await sleep(1200);
+    const zero = lines('right');
+    await type($('context-lines'), '9'); await sleep(1200);
+    const nine = lines('right');
+    await type($('context-lines'), '500'); await sleep(800);
+    const clamped = $('context-lines').value;
+    await type($('context-lines'), '3'); await sleep(800);
+    return (zero < before && nine > before && clamped === '50' && lines('right') === before) || 'default ' + before + ', zero ' + zero + ', nine ' + nine + ', clamped ' + clamped + ', back ' + lines('right');
+  });
+  await step('a profile sets the context, the generated files and the patterns, and the default profile puts them back', async () => {
+    await type($('profile-select'), 'strict'); await sleep(1200);
+    const applied = $('context-lines').value === '5' && $('generated').checked && $('globs').value === 'vendor/**' && lastCall('repository_files').input.show_generated === true && lastCall('repository_files').input.generated_globs[0] === 'vendor/**';
+    if (!applied) return 'strict: ' + $('context-lines').value + ', ' + $('generated').checked + ', ' + $('globs').value;
+    await type($('profile-select'), ''); await sleep(1200);
+    return ($('context-lines').value === '3' && !$('generated').checked && $('globs').value === '') || 'default: ' + $('context-lines').value + ', ' + $('generated').checked + ', "' + $('globs').value + '"';
+  });
+  await step('Save as profile sends the context, the generated files and the patterns', async () => {
+    await type($('context-lines'), '6');
+    $('generated').click(); await sleep(400);
+    await type($('globs'), 'gen/**\n*.lock');
+    $('profile-save').click(); await sleep(400);
+    await type($('profile-name'), 'with settings');
+    $('profile-confirm').click(); await sleep(800);
+    const c = lastCall('save_profile');
+    const i = c && c.input;
+    return (i && i.context_lines === 6 && i.show_generated === true && i.generated_globs.join('|') === 'gen/**|*.lock') || JSON.stringify(c);
   });
   await step('the paste dialog compares two texts', async () => {
     $('paste-open').click(); await sleep(400);

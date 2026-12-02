@@ -25,7 +25,14 @@ import { languageOf } from "./language";
 import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
 import type { Cursor } from "./viewMemory";
-import { changeStarts, collapseUnchanged, lineLabel, nextStart, unifiedLines } from "./unified";
+import {
+  DEFAULT_CONTEXT,
+  changeStarts,
+  collapseUnchanged,
+  lineLabel,
+  nextStart,
+  unifiedLines,
+} from "./unified";
 
 /**
  * The result of a go to line. "hidden" means the line is inside a folded run
@@ -208,6 +215,7 @@ export function showComparison(
   path = "",
   collapse = true,
   initialExpanded: readonly number[] = [],
+  context = DEFAULT_CONTEXT,
 ): ComparisonView {
   const expanded = new Set<number>(initialExpanded);
   let marks: readonly LineMarks[] = [];
@@ -221,7 +229,7 @@ export function showComparison(
     current.setScrollTop(top);
   }
   function build(): ComparisonView {
-    const c = collapse ? collapseSideBySide(base, head, hunks, undefined, expanded) : undefined;
+    const c = collapse ? collapseSideBySide(base, head, hunks, context, expanded) : undefined;
     lastCollapsed = c;
     const view = buildEditors(
       leftEl,
@@ -540,10 +548,11 @@ export function showUnified(
   hunks: readonly Hunk[],
   path = "",
   collapse = true,
+  context = DEFAULT_CONTEXT,
 ): UnifiedView {
   const all = unifiedLines(base, head, hunks);
   // Unchanged runs collapse to a marker line by default (Q82). A change is never hidden.
-  const lines = collapse ? collapseUnchanged(all) : all;
+  const lines = collapse ? collapseUnchanged(all, context) : all;
   const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path, true);
   editor.updateOptions({
     // The number column shows the base and the head number of each line.
