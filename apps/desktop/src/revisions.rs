@@ -72,28 +72,70 @@ pub fn worktree_in(
     replace(repository, open, new, before_replace)
 }
 
-#[tauri::command]
-pub async fn compare_revisions(
+/// The folder of the open repository.
+fn root_of(repository: &Mutex<Option<RepoState>>) -> Result<std::path::PathBuf, String> {
+    repository
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?
+        .as_ref()
+        .map(|r| r.root.clone())
+        .ok_or_else(|| "no repository is open".to_owned())
+}
+
+/// Run a switch on a blocking thread (it reads Git). The refresh jobs are made
+/// stale before the state is replaced, and that also ends the watcher, so the
+/// watcher starts again after the switch, whether it worked or not.
+async fn switch(
     app: tauri::AppHandle,
-    repository: tauri::State<'_, Repository>,
-    open: tauri::State<'_, Open>,
-    base: String,
-    head: String,
+    run: impl FnOnce(
+        &Mutex<Option<RepoState>>,
+        &Open,
+        &mut bool,
+        &tauri::AppHandle,
+    ) -> Result<(), String>
+    + Send
+    + 'static,
 ) -> Result<(), String> {
-    compare_in(&repository.0, &open, &base, &head, || {
-        crate::live::invalidate(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let repository = app.state::<Repository>();
+        let open = app.state::<Open>();
+        let root = root_of(&repository.0)?;
+        let mut stale = false;
+        let result = run(&repository.0, &open, &mut stale, &app);
+        if stale {
+            crate::live::start(&app, root);
+        }
+        result
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn compare_worktree(
+pub async fn compare_revisions(
     app: tauri::AppHandle,
-    repository: tauri::State<'_, Repository>,
-    open: tauri::State<'_, Open>,
+    base: String,
+    head: String,
 ) -> Result<(), String> {
-    worktree_in(&repository.0, &open, || {
-        crate::live::invalidate(&app);
+    switch(app, move |repository, open, stale, app| {
+        compare_in(repository, open, &base, &head, || {
+            *stale = true;
+            crate::live::invalidate(app);
+        })
     })
+    .await
+}
+
+#[tauri::command]
+pub async fn compare_worktree(app: tauri::AppHandle) -> Result<(), String> {
+    switch(app, move |repository, open, stale, app| {
+        worktree_in(repository, open, || {
+            *stale = true;
+            crate::live::invalidate(app);
+        })
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -237,6 +279,13 @@ mod tests {
                 .revisions
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_same_revision_twice_has_no_changed_file() {
+        let (_d, repository, open) = fixture();
+        compare_in(&repository, &open, "HEAD", "main", || {}).unwrap();
+        assert!(paths(&repository).is_empty());
     }
 
     #[test]
