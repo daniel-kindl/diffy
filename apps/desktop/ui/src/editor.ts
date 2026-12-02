@@ -11,6 +11,7 @@ import "monaco-editor/editor/contrib/contextmenu/browser/contextmenu.js";
 import "monaco-editor/editor/contrib/readOnlyMessage/browser/contribution.js";
 import "./grammars";
 import { asHex, buildTheme } from "./monacoTheme";
+import { selectionToLines, selectionToRows } from "./selection";
 import { decorations, gaps, nextHunkLine, type Hunk, type LineDecoration } from "./hunks";
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
@@ -381,9 +382,20 @@ function buildEditors(
       // marker row has no line, so it gives no cursor.
       const side = active === left ? "left" : "right";
       const row = active.getPosition()?.lineNumber;
-      const line =
-        row === undefined ? null : (side === "left" ? baseNumbers : headNumbers)[row - 1];
-      return { expanded: [], cursor: line == null ? null : { side, line } };
+      const numbers = side === "left" ? baseNumbers : headNumbers;
+      const line = row === undefined ? null : numbers[row - 1];
+      if (line == null) return { expanded: [], cursor: null };
+      const cursor: Cursor = { side, line };
+      const s = active.getSelection();
+      const selection = s
+        ? selectionToLines(
+            { row: s.selectionStartLineNumber, column: s.selectionStartColumn },
+            { row: s.positionLineNumber, column: s.positionColumn },
+            (r) => numbers[r - 1],
+          )
+        : undefined;
+      if (selection) cursor.selection = selection;
+      return { expanded: [], cursor };
     },
     topLine() {
       const row = right.getVisibleRanges()[0]?.startLineNumber;
@@ -395,10 +407,23 @@ function buildEditors(
       if (row !== null) right.setScrollTop(right.getTopForLineNumber(row));
     },
     setCursor(cursor: Cursor) {
-      const row = rowOf(cursor.side === "left" ? baseNumbers : headNumbers, cursor.line);
+      const numbers = cursor.side === "left" ? baseNumbers : headNumbers;
+      const row = rowOf(numbers, cursor.line);
       if (row !== undefined) {
         const editor = cursor.side === "left" ? left : right;
-        editor.setPosition({ lineNumber: row, column: 1 });
+        const rows = cursor.selection
+          ? selectionToRows(cursor.selection, (l) => rowOf(numbers, l))
+          : undefined;
+        if (rows) {
+          editor.setSelection({
+            selectionStartLineNumber: rows.anchor.row,
+            selectionStartColumn: rows.anchor.column,
+            positionLineNumber: rows.cursor.row,
+            positionColumn: rows.cursor.column,
+          });
+        } else {
+          editor.setPosition({ lineNumber: row, column: 1 });
+        }
         // The next state() must read this editor, also if the person never clicks.
         active = editor;
       }
@@ -535,6 +560,20 @@ export function showUnified(
           : at?.base != null
             ? { side: "left", line: at.base }
             : null;
+      const s = editor.getSelection();
+      if (cursor && s) {
+        // The selection is kept by the lines of the side of the cursor.
+        const numberOf = (r: number) => {
+          const l = lines[r - 1];
+          return cursor.side === "right" ? l?.head : l?.base;
+        };
+        const selection = selectionToLines(
+          { row: s.selectionStartLineNumber, column: s.selectionStartColumn },
+          { row: s.positionLineNumber, column: s.positionColumn },
+          numberOf,
+        );
+        if (selection) cursor.selection = selection;
+      }
       return { expanded: [], cursor };
     },
     topLine() {
@@ -556,7 +595,22 @@ export function showUnified(
     setCursor(cursor: Cursor) {
       const row =
         lines.findIndex((l) => (cursor.side === "right" ? l.head : l.base) === cursor.line) + 1;
-      if (row > 0) editor.setPosition({ lineNumber: row, column: 1 });
+      if (row <= 0) return;
+      const rowOfLine = (line: number) => {
+        const i = lines.findIndex((l) => (cursor.side === "right" ? l.head : l.base) === line);
+        return i < 0 ? undefined : i + 1;
+      };
+      const rows = cursor.selection ? selectionToRows(cursor.selection, rowOfLine) : undefined;
+      if (rows) {
+        editor.setSelection({
+          selectionStartLineNumber: rows.anchor.row,
+          selectionStartColumn: rows.anchor.column,
+          positionLineNumber: rows.cursor.row,
+          positionColumn: rows.cursor.column,
+        });
+      } else {
+        editor.setPosition({ lineNumber: row, column: 1 });
+      }
     },
     goToLine(_side: "left" | "right", line: number): GoToResult {
       const row = lines.findIndex((l) => l.head === line) + 1;

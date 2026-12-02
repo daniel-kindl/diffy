@@ -4,11 +4,14 @@
 // runs and the cursor stay only when the changes are the same too, because a
 // run number means another run when the hunks differ.
 import type { Hunk } from "./hunks";
+import type { SelectionRange } from "./selection";
 
 export interface Cursor {
   side: "left" | "right";
   /** The 1-based line number of that side, not an editor row. */
   line: number;
+  /** A text selection that started or ended here, as lines of the same side. */
+  selection?: SelectionRange;
 }
 
 export interface ViewMemory {
