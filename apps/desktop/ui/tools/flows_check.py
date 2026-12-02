@@ -356,6 +356,47 @@ SCENARIO = r"""
     return ($('prs-status').textContent.includes('a test') && $('prs-list').children.length === 0 && !$('prs-list-button').disabled)
       || $('prs-status').textContent + ' / ' + $('prs-list').children.length;
   });
+  await step('Open on a listed pull request asks for its commits, compares them and closes the dialog', async () => {
+    $('prs-list-button').click(); await sleep(800);
+    const open = $('prs-list').querySelector('button');
+    if (!open) return 'no Open button';
+    if (open.getAttribute('aria-label') !== 'Open pull request #5') return 'name: ' + open.getAttribute('aria-label');
+    // The form changes after the list: Open must still use the project of the list.
+    await type($('prs-project'), 'other/proj');
+    $('revisions').open = false;
+    open.click(); await sleep(1500);
+    const a = lastCall('onedev_pull_request_revisions');
+    const b = lastCall('compare_revisions');
+    const ok = a && a.input.url === 'https://onedev.example' && a.input.project === 'team/app' && a.input.number === 5
+      && b && b.base === 'a'.repeat(40) && b.head === 'b'.repeat(40)
+      && !$('prs').open && $('rev-status').textContent.includes('Showing pull request #5')
+      && $('revisions').open && $('rev-base').value === 'a'.repeat(40) && $('rev-head').value === 'b'.repeat(40);
+    return ok || JSON.stringify(a) + ' / ' + JSON.stringify(b) + ' / open: ' + $('prs').open + ' / details: ' + $('revisions').open + ' / ' + $('rev-status').textContent;
+  });
+  await step('a pull request that cannot be opened says why and keeps the dialog open', async () => {
+    $('prs-open').click(); await sleep(600);
+    $('prs-list-button').click(); await sleep(800);
+    const before = called('compare_revisions').length;
+    window.__fail = ['onedev_pull_request_revisions'];
+    $('prs-list').querySelector('button').click(); await sleep(1000);
+    window.__fail = [];
+    const text = $('prs-status').textContent;
+    return ($('prs').open && text.includes('was not opened') && text.includes('a test') && called('compare_revisions').length === before)
+      || 'open: ' + $('prs').open + ' / ' + text;
+  });
+  await step('a failure that comes after Close is shown in the revisions section', async () => {
+    $('prs-list-button').click(); await sleep(800);
+    $('revisions').open = false;
+    window.__delay = { onedev_pull_request_revisions: 600 };
+    window.__fail = ['onedev_pull_request_revisions'];
+    $('prs-list').querySelector('button').click(); await sleep(150);
+    $('prs-close').click(); await sleep(1200);
+    window.__delay = {}; window.__fail = [];
+    const text = $('rev-status').textContent;
+    $('prs-open').click(); await sleep(600);
+    return ($('revisions').open && text.includes('was not opened') && $('prs-status').textContent === '')
+      || 'details: ' + $('revisions').open + ' / ' + text + ' / ' + $('prs-status').textContent;
+  });
   await step('the pull requests dialog closes and gives the focus back', async () => {
     $('prs-close').click(); await sleep(400);
     return (!$('prs').open && document.activeElement === $('prs-open')) || 'open: ' + $('prs').open + ' focus: ' + (document.activeElement && document.activeElement.id);

@@ -38,6 +38,7 @@ STATES = [
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
     ("servers dialog", "document.getElementById('servers-open').click();"),
     ("pull requests dialog", "document.getElementById('prs-open').click();"),
+    ("pull requests listed", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800));"),
 ]
 all_results = {}
 exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails
@@ -55,8 +56,11 @@ def check(theme, state, setup, done):
 
     def run_axe():
         # axe runs in the page and keeps its result in a global, read next.
-        code = setup + AXE + """
+        # A state's setup runs inside the async function, so it can await (a list
+        # that has to arrive before axe looks at the page).
+        code = AXE + """
 ;(async () => { try {
+""" + setup + """
   const r = await axe.run(document, { resultTypes: ['violations', 'incomplete'] });
   const slim = (list) => list.map(v => ({ id: v.id, impact: v.impact, help: v.help,
     nodes: v.nodes.slice(0, 5).map(n => ({ target: n.target.join(' '), summary: (n.failureSummary || '').split('\\n').slice(0, 3).join(' | ') })) }));

@@ -61,3 +61,15 @@ export function listSummary(count: number): string {
     ? `The first ${count} pull requests are shown. More may exist.`
     : `${count} ${noun}.`;
 }
+
+/** The two commits that a pull request is reviewed between (from Rust). */
+export interface PullRequestRevisions {
+  base: string;
+  head: string;
+}
+
+/** The line that says which comparison an opened pull request shows. */
+export function describeOpened(number: number, revisions: PullRequestRevisions): string {
+  const short = (id: string) => id.slice(0, 12);
+  return `Showing pull request #${number}: the changes from the merge base ${short(revisions.base)} to ${short(revisions.head)}.`;
+}

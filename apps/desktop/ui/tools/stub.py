@@ -32,6 +32,7 @@ def make_stub(theme=""):
       { url: 'http://lab.example:6610', provider: 'onedev', version: '17.2.4', user: 'bob', signed_in: false, plain_http: true }],
     add_onedev_instance: { url: 'https://new.example', provider: 'onedev', version: '17.2.4', user: 'eve', signed_in: true, plain_http: false },
     remove_instance: null,
+    onedev_pull_request_revisions: { base: 'a'.repeat(40), head: 'b'.repeat(40) },
     list_onedev_pull_requests: [
       { number: 5, title: 'Fix the parser', open: true },
       { number: 4, title: '<b>Old</b> idea', open: false }],
@@ -59,9 +60,9 @@ def make_stub(theme=""):
       (window.__calls = window.__calls || []).push([cmd, args]);
       // Test flags, set before the page loads: window.__fail names commands that
       // fail, window.__empty empties the lists, window.__longPaths gives long paths.
-      if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
       // window.__delay maps a command to a delay in ms, so a test can close a dialog while a reply is on its way.
       if (window.__delay && window.__delay[cmd]) await new Promise((r) => setTimeout(r, window.__delay[cmd]));
+      if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };
