@@ -568,6 +568,21 @@ fn percent_encode(text: &str) -> String {
     enc
 }
 
+/// A project path that OneDev matches as itself and nothing more. The matcher
+/// of OneDev (`PathMatcher` in `theonedev/commons`) reads `*` and `?` as
+/// wildcards, reads a trailing `/` as `/**` (all projects below), and trims the
+/// segments and drops empty ones. So a path is plain only when it has no `*`,
+/// no `?`, no quote, backslash or `#`, no control character, no leading or
+/// trailing `/`, no empty segment and no segment with a space at an end.
+fn plain_project_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['"', '#', '\\', '*', '?'])
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|seg| !seg.is_empty() && seg == seg.trim())
+}
+
 /// Which pull requests of a project the list asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListState {
@@ -585,9 +600,10 @@ pub const MAX_PAGE_SIZE: u32 = 100;
 /// desc`. The grammar (`PullRequestQuery.g4`) and the field names
 /// (`PullRequest.java`) are from OneDev v17.2.4. The value of `Target Project`
 /// is matched as a path with wildcards (`TargetProjectCriteria`), so a path
-/// with `*` or `?` is refused: it would list the pull requests of other
-/// projects. A path with a quote, a backslash, `#` or a control character is
-/// refused too. `count` is 1 to [`MAX_PAGE_SIZE`].
+/// that is not a plain project path is refused: it would list the pull
+/// requests of other projects (see [`plain_project_path`]). The match ignores
+/// case. `count` is 1 to [`MAX_PAGE_SIZE`], and `offset` is at most
+/// `i32::MAX`. The query has not been run on a server (O-06).
 pub fn list_url(
     instance: &InstanceUrl,
     repository: &str,
@@ -595,11 +611,11 @@ pub fn list_url(
     offset: u32,
     count: u32,
 ) -> Option<String> {
+    // `offset` is a Java `int` on the server.
     if count == 0
         || count > MAX_PAGE_SIZE
-        || repository.is_empty()
-        || repository.contains(['"', '#', '\\', '*', '?'])
-        || repository.chars().any(char::is_control)
+        || offset > i32::MAX as u32
+        || !plain_project_path(repository)
     {
         return None;
     }
@@ -1148,12 +1164,19 @@ mod tests {
         // A count outside 1 to 100 and a path with a wildcard or a quote are refused.
         assert!(list_url(&i, "team/app", ListState::Open, 0, 0).is_none());
         assert!(list_url(&i, "team/app", ListState::Open, 0, 101).is_none());
-        for bad in ["", "team/*", "team/ap?", "a\"b", "a#b", "a\\b", "a\nb"] {
+        for bad in [
+            "", "team/*", "team/ap?", "a\"b", "a#b", "a\\b", "a\nb", "team/", "/team", "a//b",
+            "a/ b", "a /b", " a", "a ", "/",
+        ] {
             assert!(
                 list_url(&i, bad, ListState::Open, 0, 10).is_none(),
                 "{bad:?}"
             );
         }
+        assert!(list_url(&i, "team/app", ListState::Open, i32::MAX as u32, 1).is_some());
+        assert!(list_url(&i, "team/app", ListState::Open, i32::MAX as u32 + 1, 1).is_none());
+        // A name with a dot, a dash or a digit is plain.
+        assert!(list_url(&i, "team-1/app.rs", ListState::Open, 0, 1).is_some());
     }
 
     #[test]
