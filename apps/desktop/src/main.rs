@@ -145,24 +145,33 @@ fn forward(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
                 if let Some(r) = repository.as_mut() {
                     attach_db(app, r);
                 }
-                let opened = app.state::<tabs::Tabs>().open_in_tab(
+                let was_new = app.state::<tabs::Tabs>().open_in_tab(
                     &app.state::<ipc::Repository>().0,
                     &app.state::<ipc::Open>(),
                     start.session,
                     repository,
                 );
-                if let Err(e) = opened {
+                if let Err(e) = &was_new {
                     eprintln!("diffy: {e}");
                 }
                 // The repository of the active tab is watched, and the old one is not.
+                // A tab that was selected, not opened, was not watched in the background:
+                // it is read again. A tab with no repository watches nothing.
                 let root = app
                     .state::<ipc::Repository>()
                     .0
                     .lock()
                     .ok()
                     .and_then(|g| g.as_ref().map(|r| r.root.clone()));
-                if let Some(root) = root {
-                    live::start(app, root);
+                match root {
+                    Some(root) => {
+                        live::start(app, root);
+                        if matches!(was_new, Ok(false)) {
+                            let app = app.clone();
+                            std::thread::spawn(move || live::refresh_now(&app));
+                        }
+                    }
+                    None => live::stop(app),
                 }
                 let _ = app.emit("diffy-tabs-changed", ());
             }

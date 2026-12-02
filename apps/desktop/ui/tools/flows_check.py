@@ -199,6 +199,14 @@ SCENARIO = r"""
     two[0].click(); await sleep(1500);
     const first = tabs();
     if (first[0].getAttribute('aria-selected') !== 'true' || lastCall('select_tab').id !== 1) return 'after select: ' + first.map((t) => t.getAttribute('aria-selected')).join(',');
+    // The tab that is active again does nothing (no new select_tab call).
+    const selects = called('select_tab').length;
+    tabs()[0].click(); await sleep(600);
+    if (called('select_tab').length !== selects) return 'a click on the active tab asked Rust';
+    // The focus of a tab stays after the page asks for the tabs again.
+    tabs()[0].focus();
+    window.__fireEvent('diffy-live-refreshed'); await sleep(2500);
+    if (document.activeElement !== tabs()[0]) return 'the focus left the tab: ' + (document.activeElement && document.activeElement.tagName);
     // The second tab is not active: select it, then close the active tab.
     tabs()[1].click(); await sleep(1500);
     $('tab-close').click(); await sleep(1500);

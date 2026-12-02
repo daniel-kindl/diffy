@@ -253,6 +253,10 @@ interface TabsReply {
   tabs: TabInfo[];
 }
 const tabList = document.getElementById("tablist");
+// Each list of the tabs has a number: an older reply never overwrites a newer one,
+// so the active mark, and the tab that Close tab closes, are never from an old reply.
+let tabsRequest = 0;
+let renderedTabs = "";
 const tabNew = document.getElementById("tab-new");
 const tabClose = document.getElementById("tab-close");
 let activeTab: number | undefined;
@@ -260,6 +264,12 @@ let activeTab: number | undefined;
 function renderTabs(reply: TabsReply): void {
   if (!tabList || !Array.isArray(reply.tabs)) return;
   activeTab = reply.tabs.find((t) => t.active)?.id;
+  // The same tabs again (each comparison that is shown asks): leave the buttons
+  // alone, so the focus of a keyboard user stays where it is.
+  const same = JSON.stringify(reply.tabs);
+  if (same === renderedTabs) return;
+  renderedTabs = same;
+  const focused = (document.activeElement as HTMLElement | null)?.dataset["tabId"];
   tabList.replaceChildren(
     ...reply.tabs.map((t) => {
       const tab = document.createElement("button");
@@ -270,10 +280,15 @@ function renderTabs(reply: TabsReply): void {
       tab.tabIndex = t.active ? 0 : -1;
       tab.textContent = t.title;
       tab.title = t.title;
+      tab.dataset["tabId"] = String(t.id);
       tab.addEventListener("click", () => switchTab(t.id));
       return tab;
     }),
   );
+  // A tab that had the focus keeps it after the strip is drawn again.
+  if (focused !== undefined) {
+    tabList.querySelector<HTMLElement>(`[data-tab-id="${focused}"]`)?.focus();
+  }
 }
 
 // Arrow keys move the focus between the tabs (the tablist pattern of ARIA).
@@ -294,15 +309,26 @@ tabList?.addEventListener("keydown", (e) => {
 });
 
 function refreshTabs(): void {
-  invoke<TabsReply>("list_tabs").then(renderTabs).catch(fail);
+  const request = ++tabsRequest;
+  invoke<TabsReply>("list_tabs")
+    .then((reply) => {
+      if (request === tabsRequest) renderTabs(reply);
+    })
+    .catch(fail);
 }
 
 function tabChanged(reply: TabsReply): void {
+  // The answer of a switch is the newest state: a list asked for before is stale now.
+  tabsRequest++;
   renderTabs(reply);
+  // The search for renames of the tab that went away is over.
+  stopRenameSearch();
   inputChanged();
 }
 
 function switchTab(id: number): void {
+  // The tab that is active already: nothing to read again, and the selection stays.
+  if (id === activeTab) return;
   changeComparison(() => invoke<TabsReply>("select_tab", { id }), tabChanged);
 }
 function closeTab(id: number): void {

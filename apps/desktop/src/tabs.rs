@@ -161,6 +161,13 @@ impl Tabs {
         self.0.lock().map_err(|_| "the tabs are locked".to_owned())
     }
 
+    /// The id of the active tab and the number of tabs.
+    pub fn shape(&self) -> Result<(u64, usize), String> {
+        let mut list = self.lock()?;
+        list.ensure();
+        Ok((list.active, list.tabs.len()))
+    }
+
     pub fn list(&self, repository: &RepositoryState, open: &Open) -> Result<TabsDto, String> {
         let mut list = self.lock()?;
         list.ensure();
@@ -317,13 +324,19 @@ fn active_root(repository: &RepositoryState) -> Option<std::path::PathBuf> {
 
 /// After a switch: the search for renames of the tab that went away stops, and the
 /// repository of the tab that came is watched and read again (it was not watched
-/// in the background). A tab with no repository watches nothing.
-fn after_switch(app: &tauri::AppHandle) {
+/// in the background). A tab with no repository watches nothing, and the page
+/// hides its live controls. The read runs in the background, so the switch does
+/// not wait for the scan of a large repository.
+pub fn after_switch(app: &tauri::AppHandle) {
     use tauri::Manager;
     app.state::<crate::revisions::RenameJob>().cancel();
-    if let Some(root) = active_root(&app.state::<Repository>().0) {
-        crate::live::start(app, root);
-        crate::live::refresh_now(app);
+    match active_root(&app.state::<Repository>().0) {
+        Some(root) => {
+            crate::live::start(app, root);
+            let app = app.clone();
+            std::thread::spawn(move || crate::live::refresh_now(&app));
+        }
+        None => crate::live::stop(app),
     }
 }
 
@@ -356,10 +369,16 @@ pub async fn new_tab(app: tauri::AppHandle) -> Result<TabsDto, String> {
 pub async fn select_tab(app: tauri::AppHandle, id: u64) -> Result<TabsDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
+        let tabs = app.state::<Tabs>();
+        let repository = app.state::<Repository>();
+        let open = app.state::<Open>();
+        // The tab that is active already: nothing moves, and the live state, a
+        // pause included, stays as it is.
+        if tabs.shape()?.0 == id {
+            return tabs.list(&repository.0, &open);
+        }
         crate::live::invalidate(&app);
-        let result =
-            app.state::<Tabs>()
-                .select(&app.state::<Repository>().0, &app.state::<Open>(), id);
+        let result = tabs.select(&repository.0, &open, id);
         // The watcher stopped above: start the one of the active tab, also when
         // the selection failed and the same tab stays.
         after_switch(&app);
@@ -373,10 +392,16 @@ pub async fn select_tab(app: tauri::AppHandle, id: u64) -> Result<TabsDto, Strin
 pub async fn close_tab(app: tauri::AppHandle, id: u64) -> Result<TabsDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
+        let tabs = app.state::<Tabs>();
+        let repository = app.state::<Repository>();
+        let open = app.state::<Open>();
+        // Closing a tab that is in the background changes nothing of what is shown.
+        let (active, count) = tabs.shape()?;
+        if id != active && count > 1 {
+            return tabs.close(&repository.0, &open, id);
+        }
         crate::live::invalidate(&app);
-        let result =
-            app.state::<Tabs>()
-                .close(&app.state::<Repository>().0, &app.state::<Open>(), id);
+        let result = tabs.close(&repository.0, &open, id);
         after_switch(&app);
         result
     })
@@ -484,8 +509,11 @@ mod tests {
         let f = fixture();
         let (_keep, state) = repo("project");
         f.set(Some(files("/x/a.rs", "/y/b.rs")), Some(state));
+        assert_eq!(f.tabs.shape().unwrap().1, 1);
         let dto = f.tabs.new_tab(&f.repository, &f.open).unwrap();
         assert_eq!(dto.tabs.len(), 2);
+        // The active tab is the new one, and the shape says so.
+        assert_eq!(f.tabs.shape().unwrap(), (dto.tabs[1].id, 2));
         // The new tab has nothing open, and the first keeps both states.
         assert!(!f.shows_session() && !f.shows_repository());
         assert_eq!(
