@@ -529,6 +529,86 @@ pub fn discussion_from_json(
     })
 }
 
+/// The URL that finds the ID of a pull request from its number (O-02).
+/// OneDev's pull request calls take the internal ID, not the number
+/// (`PullRequestResource`, v17.2.4). The query `"Number" is "<project>#<n>"`
+/// is the form that the resource documents for this. The project path must
+/// not hold a character that ends the quoted text.
+pub fn number_lookup_url(instance: &InstanceUrl, repository: &str, number: u64) -> Option<String> {
+    // A number is a positive Java `long`, so Diffy refuses 0 and a larger one.
+    if number == 0
+        || number > i64::MAX as u64
+        || repository.is_empty()
+        || repository.contains(['"', '#', '\\'])
+        || repository.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let query = format!("\"Number\" is \"{repository}#{number}\"");
+    let mut enc = String::new();
+    for b in query.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                enc.push(b as char)
+            }
+            _ => enc.push_str(&format!("%{b:02X}")),
+        }
+    }
+    Some(instance.api(&format!("pulls?query={enc}&offset=0&count=1")))
+}
+
+#[derive(Deserialize)]
+struct IdJson {
+    id: u64,
+    number: u64,
+}
+
+/// Read the answer of [`number_lookup_url`]: a list of pull requests with
+/// `id` and `number`. `None` means that no entry has this number.
+pub fn pull_request_id(json: &str, number: u64) -> Result<Option<u64>, serde_json::Error> {
+    let list: Vec<IdJson> = serde_json::from_str(json)?;
+    Ok(list.iter().find(|p| p.number == number).map(|p| p.id))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateJson {
+    head_commit_hash: String,
+    target_head_commit_hash: String,
+}
+
+/// The two commits that define the current revision of a pull request.
+/// The base to compare is the merge base of these two, which the caller
+/// computes with Git (`diffy-git`): `baseCommitHash` of the pull request
+/// object is set once, when the pull request opens, so it is stale after the
+/// target branch moves. OneDev's own diff uses the merge base of the target
+/// head and the head (`DefaultPullRequestService.getComparisonBase`,
+/// v17.2.4), so inline comments fall in OneDev's hunks only with that base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevisionPoints {
+    pub head: String,
+    pub target_head: String,
+}
+
+/// Read `GET /~api/pulls/{id}/updates` (O-02) and give the points of the
+/// latest update. The updates are sorted by entity ID, oldest first
+/// (`PullRequest.getSortedUpdates` and `AbstractEntity.compareTo`), and
+/// OneDev's own `getLatestUpdate` takes the last one. The field names come
+/// from the `PullRequestUpdate` entity, not from a recorded answer, so O-06
+/// (#152) confirms them. A pull request with no update is an error.
+pub fn revision_points(updates: &str) -> Result<RevisionPoints, serde_json::Error> {
+    use serde::de::Error;
+    let updates: Vec<UpdateJson> = serde_json::from_str(updates)?;
+    let latest = updates
+        .into_iter()
+        .next_back()
+        .ok_or_else(|| serde_json::Error::custom("the pull request has no update"))?;
+    Ok(RevisionPoints {
+        head: latest.head_commit_hash,
+        target_head: latest.target_head_commit_hash,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -929,5 +1009,39 @@ mod tests {
         assert_eq!(discussion_from_json(&one, "[]").unwrap().lines, 9..10);
         assert!(discussion_from_json("{}", "[]").is_err());
         assert!(discussion_from_json(comment, "{}").is_err());
+    }
+
+    #[test]
+    fn a_number_is_looked_up_to_the_internal_id() {
+        let i = InstanceUrl::parse("https://h.example/od").unwrap();
+        assert_eq!(
+            number_lookup_url(&i, "team/app", 5).unwrap(),
+            "https://h.example/od/~api/pulls?query=%22Number%22%20is%20%22team%2Fapp%235%22&offset=0&count=1"
+        );
+        for bad in ["", "a\"b", "a#b", "a\\b", "a\nb"] {
+            assert!(number_lookup_url(&i, bad, 5).is_none(), "{bad:?}");
+        }
+        assert!(number_lookup_url(&i, "a", 0).is_none());
+        assert!(number_lookup_url(&i, "a", i64::MAX as u64 + 1).is_none());
+        assert!(number_lookup_url(&i, "a", i64::MAX as u64).is_some());
+        // The recorded Q49 object: number 5 has the ID 74.
+        let json = r#"[{"id":74,"number":5,"status":"OPEN"}]"#;
+        assert_eq!(pull_request_id(json, 5).unwrap(), Some(74));
+        assert_eq!(pull_request_id(json, 6).unwrap(), None);
+        assert_eq!(pull_request_id("[]", 5).unwrap(), None);
+        assert!(pull_request_id("{}", 5).is_err());
+    }
+
+    #[test]
+    fn the_points_are_the_head_and_the_target_head_of_the_latest_update() {
+        let updates = r#"[
+            {"id":1,"headCommitHash":"old","targetHeadCommitHash":"t1","date":"d"},
+            {"id":2,"headCommitHash":"new","targetHeadCommitHash":"t2","date":"d"}]"#;
+        let p = revision_points(updates).unwrap();
+        assert_eq!((p.head.as_str(), p.target_head.as_str()), ("new", "t2"));
+        assert!(revision_points("[]").is_err(), "no update");
+        assert!(revision_points(r#"[{"id":1,"headCommitHash":"h"}]"#).is_err());
+        assert!(revision_points(r#"[{"id":1,"targetHeadCommitHash":"t"}]"#).is_err());
+        assert!(revision_points("{}").is_err());
     }
 }
