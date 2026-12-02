@@ -153,6 +153,8 @@ steps = [
     check("Ctrl+F opens the find widget", Gdk.KEY_f, CTRL, lambda s: s["find"]),
     check("Escape closes it", Gdk.KEY_Escape, 0, lambda s: not s["find"]),
     check("Ctrl+G opens the go to line dialog", Gdk.KEY_g, CTRL, lambda s: s["goto"]),
+    # A modal dialog owns the keys: with it open, Alt+Down must not move the cursor.
+    check("Alt+Down does nothing behind the open dialog", Gdk.KEY_Down, ALT, lambda s: s["goto"] and s["line"] == "20"),
     check("Escape closes the dialog", Gdk.KEY_Escape, 0, lambda s: not s["goto"]),
     check("F6 moves the focus to the other editor", Gdk.KEY_F6, 0, lambda s: s["inLeft"]),
     check("F6 moves it back", Gdk.KEY_F6, 0, lambda s: s["inRight"]),
