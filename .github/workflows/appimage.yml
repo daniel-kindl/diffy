@@ -74,6 +74,13 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]},"build":{"beforeBuildCommand":""}}'
 
+      # The bundler downloads linuxdeploy, AppRun and plugins into its cache. The
+      # list and the hashes show what the build used.
+      - name: List the tools that the bundler downloaded
+        run: |
+          ls -l "$HOME/.cache/tauri" || true
+          sha256sum "$HOME"/.cache/tauri/* || true
+
       - name: List the AppImage
         run: ls -l target/release/bundle/appimage/
 
