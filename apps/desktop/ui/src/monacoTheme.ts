@@ -122,6 +122,18 @@ export function buildTheme(dark: boolean, bg: LineBackgrounds, marks?: ChangeMar
   };
 }
 
+/**
+ * True when every CSS token value was read. An empty value means that the
+ * stylesheet is not applied yet (the module script can run before it). A value
+ * that is not a plain color, such as a system color in forced colors, is not
+ * empty and is fine. A theme that is built from empty values would give every
+ * line the plain surface, and then a color that is only safe on that surface
+ * could stay on a changed line.
+ */
+export function tokensApplied(values: readonly string[]): boolean {
+  return values.every((v) => v.trim() !== "");
+}
+
 /** A #rrggbb value, or undefined for anything else (transparent, a system color). */
 export function asHex(value: string): string | undefined {
   const v = value.trim().toLowerCase();

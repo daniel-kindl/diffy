@@ -830,7 +830,14 @@ function applyTheme(pref: ThemePreference): void {
   const root = document.documentElement;
   if (pref === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", pref);
-  setEditorTheme(resolveTheme(pref, systemDark.matches) === "dark");
+  const applied = setEditorTheme(resolveTheme(pref, systemDark.matches) === "dark");
+  // The module script can run before the stylesheet is applied. Then the tokens
+  // are empty and the editor theme was built from fallbacks: build it again
+  // when the page has loaded, so the syntax colors keep their contrast on every
+  // line background (issue 403).
+  if (!applied && document.readyState !== "complete") {
+    window.addEventListener("load", () => applyTheme(preference), { once: true });
+  }
   if (themeButton) themeButton.textContent = `Theme: ${pref}`;
 }
 

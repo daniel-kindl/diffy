@@ -10,7 +10,7 @@ import "monaco-editor/editor/contrib/clipboard/browser/clipboard.js";
 import "monaco-editor/editor/contrib/contextmenu/browser/contextmenu.js";
 import "monaco-editor/editor/contrib/readOnlyMessage/browser/contribution.js";
 import "./grammars";
-import { asHex, buildTheme } from "./monacoTheme";
+import { asHex, buildTheme, tokensApplied } from "./monacoTheme";
 import { selectionToLines, selectionToRows } from "./selection";
 import {
   describeCaret,
@@ -126,10 +126,21 @@ function toMonaco(ds: LineDecoration[]): monaco.editor.IModelDeltaDecoration[] {
  * Follow the app theme. The syntax colors come from a theme that is built from
  * the line backgrounds of the CSS tokens, so each color has enough contrast on
  * every line (monacoTheme.ts). Call it after the theme attribute is set, so the
- * tokens have their value for the new theme.
+ * tokens have their value for the new theme. It gives `false` when the
+ * stylesheet is not applied yet (a token reads as empty): the theme is then
+ * built from fallbacks, so the caller builds it again after the page loads.
  */
-export function setEditorTheme(dark: boolean): void {
+export function setEditorTheme(dark: boolean): boolean {
   const css = getComputedStyle(document.documentElement);
+  const applied = tokensApplied(
+    [
+      "--s-surface",
+      "--c-line-added-bg",
+      "--c-line-removed-bg",
+      "--c-line-modified-bg",
+      "--c-line-collapsed-bg",
+    ].map((name) => css.getPropertyValue(name)),
+  );
   const plain = asHex(css.getPropertyValue("--s-surface")) ?? (dark ? "#111827" : "#ffffff");
   // A token that is not a plain color (forced colors) falls back to the surface.
   const read = (name: string) => asHex(css.getPropertyValue(name)) ?? plain;
@@ -156,6 +167,7 @@ export function setEditorTheme(dark: boolean): void {
     ),
   );
   monaco.editor.setTheme(name);
+  return applied;
 }
 
 export interface ComparisonView {

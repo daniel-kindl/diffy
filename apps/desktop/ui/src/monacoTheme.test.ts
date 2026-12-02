@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { contrast, ensureContrast, mix } from "./contrast";
-import { asHex, buildTheme, MIN_CONTRAST, type LineBackgrounds } from "./monacoTheme";
+import {
+  asHex,
+  buildTheme,
+  MIN_CONTRAST,
+  type LineBackgrounds,
+  tokensApplied,
+} from "./monacoTheme";
 import { themes } from "./testing/tokensCss";
 
 function backgrounds(name: "light" | "dark"): LineBackgrounds {
@@ -132,5 +138,17 @@ describe("change marks", () => {
     expect(colors["minimapGutter.deletedBackground"]).toBe("#82071e");
     expect(colors["minimapGutter.modifiedBackground"]).toBe("#7d4e00");
     expect(buildTheme(false, bg).colors["minimapGutter.addedBackground"]).toBeUndefined();
+  });
+});
+
+describe("tokensApplied", () => {
+  it("says the stylesheet is not applied when a token reads as empty", () => {
+    expect(tokensApplied(["#111827", "", "#78350f"])).toBe(false);
+    expect(tokensApplied(["  ", "#ffffff"])).toBe(false);
+    expect(tokensApplied([])).toBe(true);
+  });
+
+  it("accepts a plain color, a system color and a color with alpha", () => {
+    expect(tokensApplied(["#111827", " #78350f ", "Canvas", "rgb(0 0 0 / 0.5)"])).toBe(true);
   });
 });
