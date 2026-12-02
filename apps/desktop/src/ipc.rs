@@ -165,7 +165,12 @@ pub fn compare_view(
     let blank = |lines: &[&str], r: &std::ops::Range<u32>| {
         lines
             .get(r.start as usize..r.end as usize)
-            .is_some_and(|l| l.iter().all(|line| line.trim().is_empty()))
+            .is_some_and(|l| {
+                l.iter().all(|line| {
+                    line.trim_matches(|c: char| c.is_ascii_whitespace())
+                        .is_empty()
+                })
+            })
     };
     let hunks = raw
         .into_iter()
@@ -1577,5 +1582,36 @@ mod tests {
         let mut next = Session::new(l, r);
         next.keep_choices_of(&first);
         assert!(next.ignore_blank_lines());
+    }
+
+    #[test]
+    fn the_blank_rule_follows_git_and_works_with_other_view_options() {
+        let view = |base: &str, head: &str, whitespace: Whitespace| {
+            compare_view(
+                CompareInput {
+                    base: base.into(),
+                    head: head.into(),
+                },
+                ViewOptions {
+                    whitespace,
+                    ignore_blank_lines: true,
+                    ..ViewOptions::default()
+                },
+            )
+            .unwrap()
+        };
+        // Only ASCII white space is blank, as for git: a no-break space is text.
+        assert!(!view("a\n", "a\n\u{a0}\n", Whitespace::Exact).hunks[0].ignored);
+        // A last line without a line end: blank text after the final newline.
+        assert!(view("a\n", "a\n ", Whitespace::Exact).hunks[0].ignored);
+        // With the amount mode the hunks come from normalized lines and still
+        // index the same lines.
+        let c = view("a\n \nb\n", "a\n\t\nB\n", Whitespace::Amount);
+        assert_eq!(
+            c.hunks.iter().map(|h| h.ignored).collect::<Vec<_>>(),
+            [false]
+        );
+        // The sides swapped: a removed blank line is ignored like an added one.
+        assert!(view("a\n\n\nb\n", "a\nb\n", Whitespace::Exact).hunks[0].ignored);
     }
 }
