@@ -548,8 +548,16 @@ pub fn number_lookup_url(instance: &InstanceUrl, repository: &str, number: u64) 
         return None;
     }
     let query = format!("\"Number\" is \"{repository}#{number}\"");
+    Some(instance.api(&format!(
+        "pulls?query={}&offset=0&count=1",
+        percent_encode(&query)
+    )))
+}
+
+/// Percent-encode a query value: every byte that is not unreserved.
+fn percent_encode(text: &str) -> String {
     let mut enc = String::new();
-    for b in query.bytes() {
+    for b in text.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
                 enc.push(b as char)
@@ -557,7 +565,77 @@ pub fn number_lookup_url(instance: &InstanceUrl, repository: &str, number: u64) 
             _ => enc.push_str(&format!("%{b:02X}")),
         }
     }
-    Some(instance.api(&format!("pulls?query={enc}&offset=0&count=1")))
+    enc
+}
+
+/// Which pull requests of a project the list asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListState {
+    /// Only the open ones (the `open` keyword of the query language).
+    Open,
+    All,
+}
+
+/// The most pull requests that one call may ask for. OneDev refuses a larger
+/// `count` from a user who is not an administrator (`RestConstants`, v17.2.4).
+pub const MAX_PAGE_SIZE: u32 = 100;
+
+/// The URL of one page of the pull requests whose target is a project (O-02).
+/// The query is `[open and ]"Target Project" is "<path>" order by "Submit Date"
+/// desc`. The grammar (`PullRequestQuery.g4`) and the field names
+/// (`PullRequest.java`) are from OneDev v17.2.4. The value of `Target Project`
+/// is matched as a path with wildcards (`TargetProjectCriteria`), so a path
+/// with `*` or `?` is refused: it would list the pull requests of other
+/// projects. A path with a quote, a backslash, `#` or a control character is
+/// refused too. `count` is 1 to [`MAX_PAGE_SIZE`].
+pub fn list_url(
+    instance: &InstanceUrl,
+    repository: &str,
+    state: ListState,
+    offset: u32,
+    count: u32,
+) -> Option<String> {
+    if count == 0
+        || count > MAX_PAGE_SIZE
+        || repository.is_empty()
+        || repository.contains(['"', '#', '\\', '*', '?'])
+        || repository.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let open = if state == ListState::Open {
+        "open and "
+    } else {
+        ""
+    };
+    let query =
+        format!("{open}\"Target Project\" is \"{repository}\" order by \"Submit Date\" desc");
+    Some(instance.api(&format!(
+        "pulls?query={}&offset={offset}&count={count}",
+        percent_encode(&query)
+    )))
+}
+
+/// Read the answer of [`list_url`]: pull request objects. The caller gives the
+/// instance and the project path, as the objects have only the project ID.
+pub fn pull_requests_from_json(
+    json: &str,
+    instance: &InstanceUrl,
+    repository: &str,
+) -> Result<Vec<crate::PullRequest>, serde_json::Error> {
+    let list: Vec<PullJson> = serde_json::from_str(json)?;
+    Ok(list
+        .into_iter()
+        .map(|p| crate::PullRequest {
+            reference: crate::PullRequestRef {
+                instance: instance.as_str().to_string(),
+                repository: repository.to_string(),
+                number: p.number,
+            },
+            title: p.title,
+            open: p.status == "OPEN",
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -1055,5 +1133,44 @@ mod tests {
         assert!(revision_points(r#"[{"id":1,"headCommitHash":"h"}]"#).is_err());
         assert!(revision_points(r#"[{"id":1,"targetHeadCommitHash":"t"}]"#).is_err());
         assert!(revision_points("{}").is_err());
+    }
+
+    #[test]
+    fn a_page_of_pull_requests_is_asked_for_by_project_in_the_documented_query() {
+        let i = InstanceUrl::parse("https://h.example/od").unwrap();
+        assert_eq!(
+            list_url(&i, "team/app", ListState::Open, 0, 100).unwrap(),
+            "https://h.example/od/~api/pulls?query=open%20and%20%22Target%20Project%22%20is%20%22team%2Fapp%22%20order%20by%20%22Submit%20Date%22%20desc&offset=0&count=100"
+        );
+        let all = list_url(&i, "team/app", ListState::All, 200, 1).unwrap();
+        assert!(all.contains("query=%22Target%20Project%22%20is"), "{all}");
+        assert!(all.ends_with("&offset=200&count=1"), "{all}");
+        // A count outside 1 to 100 and a path with a wildcard or a quote are refused.
+        assert!(list_url(&i, "team/app", ListState::Open, 0, 0).is_none());
+        assert!(list_url(&i, "team/app", ListState::Open, 0, 101).is_none());
+        for bad in ["", "team/*", "team/ap?", "a\"b", "a#b", "a\\b", "a\nb"] {
+            assert!(
+                list_url(&i, bad, ListState::Open, 0, 10).is_none(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_answer_maps_to_neutral_pull_requests_and_only_open_is_open() {
+        let json = r#"[
+            {"id":74,"number":5,"status":"OPEN","title":"First","baseCommitHash":"a"},
+            {"id":75,"number":4,"status":"MERGED","title":"Second"},
+            {"id":76,"number":3,"status":"DISCARDED","title":"Third"}]"#;
+        let i = InstanceUrl::parse("https://h.example").unwrap();
+        let list = pull_requests_from_json(json, &i, "team/app").unwrap();
+        let shown: Vec<_> = list.iter().map(|p| (p.reference.number, p.open)).collect();
+        assert_eq!(shown, [(5, true), (4, false), (3, false)]);
+        assert_eq!(list[0].reference.repository, "team/app");
+        assert_eq!(list[0].reference.instance, "https://h.example");
+        assert_eq!(list[1].title, "Second");
+        assert!(pull_requests_from_json("[]", &i, "x").unwrap().is_empty());
+        assert!(pull_requests_from_json("{}", &i, "x").is_err());
+        assert!(pull_requests_from_json(r#"[{"number":1}]"#, &i, "x").is_err());
     }
 }
