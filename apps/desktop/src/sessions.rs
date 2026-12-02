@@ -20,7 +20,7 @@ const MAX_NAME_CHARS: usize = 100;
 /// A larger line number is not a line of any input that is accepted.
 const MAX_SCROLL_LINE: u32 = 100_000_000;
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SaveInput {
     pub name: String,
@@ -981,5 +981,22 @@ mod tests {
             ..input("bad")
         };
         assert!(save_in(open.0.lock().unwrap().as_ref().unwrap(), &db, &bad).is_err());
+    }
+
+    #[test]
+    fn an_input_without_the_view_settings_gets_the_defaults() {
+        // A page from before these fields sends none: the defaults of the plan.
+        let old: SaveInput = serde_json::from_str(
+            r#"{"name":"n","view":"side","intraline":"word","collapse":true,"scroll_line":0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                old.context_lines,
+                old.show_generated,
+                old.generated_globs.len()
+            ),
+            (3, false, 0)
+        );
     }
 }

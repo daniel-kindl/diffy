@@ -778,13 +778,18 @@ function setGlobsMessage(message: string): void {
 }
 
 search?.addEventListener("input", () => refreshListing(false));
-generated?.addEventListener("change", () => refreshListing(false));
+generated?.addEventListener("change", () => {
+  markCustom();
+  refreshListing(false);
+});
 statusFilter?.addEventListener("change", () => refreshListing(false));
 reviewedFilter?.addEventListener("change", () => refreshListing(false));
 // The list follows the box while the user types, after a short pause. The
 // text is kept at once, so a crash does not lose it.
 let globsTimer: number | undefined;
 globsInput?.addEventListener("input", () => {
+  globsTypedByHand = true;
+  markCustom();
   try {
     window.localStorage.setItem(GLOBS_KEY, globsInput.value);
   } catch {
@@ -1369,14 +1374,21 @@ function setContextLines(n: number, redraw = true): void {
 
 contextInput?.addEventListener("change", () => {
   markCustom();
-  setContextLines(Number(contextInput.value));
+  // An empty field is not 0 lines: it is the default.
+  setContextLines(contextInput.value.trim() === "" ? 3 : Number(contextInput.value));
 });
 
 // The generated-file visibility and the user's patterns belong to a profile too
 // (Q82, Q81): they are set on the controls of the explorer, and the list is read again.
+//
+// A profile or a session with no patterns does not discard patterns that the person
+// typed and did not save: the text stays. Patterns that a profile set are replaced.
+let globsTypedByHand = false;
 function setGeneratedSettings(show: boolean, globs: readonly string[]): void {
   if (generated) generated.checked = show;
-  if (globsInput) {
+  const keep = globs.length === 0 && globsTypedByHand;
+  if (globsInput && !keep) {
+    globsTypedByHand = false;
     globsInput.value = globs.join("\n");
     try {
       window.localStorage.setItem(GLOBS_KEY, globsInput.value);
