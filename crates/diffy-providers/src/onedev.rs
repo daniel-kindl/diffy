@@ -280,6 +280,41 @@ fn call(t: &dyn Transport, url: &str, token: &str) -> Result<Response, AddError>
     }
 }
 
+/// Read a OneDev pull request URL, `<instance>/<project>/~pulls/<number>`
+/// (O-02). The instance must be one that the person added, so a URL of another
+/// server is never sent a token. The URL shape is an assumption until O-06.
+pub fn parse_pull_request_url(
+    url: &str,
+    instances: &[&InstanceUrl],
+) -> Option<crate::PullRequestRef> {
+    let url = InstanceUrl::parse(url).ok()?;
+    // The longest instance wins, because an instance can have a path prefix.
+    let instance = instances
+        .iter()
+        .filter(|i| {
+            url.as_str()
+                .strip_prefix(i.as_str())
+                .is_some_and(|r| r.starts_with('/'))
+        })
+        .max_by_key(|i| i.as_str().len())?;
+    let rest = &url.as_str()[instance.as_str().len() + 1..];
+    let (project, number) = rest.rsplit_once("/~pulls/")?;
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    let number: u64 = number.parse().ok().filter(|n| digits && *n > 0)?;
+    if project.is_empty()
+        || project
+            .split('/')
+            .any(|p| p.is_empty() || p.starts_with('~'))
+    {
+        return None;
+    }
+    Some(crate::PullRequestRef {
+        instance: instance.as_str().to_string(),
+        repository: project.to_string(),
+        number,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,5 +554,36 @@ mod tests {
         assert_eq!(accounts.list()[0].status, Status::SignedOut);
         accounts.remove(&a, &s).unwrap();
         assert!(accounts.list().is_empty() && s.load(&a).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_pull_request_url_is_read_for_a_known_instance_only() {
+        let a = InstanceUrl::parse("https://h.example").unwrap();
+        let b = InstanceUrl::parse("https://h.example/od").unwrap();
+        let known = [&a, &b];
+        let p =
+            parse_pull_request_url("https://H.example:443/team/app/~pulls/12/", &known).unwrap();
+        assert_eq!(
+            (p.instance.as_str(), p.repository.as_str(), p.number),
+            ("https://h.example", "team/app", 12)
+        );
+        let p = parse_pull_request_url("https://h.example/od/team/app/~pulls/3", &known).unwrap();
+        assert_eq!(
+            (p.instance.as_str(), p.repository.as_str()),
+            ("https://h.example/od", "team/app")
+        );
+        for bad in [
+            "https://other.example/team/app/~pulls/12",
+            "https://h.example/team/app/~pulls/0",
+            "https://h.example/team/app/~pulls/x",
+            "https://h.example/team/app/~pulls/",
+            "https://h.example/~pulls/1",
+            "https://h.example/team/app/~issues/1",
+            "https://h.example/team//app/~pulls/1",
+            "https://h.examplex/team/app/~pulls/1",
+            "not a url",
+        ] {
+            assert!(parse_pull_request_url(bad, &known).is_none(), "{bad}");
+        }
     }
 }
