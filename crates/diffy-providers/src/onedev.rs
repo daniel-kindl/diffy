@@ -432,6 +432,91 @@ pub fn count_marked<'a>(
     )
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RangeJson {
+    from_row: u32,
+    to_row: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkJson {
+    commit_hash: String,
+    path: String,
+    range: RangeJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompareJson {
+    old_commit_hash: String,
+    new_commit_hash: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeCommentJson {
+    id: u64,
+    content: String,
+    user_id: u64,
+    resolved: bool,
+    mark: MarkJson,
+    compare_context: CompareJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplyJson {
+    id: u64,
+    content: String,
+    user_id: u64,
+}
+
+/// Map a OneDev code comment and its replies to a neutral discussion (O-03).
+/// The fields come from the recorded Q49 run on OneDev 17.2.4. A row is a
+/// 0-based line index and the range includes its last row: OneDev's
+/// `Mark.mapTo` looks the rows up in a map keyed by list index
+/// (`DiffUtils.mapLines`, v17.2.4). The neutral range is 0-based and half
+/// open, so `toRow` becomes `toRow + 1`. The comment is on the head side when
+/// its commit is the new commit of the compare context, else on the base side.
+/// OneDev gives the user as an ID only, so the author is `user <id>`. The
+/// record has no outdated flag, so `outdated` is false here.
+pub fn discussion_from_json(
+    comment: &str,
+    replies: &str,
+) -> Result<crate::Discussion, serde_json::Error> {
+    let c: CodeCommentJson = serde_json::from_str(comment)?;
+    let replies: Vec<ReplyJson> = serde_json::from_str(replies)?;
+    let lines = c.mark.range.from_row..c.mark.range.to_row.saturating_add(1);
+    let side = if c.mark.commit_hash == c.compare_context.new_commit_hash {
+        crate::Side::Head
+    } else {
+        crate::Side::Base
+    };
+    let comments = std::iter::once((c.id, c.user_id, c.content))
+        .chain(replies.into_iter().map(|r| (r.id, r.user_id, r.content)))
+        .map(|(id, user, body)| crate::Comment {
+            remote_id: id.to_string(),
+            author: format!("user {user}"),
+            body,
+        })
+        .collect();
+    Ok(crate::Discussion {
+        remote_id: c.id.to_string(),
+        path: c.mark.path,
+        revision: crate::Revision {
+            base: c.compare_context.old_commit_hash,
+            head: c.compare_context.new_commit_hash,
+        },
+        lines,
+        side,
+        resolved: c.resolved,
+        outdated: false,
+        comments,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,5 +878,36 @@ mod tests {
             Some(2)
         );
         assert!(with_marker("", "F1", "a1").is_none() && with_marker(" \n", "F1", "a1").is_none());
+    }
+
+    #[test]
+    fn a_recorded_code_comment_maps_to_a_discussion() {
+        // Shape of the Q49 record (OneDev 17.2.4).
+        let comment = r#"{"id":8,"content":"Look.\n\n<!-- diffy:f=F1 a=a1 -->","userId":2,
+            "resolved":true,"projectId":8,"replyCount":1,
+            "mark":{"commitHash":"e29df","path":"src/lib.rs",
+              "range":{"fromRow":9,"fromColumn":-1,"toRow":11,"toColumn":-1,"tabWidth":1}},
+            "compareContext":{"oldCommitHash":"87a4a","newCommitHash":"e29df",
+              "whitespaceOption":"IGNORE_TRAILING","pullRequestId":74}}"#;
+        let replies = r#"[{"id":20,"commentId":8,"content":"A reply.","userId":3}]"#;
+        let d = discussion_from_json(comment, replies).unwrap();
+        assert_eq!((d.remote_id.as_str(), d.path.as_str()), ("8", "src/lib.rs"));
+        assert_eq!(d.lines, 9..12, "0-based rows 9 to 11, half open");
+        assert_eq!(d.side, crate::Side::Head);
+        assert!(d.resolved && !d.outdated);
+        assert_eq!(
+            (d.revision.base.as_str(), d.revision.head.as_str()),
+            ("87a4a", "e29df")
+        );
+        assert_eq!(d.comments.len(), 2);
+        assert_eq!(d.comments[1].remote_id, "20");
+        assert_eq!(d.comments[1].author, "user 3");
+        let base = comment.replace(r#""commitHash":"e29df""#, r#""commitHash":"87a4a""#);
+        assert_eq!(
+            discussion_from_json(&base, "[]").unwrap().side,
+            crate::Side::Base
+        );
+        assert!(discussion_from_json("{}", "[]").is_err());
+        assert!(discussion_from_json(comment, "{}").is_err());
     }
 }
