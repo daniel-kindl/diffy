@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   addProblem,
+  describePullRequest,
   describeServer,
+  listProblem,
+  listSummary,
   plainHttpNote,
   providerName,
+  PULL_REQUEST_PAGE,
   type ServerInstance,
 } from "./servers";
 
@@ -42,5 +46,33 @@ describe("servers text", () => {
     expect(addProblem("  ", "t")).toBe("Type the address of the server.");
     expect(addProblem("https://h", " ")).toBe("Type the access token.");
     expect(addProblem("https://h", "t")).toBeNull();
+  });
+});
+
+describe("pull request list text", () => {
+  it("shows the number, the title as text and the state", () => {
+    expect(describePullRequest({ number: 5, title: "Fix it", open: true })).toBe(
+      "#5 Fix it (open)",
+    );
+    expect(describePullRequest({ number: 4, title: "<b>x</b>", open: false })).toBe(
+      "#4 <b>x</b> (closed)",
+    );
+  });
+
+  it("asks for the server and then the project", () => {
+    expect(listProblem("", "a/b")).toBe("Choose a server. Add one in Servers first.");
+    expect(listProblem("https://h", "  ")).toBe(
+      "Type the path of the project, for example team/app.",
+    );
+    expect(listProblem("https://h", "team/app")).toBeNull();
+  });
+
+  it("counts the pull requests and says when only the first page is shown", () => {
+    expect(listSummary(0)).toBe("No pull request found.");
+    expect(listSummary(1)).toBe("1 pull request.");
+    expect(listSummary(7)).toBe("7 pull requests.");
+    expect(listSummary(PULL_REQUEST_PAGE)).toBe(
+      "The first 100 pull requests are shown. More exist.",
+    );
   });
 });

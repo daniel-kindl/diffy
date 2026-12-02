@@ -31,3 +31,33 @@ export function addProblem(url: string, token: string): string | null {
   if (token.trim() === "") return "Type the access token.";
   return null;
 }
+
+/** One pull request of the list. The title comes from the server: text only. */
+export interface PullRequestInfo {
+  number: number;
+  title: string;
+  open: boolean;
+}
+
+/** The most pull requests that one page has. The page shows only the first. */
+export const PULL_REQUEST_PAGE = 100;
+
+export function describePullRequest(p: PullRequestInfo): string {
+  return `#${p.number} ${p.title} (${p.open ? "open" : "closed"})`;
+}
+
+/** What is missing before the list is asked for, or null. Rust checks the rest. */
+export function listProblem(server: string, project: string): string | null {
+  if (server === "") return "Choose a server. Add one in Servers first.";
+  if (project.trim() === "") return "Type the path of the project, for example team/app.";
+  return null;
+}
+
+/** The line under the list: how many, and that only the first page is shown. */
+export function listSummary(count: number): string {
+  if (count === 0) return "No pull request found.";
+  const noun = count === 1 ? "pull request" : "pull requests";
+  return count >= PULL_REQUEST_PAGE
+    ? `The first ${count} pull requests are shown. More exist.`
+    : `${count} ${noun}.`;
+}

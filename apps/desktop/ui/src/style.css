@@ -303,7 +303,9 @@ dialog textarea {
   border: 1px solid var(--s-border);
 }
 #servers input[type="text"],
-#servers input[type="password"] {
+#servers input[type="password"],
+#prs input[type="text"],
+#prs select {
   display: block;
   width: 100%;
   box-sizing: border-box;
@@ -323,6 +325,9 @@ dialog textarea {
 }
 #servers-list .server-note {
   display: block;
+}
+#prs-list {
+  padding-left: 1.2rem;
 }
 dialog button {
   font: inherit;
