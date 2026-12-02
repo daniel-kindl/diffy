@@ -489,7 +489,10 @@ pub fn discussion_from_json(
     replies: &str,
 ) -> Result<crate::Discussion, serde_json::Error> {
     let c: CodeCommentJson = serde_json::from_str(comment)?;
-    let replies: Vec<ReplyJson> = serde_json::from_str(replies)?;
+    let mut replies: Vec<ReplyJson> = serde_json::from_str(replies)?;
+    // The API gives no order (`getReplies()` has no `@OrderBy`), so sort by ID,
+    // which grows with time, as the GitHub mapping does.
+    replies.sort_by_key(|r| r.id);
     use serde::de::Error;
     let (from, to) = (c.mark.range.from_row, c.mark.range.to_row);
     let end = to.checked_add(1).filter(|_| to >= from);
@@ -983,6 +986,15 @@ mod tests {
               "whitespaceOption":"IGNORE_TRAILING","pullRequestId":74}}"#;
         let replies = r#"[{"id":20,"commentId":8,"content":"A reply.","userId":3}]"#;
         let d = discussion_from_json(comment, replies).unwrap();
+        let two =
+            r#"[{"id":22,"content":"second","userId":3},{"id":21,"content":"first","userId":3}]"#;
+        let ordered = discussion_from_json(comment, two).unwrap();
+        let bodies: Vec<_> = ordered.comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(
+            &bodies[1..],
+            ["first", "second"],
+            "replies by ID, not API order"
+        );
         assert_eq!((d.remote_id.as_str(), d.path.as_str()), ("8", "src/lib.rs"));
         assert_eq!(d.lines, 9..12, "0-based rows 9 to 11, half open");
         assert_eq!(d.side, crate::Side::Head);
