@@ -95,6 +95,13 @@ pub fn add_in(
     transport: &dyn Transport,
     store: &dyn CredentialStore,
 ) -> Result<InstanceDto, String> {
+    // Open the database first: a failure here has no side effect.
+    let conn = connect(db)?;
+    // A second add for the same URL replaces the token. Keep the old one, so
+    // a failure below can put it back and the account that worked still works.
+    let previous = InstanceUrl::parse(&input.url)
+        .ok()
+        .and_then(|url| store.load(&url).ok().flatten());
     let mut accounts = Accounts::default();
     let account = accounts
         .add(
@@ -113,11 +120,15 @@ pub fn add_in(
         signed_in: true,
         plain_http: account.instance.is_plain_http(),
     };
-    // The token is in the store now. If the row cannot be saved, take the
-    // token out again, so the store holds nothing that the list does not show.
-    if let Err(e) = connect(db).and_then(|c| instances::save(&c, &row).map_err(|e| e.to_string())) {
-        let _ = store.delete(&account.instance);
-        return Err(e);
+    // The token is in the store now. If the row cannot be saved, put the
+    // store back as it was: the old token, or nothing, so the store holds
+    // nothing that the list does not show.
+    if let Err(e) = instances::save(&conn, &row) {
+        let _ = match &previous {
+            Some(old) => store.save(&account.instance, old),
+            None => store.delete(&account.instance),
+        };
+        return Err(e.to_string());
     }
     Ok(dto(row))
 }
@@ -136,22 +147,31 @@ pub fn list_instances(db: tauri::State<'_, Db>) -> Result<Vec<InstanceDto>, Stri
     list_in(&db_path(&db)?)
 }
 
-// The call is a network call, so it runs off the main thread.
-#[tauri::command(async)]
-pub fn add_onedev_instance(
+// A network call and the credential store can block, so each runs on a
+// thread for blocking work, not on the main thread or an async worker.
+#[tauri::command]
+pub async fn add_onedev_instance(
     db: tauri::State<'_, Db>,
     input: AddInstance,
 ) -> Result<InstanceDto, String> {
     let path = db_path(&db)?;
-    let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
-    add_in(&path, &input, &UreqTransport::new(), &store)
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
+        add_in(&path, &input, &UreqTransport::new(), &store)
+    })
+    .await
+    .map_err(|_| "the check of the server stopped".to_owned())?
 }
 
-#[tauri::command(async)]
-pub fn remove_instance(db: tauri::State<'_, Db>, url: String) -> Result<(), String> {
+#[tauri::command]
+pub async fn remove_instance(db: tauri::State<'_, Db>, url: String) -> Result<(), String> {
     let path = db_path(&db)?;
-    let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
-    remove_in(&path, &url, &store)
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
+        remove_in(&path, &url, &store)
+    })
+    .await
+    .map_err(|_| "the removal stopped".to_owned())?
 }
 
 #[cfg(test)]
@@ -299,10 +319,10 @@ mod tests {
     }
 
     #[test]
-    fn the_token_is_taken_out_again_when_the_row_cannot_be_saved() {
+    fn a_database_that_cannot_be_opened_stores_no_token() {
         let (dir, path) = db();
         let s = store();
-        // A directory in place of the database file makes the save fail.
+        // A directory in place of the database file makes the open fail first.
         std::fs::create_dir(&path).unwrap();
         let e = add_in(
             &path,
@@ -313,7 +333,38 @@ mod tests {
         .unwrap_err();
         assert!(!e.is_empty());
         let key = InstanceUrl::parse("https://h.example").unwrap();
-        assert_eq!(s.load(&key).unwrap(), None, "no token stays without a row");
+        assert_eq!(s.load(&key).unwrap(), None, "no token without a row");
         drop(dir);
+    }
+
+    #[test]
+    fn a_failed_save_puts_the_old_token_back_for_a_known_url() {
+        let (_d, path) = db();
+        let s = store();
+        add_in(
+            &path,
+            &input("https://h.example", false),
+            &Server { me_status: 200 },
+            &s,
+        )
+        .unwrap();
+        // A trigger makes the next insert fail, as a full disk would.
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER no_more BEFORE INSERT ON remote_instances
+                 BEGIN SELECT RAISE(ABORT, 'no'); END;",
+            )
+            .unwrap();
+        let mut again = input("https://h.example", false);
+        again.token = "new-token".into();
+        assert!(add_in(&path, &again, &Server { me_status: 200 }, &s).is_err());
+        let key = InstanceUrl::parse("https://h.example").unwrap();
+        assert_eq!(
+            s.load(&key).unwrap().as_deref(),
+            Some("tok-1"),
+            "the account that worked still has its token"
+        );
+        assert_eq!(list_in(&path).unwrap().len(), 1);
     }
 }

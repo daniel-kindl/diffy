@@ -76,13 +76,11 @@ pub fn delete(conn: &Connection, url: &str) -> Result<(), StorageError> {
 mod tests {
     use super::*;
 
-    fn db() -> Connection {
-        let dir = std::env::temp_dir().join(format!("diffy-inst-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path =
-            dir.join(format!("{:?}.db", std::thread::current().id()).replace(['(', ')'], ""));
-        std::fs::remove_file(&path).ok();
-        crate::open(&path).unwrap()
+    /// The directory lives as long as the test holds it, then it is deleted.
+    fn db() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::open(&dir.path().join("diffy.db")).unwrap();
+        (dir, conn)
     }
 
     fn inst(url: &str) -> Instance {
@@ -98,7 +96,7 @@ mod tests {
 
     #[test]
     fn instances_are_saved_listed_by_url_and_replaced() {
-        let c = db();
+        let (_dir, c) = db();
         assert!(list(&c).unwrap().is_empty());
         save(&c, &inst("https://b.example")).unwrap();
         save(&c, &inst("https://a.example")).unwrap();
@@ -114,7 +112,7 @@ mod tests {
 
     #[test]
     fn a_401_signs_an_instance_out_and_a_new_token_signs_it_in() {
-        let c = db();
+        let (_dir, c) = db();
         save(&c, &inst("https://a.example")).unwrap();
         set_signed_in(&c, "https://a.example", false).unwrap();
         assert!(!list(&c).unwrap()[0].signed_in);
@@ -130,7 +128,7 @@ mod tests {
 
     #[test]
     fn an_instance_is_deleted_and_an_unknown_url_is_not_an_error() {
-        let c = db();
+        let (_dir, c) = db();
         save(&c, &inst("https://a.example")).unwrap();
         delete(&c, "https://a.example").unwrap();
         delete(&c, "https://a.example").unwrap();
@@ -139,7 +137,7 @@ mod tests {
 
     #[test]
     fn the_table_has_no_column_for_a_token() {
-        let c = db();
+        let (_dir, c) = db();
         let cols: Vec<String> = c
             .prepare("SELECT name FROM pragma_table_info('remote_instances')")
             .unwrap()
