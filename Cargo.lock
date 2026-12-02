@@ -913,6 +913,7 @@ dependencies = [
  "gix",
  "ignore",
  "notify",
+ "sha2 0.11.2",
  "tempfile",
 ]
 

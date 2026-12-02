@@ -4,11 +4,14 @@
 // runs and the cursor stay only when the changes are the same too, because a
 // run number means another run when the hunks differ.
 import type { Hunk } from "./hunks";
+import type { SelectionRange } from "./selection";
 
 export interface Cursor {
   side: "left" | "right";
   /** The 1-based line number of that side, not an editor row. */
   line: number;
+  /** A text selection that started or ended here, as lines of the same side. */
+  selection?: SelectionRange;
 }
 
 export interface ViewMemory {
@@ -27,7 +30,11 @@ export function viewKey(labels: readonly (string | undefined)[], unified: boolea
 
 /** The identity of the changes: two loads with the same hunks fold the same runs. */
 export function hunksKey(hunks: readonly Hunk[]): string {
-  return hunks.map((h) => `${h.base.start}-${h.base.end}:${h.head.start}-${h.head.end}`).join(",");
+  return hunks
+    .map(
+      (h) => `${h.base.start}-${h.base.end}:${h.head.start}-${h.head.end}${h.ignored ? "i" : ""}`,
+    )
+    .join(",");
 }
 
 /** The scroll to restore for a new load, or 0 when it is another place. */

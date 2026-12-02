@@ -1,0 +1,84 @@
+name: mutation
+
+# The weekly cargo-mutants run (Sundays, 02:17 UTC) on the domain crates (Q21). It changes the code in
+# small ways and checks that a test fails. A change that no test catches is a
+# missed mutant: the run reports it and keeps the report, and it does not fail the
+# job, because the first runs will find many. It does not tag, release or publish.
+# A pull request that changes this file runs one small shard (1 of 40, 15 mutants),
+# as a smoke test of the whole path. The full run is 565 mutants. The shard took
+# about 2 seconds for each mutant, so the full run is expected to take about 20
+# minutes. It is not cut into shards: each shard would install the tool again.
+
+on:
+  schedule:
+    - cron: "17 2 * * 0"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/mutation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mutants:
+    name: mutants (ubuntu-24.04)
+    # Not 22.04: the prebuilt cargo-mutants needs glibc 2.39, which 24.04 has. The
+    # AppImage baseline of Q19 does not matter here: only the tests of two pure
+    # crates run.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      # The binary is fixed by version and SHA-256, as the tools of validate.yml are.
+      - name: Install cargo-mutants
+        env:
+          MUTANTS_VERSION: 27.1.0
+          MUTANTS_SHA256: dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
+        run: |
+          ARCHIVE="$RUNNER_TEMP/cargo-mutants.tar.gz"
+          curl -fsSL -o "$ARCHIVE" "https://github.com/sourcefrog/cargo-mutants/releases/download/v${MUTANTS_VERSION}/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$MUTANTS_SHA256  $ARCHIVE" | sha256sum --check --strict
+          mkdir -p "$HOME/.cargo/bin"
+          tar -xzf "$ARCHIVE" -C "$HOME/.cargo/bin" cargo-mutants
+
+      # Exit codes of cargo-mutants: 0 all caught, 1 usage error, 2 missed mutants,
+      # 3 timeouts, 4 the tests fail before any change. A missed mutant or a
+      # timeout is a result to read, so it is a warning. The others fail the job.
+      # No -D warnings here: a mutant can leave an unused variable, and that would
+      # make it fail to build and count as unviable instead of caught or missed.
+      - name: Run the mutants
+        run: |
+          args=(-p diffy-comparison -p diffy-review --timeout-multiplier 3 --no-shuffle)
+          # A pull request runs one small shard. The weekly run runs all the mutants.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            args+=(--shard 0/40)
+          fi
+          code=0
+          cargo mutants "${args[@]}" || code=$?
+          if [ "$code" -eq 2 ] || [ "$code" -eq 3 ]; then
+            echo "::warning::cargo-mutants exit code $code ($GITHUB_EVENT_NAME run): read the report in the artifact"
+            code=0
+          fi
+          exit "$code"
+
+      - name: Keep the report as an artifact
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event_name == 'pull_request' && 'mutants-report-smoke' || 'mutants-report' }}
+          path: mutants.out
+          if-no-files-found: ignore
+          retention-days: 14

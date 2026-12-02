@@ -7,6 +7,11 @@
   </head>
   <body>
     <header class="bar">
+      <div class="tabs">
+        <div id="tablist" role="tablist" aria-label="Open comparisons"></div>
+        <button id="tab-new" type="button">New tab</button>
+        <button id="tab-close" type="button">Close tab</button>
+      </div>
       <h1 class="sr-only">Diffy</h1>
       <label
         >Base encoding
@@ -45,15 +50,21 @@
         </select></label
       >
       <label><input id="ignore-cr" type="checkbox" /> Ignore CR at line end</label>
+      <label><input id="ignore-blank" type="checkbox" /> Ignore blank lines</label>
       <button id="live-toggle" type="button" aria-live="polite" hidden>Pause live</button>
       <button id="view-mode" type="button" aria-live="polite">View: side by side</button>
       <button id="collapse-mode" type="button" aria-live="polite">Context: collapsed</button>
+      <label
+        >Context lines
+        <input id="context-lines" type="number" min="0" max="50" value="3" />
+      </label>
       <button id="theme" type="button" aria-live="polite">Theme: system</button>
       <label
         >Head encoding
         <select id="enc-right" data-side="right"></select
       ></label>
       <p id="status" class="status" role="status"></p>
+      <p id="caret-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="live-status" class="session-status" role="status" hidden></p>
       <p id="session-status" class="session-status" role="status"></p>
     </header>
@@ -101,6 +112,19 @@
       </form>
     </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
+      <details id="revisions">
+        <summary>Compare revisions</summary>
+        <form id="revisions-form">
+          <label
+            >Base <input id="rev-base" type="text" placeholder="main, a tag or a commit"
+          /></label>
+          <label>Head <input id="rev-head" type="text" placeholder="HEAD" /></label>
+          <button id="rev-compare" type="submit">Compare</button>
+          <button id="rev-worktree" type="button">Back to the worktree</button>
+          <button id="rev-cancel" type="button" hidden>Stop looking for renames</button>
+          <p id="rev-status" role="status"></p>
+        </form>
+      </details>
       <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
       <label
         >Status

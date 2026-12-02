@@ -2,6 +2,8 @@
 export interface Hunk {
   base: { start: number; end: number };
   head: { start: number; end: number };
+  /** Blank lines only, and the view ignores blank lines: kept for alignment, not marked. */
+  ignored?: boolean;
 }
 
 export type ChangeKind = "added" | "removed" | "modified";
@@ -29,6 +31,7 @@ export function decorations(hunks: readonly Hunk[]): {
   const left: LineDecoration[] = [];
   const right: LineDecoration[] = [];
   for (const h of hunks) {
+    if (h.ignored) continue;
     const kind = kindOf(h);
     if (h.base.end > h.base.start) {
       left.push({ startLine: h.base.start + 1, endLine: h.base.end, kind });
@@ -46,8 +49,8 @@ export function nextHunkLine(
   currentHeadLine: number,
   direction: 1 | -1,
 ): number | undefined {
-  if (hunks.length === 0) return undefined;
-  const starts = hunks.map((h) => h.head.start + 1);
+  const starts = hunks.filter((h) => !h.ignored).map((h) => h.head.start + 1);
+  if (starts.length === 0) return undefined;
   if (direction === 1) {
     return starts.find((s) => s > currentHeadLine) ?? starts[0];
   }
@@ -77,4 +80,22 @@ export function gaps(hunks: readonly Hunk[]): Gap[] {
     if (added < removed) out.push({ side: "head", afterLine: h.head.end, lines: removed - added });
   }
   return out;
+}
+
+/**
+ * What a screen reader hears for the line of the caret (Q85): the side, the line
+ * number as shown, and the kind of change. The line is 1-based and the hunks are
+ * in 0-based lines of the file, as Rust gives them. A hunk of blank lines that
+ * the view ignores is named so, since the page does not mark it.
+ */
+export function describeCaret(side: "base" | "head", line: number, hunks: readonly Hunk[]): string {
+  const name = side === "base" ? "Base" : "Head";
+  const at = line - 1;
+  const hit = hunks.find((h) => {
+    const r = side === "base" ? h.base : h.head;
+    return at >= r.start && at < r.end;
+  });
+  if (!hit) return `${name}, line ${String(line)}, unchanged`;
+  if (hit.ignored) return `${name}, line ${String(line)}, blank lines ignored`;
+  return `${name}, line ${String(line)}, ${kindOf(hit)}`;
 }
