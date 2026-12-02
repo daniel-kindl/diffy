@@ -352,8 +352,16 @@ pub enum ReviewStatus {
     Pending,
     Approved,
     RequestedForChanges,
-    /// A status that the Q49 run did not record.
+    /// A status that the Q49 run did not record. It is not known to allow a
+    /// review action, so Diffy offers comments only.
     Other,
+}
+
+impl ReviewStatus {
+    /// Whether the publish dialog offers approve and request changes (Q71).
+    pub fn can_review(self) -> bool {
+        self != ReviewStatus::Other
+    }
 }
 
 #[derive(Deserialize)]
@@ -691,6 +699,12 @@ mod tests {
         assert_eq!(s(3), Some(ReviewStatus::Approved));
         assert_eq!(s(4), Some(ReviewStatus::RequestedForChanges));
         assert_eq!(s(5), Some(ReviewStatus::Other));
+        assert!(s(2).unwrap().can_review() && s(3).unwrap().can_review());
+        assert!(s(4).unwrap().can_review());
+        assert!(
+            !s(5).unwrap().can_review(),
+            "an unknown status: comments only"
+        );
         assert_eq!(s(1), None, "the submitter is not a reviewer");
         assert_eq!(reviewer_status("[]", 1).unwrap(), None);
         assert!(reviewer_status("{}", 1).is_err());
