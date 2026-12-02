@@ -359,9 +359,9 @@ setCaretAnnouncer((text) => {
   }, 30);
 });
 
-function fail(e: unknown): void {
+function fail(e: unknown, what = "the comparison"): void {
   pendingScrollLine = 0;
-  if (status) status.textContent = `Diffy could not load the comparison: ${String(e)}`;
+  if (status) status.textContent = `Diffy could not load ${what}: ${String(e)}`;
 }
 
 // Compare two revisions of the repository (R-01). Rust resolves the names to
@@ -425,7 +425,7 @@ function updateComparisonControls(): void {
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateDeleteButton();
   if (restoreSessionButton && sessionSelect) {
-    restoreSessionButton.disabled = comparisonChangePending || sessionSelect.options.length === 0;
+    restoreSessionButton.disabled = comparisonChangePending || !hasSessions();
   }
   updateReviewControls();
   for (const button of document.querySelectorAll<HTMLButtonElement>("#files button")) {
@@ -763,7 +763,7 @@ function refreshListing(overview = true): void {
       // A bad pattern keeps the last list and says which pattern to fix.
       // Another error is shown as any other error.
       if (isGlobError(message)) setGlobsMessage(message);
-      else fail(e);
+      else fail(e, "the changed files");
     });
 }
 
@@ -1138,17 +1138,33 @@ function saySession(message: string): void {
   if (sessionStatus) sessionStatus.textContent = message;
 }
 
+// With no saved session the list says so, in words. Its value is not a number, so
+// no action can take it for a session.
+const NO_SESSION = "none";
+function noSessionOption(): HTMLOptionElement {
+  const option = new Option("No saved sessions", NO_SESSION, true, true);
+  option.disabled = true;
+  return option;
+}
+function hasSessions(): boolean {
+  const first = sessionSelect?.options[0];
+  return first !== undefined && first.value !== NO_SESSION;
+}
+
 function refreshSessions(select?: number): Promise<void> {
+  const placeholder = noSessionOption();
   return invoke<SavedEntry[]>("list_sessions")
     .then((entries) => {
       if (!sessionSelect || !restoreSessionButton) return;
       sessionSelect.replaceChildren(
-        ...entries.map((e) => {
-          const option = new Option(e.name, String(e.id));
-          // The stored name, exact: option.text collapses white space.
-          option.dataset["name"] = e.name;
-          return option;
-        }),
+        ...(entries.length === 0
+          ? [placeholder]
+          : entries.map((e) => {
+              const option = new Option(e.name, String(e.id));
+              // The stored name, exact: option.text collapses white space.
+              option.dataset["name"] = e.name;
+              return option;
+            })),
       );
       if (select !== undefined) sessionSelect.value = String(select);
       sessionSelect.disabled = entries.length === 0;
@@ -1223,8 +1239,7 @@ let deleting = false;
 
 function updateDeleteButton(): void {
   if (!deleteSessionButton || !sessionSelect) return;
-  deleteSessionButton.disabled =
-    deleting || comparisonChangePending || sessionSelect.options.length === 0;
+  deleteSessionButton.disabled = deleting || comparisonChangePending || !hasSessions();
   deleteSessionButton.textContent =
     deleteConfirm.armedId === undefined ? "Delete session" : "Click again to delete";
 }
