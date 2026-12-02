@@ -536,13 +536,16 @@ pub fn discussion_from_json(
 /// OneDev's pull request calls take the internal ID, not the number
 /// (`PullRequestResource`, v17.2.4). The query is the bare reference
 /// `<project>#<n>`: the grammar has a `Reference` token for it
-/// (`PullRequestQuery.g4`), and `ReferenceCriteria` matches the project
-/// exactly and the number. The form `"Number" is "<project>#<n>"` from the help
+/// (`PullRequestQuery.g4`), and `ReferenceCriteria` matches the project by
+/// its path (the match ignores case) and the number. The form `"Number" is "<project>#<n>"` from the help
 /// text of the resource does NOT work on this version: `NumberCriteria` reads
 /// the value with `Long.parseLong`, so it answers 406, and it has no project.
 /// The project path must fit the token: letters, digits, `_`, `-`, `.` and `/`,
 /// starting and ending with a letter, a digit or `_`, and plain (no empty
-/// segment).
+/// segment). OneDev allows a project name that ends in `-` or `.`, but the
+/// token cannot match it, so such a project cannot be looked up (Diffy refuses
+/// exactly what the grammar refuses). A project that does not exist answers
+/// 400 (`ValidationException`, "Reference project not found").
 pub fn number_lookup_url(instance: &InstanceUrl, repository: &str, number: u64) -> Option<String> {
     // A number is a positive Java `long`, so Diffy refuses 0 and a larger one.
     if number == 0 || number > i64::MAX as u64 || !reference_project_path(repository) {

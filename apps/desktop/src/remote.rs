@@ -187,6 +187,12 @@ fn get_ok(
             let _ = instances::set_signed_in(conn, instance.as_str(), false);
             Err("the server did not accept the token (401): add a new token".to_owned())
         }
+        // OneDev answers 400 for a project that does not exist (a reference to
+        // a project that is not found), so the person is told where to look.
+        400 => Err(
+            "the server answered with the status 400: check the project path (it may not exist)"
+                .to_owned(),
+        ),
         status => Err(format!("the server answered with the status {status}")),
     }
 }
@@ -307,15 +313,36 @@ pub fn pull_request_points_in(
     Ok(points)
 }
 
+/// A full commit id: 40 hex digits (SHA-1) or 64 (SHA-256).
+fn is_full_commit_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Turn the two points of a pull request into the comparison of the open
 /// repository: the merge base of the target head and the head, and the head.
 /// A commit that the repository does not have is said in words, with what to
 /// do: Diffy never writes to a repository, so the person fetches it.
+///
+/// OneDev compares against its own comparison base (`getComparisonBase`). It
+/// is the same commit as this merge base for a plain pull request, for one
+/// whose target branch was merged into the source, and for a rebased one. It
+/// can differ when OneDev builds a helper merge commit, or when the original
+/// base of the pull request is a descendant of the merge base.
 pub fn revisions_in_repo(
     root: &Path,
     head: &str,
     target_head: &str,
 ) -> Result<PullRequestRevisions, String> {
+    // `resolve_commit` reads any revision: a name, `HEAD`, a short id. The
+    // server must give full commit ids, or a bad value could name another commit.
+    for id in [head, target_head] {
+        if !is_full_commit_id(id) {
+            return Err(format!(
+                "the server gave a commit id that Diffy cannot read: {}",
+                id.chars().take(80).collect::<String>()
+            ));
+        }
+    }
     let repo = diffy_git::Repo::discover(root).map_err(|e| e.to_string())?;
     let missing = |what: &str, id: &str| {
         format!(
@@ -942,6 +969,50 @@ mod tests {
         assert!(
             e.contains("target commit") && e.contains("fetch it first"),
             "{e}"
+        );
+    }
+
+    #[test]
+    fn only_a_full_commit_id_from_the_server_is_used() {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "root"]);
+        let full = git(d.path(), &["rev-parse", "HEAD"]);
+        // A name, `HEAD`, a short id and text from the server are not read as a revision.
+        for bad in [
+            "HEAD",
+            "main",
+            &full[..12],
+            "",
+            "zz",
+            &format!("{full}x"),
+            ":/root",
+        ] {
+            let e = revisions_in_repo(d.path(), bad, &full).unwrap_err();
+            assert!(e.contains("cannot read"), "{bad:?}: {e}");
+            let e = revisions_in_repo(d.path(), &full, bad).unwrap_err();
+            assert!(e.contains("cannot read"), "{bad:?}: {e}");
+        }
+        assert!(revisions_in_repo(d.path(), &full, &full).is_ok());
+        // The upper case of a full id is still a full id.
+        assert!(is_full_commit_id(&full.to_uppercase()));
+        assert!(is_full_commit_id(&"a".repeat(64)) && !is_full_commit_id(&"a".repeat(41)));
+    }
+
+    #[test]
+    fn a_400_on_the_lookup_says_to_check_the_project_path() {
+        let (_d, path) = db();
+        let s = store();
+        added(&path, &s);
+        let mut t = Routing::ok();
+        t.lookup = (400, String::new());
+        let e = pull_request_points_in(&path, &pr_ref("no/such", 5), &t, &s).unwrap_err();
+        assert!(e.contains("400") && e.contains("project path"), "{e}");
+        assert!(
+            list_in(&path).unwrap()[0].signed_in,
+            "a 400 does not sign the server out"
         );
     }
 }
