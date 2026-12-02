@@ -7,7 +7,8 @@ the next and previous change (F3, Shift+F3, Alt+Down, Alt+Up) must move the
 cursor to the next and previous changed line and must not open Monaco's find
 widget, Ctrl+F must open the find widget, Ctrl+G must open the go to line
 dialog, F6 must move the focus to the other editor, and Tab must move the focus
-out of the editor (no keyboard trap). It exits with 1 when a key fails.
+out of the editor (no keyboard trap), and the control that Tab focuses next shows a
+visible outline. It exits with 1 when a key fails.
 
 Needs PyGObject with GTK 3 and WebKit2 4.1, and a display (X11, XWayland or Xvfb).
 
@@ -144,6 +145,37 @@ def tab_step(next_step):
     GLib.timeout_add(150, lambda: one(1) or False)
 
 
+def focus_step(next_step):
+    """Focus is visible: a control that gets the focus from Tab has an outline."""
+    probe = (
+        "(() => { const e = document.activeElement; const c = e ? getComputedStyle(e) : null;"
+        " return JSON.stringify({ tag: e && e.tagName, id: e && e.id, style: c && c.outlineStyle,"
+        " width: c && parseFloat(c.outlineWidth) }); })()"
+    )
+
+    def one(count):
+        def done(v, res):
+            info = json.loads(v.run_javascript_finish(res).get_js_value().to_string())
+            if info["tag"] in ("BUTTON", "SELECT", "INPUT"):
+                good = info["style"] not in (None, "none") and (info["width"] or 0) >= 2
+                print(("ok   " if good else "FAIL ") + "focus is visible on " + info["tag"] + "#" + info["id"] + " " + json.dumps(info))
+                if not good:
+                    failures.append("focus is not visible")
+                next_step()
+            elif count >= 40:
+                print("FAIL no control got the focus from Tab in 40 presses")
+                failures.append("no control focused")
+                next_step()
+            else:
+                press(Gdk.KEY_Tab)
+                GLib.timeout_add(80, lambda: one(count + 1) or False)
+
+        view.run_javascript(probe, None, done)
+
+    press(Gdk.KEY_Tab)
+    GLib.timeout_add(150, lambda: one(1) or False)
+
+
 steps = [
     check("F3 goes to the first change", Gdk.KEY_F3, 0, lambda s: s["line"] == "20" and not s["find"]),
     check("F3 goes to the next change", Gdk.KEY_F3, 0, lambda s: s["line"] == "34" and not s["find"]),
@@ -160,6 +192,7 @@ steps = [
     check("F6 moves it back", Gdk.KEY_F6, 0, lambda s: s["inRight"]),
     # Tab is never a trap: within 40 presses the focus leaves the two editors.
     tab_step,
+    focus_step,
 ]
 
 
