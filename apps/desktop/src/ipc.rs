@@ -960,6 +960,53 @@ mod repo_path_tests {
     }
 
     #[test]
+    fn a_file_with_an_unusual_name_and_a_binary_file_open_in_the_repository() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        let names = [
+            "with space.txt",
+            "ünï-çødé.txt",
+            "-dash.txt",
+            "dir ü/in side.txt",
+        ];
+        for name in names {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "one\n").unwrap();
+        }
+        let binary: Vec<u8> = (0..=255u8).collect();
+        std::fs::write(dir.join("blob.bin"), &binary).unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "first"]);
+        for name in names {
+            std::fs::write(dir.join(name), "two\n").unwrap();
+        }
+        let mut changed = binary.clone();
+        changed[7] = 0xff;
+        std::fs::write(dir.join("blob.bin"), &changed).unwrap();
+        let state = RepoState::open(dir).unwrap();
+        assert_eq!(state.files.len(), 5);
+        for name in names {
+            let c = state.session_for(name).unwrap().comparison().unwrap();
+            assert_eq!(
+                (c.base.as_str(), c.head.as_str()),
+                ("one\n", "two\n"),
+                "{name}"
+            );
+            assert_eq!(c.hunks.len(), 1, "{name}");
+        }
+        // A binary file opens without an error. It is not valid text, so the side
+        // reports where the first invalid sequence is.
+        let c = state.session_for("blob.bin").unwrap().comparison().unwrap();
+        assert!(
+            c.sides.iter().any(|s| s.first_error.is_some()),
+            "{:?}",
+            c.sides
+        );
+    }
+
+    #[test]
     fn a_new_lfs_file_is_listed_and_an_lfs_path_without_a_pointer_still_has_a_diff() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
