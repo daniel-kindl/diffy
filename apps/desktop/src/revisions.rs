@@ -206,7 +206,7 @@ pub fn cancel_renames(job: tauri::State<'_, RenameJob>) {
 }
 
 /// The folder of the open repository.
-fn root_of(repository: &Mutex<Option<RepoState>>) -> Result<std::path::PathBuf, String> {
+pub(crate) fn root_of(repository: &Mutex<Option<RepoState>>) -> Result<std::path::PathBuf, String> {
     repository
         .lock()
         .map_err(|_| "the repository is locked".to_owned())?

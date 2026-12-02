@@ -7,7 +7,8 @@
 use crate::sessions::{Db, db_path};
 use diffy_providers::onedev::{
     Accounts, AddError, CredentialStore, InstanceUrl, ListState, MAX_PAGE_SIZE, Transport,
-    UrlError, list_url, pull_requests_from_json,
+    UrlError, list_url, number_lookup_url, pull_request_id, pull_requests_from_json,
+    revision_points, updates_url,
 };
 use diffy_remote::{KeyringStore, UreqTransport};
 use diffy_storage::instances::{self, Instance};
@@ -166,6 +167,30 @@ pub struct ListPullRequests {
     pub offset: u32,
 }
 
+/// One authorized request. A 401 marks the server as signed out (Q86) and any
+/// other status than 200 is an error; no error text holds the token.
+fn get_ok(
+    conn: &rusqlite::Connection,
+    instance: &InstanceUrl,
+    url: &str,
+    token: &str,
+    transport: &dyn Transport,
+) -> Result<String, String> {
+    let response = transport
+        .get(url, token)
+        .map_err(|why| format!("the server could not be used: {why}"))?;
+    match response.status {
+        200 => Ok(response.body),
+        401 => {
+            // The person must hear about the 401 also when the mark cannot be
+            // saved, so a failed write is not the answer.
+            let _ = instances::set_signed_in(conn, instance.as_str(), false);
+            Err("the server did not accept the token (401): add a new token".to_owned())
+        }
+        status => Err(format!("the server answered with the status {status}")),
+    }
+}
+
 /// List one page of the pull requests of a project on a server that was added.
 /// A server that answers 401 is marked as signed out (Q86), and an answer that
 /// works after that marks it as signed in again. The token comes from the
@@ -200,20 +225,8 @@ pub fn list_pull_requests_in(
         .load(&instance)
         .map_err(|e| add_message(&AddError::Store(e)))?
         .ok_or("the server has no token: add it again in the Servers dialog")?;
-    let response = transport
-        .get(&url, &token)
-        .map_err(|why| format!("the server could not be used: {why}"))?;
-    match response.status {
-        200 => {}
-        401 => {
-            // The person must hear about the 401 also when the mark cannot be
-            // saved, so a failed write is not the answer.
-            let _ = instances::set_signed_in(&conn, instance.as_str(), false);
-            return Err("the server did not accept the token (401): add a new token".to_owned());
-        }
-        status => return Err(format!("the server answered with the status {status}")),
-    }
-    let list = pull_requests_from_json(&response.body, &instance, &input.project)
+    let body = get_ok(&conn, &instance, &url, &token, transport)?;
+    let list = pull_requests_from_json(&body, &instance, &input.project)
         .map_err(|_| "the answer of the server is not a list of pull requests".to_owned())?;
     if !was_signed_in {
         instances::set_signed_in(&conn, instance.as_str(), true).map_err(|e| e.to_string())?;
@@ -226,6 +239,102 @@ pub fn list_pull_requests_in(
             open: p.open,
         })
         .collect())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullRequestRef {
+    /// The address of a server that was added.
+    pub url: String,
+    /// The project path on that server.
+    pub project: String,
+    /// The number of the pull request, as the person sees it.
+    pub number: u64,
+}
+
+/// The two commits that a pull request is reviewed between, in the open
+/// repository: the merge base of the target head and the head, and the head.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct PullRequestRevisions {
+    pub base: String,
+    pub head: String,
+}
+
+/// Ask the server for the head and the target head of the latest update of a
+/// pull request. OneDev's calls take the internal ID, so the number is looked
+/// up first (two requests). The sign-out rules are those of the list.
+pub fn pull_request_points_in(
+    db: &Path,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<diffy_providers::onedev::RevisionPoints, String> {
+    let instance = InstanceUrl::parse(&input.url).map_err(|e| add_message(&AddError::Url(e)))?;
+    let conn = connect(db)?;
+    let known = instances::list(&conn).map_err(|e| e.to_string())?;
+    let was_signed_in = known
+        .iter()
+        .find(|i| i.url == instance.as_str())
+        .ok_or("this server was not added: add it in the Servers dialog first")?
+        .signed_in;
+    let lookup = number_lookup_url(&instance, &input.project, input.number)
+        .ok_or("the project path or the number is not valid")?;
+    let token = store
+        .load(&instance)
+        .map_err(|e| add_message(&AddError::Store(e)))?
+        .ok_or("the server has no token: add it again in the Servers dialog")?;
+    let body = get_ok(&conn, &instance, &lookup, &token, transport)?;
+    let id = pull_request_id(&body, input.number)
+        .map_err(|_| "the answer of the server is not a list of pull requests".to_owned())?
+        .ok_or_else(|| {
+            format!(
+                "there is no pull request #{} in {}",
+                input.number, input.project
+            )
+        })?;
+    let body = get_ok(
+        &conn,
+        &instance,
+        &updates_url(&instance, id),
+        &token,
+        transport,
+    )?;
+    let points = revision_points(&body)
+        .map_err(|_| "the pull request has no update that Diffy can read".to_owned())?;
+    if !was_signed_in {
+        instances::set_signed_in(&conn, instance.as_str(), true).map_err(|e| e.to_string())?;
+    }
+    Ok(points)
+}
+
+/// Turn the two points of a pull request into the comparison of the open
+/// repository: the merge base of the target head and the head, and the head.
+/// A commit that the repository does not have is said in words, with what to
+/// do: Diffy never writes to a repository, so the person fetches it.
+pub fn revisions_in_repo(
+    root: &Path,
+    head: &str,
+    target_head: &str,
+) -> Result<PullRequestRevisions, String> {
+    let repo = diffy_git::Repo::discover(root).map_err(|e| e.to_string())?;
+    let missing = |what: &str, id: &str| {
+        format!(
+            "the {what} commit {id} of the pull request is not in the open repository: fetch it first (Diffy never writes to a repository)"
+        )
+    };
+    let head_id = repo
+        .resolve_commit(head)
+        .map_err(|_| missing("head", head))?;
+    let target_id = repo
+        .resolve_commit(target_head)
+        .map_err(|_| missing("target", target_head))?;
+    let base = repo
+        .merge_base(&head_id, &target_id)
+        .map_err(|e| e.to_string())?;
+    Ok(PullRequestRevisions {
+        base,
+        head: head_id,
+    })
 }
 
 #[tauri::command]
@@ -273,6 +382,29 @@ pub async fn list_onedev_pull_requests(
     })
     .await
     .map_err(|_| "the list stopped".to_owned())?
+}
+
+// The server and the repository are both read on a blocking thread.
+#[tauri::command]
+pub async fn onedev_pull_request_revisions(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    input: PullRequestRef,
+) -> Result<PullRequestRevisions, String> {
+    use tauri::Manager;
+    let path = db_path(&db)?;
+    let root =
+        crate::revisions::root_of(&app.state::<crate::ipc::Repository>().0).map_err(|_| {
+            "no repository is open: open the repository that holds the pull request first"
+                .to_owned()
+        })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
+        let points = pull_request_points_in(&path, &input, &UreqTransport::new(), &store)?;
+        revisions_in_repo(&root, &points.head, &points.target_head)
+    })
+    .await
+    .map_err(|_| "the lookup stopped".to_owned())?
 }
 
 #[cfg(test)]
@@ -642,5 +774,174 @@ mod tests {
         );
         assert!(seen[1].0.contains("open%20and"), "open only: {}", seen[1].0);
         assert!(seen[1].0.ends_with("&offset=0&count=100"), "{}", seen[1].0);
+    }
+
+    /// A server with two answers: the lookup of a number and the updates.
+    struct Routing {
+        lookup: (u16, String),
+        updates: (u16, String),
+        seen: std::sync::Mutex<Vec<(String, String)>>,
+    }
+
+    impl Routing {
+        fn ok() -> Self {
+            Self {
+                lookup: (
+                    200,
+                    r#"[{"id":74,"number":5,"status":"OPEN","title":"T"}]"#.into(),
+                ),
+                updates: (
+                    200,
+                    r#"[{"id":1,"headCommitHash":"h1","targetHeadCommitHash":"t1"},
+                        {"id":2,"headCommitHash":"h2","targetHeadCommitHash":"t2"}]"#
+                        .into(),
+                ),
+                seen: Default::default(),
+            }
+        }
+    }
+
+    impl Transport for Routing {
+        fn get(&self, url: &str, token: &str) -> Result<Response, String> {
+            self.seen.lock().unwrap().push((url.into(), token.into()));
+            let (status, body) = if url.ends_with("/updates") {
+                self.updates.clone()
+            } else {
+                self.lookup.clone()
+            };
+            Ok(Response { status, body })
+        }
+    }
+
+    fn pr_ref(project: &str, number: u64) -> PullRequestRef {
+        PullRequestRef {
+            url: "https://H.example/".into(),
+            project: project.into(),
+            number,
+        }
+    }
+
+    #[test]
+    fn a_number_is_looked_up_to_an_id_and_the_latest_update_gives_the_points() {
+        let (_d, path) = db();
+        let s = store();
+        added(&path, &s);
+        let t = Routing::ok();
+        let points = pull_request_points_in(&path, &pr_ref("team/app", 5), &t, &s).unwrap();
+        assert_eq!(
+            (points.head.as_str(), points.target_head.as_str()),
+            ("h2", "t2")
+        );
+        let seen = t.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "the lookup and the updates");
+        assert!(
+            seen[0].0.contains("~api/pulls?query=") && seen[0].0.contains("%235"),
+            "{}",
+            seen[0].0
+        );
+        assert_eq!(seen[1].0, "https://h.example/~api/pulls/74/updates");
+        assert!(
+            seen.iter().all(|(_, token)| token == "tok-1"),
+            "the stored token on both"
+        );
+    }
+
+    #[test]
+    fn a_missing_pull_request_a_bad_input_or_a_401_are_plain_errors() {
+        let (_d, path) = db();
+        let s = store();
+        added(&path, &s);
+        // No pull request with that number.
+        let t = Routing::ok();
+        let e = pull_request_points_in(&path, &pr_ref("team/app", 9), &t, &s).unwrap_err();
+        assert!(e.contains("no pull request #9"), "{e}");
+        assert_eq!(
+            t.seen.lock().unwrap().len(),
+            1,
+            "no updates call without an ID"
+        );
+        // A project path that is not plain, and the number 0: nothing is sent.
+        let t = Routing::ok();
+        assert!(pull_request_points_in(&path, &pr_ref("team/", 5), &t, &s).is_err());
+        assert!(pull_request_points_in(&path, &pr_ref("team/app", 0), &t, &s).is_err());
+        assert!(t.seen.lock().unwrap().is_empty());
+        // A 401 on the second request signs the server out, with no token in the text.
+        let mut t = Routing::ok();
+        t.updates = (401, String::new());
+        let e = pull_request_points_in(&path, &pr_ref("team/app", 5), &t, &s).unwrap_err();
+        assert!(e.contains("401") && !e.contains("tok-1"), "{e}");
+        assert!(!list_in(&path).unwrap()[0].signed_in);
+        // A good answer signs it in again; a pull request with no update is an error.
+        let mut t = Routing::ok();
+        t.updates = (200, "[]".into());
+        let e = pull_request_points_in(&path, &pr_ref("team/app", 5), &t, &s).unwrap_err();
+        assert!(e.contains("no update"), "{e}");
+        assert!(
+            !list_in(&path).unwrap()[0].signed_in,
+            "an error does not sign in"
+        );
+        pull_request_points_in(&path, &pr_ref("team/app", 5), &Routing::ok(), &s).unwrap();
+        assert!(list_in(&path).unwrap()[0].signed_in);
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn the_points_become_the_merge_base_and_the_head_of_the_open_repository() {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "root"]);
+        let root = git(d.path(), &["rev-parse", "HEAD"]);
+        git(d.path(), &["checkout", "-q", "-b", "topic"]);
+        std::fs::write(d.path().join("t.txt"), "topic\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "topic"]);
+        let head = git(d.path(), &["rev-parse", "HEAD"]);
+        git(d.path(), &["checkout", "-q", "main"]);
+        std::fs::write(d.path().join("m.txt"), "main\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "main"]);
+        let target = git(d.path(), &["rev-parse", "HEAD"]);
+        let r = revisions_in_repo(d.path(), &head, &target).unwrap();
+        assert_eq!(
+            r,
+            PullRequestRevisions {
+                base: root,
+                head: head.clone()
+            }
+        );
+        // A commit that the repository does not have says what to do.
+        let gone = "0123456789abcdef0123456789abcdef01234567";
+        let e = revisions_in_repo(d.path(), gone, &target).unwrap_err();
+        assert!(
+            e.contains("head commit") && e.contains("fetch it first"),
+            "{e}"
+        );
+        let e = revisions_in_repo(d.path(), &head, gone).unwrap_err();
+        assert!(
+            e.contains("target commit") && e.contains("fetch it first"),
+            "{e}"
+        );
     }
 }
