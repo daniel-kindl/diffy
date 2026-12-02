@@ -292,6 +292,14 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, root: PathBuf) {
     });
 }
 
+/// Read the repository now and tell the page, for the repository of a tab that was
+/// not watched while it was in the background. It runs on the caller's thread.
+pub fn refresh_now<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    let generation = app.state::<Live>().generation.load(Ordering::SeqCst);
+    refresh_and_tell(app, generation, true);
+}
+
 /// Make the running refresh jobs stale. Call it before the repository is
 /// replaced, so a refresh of the old one cancels before it can write.
 pub fn invalidate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {

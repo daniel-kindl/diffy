@@ -41,6 +41,16 @@ The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 
 Diffy only reads. It does not change a file or a repository.
 
+### Tabs
+
+The window has one tab for each comparison or review (Q25). **New tab** opens an empty tab. **Close tab** closes the active one, and the last tab is emptied instead of removed.
+
+A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected.
+
+What you open from inside the window replaces what the active tab shows. That means pasted text, a restored session and a revision comparison. A tab in the background keeps its comparison and its review. Diffy watches the repository of the active tab only, and reads it again when you select the tab.
+
+Tabs are not saved with a session. The selected file of a tab is not remembered when you switch.
+
 ### Compare two revisions
 
 In the file list, open **Compare revisions**, type a base and a head, and select **Compare**. A name can be a branch, a tag, a commit id or an expression such as `HEAD~2`. Diffy resolves each name to a commit when the comparison opens, so a branch that moves later does not change what you see. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. A search of more than 1,000,000 file pairs is skipped. **Back to the worktree** returns to the changes of the folder. A comparison of two revisions has its own review, and you cannot save it as a session yet.

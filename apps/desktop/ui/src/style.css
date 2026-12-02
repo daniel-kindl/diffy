@@ -33,6 +33,30 @@ body {
   color: var(--c-bar-fg);
   border-bottom: 1px solid var(--c-bar-border);
 }
+/* The tabs of the open comparisons (Q25): the active one is bold with a thick
+   underline, so it does not rely on color alone. */
+.tabs {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+#tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bar button.tab {
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bar button.tab.active {
+  font-weight: 600;
+  border-bottom: 3px solid var(--c-focus-ring);
+}
 .status {
   margin: 0;
   flex: 1;

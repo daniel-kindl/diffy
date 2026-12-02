@@ -126,6 +126,8 @@ beforeEach(async () => {
         return comparison(input?.path ?? "");
       case "open_text":
         return comparison("pasted");
+      case "list_tabs":
+        return { tabs: [{ id: 1, title: "initial", active: true }] };
       case "repository_files":
         return {
           files: ["old.rs", "next.rs"].map((path) => ({ path, status: "modified" })),
@@ -236,7 +238,8 @@ function deferComparison(command: string) {
 }
 
 function forwardComparison() {
-  const callback = listen.mock.calls[0]?.[1] as (() => void) | undefined;
+  const callback = listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as
+    (() => void) | undefined;
   if (!callback) throw Error("missing forward event listener");
   callback();
 }

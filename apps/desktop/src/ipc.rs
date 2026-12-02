@@ -241,6 +241,21 @@ impl Session {
         self.repo_path.as_deref()
     }
 
+    /// The source labels of the two inputs: a file path, the label of a pasted
+    /// text or a Git object. The tab title and the tab key are made from them.
+    pub fn labels(&self) -> (String, String) {
+        let label = |s: &Source| match s {
+            Source::File(p) | Source::Text(p) | Source::GitObject(p) => p.clone(),
+        };
+        (label(self.left.source()), label(self.right.source()))
+    }
+
+    /// Are the two inputs files? Only files have a key to find a tab again.
+    pub fn is_file_pair(&self) -> bool {
+        matches!(self.left.source(), Source::File(_))
+            && matches!(self.right.source(), Source::File(_))
+    }
+
     /// The content identity of the two inputs, to tell if a refresh changed them.
     pub fn content_ids(&self) -> (String, String) {
         (self.left.id().to_hex(), self.right.id().to_hex())

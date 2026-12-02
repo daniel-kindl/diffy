@@ -123,6 +123,8 @@ let pasteBusy = false;
 function show(c: Comparison): void {
   if (!left || !right) return;
   last = c;
+  // The title of the active tab follows what it shows.
+  refreshTabs();
   // The page shows the mode that Rust used, also after a forwarded input.
   if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
   if (ignoreCr) ignoreCr.checked = c.ignore_cr;
@@ -238,6 +240,86 @@ intralineSelect?.addEventListener("change", () => {
   }
   showIntraline();
 });
+
+// The tabs (Q25): one for each comparison or review session. Rust keeps the state
+// of each tab and swaps it on a switch; the page only lists the tabs, and reads the
+// comparison and the file list again after a switch.
+interface TabInfo {
+  id: number;
+  title: string;
+  active: boolean;
+}
+interface TabsReply {
+  tabs: TabInfo[];
+}
+const tabList = document.getElementById("tablist");
+const tabNew = document.getElementById("tab-new");
+const tabClose = document.getElementById("tab-close");
+let activeTab: number | undefined;
+
+function renderTabs(reply: TabsReply): void {
+  if (!tabList || !Array.isArray(reply.tabs)) return;
+  activeTab = reply.tabs.find((t) => t.active)?.id;
+  tabList.replaceChildren(
+    ...reply.tabs.map((t) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = t.active ? "tab active" : "tab";
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", String(t.active));
+      tab.tabIndex = t.active ? 0 : -1;
+      tab.textContent = t.title;
+      tab.title = t.title;
+      tab.addEventListener("click", () => switchTab(t.id));
+      return tab;
+    }),
+  );
+}
+
+// Arrow keys move the focus between the tabs (the tablist pattern of ARIA).
+tabList?.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End")
+    return;
+  const tabs = Array.from(tabList.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const at = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  const next =
+    e.key === "Home"
+      ? 0
+      : e.key === "End"
+        ? tabs.length - 1
+        : (at + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  tabs[next]?.focus();
+  e.preventDefault();
+});
+
+function refreshTabs(): void {
+  invoke<TabsReply>("list_tabs").then(renderTabs).catch(fail);
+}
+
+function tabChanged(reply: TabsReply): void {
+  renderTabs(reply);
+  inputChanged();
+}
+
+function switchTab(id: number): void {
+  changeComparison(() => invoke<TabsReply>("select_tab", { id }), tabChanged);
+}
+function closeTab(id: number): void {
+  changeComparison(() => invoke<TabsReply>("close_tab", { id }), tabChanged);
+}
+function newTab(): void {
+  changeComparison(() => invoke<TabsReply>("new_tab"), tabChanged);
+}
+tabNew?.addEventListener("click", newTab);
+// Closes the tab that is active; the last tab is emptied, not removed.
+tabClose?.addEventListener("click", () => {
+  if (activeTab !== undefined) closeTab(activeTab);
+});
+
+// A forwarded input opens in a tab of its own: the strip is listed again.
+listen("diffy-tabs-changed", refreshTabs).catch(fail);
+refreshTabs();
 
 // The line of the caret, for a screen reader (Q85): a polite live region.
 const caretStatus = document.getElementById("caret-status");
