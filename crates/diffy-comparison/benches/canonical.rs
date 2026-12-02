@@ -4,7 +4,8 @@
 //!
 //! It builds two synthetic inputs, times each run, and prints one JSON line per
 //! case with the median and the maximum time and the peak memory (Linux:
-//! `VmHWM`). The inputs are deterministic, so two runs compare. The reference
+//! `VmHWM`) and the CPU time of the case (Linux: the schedule statistics of the
+//! thread, which runs the diff alone). The inputs are deterministic, so two runs compare. The reference
 //! hardware is the Fedora host. A run elsewhere shows relative changes only.
 
 use diffy_comparison::anchor::map_anchors;
@@ -59,10 +60,20 @@ fn peak_kib() -> u64 {
         .unwrap_or(0)
 }
 
+/// The CPU time that this thread has used, in milliseconds (Linux, from the
+/// schedule statistics: the first field is the time on the CPU in nanoseconds).
+fn cpu_ms() -> f64 {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
+        .map_or(0.0, |ns| ns / 1e6)
+}
+
 fn run(name: &str, base: &[String], head: &[String], runs: usize) {
     let (b, h) = (base.concat().into_bytes(), head.concat().into_bytes());
     let mut times = Vec::new();
     let mut hunks = 0;
+    let (cpu_before, wall_before) = (cpu_ms(), Instant::now());
     for _ in 0..runs {
         let t = Instant::now();
         hunks = canonical_hunks(&b, &h).len();
@@ -71,11 +82,16 @@ fn run(name: &str, base: &[String], head: &[String], runs: usize) {
     let t = Instant::now();
     let mapped = map_anchors(&b, &h).iter().filter(|m| m.is_some()).count();
     let map_ms = t.elapsed().as_secs_f64() * 1000.0;
+    // The CPU time and the time on the clock of the runs and the mapping together.
+    let (cpu_total, wall_total) = (
+        cpu_ms() - cpu_before,
+        wall_before.elapsed().as_secs_f64() * 1000.0,
+    );
     times.sort_by(|a, b| a.total_cmp(b));
     // The 95th percentile by the nearest rank. With 5 runs it is the maximum.
     let p95 = times[(times.len() * 95).div_ceil(100).max(1) - 1];
     println!(
-        "{{\"case\":\"{name}\",\"bytes\":{},\"lines\":{},\"hunks\":{hunks},\"canonical_ms_median\":{:.1},\"canonical_ms_p95\":{p95:.1},\"canonical_ms_max\":{:.1},\"anchor_map_ms\":{map_ms:.1},\"anchors_mapped\":{mapped},\"peak_rss_kib\":{}}}",
+        "{{\"case\":\"{name}\",\"bytes\":{},\"lines\":{},\"hunks\":{hunks},\"canonical_ms_median\":{:.1},\"canonical_ms_p95\":{p95:.1},\"canonical_ms_max\":{:.1},\"anchor_map_ms\":{map_ms:.1},\"anchors_mapped\":{mapped},\"cpu_ms\":{cpu_total:.0},\"wall_ms\":{wall_total:.0},\"peak_rss_kib\":{}}}",
         b.len(),
         base.len(),
         times[times.len() / 2],

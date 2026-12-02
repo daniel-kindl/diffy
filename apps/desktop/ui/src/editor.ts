@@ -11,13 +11,28 @@ import "monaco-editor/editor/contrib/contextmenu/browser/contextmenu.js";
 import "monaco-editor/editor/contrib/readOnlyMessage/browser/contribution.js";
 import "./grammars";
 import { asHex, buildTheme } from "./monacoTheme";
-import { decorations, gaps, nextHunkLine, type Hunk, type LineDecoration } from "./hunks";
+import { selectionToLines, selectionToRows } from "./selection";
+import {
+  describeCaret,
+  decorations,
+  gaps,
+  nextHunkLine,
+  type Hunk,
+  type LineDecoration,
+} from "./hunks";
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
 import type { Cursor } from "./viewMemory";
-import { changeStarts, collapseUnchanged, lineLabel, nextStart, unifiedLines } from "./unified";
+import {
+  DEFAULT_CONTEXT,
+  changeStarts,
+  collapseUnchanged,
+  lineLabel,
+  nextStart,
+  unifiedLines,
+} from "./unified";
 
 /**
  * The result of a go to line. "hidden" means the line is inside a folded run
@@ -164,6 +179,28 @@ export interface ComparisonView {
   dispose(): void;
 }
 
+/** Does the page handle this key, or does a modal dialog or Monaco's find widget own it? */
+function pageOwnsKey(e: KeyboardEvent): boolean {
+  if (document.querySelector("dialog[open]")) return false;
+  return !(e.target as Element | null)?.closest?.(".find-widget");
+}
+
+// The caret line for a screen reader (Q85): the page sets a function that writes it
+// into a polite live region. The editors call it when the caret moves, so it is
+// debounced, and only for an editor that has the focus (a restored cursor after a
+// refresh is not announced).
+let caretAnnouncer: ((text: string) => void) | undefined;
+let caretTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function setCaretAnnouncer(announce: ((text: string) => void) | undefined): void {
+  caretAnnouncer = announce;
+}
+
+function announceCaret(text: string): void {
+  clearTimeout(caretTimer);
+  caretTimer = setTimeout(() => caretAnnouncer?.(text), 150);
+}
+
 /**
  * Show a comparison: raw text of each side and the canonical hunks. Long
  * unchanged runs collapse to a marker row (Q82). A click on a marker, or Enter
@@ -178,6 +215,7 @@ export function showComparison(
   path = "",
   collapse = true,
   initialExpanded: readonly number[] = [],
+  context = DEFAULT_CONTEXT,
 ): ComparisonView {
   const expanded = new Set<number>(initialExpanded);
   let marks: readonly LineMarks[] = [];
@@ -191,7 +229,7 @@ export function showComparison(
     current.setScrollTop(top);
   }
   function build(): ComparisonView {
-    const c = collapse ? collapseSideBySide(base, head, hunks, undefined, expanded) : undefined;
+    const c = collapse ? collapseSideBySide(base, head, hunks, context, expanded) : undefined;
     lastCollapsed = c;
     const view = buildEditors(
       leftEl,
@@ -211,6 +249,9 @@ export function showComparison(
           editor.focus();
         });
       },
+      // The change kind of a line comes from the hunks of the files, not from the
+      // collapsed rows.
+      hunks,
     );
     view.setIntraline(marks);
     return view;
@@ -260,6 +301,7 @@ function buildEditors(
   path: string,
   collapsed: ReturnType<typeof collapseSideBySide> | undefined,
   expand: (run: number, line: number, side: "left" | "right") => void,
+  changes: readonly Hunk[],
 ): ComparisonView {
   const left = create(leftEl, base, "Base", path, true);
   const right = create(rightEl, head, "Head", path, true);
@@ -332,7 +374,16 @@ function buildEditors(
   const onKey = (e: KeyboardEvent) => {
     const action = actionFor(e);
     if (!action) return;
+    // Monaco finds on its own when an editor has the focus (and keeps the focus in
+    // the find widget); the page finds only for a focus outside the editors.
+    if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor")) return;
+    // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
+    // F3 for its own next match.
+    if (!pageOwnsKey(e)) return;
+    // The capture phase and stopPropagation keep Monaco from also acting on the
+    // key: it binds F3 to find next and Alt+Up and Alt+Down to its own commands.
     e.preventDefault();
+    e.stopPropagation();
     switch (action) {
       case "nextChange":
       case "previousChange": {
@@ -356,12 +407,26 @@ function buildEditors(
         break;
     }
   };
-  document.addEventListener("keydown", onKey);
+  document.addEventListener("keydown", onKey, true);
   // Rows map to original lines, also when a run is folded.
   const identity = (text: string) =>
     Array.from({ length: text.split("\n").length }, (_, i) => i + 1);
   const baseNumbers = collapsed?.baseNumbers ?? identity(base);
   const headNumbers = collapsed?.headNumbers ?? identity(head);
+  const announce = (side: "base" | "head", row: number) => {
+    const line = (side === "base" ? baseNumbers : headNumbers)[row - 1];
+    announceCaret(line == null ? "Folded unchanged lines" : describeCaret(side, line, changes));
+  };
+  left.onDidChangeCursorPosition((e) => {
+    if (left.hasTextFocus()) announce("base", e.position.lineNumber);
+  });
+  right.onDidChangeCursorPosition((e) => {
+    if (right.hasTextFocus()) announce("head", e.position.lineNumber);
+  });
+  // An editor that takes the focus says where its caret is, also after a jump
+  // that set the position before the focus came (the next change key).
+  left.onDidFocusEditorText(() => announce("base", left.getPosition()?.lineNumber ?? 1));
+  right.onDidFocusEditorText(() => announce("head", right.getPosition()?.lineNumber ?? 1));
   const intraLeft = left.createDecorationsCollection();
   const intraRight = right.createDecorationsCollection();
   return {
@@ -381,9 +446,20 @@ function buildEditors(
       // marker row has no line, so it gives no cursor.
       const side = active === left ? "left" : "right";
       const row = active.getPosition()?.lineNumber;
-      const line =
-        row === undefined ? null : (side === "left" ? baseNumbers : headNumbers)[row - 1];
-      return { expanded: [], cursor: line == null ? null : { side, line } };
+      const numbers = side === "left" ? baseNumbers : headNumbers;
+      const line = row === undefined ? null : numbers[row - 1];
+      if (line == null) return { expanded: [], cursor: null };
+      const cursor: Cursor = { side, line };
+      const s = active.getSelection();
+      const selection = s
+        ? selectionToLines(
+            { row: s.selectionStartLineNumber, column: s.selectionStartColumn },
+            { row: s.positionLineNumber, column: s.positionColumn },
+            (r) => numbers[r - 1],
+          )
+        : undefined;
+      if (selection) cursor.selection = selection;
+      return { expanded: [], cursor };
     },
     topLine() {
       const row = right.getVisibleRanges()[0]?.startLineNumber;
@@ -395,10 +471,23 @@ function buildEditors(
       if (row !== null) right.setScrollTop(right.getTopForLineNumber(row));
     },
     setCursor(cursor: Cursor) {
-      const row = rowOf(cursor.side === "left" ? baseNumbers : headNumbers, cursor.line);
+      const numbers = cursor.side === "left" ? baseNumbers : headNumbers;
+      const row = rowOf(numbers, cursor.line);
       if (row !== undefined) {
         const editor = cursor.side === "left" ? left : right;
-        editor.setPosition({ lineNumber: row, column: 1 });
+        const rows = cursor.selection
+          ? selectionToRows(cursor.selection, (l) => rowOf(numbers, l))
+          : undefined;
+        if (rows) {
+          editor.setSelection({
+            selectionStartLineNumber: rows.anchor.row,
+            selectionStartColumn: rows.anchor.column,
+            positionLineNumber: rows.cursor.row,
+            positionColumn: rows.cursor.column,
+          });
+        } else {
+          editor.setPosition({ lineNumber: row, column: 1 });
+        }
         // The next state() must read this editor, also if the person never clicks.
         active = editor;
       }
@@ -422,7 +511,9 @@ function buildEditors(
     dispose() {
       intraLeft.clear();
       intraRight.clear();
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
+      // A pending announcement belongs to the view that goes away.
+      clearTimeout(caretTimer);
       syncLeft.dispose();
       syncRight.dispose();
       l.clear();
@@ -457,10 +548,11 @@ export function showUnified(
   hunks: readonly Hunk[],
   path = "",
   collapse = true,
+  context = DEFAULT_CONTEXT,
 ): UnifiedView {
   const all = unifiedLines(base, head, hunks);
   // Unchanged runs collapse to a marker line by default (Q82). A change is never hidden.
-  const lines = collapse ? collapseUnchanged(all) : all;
+  const lines = collapse ? collapseUnchanged(all, context) : all;
   const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path, true);
   editor.updateOptions({
     // The number column shows the base and the head number of each line.
@@ -493,7 +585,16 @@ export function showUnified(
   const onKey = (e: KeyboardEvent) => {
     const action = actionFor(e);
     if (!action) return;
+    // Monaco finds on its own when an editor has the focus (and keeps the focus in
+    // the find widget); the page finds only for a focus outside the editors.
+    if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor")) return;
+    // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
+    // F3 for its own next match.
+    if (!pageOwnsKey(e)) return;
+    // The capture phase and stopPropagation keep Monaco from also acting on the
+    // key: it binds F3 to find next and Alt+Up and Alt+Down to its own commands.
     e.preventDefault();
+    e.stopPropagation();
     switch (action) {
       case "nextChange":
       case "previousChange": {
@@ -519,7 +620,25 @@ export function showUnified(
         break;
     }
   };
-  document.addEventListener("keydown", onKey);
+  document.addEventListener("keydown", onKey, true);
+  const announceRow = (row: number) => {
+    const l = lines[row - 1];
+    if (!l) return;
+    // A removed row is a line of the base, an added row one of the head.
+    announceCaret(
+      l.kind === "removed" && l.base != null
+        ? `Base, line ${String(l.base)}, removed`
+        : l.kind === "added" && l.head != null
+          ? `Head, line ${String(l.head)}, added`
+          : l.head != null
+            ? `Head, line ${String(l.head)}, unchanged`
+            : "Folded unchanged lines",
+    );
+  };
+  editor.onDidChangeCursorPosition((e) => {
+    if (editor.hasTextFocus()) announceRow(e.position.lineNumber);
+  });
+  editor.onDidFocusEditorText(() => announceRow(editor.getPosition()?.lineNumber ?? 1));
   const intra = editor.createDecorationsCollection();
   return {
     editor,
@@ -535,6 +654,20 @@ export function showUnified(
           : at?.base != null
             ? { side: "left", line: at.base }
             : null;
+      const s = editor.getSelection();
+      if (cursor && s) {
+        // The selection is kept by the lines of the side of the cursor.
+        const numberOf = (r: number) => {
+          const l = lines[r - 1];
+          return cursor.side === "right" ? l?.head : l?.base;
+        };
+        const selection = selectionToLines(
+          { row: s.selectionStartLineNumber, column: s.selectionStartColumn },
+          { row: s.positionLineNumber, column: s.positionColumn },
+          numberOf,
+        );
+        if (selection) cursor.selection = selection;
+      }
       return { expanded: [], cursor };
     },
     topLine() {
@@ -556,7 +689,22 @@ export function showUnified(
     setCursor(cursor: Cursor) {
       const row =
         lines.findIndex((l) => (cursor.side === "right" ? l.head : l.base) === cursor.line) + 1;
-      if (row > 0) editor.setPosition({ lineNumber: row, column: 1 });
+      if (row <= 0) return;
+      const rowOfLine = (line: number) => {
+        const i = lines.findIndex((l) => (cursor.side === "right" ? l.head : l.base) === line);
+        return i < 0 ? undefined : i + 1;
+      };
+      const rows = cursor.selection ? selectionToRows(cursor.selection, rowOfLine) : undefined;
+      if (rows) {
+        editor.setSelection({
+          selectionStartLineNumber: rows.anchor.row,
+          selectionStartColumn: rows.anchor.column,
+          positionLineNumber: rows.cursor.row,
+          positionColumn: rows.cursor.column,
+        });
+      } else {
+        editor.setPosition({ lineNumber: row, column: 1 });
+      }
     },
     goToLine(_side: "left" | "right", line: number): GoToResult {
       const row = lines.findIndex((l) => l.head === line) + 1;
@@ -583,7 +731,9 @@ export function showUnified(
     },
     dispose() {
       intra.clear();
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
+      // A pending announcement belongs to the view that goes away.
+      clearTimeout(caretTimer);
       collection.clear();
       editor.dispose();
     },

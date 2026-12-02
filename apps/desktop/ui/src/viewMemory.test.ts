@@ -50,4 +50,21 @@ describe("viewMemory", () => {
     expect(stateToRestore(memory(viewKey(["a", "c"], false), 0), key, "h")).toEqual(none);
     expect(stateToRestore(undefined, key, "h")).toEqual(none);
   });
+
+  it("restores a text selection with the cursor, and hunksKey tells an ignored hunk apart", () => {
+    const key = viewKey(["a", "b"], false);
+    const selection = { line: 10, column: 3, endLine: 12, endColumn: 8 };
+    const kept = {
+      key,
+      scrollTop: 0,
+      hunks: "h",
+      expanded: [],
+      cursor: { side: "right" as const, line: 12, selection },
+    };
+    expect(stateToRestore(kept, key, "h").cursor?.selection).toEqual(selection);
+    // The selection goes with the places when the changes differ.
+    expect(stateToRestore(kept, key, "other").cursor).toBeNull();
+    const plain = [{ base: { start: 1, end: 1 }, head: { start: 1, end: 2 } }];
+    expect(hunksKey(plain)).not.toBe(hunksKey([{ ...plain[0]!, ignored: true }]));
+  });
 });

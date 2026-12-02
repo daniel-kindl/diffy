@@ -16,7 +16,7 @@ def make_stub(theme=""):
   headLines.splice(33, 0, "    let extra = 0;");
   const head = headLines.join("\\n") + "\\n";
   const data = {
-    current_comparison: { whitespace: 'exact', ignore_cr: false, base, head, sides: [
+    current_comparison: { whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, base, head, sides: [
       { label: "HEAD:src/main.rs", encoding: "UTF-8", encoding_override: "", first_error: null },
       { label: "src/main.rs", encoding: "UTF-8", encoding_override: "", first_error: null }],
       hunks: [ { base: {start: 19, end: 20}, head: {start: 19, end: 20} },
@@ -24,7 +24,6 @@ def make_stub(theme=""):
     list_sessions: [{ id: 2, name: 'main.rs ↔ main.rs (2026-12-01 16:40)' }, { id: 1, name: 'old.rs ↔ new.rs (2026-11-30 09:00)' }],
     live_status: { status: 'live', paused: false, waiting: false, error: null },
     review_overview: { files_total: 5, files_reviewed: 3, findings_total: 4, findings_unresolved: 3, blockers_unresolved: 1, outdated: 2, progress_percent: 60 },
-    save_session: 3,
     delete_session: null,
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
     save_profile: null,
@@ -48,17 +47,72 @@ def make_stub(theme=""):
     unregisterCallback: () => {},
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
+      // A test reads what the page asked for: window.__calls.
+      (window.__calls = window.__calls || []).push([cmd, args]);
+      // Test flags, set before the page loads: window.__fail names commands that
+      // fail, window.__empty empties the lists, window.__longPaths gives long paths.
+      if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
+      if (window.__empty) {
+        if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
+        if (cmd === 'review_findings') return { review_key: 0, findings: [] };
+        if (cmd === 'list_sessions' || cmd === 'list_profiles') return [];
+        if (cmd === 'review_overview') return { files_total: 0, files_reviewed: 0, findings_total: 0, findings_unresolved: 0, blockers_unresolved: 0, outdated: 0, progress_percent: 0 };
+      }
+      if (window.__big && cmd === 'current_comparison') {
+        // A large comparison: window.__big lines, a change in every 20th line.
+        const n = window.__big;
+        const baseLines = Array.from({ length: n }, (_, i) => '    let value_' + i + ' = ' + i + ';');
+        const headLines = baseLines.slice();
+        const hunks = [];
+        for (let i = 10; i < n; i += 20) {
+          headLines[i] = headLines[i] + ' // changed';
+          hunks.push({ base: { start: i, end: i + 1 }, head: { start: i, end: i + 1 } });
+        }
+        return { whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, base: baseLines.join('\\n') + '\\n', head: headLines.join('\\n') + '\\n',
+          sides: [{ label: 'HEAD:big.rs', encoding: 'UTF-8', encoding_override: '', first_error: null }, { label: 'big.rs', encoding: 'UTF-8', encoding_override: '', first_error: null }], hunks };
+      }
+      if (window.__longPaths && cmd === 'repository_files') {
+        const deep = 'very-long-directory-name-that-keeps-going-' + 'x'.repeat(60) + '/another-extremely-long-folder-' + 'y'.repeat(60) + '/';
+        const files = data.repository_files.files.map((f, i) => ({ ...f, path: deep + (i % 2 ? 'nested-' + 'z'.repeat(40) + '/' : '') + 'a-file-with-a-name-that-is-far-too-long-' + 'w'.repeat(80) + '-' + i + '.rs' }));
+        return { files, total: files.length, hidden: 0, generated: 0 };
+      }
       if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
       if (cmd === 'restore_session' && window.__repo) return { restored: true, left: 'unchanged', right: 'unchanged', left_path: '/home/me/project', right_path: '/home/me/project', view: 'side', intraline: 'word', collapse: true, scroll_line: 0, repository: true, selected_file: 'src/main.rs', note: 'src/old.rs is no longer changed' };
       if (cmd === 'apply_profile') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.whitespace = args.name ? 'all' : 'exact'; c.hunks = args.name ? [c.hunks[1]] : c.hunks;
-        return { comparison: c, intraline: args.name ? 'character' : 'word', collapse: !args.name };
+        return { comparison: c, intraline: args.name ? 'character' : 'word', collapse: !args.name, context_lines: args.name ? 5 : 3, show_generated: !!args.name, generated_globs: args.name ? ['vendor/**'] : [] };
       }
       if (cmd === 'select_ignore_cr') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.ignore_cr = args.ignore;
         if (args.ignore) c.hunks = [c.hunks[1]];
+        return c;
+      }
+      if (cmd === 'save_session') { data.list_sessions.unshift({ id: 3, name: args.input.name }); return 3; }
+      if (cmd === 'list_tabs' || cmd === 'new_tab' || cmd === 'select_tab' || cmd === 'close_tab') {
+        const tabs = window.__tabs = window.__tabs || [{ id: 1, title: 'main.rs \u2194 main.rs', active: true }];
+        if (cmd === 'new_tab') {
+          tabs.forEach((t) => { t.active = false; });
+          tabs.push({ id: Math.max(...tabs.map((t) => t.id)) + 1, title: 'New tab', active: true });
+        } else if (cmd === 'select_tab') {
+          tabs.forEach((t) => { t.active = t.id === args.id; });
+        } else if (cmd === 'close_tab' && tabs.length > 1) {
+          const at = tabs.findIndex((t) => t.id === args.id);
+          const wasActive = tabs[at].active;
+          tabs.splice(at, 1);
+          if (wasActive) tabs[Math.max(0, at - 1)].active = true;
+        }
+        return { tabs: tabs.map((t) => ({ ...t })) };
+      }
+      if (cmd === 'compare_revisions') return args.base === 'bad' ? Promise.reject('no-such-branch: not found') : null;
+      if (cmd === 'compare_worktree') return null;
+      if (cmd === 'detect_renames') return { renames: 1, complete: true, cancelled: false, not_applicable: false };
+      if (cmd === 'cancel_renames') return null;
+      if (cmd === 'select_ignore_blank_lines') {
+        const c = JSON.parse(JSON.stringify(data.current_comparison));
+        c.ignore_blank_lines = args.ignore;
+        if (args.ignore) c.hunks[0].ignored = true;
         return c;
       }
       if (cmd === 'select_whitespace') {
@@ -72,7 +126,7 @@ def make_stub(theme=""):
         window.__loads = (window.__loads || 0) + 1;
         if (window.__loads > 1) {
           const c = JSON.parse(JSON.stringify(data.current_comparison));
-          c.sides[0].encoding = 'REFRESHED';
+          c.sides[0].encoding = 'REFRESHED ' + window.__loads;  // differs each load, so the page rebuilds the editors
           if (window.__other) c.sides[1].label = 'src/other.rs';
           return c;
         }
@@ -82,12 +136,35 @@ def make_stub(theme=""):
         c.sides = [{ label: 'Pasted text (base)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (head)', encoding: 'UTF-8', encoding_override: null, first_error: null }];
         return c;
       }
+      if (cmd === 'repository_files') {
+        // The listing follows the filters of the page, as Rust does.
+        const i = args.input || {};
+        const all = data.repository_files.files;
+        const shown = all.filter((f) =>
+          (!i.search || f.path.toLowerCase().includes(i.search.toLowerCase())) &&
+          (!i.status || f.status === i.status) &&
+          (i.reviewed === null || i.reviewed === undefined || f.reviewed === i.reviewed) &&
+          (i.show_generated || !f.generated));
+        return { files: shown, total: all.length, hidden: all.length - shown.length, generated: 0 };
+      }
+      if (cmd === 'open_repository_file') {
+        const c = JSON.parse(JSON.stringify(data.current_comparison));
+        c.sides[1].label = args.path;
+        return c;
+      }
       if (cmd === 'intraline_marks') return [ { side: 'base', line: 20, ranges: [[19, 21]] }, { side: 'head', line: 20, ranges: [[19, 22]] } ];
       if (cmd in data) return data[cmd];
+      if (cmd === 'plugin:event|listen') {
+        // Remember who listens to which event, so a test can fire one by name.
+        window.__listeners = window.__listeners || {};
+        (window.__listeners[args.event] = window.__listeners[args.event] || []).push(args.handler);
+        return args.handler;
+      }
       if (cmd.startsWith("plugin:event")) return 0;
       return null;
     },
   };
+  window.__fireEvent = (name, payload) => ((window.__listeners || {})[name] || []).forEach((id) => window.__callbacks[id - 1]({ event: name, id: 0, payload: payload === undefined ? null : payload }));
   window.__fire = () => (window.__callbacks || []).forEach((cb) => cb({ event: 'diffy-changed', id: 0, payload: null }));
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
   """ + ("try { localStorage.setItem('diffy.theme','%s'); } catch (e) {}" % theme if theme else "") + """

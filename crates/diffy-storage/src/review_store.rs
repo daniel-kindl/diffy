@@ -106,7 +106,9 @@ pub fn save(conn: &mut Connection, session: &ReviewSession) -> Result<(), Storag
     }
     for f in &p.findings {
         tx.execute(
-            "INSERT INTO findings VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO findings
+             (session_id, id, path, revision, line_start, line_end, severity, category, notes, resolved, anchor_text)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 sid,
                 f.id.0 as i64,
@@ -118,6 +120,7 @@ pub fn save(conn: &mut Connection, session: &ReviewSession) -> Result<(), Storag
                 category_name(f.category),
                 f.notes,
                 f.resolved,
+                f.anchor.text,
             ],
         )?;
     }
@@ -172,7 +175,7 @@ pub fn load(
     }
     let mut findings = Vec::new();
     let mut stmt = conn.prepare(
-        "SELECT id, path, revision, line_start, line_end, severity, category, notes, resolved
+        "SELECT id, path, revision, line_start, line_end, severity, category, notes, resolved, anchor_text
          FROM findings WHERE session_id = ?1 ORDER BY id",
     )?;
     let rows = stmt.query_map([sid], |r| {
@@ -186,16 +189,18 @@ pub fn load(
             r.get::<_, String>(6)?,
             r.get::<_, String>(7)?,
             r.get::<_, bool>(8)?,
+            r.get::<_, Option<String>>(9)?,
         ))
     })?;
     for r in rows {
-        let (id, path, revision, a, b, sev, cat, notes, resolved) = r?;
+        let (id, path, revision, a, b, sev, cat, notes, resolved, text) = r?;
         findings.push(Finding {
             id: FindingId(id as u64),
             anchor: Anchor {
                 path,
                 revision,
                 lines: a..b,
+                text,
             },
             severity: severity_from(&sev).ok_or_else(|| corrupt("severity"))?,
             category: category_from(&cat).ok_or_else(|| corrupt("category"))?,
@@ -256,6 +261,8 @@ mod tests {
                 path: "a.rs".into(),
                 revision: "abc".into(),
                 lines: 3..5,
+                // The text of the lines is stored and comes back as it was.
+                text: Some("a line\nwith \"quotes\" and ü".into()),
             },
             Severity::Major,
             Category::Security,
@@ -266,6 +273,7 @@ mod tests {
                 path: "b.rs".into(),
                 revision: "abc".into(),
                 lines: 0..1,
+                text: None,
             },
             Severity::Nit,
             Category::Docs,
@@ -291,6 +299,7 @@ mod tests {
                 path: "c".into(),
                 revision: "abc".into(),
                 lines: 0..1,
+                text: None,
             },
             Severity::Minor,
             Category::Tests,

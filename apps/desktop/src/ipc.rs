@@ -33,6 +33,10 @@ pub struct Range {
 pub struct HunkDto {
     pub base: Range,
     pub head: Range,
+    /// Every line of the hunk is blank on both sides and the view ignores blank
+    /// lines. The hunk stays so the two sides stay aligned, and the page does
+    /// not mark it as a change.
+    pub ignored: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -47,6 +51,8 @@ pub struct Comparison {
     pub whitespace: &'static str,
     /// A carriage return at the end of a line is ignored by the view hunks.
     pub ignore_cr: bool,
+    /// A hunk of blank lines only is marked as ignored (`git diff --ignore-blank-lines`).
+    pub ignore_blank_lines: bool,
 }
 
 /// How the view reads the lines to find its hunks: the whitespace mode and
@@ -55,6 +61,7 @@ pub struct Comparison {
 pub struct ViewOptions {
     pub whitespace: Whitespace,
     pub ignore_cr: bool,
+    pub ignore_blank_lines: bool,
 }
 
 impl Default for ViewOptions {
@@ -62,6 +69,7 @@ impl Default for ViewOptions {
         Self {
             whitespace: Whitespace::Exact,
             ignore_cr: false,
+            ignore_blank_lines: false,
         }
     }
 }
@@ -71,6 +79,7 @@ impl From<Whitespace> for ViewOptions {
         Self {
             whitespace,
             ignore_cr: false,
+            ignore_blank_lines: false,
         }
     }
 }
@@ -151,9 +160,24 @@ pub fn compare_view(
             normalized(&input.head, &profile).as_bytes(),
         )
     };
+    let base_lines: Vec<&str> = input.base.split_inclusive('\n').collect();
+    let head_lines: Vec<&str> = input.head.split_inclusive('\n').collect();
+    let blank = |lines: &[&str], r: &std::ops::Range<u32>| {
+        lines
+            .get(r.start as usize..r.end as usize)
+            .is_some_and(|l| {
+                l.iter().all(|line| {
+                    line.trim_matches(|c: char| c.is_ascii_whitespace())
+                        .is_empty()
+                })
+            })
+    };
     let hunks = raw
         .into_iter()
         .map(|h| HunkDto {
+            ignored: options.ignore_blank_lines
+                && blank(&base_lines, &h.base)
+                && blank(&head_lines, &h.head),
             base: Range {
                 start: h.base.start,
                 end: h.base.end,
@@ -171,6 +195,7 @@ pub fn compare_view(
         sides: Vec::new(),
         whitespace: whitespace_label(options.whitespace),
         ignore_cr: options.ignore_cr,
+        ignore_blank_lines: options.ignore_blank_lines,
     })
 }
 
@@ -184,6 +209,7 @@ pub struct Session {
     right_encoding: Option<&'static Encoding>,
     whitespace: Whitespace,
     ignore_cr: bool,
+    ignore_blank_lines: bool,
     /// The changed file of the repository that this comparison shows, so a live
     /// refresh can read it again. `None` for files and pasted text.
     repo_path: Option<String>,
@@ -200,6 +226,7 @@ impl Session {
             right_encoding: None,
             whitespace: Whitespace::Exact,
             ignore_cr: false,
+            ignore_blank_lines: false,
             repo_path: None,
             swapped: false,
         }
@@ -212,6 +239,21 @@ impl Session {
 
     pub fn repo_path(&self) -> Option<&str> {
         self.repo_path.as_deref()
+    }
+
+    /// The source labels of the two inputs: a file path, the label of a pasted
+    /// text or a Git object. The tab title and the tab key are made from them.
+    pub fn labels(&self) -> (String, String) {
+        let label = |s: &Source| match s {
+            Source::File(p) | Source::Text(p) | Source::GitObject(p) => p.clone(),
+        };
+        (label(self.left.source()), label(self.right.source()))
+    }
+
+    /// Are the two inputs files? Only files have a key to find a tab again.
+    pub fn is_file_pair(&self) -> bool {
+        matches!(self.left.source(), Source::File(_))
+            && matches!(self.right.source(), Source::File(_))
     }
 
     /// The content identity of the two inputs, to tell if a refresh changed them.
@@ -228,6 +270,7 @@ impl Session {
         }
         self.whitespace = earlier.whitespace;
         self.ignore_cr = earlier.ignore_cr;
+        self.ignore_blank_lines = earlier.ignore_blank_lines;
         self.left_encoding = earlier.left_encoding;
         self.right_encoding = earlier.right_encoding;
     }
@@ -248,6 +291,16 @@ impl Session {
 
     pub fn set_ignore_cr(&mut self, ignore: bool) {
         self.ignore_cr = ignore;
+    }
+
+    /// Whether the view marks a hunk of blank lines only as ignored. It never
+    /// changes the snapshots, the canonical diff or the anchors.
+    pub fn ignore_blank_lines(&self) -> bool {
+        self.ignore_blank_lines
+    }
+
+    pub fn set_ignore_blank_lines(&mut self, ignore: bool) {
+        self.ignore_blank_lines = ignore;
     }
 
     /// Select the legacy encoding of one side by its label. There is no
@@ -313,6 +366,7 @@ impl Session {
             ViewOptions {
                 whitespace: self.whitespace,
                 ignore_cr: self.ignore_cr,
+                ignore_blank_lines: self.ignore_blank_lines,
             },
         )?;
         comparison.sides = vec![left, right];
@@ -418,6 +472,17 @@ pub fn select_ignore_cr(
 }
 
 #[tauri::command]
+pub fn select_ignore_blank_lines(
+    state: tauri::State<'_, Open>,
+    ignore: bool,
+) -> Result<Option<Comparison>, String> {
+    with_session(&state, |s| {
+        s.set_ignore_blank_lines(ignore);
+        s.comparison()
+    })
+}
+
+#[tauri::command]
 pub fn swap_sides(state: tauri::State<'_, Open>) -> Result<Option<Comparison>, String> {
     with_session(&state, |s| {
         s.swap();
@@ -436,6 +501,19 @@ pub struct RepoState {
     pub files: Vec<ChangedFile>,
     /// The database of the review state. `None` until the app sets it.
     pub db: Option<std::path::PathBuf>,
+    /// `Some` when the repository shows two revisions and not the worktree.
+    pub revisions: Option<Revisions>,
+}
+
+/// Two commits of the repository that are compared (R-01). The ids are the full
+/// ids that the names had when the comparison opened, so a branch that moves
+/// later does not change what is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revisions {
+    pub base: String,
+    pub head: String,
+    /// The old path of each renamed file, by its new path.
+    pub renamed_from: std::collections::HashMap<String, String>,
 }
 
 /// The changed files of the worktree of `root`, with the attribute that marks a
@@ -449,8 +527,16 @@ pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, Str
         eprintln!("diffy: the attributes are not used: {e}");
         std::collections::HashMap::new()
     });
+    let filters = repo.filter_attribute(&paths).unwrap_or_else(|e| {
+        eprintln!("diffy: the filter attributes are not used: {e}");
+        std::collections::HashMap::new()
+    });
     Ok(entries
         .into_iter()
+        // A file that Git stores with LFS is unchanged when the pointer of the
+        // worktree file equals the stored pointer (Q63). Git reports it as
+        // modified, because the worktree holds the content and not the pointer.
+        .filter(|e| !lfs_file_is_unchanged(&repo, &filters, e))
         .map(|e| {
             let kind = e.unstaged.or(e.staged);
             ChangedFile {
@@ -472,6 +558,57 @@ pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, Str
         .collect())
 }
 
+/// Is this changed entry an LFS file whose content did not change (Q63)? Only a
+/// tracked file that Git reports as modified can be: an added or a deleted file
+/// is a change.
+fn lfs_file_is_unchanged(
+    repo: &Repo,
+    filters: &std::collections::HashMap<String, Option<String>>,
+    entry: &diffy_git::WorktreeEntry,
+) -> bool {
+    let is_lfs = filters.get(&entry.path).and_then(|f| f.as_deref()) == Some("lfs");
+    if !is_lfs || entry.untracked || entry.staged.is_some() {
+        return false;
+    }
+    if entry.unstaged != Some(WorktreeKind::Modified) {
+        return false;
+    }
+    let Ok(Some(stored)) = repo.read_file("HEAD", &entry.path) else {
+        return false;
+    };
+    repo.lfs_worktree_unchanged(&entry.path, &stored)
+        .unwrap_or(false)
+}
+
+/// The limitation of a file that a filter driver changes when Git reads it: the
+/// content diff is not shown (Q63). `None` for a file without a filter.
+fn filter_limitation(repo: &Repo, path: &str) -> Option<String> {
+    let filters = match repo.filter_attribute(&[path.to_owned()]) {
+        Ok(filters) => filters,
+        Err(e) => {
+            eprintln!("diffy: the filter attribute of {path} is not used: {e}");
+            return None;
+        }
+    };
+    let name = filters.get(path)?.as_deref()?;
+    if name == "lfs" {
+        // A file that was committed before LFS tracking has a real blob in
+        // HEAD, so a content diff is still possible.
+        if let Ok(Some(stored)) = repo.read_file("HEAD", path)
+            && !diffy_git::is_lfs_pointer(&stored)
+        {
+            return None;
+        }
+        Some(format!(
+            "{path} is stored with Git LFS. Diffy compares the LFS pointer and shows no content diff."
+        ))
+    } else {
+        Some(format!(
+            "{path} has the filter driver {name}, which changes it when Git reads it. Diffy runs no filter and shows no content diff."
+        ))
+    }
+}
+
 impl RepoState {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
         static NEXT_REVIEW_KEY: AtomicU64 = AtomicU64::new(0);
@@ -484,7 +621,106 @@ impl RepoState {
             root,
             files,
             db: None,
+            revisions: None,
         })
+    }
+
+    /// The comparison of two revisions of this repository: a new state with the
+    /// same folder and database and its own review identity. The changed files
+    /// come from the two trees, with exact renames only (Q67). It reads Git only.
+    pub fn compare_revisions(&self, base: &str, head: &str) -> Result<Self, String> {
+        let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        let base = repo
+            .resolve_commit(base.trim())
+            .map_err(|e| format!("{base}: {e}"))?;
+        let head = repo
+            .resolve_commit(head.trim())
+            .map_err(|e| format!("{head}: {e}"))?;
+        let changes = repo.changes(&base, &head).map_err(|e| e.to_string())?;
+        let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
+        let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
+            eprintln!("diffy: the attributes are not used: {e}");
+            std::collections::HashMap::new()
+        });
+        let mut renamed_from = std::collections::HashMap::new();
+        let files = changes
+            .into_iter()
+            .map(|c| {
+                let status = match &c.kind {
+                    diffy_git::ChangeKind::Added => Status::Added,
+                    diffy_git::ChangeKind::Deleted => Status::Deleted,
+                    diffy_git::ChangeKind::Modified => Status::Modified,
+                    diffy_git::ChangeKind::Renamed { from } => {
+                        renamed_from.insert(c.path.clone(), from.clone());
+                        Status::Renamed
+                    }
+                };
+                ChangedFile {
+                    generated_attribute: attributes.get(&c.path).copied().flatten(),
+                    path: c.path,
+                    status,
+                    reviewed: false,
+                }
+            })
+            .collect();
+        static NEXT_REVIEW_KEY: AtomicU64 = AtomicU64::new(1 << 32);
+        Ok(Self {
+            review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
+            root: self.root.clone(),
+            files,
+            db: self.db.clone(),
+            revisions: Some(Revisions {
+                base,
+                head,
+                renamed_from,
+            }),
+        })
+    }
+
+    /// Apply the renames that the similarity search found (Q67): the added file
+    /// becomes a renamed file that remembers its old path, and the deleted file
+    /// leaves the list. It returns whether the list changed. Only a comparison of
+    /// two revisions has renames to apply.
+    pub fn apply_renames(&mut self, renames: &[(String, String)]) -> bool {
+        let Some(revisions) = self.revisions.as_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        for (from, to) in renames {
+            let is =
+                |f: &ChangedFile, path: &str, status: Status| f.path == path && f.status == status;
+            // Both files must still be in the list as they were found.
+            if !self.files.iter().any(|f| is(f, from, Status::Deleted))
+                || !self.files.iter().any(|f| is(f, to, Status::Added))
+            {
+                continue;
+            }
+            self.files.retain(|f| !is(f, from, Status::Deleted));
+            if let Some(file) = self.files.iter_mut().find(|f| is(f, to, Status::Added)) {
+                file.status = Status::Renamed;
+            }
+            revisions.renamed_from.insert(to.clone(), from.clone());
+            changed = true;
+        }
+        changed
+    }
+
+    /// The worktree comparison of this repository again, with the same folder and
+    /// database.
+    pub fn back_to_worktree(&self) -> Result<Self, String> {
+        let mut state = Self::open(&self.root)?;
+        state.db = self.db.clone();
+        Ok(state)
+    }
+
+    /// The bytes of a changed file on the head side: the file in the worktree, or
+    /// the file in the head commit when two revisions are compared. `None` when
+    /// the file does not exist there.
+    pub fn current_bytes(&self, repo: &Repo, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match &self.revisions {
+            Some(r) => repo.read_file(&r.head, path).map_err(|e| e.to_string()),
+            None => repo.read_worktree_file(path).map_err(|e| e.to_string()),
+        }
     }
 
     /// Read the changed files again. The review key and the database stay, so
@@ -509,6 +745,64 @@ impl RepoState {
             return Err(format!("{path} is not a changed file"));
         }
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        if let Some(r) = &self.revisions {
+            // Two revisions: both sides come from the commits, and a renamed
+            // file has its old path on the base side.
+            let from = r.renamed_from.get(path).map_or(path, String::as_str);
+            let short = |id: &str| id.chars().take(7).collect::<String>();
+            let base = repo
+                .read_file(&r.base, from)
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            let head = repo
+                .read_file(&r.head, path)
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            return Ok(Session::new(
+                Snapshot::new(
+                    diffy_comparison::Source::GitObject(format!("{}:{from}", short(&r.base))),
+                    base,
+                ),
+                Snapshot::new(
+                    diffy_comparison::Source::GitObject(format!("{}:{path}", short(&r.head))),
+                    head,
+                ),
+            )
+            .with_repo_path(path));
+        }
+        // A submodule is compared by its commit, as `git diff` shows it. A side
+        // that is not a submodule keeps its own content: a submodule that was
+        // replaced by a file, or a file by a submodule, shows both as they are.
+        let old = repo.submodule_commit("HEAD", path).ok().flatten();
+        let new = repo.submodule_worktree_commit(path).ok().flatten();
+        if old.is_some() || new.is_some() {
+            let line = |id: &str| format!("Subproject commit {id}\n").into_bytes();
+            let base = match &old {
+                Some(id) => line(id),
+                None => repo
+                    .read_file("HEAD", path)
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_default(),
+            };
+            let head = match &new {
+                Some(id) => line(id),
+                None => repo
+                    .read_worktree_file(path)
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_default(),
+            };
+            return Ok(Session::new(
+                Snapshot::new(
+                    diffy_comparison::Source::GitObject(format!("HEAD:{path}")),
+                    base,
+                ),
+                Snapshot::new(diffy_comparison::Source::File(path.to_owned()), head),
+            )
+            .with_repo_path(path));
+        }
+        if let Some(limitation) = filter_limitation(&repo, path) {
+            return Err(limitation);
+        }
         let base = repo
             .read_file("HEAD", path)
             .map_err(|e| e.to_string())?
@@ -566,6 +860,187 @@ mod repo_path_tests {
 
         assert_eq!(state.root, first.canonicalize().unwrap());
         assert_ne!(state.root, alias.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn an_lfs_file_with_the_same_pointer_is_not_a_change_and_a_filter_file_has_no_diff() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        let content = vec![b'x'; 5000];
+        std::fs::write(
+            dir.join(".gitattributes"),
+            "*.bin filter=lfs\n*.crypt filter=secret\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("big.bin"), diffy_git::lfs_pointer(&content)).unwrap();
+        std::fs::write(dir.join("kept.bin"), diffy_git::lfs_pointer(&content)).unwrap();
+        std::fs::write(dir.join("s.crypt"), "one\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "first"]);
+        // big.bin is smudged to its content, kept.bin changes, the others change.
+        std::fs::write(dir.join("big.bin"), &content).unwrap();
+        std::fs::write(dir.join("kept.bin"), vec![b'y'; 5000]).unwrap();
+        std::fs::write(dir.join("s.crypt"), "two\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+        let state = RepoState::open(dir).unwrap();
+        let paths: Vec<&str> = state.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["a.txt", "kept.bin", "s.crypt"],
+            "big.bin is unchanged"
+        );
+        // The changed LFS file and the filter file show a limitation, no diff.
+        let lfs = state.session_for("kept.bin").err().unwrap();
+        assert!(
+            lfs.contains("Git LFS") && lfs.contains("no content diff"),
+            "{lfs}"
+        );
+        let other = state.session_for("s.crypt").err().unwrap();
+        assert!(other.contains("filter driver secret"), "{other}");
+        // A file without a filter opens as before.
+        assert!(state.session_for("a.txt").is_ok());
+    }
+
+    #[test]
+    fn a_submodule_is_compared_by_its_commit_ids() {
+        let temp = tempfile::tempdir().unwrap();
+        let (inner, outer) = (temp.path().join("inner"), temp.path().join("outer"));
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::create_dir(&outer).unwrap();
+        git(&inner, &["init", "-q", "-b", "main"]);
+        std::fs::write(inner.join("f"), "a\n").unwrap();
+        git(&inner, &["add", "."]);
+        git(&inner, &["commit", "-q", "-m", "i1"]);
+        git(&outer, &["init", "-q", "-b", "main"]);
+        git(
+            &outer,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                inner.to_str().unwrap(),
+                "sub",
+            ],
+        );
+        git(&outer, &["commit", "-q", "-m", "s1"]);
+        // The submodule moves to a new commit.
+        std::fs::write(outer.join("sub/f"), "b\n").unwrap();
+        git(&outer.join("sub"), &["commit", "-q", "-am", "i2"]);
+        let state = RepoState::open(&outer).unwrap();
+        assert_eq!(state.files.len(), 1);
+        let session = state.session_for("sub").unwrap();
+        let c = session.comparison().unwrap();
+        assert!(c.base.starts_with("Subproject commit "), "{}", c.base);
+        assert!(c.head.starts_with("Subproject commit "), "{}", c.head);
+        assert_ne!(c.base, c.head);
+        assert_eq!(c.hunks.len(), 1);
+    }
+
+    #[test]
+    fn a_submodule_replaced_by_a_file_shows_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let (inner, outer) = (temp.path().join("inner"), temp.path().join("outer"));
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::create_dir(&outer).unwrap();
+        git(&inner, &["init", "-q", "-b", "main"]);
+        std::fs::write(inner.join("f"), "a\n").unwrap();
+        git(&inner, &["add", "."]);
+        git(&inner, &["commit", "-q", "-m", "i1"]);
+        git(&outer, &["init", "-q", "-b", "main"]);
+        git(
+            &outer,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                inner.to_str().unwrap(),
+                "sub",
+            ],
+        );
+        git(&outer, &["commit", "-q", "-m", "s1"]);
+        // The submodule folder is replaced by a plain file of the same name.
+        std::fs::remove_dir_all(outer.join("sub")).unwrap();
+        std::fs::write(outer.join("sub"), "now a file\n").unwrap();
+        let state = RepoState::open(&outer).unwrap();
+        let session = state.session_for("sub").unwrap();
+        let c = session.comparison().unwrap();
+        assert!(c.base.starts_with("Subproject commit "), "{}", c.base);
+        assert_eq!(c.head, "now a file\n");
+    }
+
+    #[test]
+    fn a_file_with_an_unusual_name_and_a_binary_file_open_in_the_repository() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        let names = [
+            "with space.txt",
+            "ünï-çødé.txt",
+            "-dash.txt",
+            "dir ü/in side.txt",
+        ];
+        for name in names {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "one\n").unwrap();
+        }
+        let binary: Vec<u8> = (0..=255u8).collect();
+        std::fs::write(dir.join("blob.bin"), &binary).unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "first"]);
+        for name in names {
+            std::fs::write(dir.join(name), "two\n").unwrap();
+        }
+        let mut changed = binary.clone();
+        changed[7] = 0xff;
+        std::fs::write(dir.join("blob.bin"), &changed).unwrap();
+        let state = RepoState::open(dir).unwrap();
+        assert_eq!(state.files.len(), 5);
+        for name in names {
+            let c = state.session_for(name).unwrap().comparison().unwrap();
+            assert_eq!(
+                (c.base.as_str(), c.head.as_str()),
+                ("one\n", "two\n"),
+                "{name}"
+            );
+            assert_eq!(c.hunks.len(), 1, "{name}");
+        }
+        // A binary file opens without an error. It is not valid text, so the side
+        // reports where the first invalid sequence is.
+        let c = state.session_for("blob.bin").unwrap().comparison().unwrap();
+        assert!(
+            c.sides.iter().any(|s| s.first_error.is_some()),
+            "{:?}",
+            c.sides
+        );
+    }
+
+    #[test]
+    fn a_new_lfs_file_is_listed_and_an_lfs_path_without_a_pointer_still_has_a_diff() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        // old.bin was committed as plain text, before the LFS attribute.
+        std::fs::write(dir.join("old.bin"), "one\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "first"]);
+        std::fs::write(dir.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        std::fs::write(dir.join("old.bin"), "two\n").unwrap();
+        std::fs::write(dir.join("new.bin"), "x").unwrap();
+        let state = RepoState::open(dir).unwrap();
+        let mut paths: Vec<&str> = state.files.iter().map(|f| f.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, [".gitattributes", "new.bin", "old.bin"]);
+        // The new file has no stored blob: it shows the limitation. The old
+        // file has a real blob in HEAD, so its diff opens.
+        assert!(state.session_for("new.bin").is_err());
+        assert!(state.session_for("old.bin").is_ok());
     }
 }
 
@@ -634,7 +1109,7 @@ fn normalize_glob(g: &str) -> String {
 /// The user's patterns, trimmed, normalized and checked. A blank line is
 /// skipped. A bad pattern is an error that names it, so the page can say which
 /// one to fix.
-fn clean_globs(globs: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn clean_globs(globs: &[String]) -> Result<Vec<String>, String> {
     let fail = |message: String| format!("{GLOB_ERROR_PREFIX}{message}");
     let trimmed: Vec<&str> = globs
         .iter()
@@ -756,10 +1231,11 @@ fn keep_whitespace(open: &Open, mut session: Session) -> Result<Session, String>
         .lock()
         .map_err(|_| "the session is locked".to_owned())?
         .as_ref()
-        .map(|s| (s.whitespace(), s.ignore_cr()));
-    if let Some((mode, ignore_cr)) = kept {
+        .map(|s| (s.whitespace(), s.ignore_cr(), s.ignore_blank_lines()));
+    if let Some((mode, ignore_cr, ignore_blank)) = kept {
         session.set_whitespace(mode);
         session.set_ignore_cr(ignore_cr);
+        session.set_ignore_blank_lines(ignore_blank);
     }
     Ok(session)
 }
@@ -858,6 +1334,7 @@ mod tests {
                 ViewOptions {
                     whitespace: Whitespace::Exact,
                     ignore_cr,
+                    ..ViewOptions::default()
                 },
             )
             .unwrap()
@@ -887,6 +1364,7 @@ mod tests {
                 ViewOptions {
                     whitespace,
                     ignore_cr,
+                    ..ViewOptions::default()
                 },
             )
             .unwrap()
@@ -1478,5 +1956,87 @@ mod tests {
         .comparison()
         .unwrap();
         assert!(c.hunks.is_empty());
+    }
+
+    #[test]
+    fn a_hunk_of_blank_lines_only_is_ignored_and_kept_for_alignment() {
+        let view = |base: &str, head: &str, ignore_blank_lines: bool| {
+            compare_view(
+                CompareInput {
+                    base: base.into(),
+                    head: head.into(),
+                },
+                ViewOptions {
+                    ignore_blank_lines,
+                    ..ViewOptions::default()
+                },
+            )
+            .unwrap()
+        };
+        // Blank lines are added, and a line changes: two hunks, one is blank only.
+        let (base, head) = ("a\nb\nc\n", "a\n\n  \nb\nC\n");
+        let off = view(base, head, false);
+        assert_eq!(off.hunks.len(), 2);
+        assert!(off.hunks.iter().all(|h| !h.ignored) && !off.ignore_blank_lines);
+        let on = view(base, head, true);
+        // The hunks are the same: the option marks, it does not remove.
+        assert_eq!(on.hunks.len(), 2);
+        assert!(on.ignore_blank_lines);
+        assert_eq!(
+            on.hunks.iter().map(|h| h.ignored).collect::<Vec<_>>(),
+            vec![true, false]
+        );
+        // A removed blank line is ignored too, and a changed line next to a
+        // blank one is not (its hunk has a non-blank line).
+        assert!(view("a\n\nb\n", "a\nb\n", true).hunks[0].ignored);
+        assert!(!view("a\n\nb\n", "a\nx\nb\n", true).hunks[0].ignored);
+        // A blank line replaced by another blank line is ignored, one replaced
+        // by text is not.
+        assert!(view("a\n\nb\n", "a\n \nb\n", true).hunks[0].ignored);
+        assert!(!view("a\n\nb\n", "a\nz\nb\n", true).hunks[0].ignored);
+    }
+
+    #[test]
+    fn the_blank_lines_option_stays_with_the_session_and_a_refresh() {
+        let l = Snapshot::new(Source::File("l".into()), b"a\n".to_vec());
+        let r = Snapshot::new(Source::File("r".into()), b"a\n\n".to_vec());
+        let mut first = Session::new(l.clone(), r.clone());
+        assert!(!first.comparison().unwrap().hunks[0].ignored);
+        first.set_ignore_blank_lines(true);
+        assert!(first.comparison().unwrap().hunks[0].ignored);
+        let mut next = Session::new(l, r);
+        next.keep_choices_of(&first);
+        assert!(next.ignore_blank_lines());
+    }
+
+    #[test]
+    fn the_blank_rule_follows_git_and_works_with_other_view_options() {
+        let view = |base: &str, head: &str, whitespace: Whitespace| {
+            compare_view(
+                CompareInput {
+                    base: base.into(),
+                    head: head.into(),
+                },
+                ViewOptions {
+                    whitespace,
+                    ignore_blank_lines: true,
+                    ..ViewOptions::default()
+                },
+            )
+            .unwrap()
+        };
+        // Only ASCII white space is blank, as for git: a no-break space is text.
+        assert!(!view("a\n", "a\n\u{a0}\n", Whitespace::Exact).hunks[0].ignored);
+        // A last line without a line end: blank text after the final newline.
+        assert!(view("a\n", "a\n ", Whitespace::Exact).hunks[0].ignored);
+        // With the amount mode the hunks come from normalized lines and still
+        // index the same lines.
+        let c = view("a\n \nb\n", "a\n\t\nB\n", Whitespace::Amount);
+        assert_eq!(
+            c.hunks.iter().map(|h| h.ignored).collect::<Vec<_>>(),
+            [false]
+        );
+        // The sides swapped: a removed blank line is ignored like an added one.
+        assert!(view("a\n\n\nb\n", "a\nb\n", Whitespace::Exact).hunks[0].ignored);
     }
 }

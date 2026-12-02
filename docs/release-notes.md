@@ -1,0 +1,32 @@
+# Release notes
+
+These are the draft notes for the first pre-release. Nothing is released yet. The first pre-release is a Linux AppImage (see map decision Q11).
+
+## What it does
+
+- Compares two files and two pasted texts, side by side or unified, with word and character changes inside a line.
+- Opens a Git repository, lists its changed files as a folder tree with search, status and reviewed filters, and hides generated files (they stay counted).
+- Compares two revisions of a repository and finds renamed files that also have edits.
+- Keeps a review: reviewed files, findings with anchors, a progress overview, and a Markdown copy of the findings for an agent.
+- Watches the repository and refreshes. You can pause it.
+- Saves and restores sessions (of two files, and of a changed file of a repository) and named view profiles.
+- Reads only. It does not change a file or a repository.
+
+## Known limitations
+
+These are known and accepted for v0.1.
+
+- **SmartScreen (Q6).** The Windows packages are not signed with Authenticode. Windows SmartScreen shows a warning when you run them. The owner decided not to apply for or pay for a certificate.
+- **Cancel time for a large file (Q66).** A cancel can take up to 450 ms when the open file is 50 MB or more. The target of 250 ms holds for each other cancel.
+- **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry. This applies once the updater exists, and it does not exist yet.
+- The Linux AppImage is not signed and has no updater.
+- Two folders are not compared yet: the command line accepts them and the window opens empty.
+- Nobody has run the app on Windows, and nobody has checked it with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
+
+## Before the release
+
+These steps of the release (issue 156) are still open and need the owner:
+
+- Manual QA on the Windows notebook (Q10).
+- The accessibility check with Orca on Fedora and NVDA on Windows (Q37).
+- Each item of the release gate in the specification, section 20.

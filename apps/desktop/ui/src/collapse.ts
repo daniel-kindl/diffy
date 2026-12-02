@@ -90,6 +90,7 @@ export function collapseSideBySide(
     outHunks.push({
       base: { start: start.base, end: outA.length },
       head: { start: start.head, end: outB.length },
+      ...(h.ignored ? { ignored: true } : {}),
     });
   }
   unchanged(a.length - i, run === 0, true);
