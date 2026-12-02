@@ -280,6 +280,338 @@ fn call(t: &dyn Transport, url: &str, token: &str) -> Result<Response, AddError>
     }
 }
 
+/// Read a OneDev pull request URL, `<instance>/<project>/~pulls/<number>`
+/// (O-02). The instance must be one that the person added, so a URL of another
+/// server is never sent a token. A project part of `.`, `..` or with `%` is
+/// refused, and so is a sub-page URL such as `.../~pulls/1/changes`: the
+/// person pastes the pull request URL itself. The URL shape is an assumption until O-06.
+pub fn parse_pull_request_url(
+    url: &str,
+    instances: &[&InstanceUrl],
+) -> Option<crate::PullRequestRef> {
+    let url = InstanceUrl::parse(url).ok()?;
+    // The longest instance wins, because an instance can have a path prefix.
+    let instance = instances
+        .iter()
+        .filter(|i| {
+            url.as_str()
+                .strip_prefix(i.as_str())
+                .is_some_and(|r| r.starts_with('/'))
+        })
+        .max_by_key(|i| i.as_str().len())?;
+    let rest = &url.as_str()[instance.as_str().len() + 1..];
+    let (project, number) = rest.rsplit_once("/~pulls/")?;
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    let number: u64 = number.parse().ok().filter(|n| digits && *n > 0)?;
+    if project.is_empty()
+        || project
+            .split('/')
+            .any(|p| p.is_empty() || p.starts_with('~') || p == "." || p == ".." || p.contains('%'))
+    {
+        return None;
+    }
+    Some(crate::PullRequestRef {
+        instance: instance.as_str().to_string(),
+        repository: project.to_string(),
+        number,
+    })
+}
+
+/// The fields of `GET /~api/pulls/{id}` that Diffy uses. The names come from
+/// the recorded Q49 run on OneDev 17.2.4. The object has no project path, so
+/// the caller gives it (the URL of the pull request has it). The object has no
+/// head commit field in that record, so the revisions are not read here.
+#[derive(Deserialize)]
+struct PullJson {
+    number: u64,
+    title: String,
+    status: String,
+}
+
+/// Map a pull request object to the neutral type. Only `OPEN` is open.
+pub fn pull_request_from_json(
+    json: &str,
+    instance: &InstanceUrl,
+    repository: &str,
+) -> Result<crate::PullRequest, serde_json::Error> {
+    let p: PullJson = serde_json::from_str(json)?;
+    Ok(crate::PullRequest {
+        reference: crate::PullRequestRef {
+            instance: instance.as_str().to_string(),
+            repository: repository.to_string(),
+            number: p.number,
+        },
+        title: p.title,
+        open: p.status == "OPEN",
+    })
+}
+
+/// The status of one reviewer of a pull request (Q71).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewStatus {
+    Pending,
+    Approved,
+    RequestedForChanges,
+    /// A status that the Q49 run did not record. It is not known to allow a
+    /// review action, so Diffy offers comments only.
+    Other,
+}
+
+impl ReviewStatus {
+    /// Whether the publish dialog offers approve and request changes (Q71).
+    pub fn can_review(self) -> bool {
+        self != ReviewStatus::Other
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewJson {
+    user_id: u64,
+    status: String,
+}
+
+/// Read `GET /~api/pulls/{id}/reviews` (the fields come from the recorded Q49
+/// run) and give the status of one user. `None` means that the user is not a
+/// reviewer, so the publish dialog offers comments only (Q71).
+pub fn reviewer_status(
+    json: &str,
+    user_id: u64,
+) -> Result<Option<ReviewStatus>, serde_json::Error> {
+    let reviews: Vec<ReviewJson> = serde_json::from_str(json)?;
+    Ok(reviews
+        .iter()
+        .find(|r| r.user_id == user_id)
+        .map(|r| match r.status.as_str() {
+            "PENDING" => ReviewStatus::Pending,
+            "APPROVED" => ReviewStatus::Approved,
+            "REQUESTED_FOR_CHANGES" => ReviewStatus::RequestedForChanges,
+            _ => ReviewStatus::Other,
+        }))
+}
+
+/// The hidden marker at the end of each published comment (ADR 0003, Q34):
+/// `<!-- diffy:f=<finding-id> a=<attempt-id> -->`. The IDs are local. An ID
+/// with a character outside `A-Z a-z 0-9 _ -` is refused, so a marker never
+/// holds a path, a token or text that could end the comment early.
+pub fn marker(finding: &str, attempt: &str) -> Option<String> {
+    let ok = |id: &str| {
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    (ok(finding) && ok(attempt)).then(|| format!("<!-- diffy:f={finding} a={attempt} -->"))
+}
+
+/// A comment body with its marker on a line of its own at the end.
+pub fn with_marker(body: &str, finding: &str, attempt: &str) -> Option<String> {
+    let marker = marker(finding, attempt)?;
+    let body = body.trim_end();
+    // A comment that is only a marker says nothing, so it is refused.
+    (!body.is_empty()).then(|| format!("{body}\n\n{marker}"))
+}
+
+/// How many of the given comment contents have this marker as the whole last
+/// line. A retry reads the comments first: 0 means send, 1 means it was
+/// published, and more than 1 means a duplicate that needs a person. A missing
+/// marker is an unknown result, not a failure (ADR 0003).
+pub fn count_marked<'a>(
+    contents: impl IntoIterator<Item = &'a str>,
+    finding: &str,
+    attempt: &str,
+) -> Option<usize> {
+    let marker = marker(finding, attempt)?;
+    Some(
+        contents
+            .into_iter()
+            // The marker must be the whole last line, as `with_marker` writes
+            // it. A quote (`> <!-- ... -->`) or text before it does not count.
+            .filter(|c| c.trim_end().lines().next_back() == Some(marker.as_str()))
+            .count(),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RangeJson {
+    from_row: u32,
+    to_row: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkJson {
+    commit_hash: String,
+    path: String,
+    range: RangeJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompareJson {
+    old_commit_hash: String,
+    new_commit_hash: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeCommentJson {
+    id: u64,
+    content: String,
+    user_id: u64,
+    resolved: bool,
+    mark: MarkJson,
+    compare_context: CompareJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplyJson {
+    id: u64,
+    content: String,
+    user_id: u64,
+}
+
+/// Map a OneDev code comment and its replies to a neutral discussion (O-03).
+/// The fields come from the recorded Q49 run on OneDev 17.2.4. A row is a
+/// 0-based line index and the range includes its last row: OneDev's
+/// `Mark.mapTo` looks the rows up in a map keyed by list index
+/// (`DiffUtils.mapLines`, v17.2.4). The neutral range is 0-based and half
+/// open, so `toRow` becomes `toRow + 1`. The comment is on the head side when
+/// its commit is the new commit of the compare context, and on the base side
+/// when it is the old commit. Any other commit, a range that ends before it
+/// starts and a row that cannot be ended are errors.
+/// OneDev gives the user as an ID only, so the author is `user <id>`. The
+/// record has no outdated flag, so `outdated` is false here.
+pub fn discussion_from_json(
+    comment: &str,
+    replies: &str,
+) -> Result<crate::Discussion, serde_json::Error> {
+    let c: CodeCommentJson = serde_json::from_str(comment)?;
+    let mut replies: Vec<ReplyJson> = serde_json::from_str(replies)?;
+    // The API gives no order (`getReplies()` has no `@OrderBy`), so sort by ID,
+    // which grows with time, as the GitHub mapping does.
+    replies.sort_by_key(|r| r.id);
+    use serde::de::Error;
+    let (from, to) = (c.mark.range.from_row, c.mark.range.to_row);
+    let end = to.checked_add(1).filter(|_| to >= from);
+    let lines = end
+        .map(|end| from..end)
+        .ok_or_else(|| serde_json::Error::custom("the comment range is not valid"))?;
+    let side = if c.mark.commit_hash == c.compare_context.new_commit_hash {
+        crate::Side::Head
+    } else if c.mark.commit_hash == c.compare_context.old_commit_hash {
+        crate::Side::Base
+    } else {
+        // OneDev maps such a mark with its own rules (`Mark.permanentize`).
+        return Err(serde_json::Error::custom(
+            "the comment commit is neither compare commit",
+        ));
+    };
+    let comments = std::iter::once((c.id, c.user_id, c.content))
+        .chain(replies.into_iter().map(|r| (r.id, r.user_id, r.content)))
+        .map(|(id, user, body)| crate::Comment {
+            remote_id: id.to_string(),
+            author: format!("user {user}"),
+            body,
+        })
+        .collect();
+    Ok(crate::Discussion {
+        remote_id: c.id.to_string(),
+        path: c.mark.path,
+        revision: crate::Revision {
+            base: c.compare_context.old_commit_hash,
+            head: c.compare_context.new_commit_hash,
+        },
+        lines,
+        side,
+        resolved: c.resolved,
+        outdated: false,
+        comments,
+    })
+}
+
+/// The URL that finds the ID of a pull request from its number (O-02).
+/// OneDev's pull request calls take the internal ID, not the number
+/// (`PullRequestResource`, v17.2.4). The query `"Number" is "<project>#<n>"`
+/// is the form that the resource documents for this. The project path must
+/// not hold a character that ends the quoted text.
+pub fn number_lookup_url(instance: &InstanceUrl, repository: &str, number: u64) -> Option<String> {
+    // A number is a positive Java `long`, so Diffy refuses 0 and a larger one.
+    if number == 0
+        || number > i64::MAX as u64
+        || repository.is_empty()
+        || repository.contains(['"', '#', '\\'])
+        || repository.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let query = format!("\"Number\" is \"{repository}#{number}\"");
+    let mut enc = String::new();
+    for b in query.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                enc.push(b as char)
+            }
+            _ => enc.push_str(&format!("%{b:02X}")),
+        }
+    }
+    Some(instance.api(&format!("pulls?query={enc}&offset=0&count=1")))
+}
+
+#[derive(Deserialize)]
+struct IdJson {
+    id: u64,
+    number: u64,
+}
+
+/// Read the answer of [`number_lookup_url`]: a list of pull requests with
+/// `id` and `number`. `None` means that no entry has this number.
+pub fn pull_request_id(json: &str, number: u64) -> Result<Option<u64>, serde_json::Error> {
+    let list: Vec<IdJson> = serde_json::from_str(json)?;
+    Ok(list.iter().find(|p| p.number == number).map(|p| p.id))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateJson {
+    head_commit_hash: String,
+    target_head_commit_hash: String,
+}
+
+/// The two commits that define the current revision of a pull request.
+/// The base to compare is the merge base of these two, which the caller
+/// computes with Git (`diffy-git`): `baseCommitHash` of the pull request
+/// object is set once, when the pull request opens, so it is stale after the
+/// target branch moves. OneDev's own diff uses the merge base of the target
+/// head and the head (`DefaultPullRequestService.getComparisonBase`,
+/// v17.2.4), so inline comments fall in OneDev's hunks only with that base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevisionPoints {
+    pub head: String,
+    pub target_head: String,
+}
+
+/// Read `GET /~api/pulls/{id}/updates` (O-02) and give the points of the
+/// latest update. The updates are sorted by entity ID, oldest first
+/// (`PullRequest.getSortedUpdates` and `AbstractEntity.compareTo`), and
+/// OneDev's own `getLatestUpdate` takes the last one. The field names come
+/// from the `PullRequestUpdate` entity, not from a recorded answer, so O-06
+/// (#152) confirms them. A pull request with no update is an error.
+pub fn revision_points(updates: &str) -> Result<RevisionPoints, serde_json::Error> {
+    use serde::de::Error;
+    let updates: Vec<UpdateJson> = serde_json::from_str(updates)?;
+    let latest = updates
+        .into_iter()
+        .next_back()
+        .ok_or_else(|| serde_json::Error::custom("the pull request has no update"))?;
+    Ok(RevisionPoints {
+        head: latest.head_commit_hash,
+        target_head: latest.target_head_commit_hash,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,5 +851,209 @@ mod tests {
         assert_eq!(accounts.list()[0].status, Status::SignedOut);
         accounts.remove(&a, &s).unwrap();
         assert!(accounts.list().is_empty() && s.load(&a).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_pull_request_url_is_read_for_a_known_instance_only() {
+        let a = InstanceUrl::parse("https://h.example").unwrap();
+        let b = InstanceUrl::parse("https://h.example/od").unwrap();
+        let known = [&a, &b];
+        let p =
+            parse_pull_request_url("https://H.example:443/team/app/~pulls/12/", &known).unwrap();
+        assert_eq!(
+            (p.instance.as_str(), p.repository.as_str(), p.number),
+            ("https://h.example", "team/app", 12)
+        );
+        let p = parse_pull_request_url("https://h.example/od/team/app/~pulls/3", &known).unwrap();
+        assert_eq!(
+            (p.instance.as_str(), p.repository.as_str()),
+            ("https://h.example/od", "team/app")
+        );
+        for bad in [
+            "https://other.example/team/app/~pulls/12",
+            "https://h.example/team/app/~pulls/0",
+            "https://h.example/team/app/~pulls/x",
+            "https://h.example/team/app/~pulls/",
+            "https://h.example/~pulls/1",
+            "https://h.example/team/app/~issues/1",
+            "https://h.example/team//app/~pulls/1",
+            "https://h.examplex/team/app/~pulls/1",
+            "https://h.example/../~pulls/1",
+            "https://h.example/team/./app/~pulls/1",
+            "https://h.example/%2e%2e/app/~pulls/1",
+            "https://h.example/a%2Fb/~pulls/1",
+            "https://h.example/team/app/~pulls/1/changes",
+            "not a url",
+        ] {
+            assert!(parse_pull_request_url(bad, &known).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_recorded_pull_request_object_maps_to_the_neutral_type() {
+        // Shape of the Q49 record (OneDev 17.2.4), with extra fields.
+        let json = r#"{"id":74,"number":5,"status":"OPEN","title":"Q49 run",
+            "baseCommitHash":"87a4ad59","sourceBranch":"b","submitterId":1}"#;
+        let i = InstanceUrl::parse("https://h.example").unwrap();
+        let p = pull_request_from_json(json, &i, "team/app").unwrap();
+        assert_eq!(p.reference.number, 5);
+        assert_eq!(p.reference.repository, "team/app");
+        assert_eq!(p.reference.instance, "https://h.example");
+        assert_eq!(p.title, "Q49 run");
+        assert!(p.open);
+        for closed in ["MERGED", "DISCARDED", ""] {
+            let json = json.replace("OPEN", closed);
+            assert!(!pull_request_from_json(&json, &i, "team/app").unwrap().open);
+        }
+        assert!(pull_request_from_json("{}", &i, "x").is_err());
+    }
+
+    #[test]
+    fn the_reviews_tell_whether_a_user_is_a_reviewer() {
+        // Shape of the Q49 record: requestId, status, statusDate, userId.
+        let json = r#"[
+            {"requestId":74,"userId":2,"status":"PENDING","statusDate":"d"},
+            {"requestId":74,"userId":3,"status":"APPROVED","statusDate":"d"},
+            {"requestId":74,"userId":4,"status":"REQUESTED_FOR_CHANGES","statusDate":"d"},
+            {"requestId":74,"userId":5,"status":"EXCLUDED","statusDate":"d"}]"#;
+        let s = |id| reviewer_status(json, id).unwrap();
+        assert_eq!(s(2), Some(ReviewStatus::Pending));
+        assert_eq!(s(3), Some(ReviewStatus::Approved));
+        assert_eq!(s(4), Some(ReviewStatus::RequestedForChanges));
+        assert_eq!(s(5), Some(ReviewStatus::Other));
+        assert!(s(2).unwrap().can_review() && s(3).unwrap().can_review());
+        assert!(s(4).unwrap().can_review());
+        assert!(
+            !s(5).unwrap().can_review(),
+            "an unknown status: comments only"
+        );
+        assert_eq!(s(1), None, "the submitter is not a reviewer");
+        assert_eq!(reviewer_status("[]", 1).unwrap(), None);
+        assert!(reviewer_status("{}", 1).is_err());
+    }
+
+    #[test]
+    fn a_marker_is_built_for_safe_ids_only_and_found_again() {
+        assert_eq!(
+            marker("F1", "a23ba812").as_deref(),
+            Some("<!-- diffy:f=F1 a=a23ba812 -->"),
+            "the format of the Q49 run"
+        );
+        for bad in ["", "a b", "a-->b", "../x", "a\nb", "tok=1"] {
+            assert!(
+                marker(bad, "a").is_none() && marker("f", bad).is_none(),
+                "{bad:?}"
+            );
+        }
+        let body = with_marker("A note.\n\n", "F1", "a1").unwrap();
+        assert_eq!(body, "A note.\n\n<!-- diffy:f=F1 a=a1 -->");
+        let others = ["x", "<!-- diffy:f=F1 a=a2 -->", "<!-- diffy:f=F2 a=a1 -->"];
+        let all = [body.as_str(), others[0], others[1], others[2]];
+        assert_eq!(count_marked(all, "F1", "a1"), Some(1));
+        assert_eq!(count_marked(all, "F9", "a1"), Some(0));
+        assert_eq!(
+            count_marked([body.as_str(), body.as_str()], "F1", "a1"),
+            Some(2)
+        );
+        assert_eq!(count_marked(all, "bad id", "a1"), None);
+        let m = marker("F1", "a1").unwrap();
+        let quoted = format!("> {m}");
+        let inline = format!("see {m}");
+        let reply = format!("Re:\n{quoted}\n\nmine");
+        assert_eq!(
+            count_marked(
+                [quoted.as_str(), inline.as_str(), reply.as_str()],
+                "F1",
+                "a1"
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            count_marked([m.as_str(), format!("x\n{m}\n").as_str()], "F1", "a1"),
+            Some(2)
+        );
+        assert!(with_marker("", "F1", "a1").is_none() && with_marker(" \n", "F1", "a1").is_none());
+    }
+
+    #[test]
+    fn a_recorded_code_comment_maps_to_a_discussion() {
+        // Shape of the Q49 record (OneDev 17.2.4).
+        let comment = r#"{"id":8,"content":"Look.\n\n<!-- diffy:f=F1 a=a1 -->","userId":2,
+            "resolved":true,"projectId":8,"replyCount":1,
+            "mark":{"commitHash":"e29df","path":"src/lib.rs",
+              "range":{"fromRow":9,"fromColumn":-1,"toRow":11,"toColumn":-1,"tabWidth":1}},
+            "compareContext":{"oldCommitHash":"87a4a","newCommitHash":"e29df",
+              "whitespaceOption":"IGNORE_TRAILING","pullRequestId":74}}"#;
+        let replies = r#"[{"id":20,"commentId":8,"content":"A reply.","userId":3}]"#;
+        let d = discussion_from_json(comment, replies).unwrap();
+        let two =
+            r#"[{"id":22,"content":"second","userId":3},{"id":21,"content":"first","userId":3}]"#;
+        let ordered = discussion_from_json(comment, two).unwrap();
+        let bodies: Vec<_> = ordered.comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(
+            &bodies[1..],
+            ["first", "second"],
+            "replies by ID, not API order"
+        );
+        assert_eq!((d.remote_id.as_str(), d.path.as_str()), ("8", "src/lib.rs"));
+        assert_eq!(d.lines, 9..12, "0-based rows 9 to 11, half open");
+        assert_eq!(d.side, crate::Side::Head);
+        assert!(d.resolved && !d.outdated);
+        assert_eq!(
+            (d.revision.base.as_str(), d.revision.head.as_str()),
+            ("87a4a", "e29df")
+        );
+        assert_eq!(d.comments.len(), 2);
+        assert_eq!(d.comments[1].remote_id, "20");
+        assert_eq!(d.comments[1].author, "user 3");
+        let base = comment.replace(r#""commitHash":"e29df""#, r#""commitHash":"87a4a""#);
+        assert_eq!(
+            discussion_from_json(&base, "[]").unwrap().side,
+            crate::Side::Base
+        );
+        let other = comment.replace(r#""commitHash":"e29df""#, r#""commitHash":"zzz""#);
+        assert!(discussion_from_json(&other, "[]").is_err());
+        let inverted = comment.replace(r#""toRow":11"#, r#""toRow":7"#);
+        assert!(discussion_from_json(&inverted, "[]").is_err());
+        let max = comment.replace(r#""toRow":11"#, r#""toRow":4294967295"#);
+        assert!(discussion_from_json(&max, "[]").is_err());
+        let one = comment.replace(r#""toRow":11"#, r#""toRow":9"#);
+        assert_eq!(discussion_from_json(&one, "[]").unwrap().lines, 9..10);
+        assert!(discussion_from_json("{}", "[]").is_err());
+        assert!(discussion_from_json(comment, "{}").is_err());
+    }
+
+    #[test]
+    fn a_number_is_looked_up_to_the_internal_id() {
+        let i = InstanceUrl::parse("https://h.example/od").unwrap();
+        assert_eq!(
+            number_lookup_url(&i, "team/app", 5).unwrap(),
+            "https://h.example/od/~api/pulls?query=%22Number%22%20is%20%22team%2Fapp%235%22&offset=0&count=1"
+        );
+        for bad in ["", "a\"b", "a#b", "a\\b", "a\nb"] {
+            assert!(number_lookup_url(&i, bad, 5).is_none(), "{bad:?}");
+        }
+        assert!(number_lookup_url(&i, "a", 0).is_none());
+        assert!(number_lookup_url(&i, "a", i64::MAX as u64 + 1).is_none());
+        assert!(number_lookup_url(&i, "a", i64::MAX as u64).is_some());
+        // The recorded Q49 object: number 5 has the ID 74.
+        let json = r#"[{"id":74,"number":5,"status":"OPEN"}]"#;
+        assert_eq!(pull_request_id(json, 5).unwrap(), Some(74));
+        assert_eq!(pull_request_id(json, 6).unwrap(), None);
+        assert_eq!(pull_request_id("[]", 5).unwrap(), None);
+        assert!(pull_request_id("{}", 5).is_err());
+    }
+
+    #[test]
+    fn the_points_are_the_head_and_the_target_head_of_the_latest_update() {
+        let updates = r#"[
+            {"id":1,"headCommitHash":"old","targetHeadCommitHash":"t1","date":"d"},
+            {"id":2,"headCommitHash":"new","targetHeadCommitHash":"t2","date":"d"}]"#;
+        let p = revision_points(updates).unwrap();
+        assert_eq!((p.head.as_str(), p.target_head.as_str()), ("new", "t2"));
+        assert!(revision_points("[]").is_err(), "no update");
+        assert!(revision_points(r#"[{"id":1,"headCommitHash":"h"}]"#).is_err());
+        assert!(revision_points(r#"[{"id":1,"targetHeadCommitHash":"t"}]"#).is_err());
+        assert!(revision_points("{}").is_err());
     }
 }
