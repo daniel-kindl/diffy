@@ -407,10 +407,13 @@ pub fn marker(finding: &str, attempt: &str) -> Option<String> {
 /// A comment body with its marker on a line of its own at the end.
 pub fn with_marker(body: &str, finding: &str, attempt: &str) -> Option<String> {
     let marker = marker(finding, attempt)?;
-    Some(format!("{}\n\n{marker}", body.trim_end()))
+    let body = body.trim_end();
+    // A comment that is only a marker says nothing, so it is refused.
+    (!body.is_empty()).then(|| format!("{body}\n\n{marker}"))
 }
 
-/// How many of the given comment contents end with this marker. A retry reads
+/// How many of the given comment contents have this marker as the whole last
+/// line. A retry reads
 /// the comments first: 0 means send, 1 means it was published, and more than 1
 /// means a duplicate that needs a person. A missing marker is an unknown
 /// result, not a failure (ADR 0003).
@@ -423,7 +426,9 @@ pub fn count_marked<'a>(
     Some(
         contents
             .into_iter()
-            .filter(|c| c.trim_end().ends_with(&marker))
+            // The marker must be the whole last line, as `with_marker` writes
+            // it. A quote (`> <!-- ... -->`) or text before it does not count.
+            .filter(|c| c.trim_end().lines().next_back() == Some(marker.as_str()))
             .count(),
     )
 }
@@ -772,5 +777,22 @@ mod tests {
             Some(2)
         );
         assert_eq!(count_marked(all, "bad id", "a1"), None);
+        let m = marker("F1", "a1").unwrap();
+        let quoted = format!("> {m}");
+        let inline = format!("see {m}");
+        let reply = format!("Re:\n{quoted}\n\nmine");
+        assert_eq!(
+            count_marked(
+                [quoted.as_str(), inline.as_str(), reply.as_str()],
+                "F1",
+                "a1"
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            count_marked([m.as_str(), format!("x\n{m}\n").as_str()], "F1", "a1"),
+            Some(2)
+        );
+        assert!(with_marker("", "F1", "a1").is_none() && with_marker(" \n", "F1", "a1").is_none());
     }
 }
