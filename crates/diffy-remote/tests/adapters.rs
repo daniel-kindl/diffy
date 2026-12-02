@@ -1,0 +1,191 @@
+//! The adapters against a local HTTP server and the mock credential store.
+//! No test needs a network, a display or a Secret Service.
+
+use diffy_providers::onedev::{
+    Accounts, AddError, CredentialStore, InstanceUrl, Status, StoreError, Transport,
+};
+use diffy_remote::{KeyringStore, SERVICE, UreqTransport};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+/// A server that answers `replies.len()` requests, one connection each, and
+/// records the request head of each. `replies` are raw HTTP responses.
+fn serve(replies: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let handle = thread::spawn(move || {
+        for reply in replies {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = s.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                head.extend_from_slice(&buf[..n]);
+            }
+            log.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&head).to_string());
+            s.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    (url, seen, handle)
+}
+
+fn http(status: &str, extra: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn mock_store() -> KeyringStore {
+    KeyringStore::with_store(keyring_core::mock::Store::new().unwrap())
+}
+
+#[test]
+fn the_transport_sends_the_bearer_token_and_returns_status_and_body() {
+    let (url, seen, server) = serve(vec![http("200 OK", "", "\"17.2.4\"")]);
+    let r = UreqTransport::new()
+        .get(&format!("{url}/~api/server/version"), "tok-123")
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!((r.status, r.body.as_str()), (200, "\"17.2.4\""));
+    let head = seen.lock().unwrap()[0].to_ascii_lowercase();
+    assert!(
+        head.starts_with("get /~api/server/version http/1.1"),
+        "{head}"
+    );
+    assert!(head.contains("authorization: bearer tok-123"), "{head}");
+}
+
+#[test]
+fn a_401_is_an_answer_not_an_error() {
+    let (url, _, server) = serve(vec![http("401 Unauthorized", "", "no")]);
+    let r = UreqTransport::new().get(&format!("{url}/x"), "t").unwrap();
+    server.join().unwrap();
+    assert_eq!((r.status, r.body.as_str()), (401, "no"));
+}
+
+#[test]
+fn a_redirect_is_not_followed_so_the_token_stays_on_this_host() {
+    // The second reply would be the target of the redirect. It must stay unused.
+    let (url, seen, server) = serve(vec![http(
+        "302 Found",
+        "Location: http://127.0.0.1:1/elsewhere\r\n",
+        "",
+    )]);
+    let r = UreqTransport::new().get(&format!("{url}/x"), "t").unwrap();
+    server.join().unwrap();
+    assert_eq!(r.status, 302);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_unreachable_server_is_an_error_without_the_token() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let e = UreqTransport::new()
+        .get(&format!("http://127.0.0.1:{port}/x"), "secret-token-xyz")
+        .err()
+        .expect("the connection must fail");
+    assert!(!e.contains("secret-token-xyz"), "{e}");
+}
+
+#[test]
+fn the_store_keeps_a_token_under_the_instance_url() {
+    let store = mock_store();
+    let a = InstanceUrl::parse("https://a.example").unwrap();
+    let b = InstanceUrl::parse("https://b.example/od").unwrap();
+    assert_eq!(store.load(&a).unwrap(), None);
+    store.save(&a, "one").unwrap();
+    store.save(&b, "two").unwrap();
+    assert_eq!(store.load(&a).unwrap().as_deref(), Some("one"));
+    store.save(&a, "three").unwrap();
+    assert_eq!(store.load(&a).unwrap().as_deref(), Some("three"));
+    assert_eq!(store.load(&b).unwrap().as_deref(), Some("two"));
+    store.delete(&a).unwrap();
+    assert_eq!(store.load(&a).unwrap(), None);
+    store.delete(&a).unwrap();
+    assert_eq!(SERVICE, "diffy");
+}
+
+#[test]
+fn the_store_entry_is_service_and_instance_url() {
+    let backing: Arc<keyring_core::api::CredentialStore> =
+        keyring_core::mock::Store::new().unwrap();
+    let store = KeyringStore::with_store(backing.clone());
+    let i = InstanceUrl::parse("https://h.example").unwrap();
+    store.save(&i, "tok").unwrap();
+    let entry = keyring_core::Entry::new_in_store(&backing, SERVICE, "https://h.example").unwrap();
+    assert_eq!(entry.get_password().unwrap(), "tok");
+}
+
+#[test]
+fn a_store_error_has_no_token() {
+    let backing: Arc<keyring_core::api::CredentialStore> =
+        keyring_core::mock::Store::new().unwrap();
+    let store = KeyringStore::with_store(backing.clone());
+    let i = InstanceUrl::parse("https://h.example").unwrap();
+    store.save(&i, "old").unwrap();
+    let entry = keyring_core::Entry::new_in_store(&backing, SERVICE, "https://h.example").unwrap();
+    entry
+        .get_credential()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<keyring_core::mock::Cred>()
+        .unwrap()
+        .set_error(keyring_core::Error::NoStorageAccess("locked".into()));
+    match store.save(&i, "secret-token-xyz") {
+        Err(StoreError::Unavailable(m)) => assert!(!m.contains("secret-token-xyz"), "{m}"),
+        other => panic!("expected an unavailable store, got {other:?}"),
+    }
+}
+
+#[test]
+fn adding_an_account_over_http_stores_the_token_in_the_store() {
+    let (url, seen, server) = serve(vec![
+        http("200 OK", "", "\"17.2.4\""),
+        http(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            "{\"id\":1,\"name\":\"ada\"}",
+        ),
+    ]);
+    let (transport, store) = (UreqTransport::new(), mock_store());
+    let mut accounts = Accounts::default();
+    let account = accounts
+        .add(&url, "tok-9", true, &transport, &store)
+        .unwrap()
+        .clone();
+    server.join().unwrap();
+    assert_eq!(account.user, "ada");
+    assert_eq!(account.version, "17.2.4");
+    assert_eq!(account.status, Status::SignedIn);
+    let key = InstanceUrl::parse(&url).unwrap();
+    assert_eq!(store.load(&key).unwrap().as_deref(), Some("tok-9"));
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_401_from_a_real_request_stores_nothing() {
+    let (url, _, server) = serve(vec![http("401 Unauthorized", "", "")]);
+    let (transport, store) = (UreqTransport::new(), mock_store());
+    let mut accounts = Accounts::default();
+    let r = accounts.add(&url, "bad", true, &transport, &store);
+    server.join().unwrap();
+    assert_eq!(r.unwrap_err(), AddError::Unauthorized);
+    assert_eq!(
+        store.load(&InstanceUrl::parse(&url).unwrap()).unwrap(),
+        None
+    );
+}
