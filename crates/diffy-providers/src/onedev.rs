@@ -535,7 +535,10 @@ pub fn discussion_from_json(
 /// is the form that the resource documents for this. The project path must
 /// not hold a character that ends the quoted text.
 pub fn number_lookup_url(instance: &InstanceUrl, repository: &str, number: u64) -> Option<String> {
-    if repository.is_empty()
+    // A number is a positive Java `long`, so Diffy refuses 0 and a larger one.
+    if number == 0
+        || number > i64::MAX as u64
+        || repository.is_empty()
         || repository.contains(['"', '#', '\\'])
         || repository.chars().any(char::is_control)
     {
