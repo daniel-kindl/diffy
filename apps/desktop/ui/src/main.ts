@@ -860,6 +860,9 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
 
 let findingsRequest = 0;
 
+/** The start of the message that a failed load of the findings shows. */
+const LOAD_ERROR = "Could not load review findings:";
+
 function refreshFindings(): void {
   // A finding was added or resolved: the counts move.
   refreshOverview();
@@ -883,12 +886,14 @@ function refreshFindings(): void {
       if (retryFindingsButton) retryFindingsButton.hidden = true;
       if (manualCopy) manualCopy.hidden = true;
       if (manualCopyText) manualCopyText.value = "";
-      say("");
+      // Clear only the message of an earlier failed load. A message about an action
+      // ("Finding added.") stays: the reload that follows it must not wipe it.
+      if (reviewStatus?.textContent?.startsWith(LOAD_ERROR)) say("");
     })
     .catch((e: unknown) => {
       if (request !== findingsRequest) return;
       if (review) review.hidden = false;
-      say(`Could not load review findings: ${String(e)}. Retry to try again.`);
+      say(`${LOAD_ERROR} ${String(e)}. Retry to try again.`);
       if (retryFindingsButton) retryFindingsButton.hidden = false;
     });
 }
