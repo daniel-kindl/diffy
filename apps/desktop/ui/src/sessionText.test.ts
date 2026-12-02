@@ -15,6 +15,7 @@ const ok: Restore = {
   generated_globs: [],
   scroll_line: 0,
   repository: false,
+  revisions: false,
   selected_file: null,
   note: null,
 };

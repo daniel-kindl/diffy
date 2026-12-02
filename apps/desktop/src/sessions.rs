@@ -60,6 +60,8 @@ pub struct Restore {
     /// The intraline mode and the collapse of the saved profile.
     pub intraline: &'static str,
     pub collapse: bool,
+    /// The restored repository shows two revisions, not the worktree.
+    pub revisions: bool,
     /// The context lines, the generated-file visibility and the glob patterns of the profile.
     pub context_lines: u32,
     pub show_generated: bool,
@@ -121,13 +123,18 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
     save_row(db, input, session, left, right, None, String::new())
 }
 
-/// Save the review of a repository: the repository folder and the changed file
-/// that is open, with the view settings. The two sources are the repository
-/// marker, so no migration is needed (provisional, see `REPOSITORY_MARKER`).
 /// The baseline of a repository session: empty for the worktree (against `HEAD`),
 /// or the two commits of a comparison of two revisions, as `base..head` (full ids).
 fn baseline_of(revisions: Option<&Revisions>) -> String {
     revisions.map_or_else(String::new, |v| format!("{}..{}", v.base, v.head))
+}
+
+/// Add a thing to tell the person: it follows an earlier one instead of replacing it.
+fn add_note(note: &mut Option<String>, more: String) {
+    *note = Some(match note.take() {
+        Some(earlier) => format!("{earlier}. {more}"),
+        None => more,
+    });
 }
 
 /// The two commits of a saved baseline, if it names two revisions.
@@ -137,6 +144,9 @@ fn revisions_of(baseline: &str) -> Option<(&str, &str)> {
         .filter(|(b, h)| !b.is_empty() && !h.is_empty())
 }
 
+/// Save the review of a repository: the repository folder and the changed file
+/// that is open, with the view settings. The two sources are the repository
+/// marker, so no migration is needed (provisional, see `REPOSITORY_MARKER`).
 pub fn save_repo_in(
     root: &Path,
     revisions: Option<&Revisions>,
@@ -281,6 +291,7 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         generated_globs: r.session.profile.generated_globs.clone(),
         scroll_line: r.session.navigation.scroll_line,
         repository: false,
+        revisions: false,
         selected_file: None,
         note: None,
     })
@@ -316,6 +327,7 @@ pub fn restore_any_in(
         generated_globs: r.session.profile.generated_globs.clone(),
         scroll_line: nav.scroll_line,
         repository: true,
+        revisions: false,
         selected_file: None,
         note: None,
     };
@@ -358,14 +370,15 @@ pub fn restore_any_in(
                     new_open = Some(session);
                     selected_file = Some(file.clone());
                 }
-                Err(e) => note = Some(format!("{file} could not be read: {e}")),
+                Err(e) => add_note(&mut note, format!("{file} could not be read: {e}")),
             }
         } else {
-            note = Some(format!("{file} is no longer changed"));
+            add_note(&mut note, format!("{file} is no longer changed"));
         }
     }
     // The canonical folder: the live refresh watches this one.
     let canonical = state.root.display().to_string();
+    let showing_revisions = state.revisions.is_some();
     // The refresh of the repository that is open now must cancel before the
     // replacement, not after it.
     before_replace();
@@ -383,6 +396,7 @@ pub fn restore_any_in(
         restored: true,
         left_path: canonical.clone(),
         right_path: canonical,
+        revisions: showing_revisions,
         selected_file,
         note,
         ..base
@@ -835,6 +849,7 @@ mod tests {
         let repository = Mutex::new(None);
         let r = restore_any_in(&open, &repository, &db, id, || {}).unwrap();
         assert!(r.restored && r.repository, "{r:?}");
+        assert!(r.revisions, "the page is told that two revisions show");
         assert_eq!(r.note, None);
         assert_eq!(r.selected_file.as_deref(), Some("a.txt"));
         let guard = repository.lock().unwrap();
@@ -873,6 +888,7 @@ mod tests {
         let repository = Mutex::new(None);
         let r = restore_any_in(&open, &repository, &db, id, || {}).unwrap();
         assert!(r.restored, "the worktree is shown");
+        assert!(!r.revisions);
         assert!(
             r.note
                 .as_deref()

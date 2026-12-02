@@ -17,6 +17,8 @@ export interface Restore {
   scroll_line: number;
   /** The session is a repository review: the paths are the repository. */
   repository: boolean;
+  /** The restored repository shows two revisions, not the worktree. */
+  revisions: boolean;
   /** The changed file that the review had selected, if it is still changed. */
   selected_file: string | null;
   /** A thing to tell the person, for example a file that is no longer changed. */

@@ -1352,6 +1352,10 @@ restoreSessionButton?.addEventListener("click", () => {
         // change clears the selection.
         restoredSelection = r.selected_file;
         inputChanged();
+        // Two restored revisions look for renamed files again, as a new comparison
+        // does. The status of the revision form is not about this restore.
+        if (r.revisions) startRenameSearch("Showing the revisions of the session.");
+        else sayRevisions("");
       } else {
         refreshComparison();
       }
