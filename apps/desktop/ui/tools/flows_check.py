@@ -356,6 +356,39 @@ SCENARIO = r"""
     return ($('prs-status').textContent.includes('a test') && $('prs-list').children.length === 0 && !$('prs-list-button').disabled)
       || $('prs-status').textContent + ' / ' + $('prs-list').children.length;
   });
+  await step('a full page enables Next page, and Next uses the listed project and flag', async () => {
+    window.__pages = true;
+    await type($('prs-project'), 'team/app');
+    const flagAtList = $('prs-open-only').checked;
+    $('prs-list-button').click(); await sleep(800);
+    const first = $('prs-list').children.length;
+    const nextOn = !$('prs-next').disabled, prevOff = $('prs-prev').disabled;
+    const summary1 = $('prs-status').textContent;
+    await type($('prs-project'), 'other/proj');   // the form changes after the list
+    $('prs-open-only').click(); await sleep(200);
+    $('prs-next').click(); await sleep(800);
+    const c = lastCall('list_onedev_pull_requests').input;
+    const ok = first === 100 && nextOn && prevOff && summary1.includes('More may exist')
+      && c.offset === 100 && c.project === 'team/app' && c.open_only === flagAtList
+      && $('prs-list').children.length === 3 && $('prs-status').textContent.includes('Pull requests 101 to 103')
+      && $('prs-next').disabled && !$('prs-prev').disabled && document.activeElement === $('prs-list-button');
+    return ok || JSON.stringify(c) + ' / ' + first + ' ' + nextOn + ' ' + prevOff + ' / ' + $('prs-status').textContent + ' / focus ' + (document.activeElement && document.activeElement.id);
+  });
+  await step('Previous page goes back to the first page', async () => {
+    $('prs-prev').click(); await sleep(800);
+    const c = lastCall('list_onedev_pull_requests').input;
+    return (c.offset === 0 && c.project === 'team/app' && $('prs-list').children.length === 100 && $('prs-prev').disabled && !$('prs-next').disabled)
+      || JSON.stringify(c) + ' / ' + $('prs-list').children.length;
+  });
+  await step('a new list starts at the first page with the form values', async () => {
+    $('prs-next').click(); await sleep(800);
+    const second = lastCall('list_onedev_pull_requests').input.offset;
+    $('prs-list-button').click(); await sleep(800);
+    const c = lastCall('list_onedev_pull_requests').input;
+    window.__pages = false;
+    await type($('prs-project'), 'team/app');
+    return (second === 100 && c.offset === 0 && c.project === 'other/proj') || second + ' / ' + JSON.stringify(c);
+  });
   await step('Open on a listed pull request asks for its commits, compares them and closes the dialog', async () => {
     $('prs-list-button').click(); await sleep(800);
     const open = $('prs-list').querySelector('button');

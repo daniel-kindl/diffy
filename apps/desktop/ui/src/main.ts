@@ -30,10 +30,12 @@ import {
   describeOpened,
   describePullRequest,
   describeServer,
+  hasNextPage,
   listProblem,
   listSummary,
   plainHttpNote,
   type PullRequestInfo,
+  PULL_REQUEST_PAGE,
   type PullRequestRevisions,
   type ServerInstance,
 } from "./servers";
@@ -1656,12 +1658,15 @@ const prsOpenOnly = document.getElementById("prs-open-only") as HTMLInputElement
 const prsStatus = document.getElementById("prs-status");
 const prsList = document.getElementById("prs-list");
 const prsListButton = document.getElementById("prs-list-button") as HTMLButtonElement | null;
+const prsPrev = document.getElementById("prs-prev") as HTMLButtonElement | null;
+const prsNext = document.getElementById("prs-next") as HTMLButtonElement | null;
 const prsClose = document.getElementById("prs-close") as HTMLButtonElement | null;
 // Each request has a number, so an older reply cannot replace a newer one.
 let prsSeq = 0;
 // The server and the project of the list that is shown: an Open button uses
 // these, not what the form holds now.
-let prsListed: { url: string; project: string } | undefined;
+// The next and previous page use them too, with the offset of the page shown.
+let prsListed: { url: string; project: string; openOnly: boolean; offset: number } | undefined;
 
 function showRevisionsSection(): void {
   const section = document.getElementById("revisions");
@@ -1742,6 +1747,8 @@ prsOpen?.addEventListener("click", () => {
   // A request that was on its way when the dialog was closed must not leave
   // the button off: fillPrsServers sets it again by the number of servers.
   if (prsListButton) prsListButton.disabled = false;
+  for (const b of [prsPrev, prsNext]) if (b) b.disabled = true;
+  prsListed = undefined;
   prsDialog?.showModal();
   prsProject?.focus();
   refreshPrsServers();
@@ -1752,23 +1759,22 @@ prsDialog?.addEventListener("close", () => {
   if (prsListButton) prsListButton.disabled = false;
   prsOpen?.focus();
 });
-document.getElementById("prs-form")?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (!prsDialog?.open) return;
-  const url = prsServer?.value ?? "";
-  const project = prsProject?.value ?? "";
-  const problem = listProblem(url, project);
-  if (problem) {
-    setPrsStatus(problem);
-    return;
-  }
+/** Ask for one page. `focusAfter` is the button that was used: a disabled
+ * button loses the focus, so it gets it back when the reply is in. */
+function requestPrs(
+  url: string,
+  project: string,
+  openOnly: boolean,
+  offset: number,
+  focusAfter: HTMLButtonElement | null,
+): void {
   const seq = ++prsSeq;
-  prsListed = { url, project: project.trim() };
-  if (prsListButton) prsListButton.disabled = true;
+  prsListed = { url, project, openOnly, offset };
+  for (const b of [prsListButton, prsPrev, prsNext]) if (b) b.disabled = true;
   setPrsStatus("Asking the server…");
   prsList?.replaceChildren();
   invoke<PullRequestInfo[]>("list_onedev_pull_requests", {
-    input: { url, project: project.trim(), open_only: prsOpenOnly?.checked ?? false },
+    input: { url, project, open_only: openOnly, offset },
   })
     .then((list) => {
       if (seq !== prsSeq) return;
@@ -1784,7 +1790,8 @@ document.getElementById("prs-form")?.addEventListener("submit", (event) => {
         item.append(text, " ", open);
         prsList?.append(item);
       }
-      setPrsStatus(listSummary(list.length));
+      setPrsStatus(listSummary(list.length, offset));
+      if (prsNext) prsNext.disabled = !hasNextPage(list.length);
     })
     .catch((e) => {
       if (seq === prsSeq) setPrsStatus(String(e));
@@ -1792,9 +1799,37 @@ document.getElementById("prs-form")?.addEventListener("submit", (event) => {
     .finally(() => {
       if (seq !== prsSeq) return;
       if (prsListButton) prsListButton.disabled = false;
+      if (prsPrev) prsPrev.disabled = offset === 0;
+      // The button that was used keeps the focus unless it is off now.
+      const target = focusAfter && !focusAfter.disabled ? focusAfter : prsListButton;
+      target?.focus();
       // A 401 signs the server out and a good answer signs it in again.
       refreshPrsServers();
     });
+}
+
+document.getElementById("prs-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!prsDialog?.open) return;
+  const url = prsServer?.value ?? "";
+  const project = prsProject?.value ?? "";
+  const problem = listProblem(url, project);
+  if (problem) {
+    setPrsStatus(problem);
+    return;
+  }
+  requestPrs(url, project.trim(), prsOpenOnly?.checked ?? false, 0, prsListButton);
+});
+// The next and the previous page keep the server, the project and the open
+// flag of the list that is shown, not what the form holds now.
+prsNext?.addEventListener("click", () => {
+  const l = prsListed;
+  if (l) requestPrs(l.url, l.project, l.openOnly, l.offset + PULL_REQUEST_PAGE, prsNext);
+});
+prsPrev?.addEventListener("click", () => {
+  const l = prsListed;
+  if (l)
+    requestPrs(l.url, l.project, l.openOnly, Math.max(0, l.offset - PULL_REQUEST_PAGE), prsPrev);
 });
 
 // Go to a line by the number that the view shows (C-06). Monaco's own control
