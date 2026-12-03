@@ -247,30 +247,100 @@ fn read_comments(
         .collect())
 }
 
+/// What a publication gave: the outcome of each finding, in the order of the
+/// input, and whether the server refused the token (401) on the way. A refused
+/// token stops the publication, and what was published before it stays known.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Published {
+    pub results: Vec<(u64, Outcome)>,
+    pub token_refused: bool,
+}
+
+/// The answer of one create call.
+enum Sent {
+    /// 200 with the ID of the new comment.
+    Created(String),
+    /// No answer, or an answer that is not a comment ID: the comment may exist.
+    Unknown(String),
+    TokenRefused,
+    Status(u16, String),
+}
+
+fn send(transport: &dyn Transport, url: &str, token: &str, body: &Value) -> Sent {
+    match transport.post_json(url, token, &body.to_string()) {
+        Err(why) => Sent::Unknown(why),
+        Ok(r) => match r.status {
+            // A bare number. Anything else with a 200 (a page from a proxy) is
+            // not an ID, and the comment may still have been made.
+            200 => match r.body.trim().parse::<u64>() {
+                Ok(id) => Sent::Created(id.to_string()),
+                Err(_) => {
+                    Sent::Unknown("the server answered 200 but not with a comment ID".to_owned())
+                }
+            },
+            401 => Sent::TokenRefused,
+            status => Sent::Status(status, r.body),
+        },
+    }
+}
+
+/// The 406 answers of the inline create that mean "OneDev cannot place this
+/// comment here" (`CodeCommentResource.createComment`, v17.2.4). The same call
+/// also answers 406 for a bad commit, a wrong project or an invalid range,
+/// which are bugs of Diffy or of its input: they must be seen, not hidden as a
+/// pull request comment that a retry would then keep.
+fn cannot_place(answer: &str) -> bool {
+    [
+        "Comment range must be within a diff hunk",
+        "Comment range is outside the file",
+        "Comment path must refer to a text file",
+    ]
+    .iter()
+    .any(|m| answer.contains(m))
+}
+
+fn status_reason(status: u16, answer: &str) -> String {
+    let answer: String = answer.trim().chars().take(200).collect();
+    if answer.is_empty() {
+        format!("the server answered with the status {status}")
+    } else {
+        format!("the server answered with the status {status}: {answer}")
+    }
+}
+
+fn unknown(why: &str) -> Outcome {
+    Outcome::Failed {
+        reason: format!("the result is unknown, publish again and Diffy checks first: {why}"),
+    }
+}
+
 /// Publish findings to a pull request, one operation for each finding, and
 /// say what happened to each (ADR 0003). The order of the steps is the safety:
 ///
 /// 1. Read the comments that are on the pull request. If that fails, nothing
 ///    is sent: a retry must not make a duplicate, and without the list it
-///    cannot be known.
+///    cannot be known. (A 401 here is an error too: nothing was sent yet.)
 /// 2. A finding whose marker is already there is not sent again: it is
 ///    `Published` with the ID of the comment that is there. More than one
 ///    comment with the marker is a duplicate that a person must look at, and
-///    nothing more is sent for that finding.
-/// 3. Otherwise the finding goes as an inline comment. If OneDev refuses it
-///    with 406 (it cannot place the comment, for example outside a hunk), or
-///    the finding cannot be inline at all, it goes as a pull request comment
-///    with its path, its lines and its text (Q70).
-/// 4. A 401 stops the whole publication with an error: the token is no good.
-///    A failed connection stops it too: a request that did not answer may have
-///    been received, so its finding is `Failed` with "the result is unknown",
-///    the rest are `Failed` with "not sent", and the next try reads the
-///    comments first and finds whatever did arrive.
+///    nothing more is sent for that finding. A finding that is listed twice is
+///    sent once.
+/// 3. Otherwise the finding goes as an inline comment. If OneDev answers that
+///    it cannot place the comment ([`cannot_place`]), or the finding cannot be
+///    inline at all, it goes as a pull request comment with its path, its
+///    lines and its text (Q70). Any other answer is a `Failed` for that
+///    finding, with the server's words, and it is not tried as a pull request
+///    comment.
+/// 4. A 401 stops the publication (`token_refused`). A request that got no
+///    answer, or an answer that is not a comment ID, may have made the
+///    comment: its finding is `Failed` with "the result is unknown", the
+///    publication stops, the rest are `Failed` with "not sent", and the next
+///    try reads the comments first and finds whatever did arrive.
 pub fn publish_findings(
     p: &Publication<'_>,
     findings: &[Finding],
     transport: &dyn Transport,
-) -> Result<Vec<(u64, Outcome)>, String> {
+) -> Result<Published, String> {
     let id = p.target.pull_request_id;
     let mut remote = read_comments(
         transport,
@@ -288,11 +358,18 @@ pub fn publish_findings(
     let code_url = p.instance.api_path("code-comments");
     let pr_url = p.instance.api_path("pull-request-comments");
     let mut results = Vec::with_capacity(findings.len());
-    let mut stopped = false;
+    let mut token_refused = false;
+    let mut stopped: Option<&str> = None;
+    let mut seen = std::collections::HashSet::new();
     for f in findings {
         let fid = f.id.0;
-        if stopped {
-            let reason = "not sent: an earlier request did not get an answer".to_owned();
+        if let Some(why) = stopped {
+            let reason = format!("not sent: {why}");
+            results.push((fid, Outcome::Failed { reason }));
+            continue;
+        }
+        if !seen.insert(fid) {
+            let reason = "this finding is listed twice: it is sent once".to_owned();
             results.push((fid, Outcome::Failed { reason }));
             continue;
         }
@@ -303,12 +380,8 @@ pub fn publish_findings(
         match marked.len() {
             0 => {}
             1 => {
-                results.push((
-                    fid,
-                    Outcome::Published {
-                        remote_id: marked[0].id.to_string(),
-                    },
-                ));
+                let remote_id = marked[0].id.to_string();
+                results.push((fid, Outcome::Published { remote_id }));
                 continue;
             }
             n => {
@@ -319,43 +392,36 @@ pub fn publish_findings(
             }
         }
         // The inline comment first, when the finding can be one.
-        let mut fallback = true;
         if let Some(body) = code_comment_body(&p.target, f, p.attempt) {
-            match transport.post_json(&code_url, p.token, &body.to_string()) {
-                Err(why) => {
-                    let reason = format!(
-                        "the result is unknown, publish again and Diffy checks first: {why}"
-                    );
-                    results.push((fid, Outcome::Failed { reason }));
-                    stopped = true;
+            match send(transport, &code_url, p.token, &body) {
+                Sent::Created(remote_id) => {
+                    results.push((fid, Outcome::Published { remote_id }));
                     continue;
                 }
-                Ok(r) => match r.status {
-                    200 => {
-                        results.push((
-                            fid,
-                            Outcome::Published {
-                                remote_id: r.body.trim().to_owned(),
-                            },
-                        ));
-                        continue;
-                    }
-                    401 => {
-                        return Err(
-                            "the server did not accept the token (401): add a new token".to_owned()
-                        );
-                    }
-                    406 => {} // it cannot place the comment: the fallback
-                    status => {
-                        let reason = format!("the server answered with the status {status}");
-                        results.push((fid, Outcome::Failed { reason }));
-                        fallback = false;
-                    }
-                },
+                Sent::Unknown(why) => {
+                    results.push((fid, unknown(&why)));
+                    stopped = Some("an earlier request did not get a clear answer");
+                    continue;
+                }
+                Sent::TokenRefused => {
+                    let reason =
+                        "the server did not accept the token (401): add a new token".to_owned();
+                    results.push((fid, Outcome::Failed { reason }));
+                    token_refused = true;
+                    stopped = Some("the server refused the token (401)");
+                    continue;
+                }
+                Sent::Status(406, answer) if cannot_place(&answer) => {} // the fallback
+                Sent::Status(status, answer) => {
+                    results.push((
+                        fid,
+                        Outcome::Failed {
+                            reason: status_reason(status, &answer),
+                        },
+                    ));
+                    continue;
+                }
             }
-        }
-        if !fallback {
-            continue;
         }
         let Some(body) = pull_request_comment_body(id, p.user_id, f, p.attempt) else {
             let reason =
@@ -363,33 +429,33 @@ pub fn publish_findings(
             results.push((fid, Outcome::Unsupported { reason }));
             continue;
         };
-        match transport.post_json(&pr_url, p.token, &body.to_string()) {
-            Err(why) => {
-                let reason =
-                    format!("the result is unknown, publish again and Diffy checks first: {why}");
-                results.push((fid, Outcome::Failed { reason }));
-                stopped = true;
+        match send(transport, &pr_url, p.token, &body) {
+            Sent::Created(remote_id) => results.push((fid, Outcome::Published { remote_id })),
+            Sent::Unknown(why) => {
+                results.push((fid, unknown(&why)));
+                stopped = Some("an earlier request did not get a clear answer");
             }
-            Ok(r) => match r.status {
-                200 => results.push((
+            Sent::TokenRefused => {
+                let reason =
+                    "the server did not accept the token (401): add a new token".to_owned();
+                results.push((fid, Outcome::Failed { reason }));
+                token_refused = true;
+                stopped = Some("the server refused the token (401)");
+            }
+            Sent::Status(status, answer) => {
+                results.push((
                     fid,
-                    Outcome::Published {
-                        remote_id: r.body.trim().to_owned(),
+                    Outcome::Failed {
+                        reason: status_reason(status, &answer),
                     },
-                )),
-                401 => {
-                    return Err(
-                        "the server did not accept the token (401): add a new token".to_owned()
-                    );
-                }
-                status => {
-                    let reason = format!("the server answered with the status {status}");
-                    results.push((fid, Outcome::Failed { reason }));
-                }
-            },
+                ));
+            }
         }
     }
-    Ok(results)
+    Ok(Published {
+        results,
+        token_refused,
+    })
 }
 
 #[cfg(test)]
@@ -630,6 +696,15 @@ mod tests {
         }
     }
 
+    /// The outcomes only: most tests do not look at `token_refused`.
+    fn publish(
+        p: &Publication<'_>,
+        f: &[Finding],
+        t: &dyn Transport,
+    ) -> Result<Vec<(u64, Outcome)>, String> {
+        publish_findings(p, f, t).map(|r| r.results)
+    }
+
     fn ok(id: &str) -> Post {
         Ok((200, id.into()))
     }
@@ -657,7 +732,7 @@ mod tests {
     #[test]
     fn findings_are_published_as_inline_comments_with_the_token_after_reading_the_lists() {
         let (i, fake) = (instance(), Fake::new().code(vec![ok("101"), ok("102")]));
-        let got = publish_findings(
+        let got = publish(
             &publication(&i, "a1"),
             &[with_id(7, "a.rs"), with_id(8, "b.rs")],
             &fake,
@@ -710,7 +785,7 @@ mod tests {
             r#"[{"id":60,"content":"y\n\n<!-- diffy:f=8 a=a1 -->"}]"#.into(),
         );
         let i = instance();
-        let got = publish_findings(
+        let got = publish(
             &publication(&i, "a1"),
             &[with_id(7, "a.rs"), with_id(8, "b.rs"), with_id(9, "c.rs")],
             &fake,
@@ -750,7 +825,7 @@ mod tests {
             200,
             r#"[{"id":55,"content":"x\n\n<!-- diffy:f=7 a=a0 -->"}]"#.into(),
         );
-        publish_findings(&publication(&i, "a1"), &[with_id(7, "a.rs")], &other).unwrap();
+        publish(&publication(&i, "a1"), &[with_id(7, "a.rs")], &other).unwrap();
         assert_eq!(other.sent.borrow().len(), 1);
     }
 
@@ -759,7 +834,7 @@ mod tests {
         let mut fake = Fake::new();
         fake.code_list = (200, r#"[{"id":1,"content":"\n<!-- diffy:f=7 a=a1 -->"},{"id":2,"content":"\n<!-- diffy:f=7 a=a1 -->"}]"#.into());
         let i = instance();
-        let got = publish_findings(&publication(&i, "a1"), &[with_id(7, "a.rs")], &fake).unwrap();
+        let got = publish(&publication(&i, "a1"), &[with_id(7, "a.rs")], &fake).unwrap();
         match &got[0].1 {
             Outcome::Failed { reason } => assert!(reason.contains("2 comments"), "{reason}"),
             other => panic!("{other:?}"),
@@ -779,7 +854,7 @@ mod tests {
             .pr(vec![ok("900"), ok("901")]);
         let mut elsewhere = with_id(8, "b.rs");
         elsewhere.anchor.revision = "some-other-commit".into();
-        let got = publish_findings(
+        let got = publish(
             &publication(&i, "a1"),
             &[with_id(7, "a.rs"), elsewhere],
             &fake,
@@ -828,10 +903,11 @@ mod tests {
     #[test]
     fn another_status_is_a_failure_without_a_fallback_and_a_failed_fallback_is_a_failure() {
         let i = instance();
+        let hunk = "Comment range must be within a diff hunk";
         let fake = Fake::new()
-            .code(vec![Ok((500, String::new())), Ok((406, String::new()))])
+            .code(vec![Ok((500, String::new())), Ok((406, hunk.into()))])
             .pr(vec![Ok((500, String::new()))]);
-        let got = publish_findings(
+        let got = publish(
             &publication(&i, "a1"),
             &[with_id(7, "a.rs"), with_id(8, "b.rs")],
             &fake,
@@ -846,25 +922,82 @@ mod tests {
         assert_eq!(
             fake.urls().len(),
             3,
-            "a 500 is not retried as a pull request comment: 7 once, 8 inline then fallback"
+            "7 inline once (a 500 has no fallback); 8 inline, then its fallback"
         );
     }
 
     #[test]
-    fn a_401_stops_everything_and_a_dead_connection_stops_the_rest_as_unknown() {
+    fn only_a_placement_406_falls_back_and_any_other_406_is_seen() {
+        let i = instance();
+        for placement in [
+            "Comment range must be within a diff hunk",
+            "Comment range is outside the file",
+            "Comment path must refer to a text file at the specified commit",
+        ] {
+            let fake = Fake::new()
+                .code(vec![Ok((406, placement.into()))])
+                .pr(vec![ok("900")]);
+            let got = publish(&publication(&i, "a1"), &[with_id(7, "a.rs")], &fake).unwrap();
+            assert_eq!(
+                got[0].1,
+                Outcome::Published {
+                    remote_id: "900".into()
+                },
+                "{placement}"
+            );
+        }
+        // These 406 answers are bugs of Diffy or of its input: no pull request comment.
+        for bug in [
+            "A full commit hash is required",
+            "Commit does not exist in the comment project",
+            "Pull request must belong to the comment project",
+            "Comment commit must be one of the comparison commits",
+            "Invalid comment range",
+            "",
+        ] {
+            let fake = Fake::new().code(vec![Ok((406, bug.into()))]);
+            let got = publish(&publication(&i, "a1"), &[with_id(7, "a.rs")], &fake).unwrap();
+            match &got[0].1 {
+                Outcome::Failed { reason } => {
+                    assert!(reason.contains("406") && reason.contains(bug), "{reason}")
+                }
+                other => panic!("{bug:?}: {other:?}"),
+            }
+            assert_eq!(fake.urls().len(), 1, "{bug:?}: no fallback");
+        }
+    }
+    #[test]
+    fn a_401_stops_the_run_and_keeps_what_was_done_and_a_dead_connection_stops_it_as_unknown() {
         let i = instance();
         let fake = Fake::new().code(vec![ok("1"), Ok((401, String::new()))]);
-        let e = publish_findings(
+        let done = publish_findings(
             &publication(&i, "a1"),
             &[with_id(7, "a"), with_id(8, "b"), with_id(9, "c")],
             &fake,
         )
-        .unwrap_err();
-        assert!(e.contains("401") && !e.contains("tok-1"), "{e}");
+        .unwrap();
+        assert!(done.token_refused);
+        assert_eq!(
+            done.results[0],
+            (
+                7,
+                Outcome::Published {
+                    remote_id: "1".into()
+                }
+            ),
+            "what was published stays known"
+        );
+        match (&done.results[1].1, &done.results[2].1) {
+            (Outcome::Failed { reason: a }, Outcome::Failed { reason: b }) => {
+                assert!(a.contains("401") && !a.contains("tok-1"), "{a}");
+                assert!(b.contains("not sent") && b.contains("401"), "{b}");
+            }
+            other => panic!("{other:?}"),
+        }
         assert_eq!(fake.sent.borrow().len(), 2, "finding 9 was not sent");
 
         let fake = Fake::new().code(vec![Err("timed out".into())]);
-        let got = publish_findings(
+        let got = publish(
             &publication(&i, "a1"),
             &[with_id(7, "a"), with_id(8, "b")],
             &fake,
@@ -882,7 +1015,6 @@ mod tests {
         }
         assert_eq!(fake.sent.borrow().len(), 1);
     }
-
     #[test]
     fn nothing_is_sent_when_the_lists_cannot_be_read() {
         let i = instance();
@@ -896,7 +1028,7 @@ mod tests {
             let mut fake = Fake::new().code(vec![ok("1")]);
             fake.code_list = code;
             fake.pr_list = pr;
-            assert!(publish_findings(&p, &[with_id(7, "a")], &fake).is_err());
+            assert!(publish(&p, &[with_id(7, "a")], &fake).is_err());
             assert!(fake.sent.borrow().is_empty(), "no POST without the lists");
         }
     }
@@ -907,7 +1039,7 @@ mod tests {
         let mut long = with_id(7, "a");
         long.notes = "x".repeat(MAX_CONTENT_LEN);
         let fake = Fake::new();
-        let got = publish_findings(&publication(&i, "a1"), &[long], &fake).unwrap();
+        let got = publish(&publication(&i, "a1"), &[long], &fake).unwrap();
         assert!(
             matches!(got[0].1, Outcome::Unsupported { .. }),
             "{:?}",
@@ -924,10 +1056,73 @@ mod tests {
                 })
             }
         }
-        let got = publish_findings(&publication(&i, "a1"), &[with_id(7, "a")], &ReadOnly).unwrap();
+        let got = publish(&publication(&i, "a1"), &[with_id(7, "a")], &ReadOnly).unwrap();
         match &got[0].1 {
             Outcome::Failed { reason } => assert!(reason.contains("cannot write"), "{reason}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_200_that_is_not_a_comment_id_is_unknown_and_never_posted_again_as_a_fallback() {
+        let i = instance();
+        // A page from a proxy, or JSON in place of a bare number.
+        for junk in [
+            "<html>login</html>",
+            "",
+            "\"101\"",
+            "{\"id\":101}",
+            "-5",
+            "12x",
+        ] {
+            let fake = Fake::new().code(vec![Ok((200, junk.into()))]);
+            let got = publish(
+                &publication(&i, "a1"),
+                &[with_id(7, "a"), with_id(8, "b")],
+                &fake,
+            )
+            .unwrap();
+            match (&got[0].1, &got[1].1) {
+                (Outcome::Failed { reason: a }, Outcome::Failed { reason: b }) => {
+                    assert!(
+                        a.contains("result is unknown") && a.contains("not with a comment ID"),
+                        "{junk:?}: {a}"
+                    );
+                    assert!(b.contains("not sent"), "{junk:?}: {b}");
+                }
+                other => panic!("{junk:?}: {other:?}"),
+            }
+            assert_eq!(
+                fake.urls().len(),
+                1,
+                "{junk:?}: the comment may exist, so no fallback and no more"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finding_listed_twice_is_sent_once() {
+        let i = instance();
+        let fake = Fake::new().code(vec![ok("101")]);
+        let got = publish(
+            &publication(&i, "a1"),
+            &[with_id(7, "a"), with_id(7, "a")],
+            &fake,
+        )
+        .unwrap();
+        assert_eq!(
+            got[0],
+            (
+                7,
+                Outcome::Published {
+                    remote_id: "101".into()
+                }
+            )
+        );
+        match &got[1].1 {
+            Outcome::Failed { reason } => assert!(reason.contains("listed twice"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fake.sent.borrow().len(), 1);
     }
 }
