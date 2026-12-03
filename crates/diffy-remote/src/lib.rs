@@ -66,6 +66,23 @@ impl Transport for UreqTransport {
             .map_err(|e| e.to_string())?;
         Ok(Response { status, body })
     }
+
+    fn post_json(&self, url: &str, token: &str, body: &str) -> Result<Response, String> {
+        let mut response = self
+            .agent
+            .post(url)
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Accept", "application/json")
+            .content_type("application/json")
+            .send(body)
+            .map_err(|e| e.to_string())?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| e.to_string())?;
+        Ok(Response { status, body })
+    }
 }
 
 /// The OS credential store, or any `keyring-core` store (the tests use the

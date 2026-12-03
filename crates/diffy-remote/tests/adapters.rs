@@ -29,6 +29,24 @@ fn serve(replies: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>, thread::Join
                 }
                 head.extend_from_slice(&buf[..n]);
             }
+            // A POST has a body after the head: read it by its Content-Length.
+            let split = head
+                .windows(4)
+                .position(|w| w == b"\r\n\r\n")
+                .map_or(head.len(), |i| i + 4);
+            let text = String::from_utf8_lossy(&head[..split]).to_ascii_lowercase();
+            let want: usize = text
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0);
+            while head.len() < split + want {
+                let n = s.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                head.extend_from_slice(&buf[..n]);
+            }
             log.lock()
                 .unwrap()
                 .push(String::from_utf8_lossy(&head).to_string());
@@ -202,4 +220,74 @@ fn a_body_that_ends_early_is_an_error_without_the_token() {
         .expect("a short body must be an error");
     server.join().unwrap();
     assert!(!e.contains("secret-token-xyz"), "{e}");
+}
+
+#[test]
+fn a_json_post_sends_the_token_the_type_and_the_exact_body() {
+    let (url, seen, server) = serve(vec![http("200 OK", "", "74")]);
+    let body = r#"{"content":"a \"quoted\" note\n\n<!-- diffy:f=7 a=a1 -->"}"#;
+    let r = UreqTransport::new()
+        .post_json(&format!("{url}/~api/code-comments"), "tok-123", body)
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!((r.status, r.body.as_str()), (200, "74"));
+    let req = seen.lock().unwrap()[0].clone();
+    let lower = req.to_ascii_lowercase();
+    assert!(
+        lower.starts_with("post /~api/code-comments http/1.1"),
+        "{req}"
+    );
+    assert!(lower.contains("authorization: bearer tok-123"), "{req}");
+    assert!(lower.contains("content-type: application/json"), "{req}");
+    assert!(req.ends_with(body), "the body is sent as it is: {req}");
+}
+
+#[test]
+fn a_406_on_a_post_is_an_answer_and_a_redirect_is_not_followed() {
+    let (url, _, server) = serve(vec![http(
+        "406 Not Acceptable",
+        "",
+        "Comment range must be within a diff hunk",
+    )]);
+    let r = UreqTransport::new()
+        .post_json(&format!("{url}/x"), "t", "{}")
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (406, "Comment range must be within a diff hunk")
+    );
+    // A redirect of a POST would send the token and the body to another host.
+    let (url, seen, server) = serve(vec![http(
+        "307 Temporary Redirect",
+        "Location: http://127.0.0.1:1/x\r\n",
+        "",
+    )]);
+    let r = UreqTransport::new()
+        .post_json(&format!("{url}/x"), "t", "{}")
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(r.status, 307);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_post_to_nowhere_is_an_error_without_the_token_or_the_body() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let e = UreqTransport::new()
+        .post_json(
+            &format!("http://127.0.0.1:{port}/x"),
+            "secret-token-xyz",
+            r#"{"content":"secret-body-abc"}"#,
+        )
+        .err()
+        .expect("the connection must fail");
+    assert!(
+        !e.contains("secret-token-xyz") && !e.contains("secret-body-abc"),
+        "{e}"
+    );
 }
