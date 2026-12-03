@@ -3,6 +3,7 @@ import {
   addProblem,
   describeOpened,
   describePullRequest,
+  hasNextPage,
   describeServer,
   listProblem,
   listSummary,
@@ -75,6 +76,12 @@ describe("pull request list text", () => {
     expect(listSummary(PULL_REQUEST_PAGE)).toBe(
       "The first 100 pull requests are shown. More may exist.",
     );
+    // A later page says which ones, and a page past the end says so.
+    expect(listSummary(3, 100)).toBe("Pull requests 101 to 103.");
+    expect(listSummary(PULL_REQUEST_PAGE, 100)).toBe("Pull requests 101 to 200. More may exist.");
+    expect(listSummary(0, 100)).toBe("No more pull requests.");
+    expect(hasNextPage(99)).toBe(false);
+    expect(hasNextPage(100)).toBe(true);
   });
 });
 

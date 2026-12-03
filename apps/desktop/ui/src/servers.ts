@@ -39,7 +39,7 @@ export interface PullRequestInfo {
   open: boolean;
 }
 
-/** The most pull requests that one page has. The page shows only the first. */
+/** The most pull requests that one page has. */
 export const PULL_REQUEST_PAGE = 100;
 
 export function describePullRequest(p: PullRequestInfo): string {
@@ -53,13 +53,22 @@ export function listProblem(server: string, project: string): string | null {
   return null;
 }
 
-/** The line under the list: how many, and that only the first page is shown. */
-export function listSummary(count: number): string {
-  if (count === 0) return "No pull request found.";
-  const noun = count === 1 ? "pull request" : "pull requests";
-  return count >= PULL_REQUEST_PAGE
-    ? `The first ${count} pull requests are shown. More may exist.`
-    : `${count} ${noun}.`;
+/** A full page may be followed by another one. */
+export function hasNextPage(count: number): boolean {
+  return count >= PULL_REQUEST_PAGE;
+}
+
+/** The line under the list: how many, which ones, and that more may exist. */
+export function listSummary(count: number, offset = 0): string {
+  if (count === 0) return offset === 0 ? "No pull request found." : "No more pull requests.";
+  const more = hasNextPage(count) ? " More may exist." : "";
+  if (offset === 0) {
+    const noun = count === 1 ? "pull request" : "pull requests";
+    return hasNextPage(count)
+      ? `The first ${count} pull requests are shown.${more}`
+      : `${count} ${noun}.`;
+  }
+  return `Pull requests ${offset + 1} to ${offset + count}.${more}`;
 }
 
 /** The two commits that a pull request is reviewed between (from Rust). */

@@ -63,6 +63,13 @@ def make_stub(theme=""):
       // window.__delay maps a command to a delay in ms, so a test can close a dialog while a reply is on its way.
       if (window.__delay && window.__delay[cmd]) await new Promise((r) => setTimeout(r, window.__delay[cmd]));
       if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
+      // window.__pages: the list has a full first page (100), a short second one (3) and then nothing.
+      // With window.__pagesFull the second page is full too, so a third one is asked for and is empty.
+      if (cmd === 'list_onedev_pull_requests' && window.__pages) {
+        const off = (args && args.input && args.input.offset) || 0;
+        const n = off === 0 ? 100 : (off === 100 ? (window.__pagesFull ? 100 : 3) : 0);
+        return Array.from({ length: n }, (_, i) => ({ number: 1000 - off - i, title: 'Change ' + (off + i + 1), open: true }));
+      }
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };
