@@ -132,6 +132,11 @@ impl InstanceUrl {
     fn api(&self, path: &str) -> String {
         format!("{}/~api/{path}", self.0)
     }
+
+    /// The URL of an API path of this instance, for example `pulls/74/updates`.
+    pub fn api_path(&self, path: &str) -> String {
+        self.api(path)
+    }
 }
 
 pub struct Response {
@@ -144,6 +149,13 @@ pub struct Response {
 /// error string must not contain the token.
 pub trait Transport {
     fn get(&self, url: &str, token: &str) -> Result<Response, String>;
+
+    /// An HTTP POST of a JSON body with the token: a write to the server. The
+    /// default cannot send, so a transport that only reads (a test fake, or
+    /// code that was never given the right to write) cannot publish by chance.
+    fn post_json(&self, _url: &str, _token: &str, _body: &str) -> Result<Response, String> {
+        Err("this transport cannot write to a server".into())
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1251,5 +1263,23 @@ mod tests {
             updates_url(&i, 74),
             "https://h.example/od/~api/pulls/74/updates"
         );
+    }
+
+    #[test]
+    fn a_transport_that_only_reads_cannot_write() {
+        struct ReadOnly;
+        impl Transport for ReadOnly {
+            fn get(&self, _: &str, _: &str) -> Result<Response, String> {
+                Ok(Response {
+                    status: 200,
+                    body: String::new(),
+                })
+            }
+        }
+        let e = ReadOnly
+            .post_json("https://h/x", "tok", "{}")
+            .err()
+            .unwrap();
+        assert!(e.contains("cannot write") && !e.contains("tok"), "{e}");
     }
 }
