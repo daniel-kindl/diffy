@@ -7,8 +7,8 @@
 use crate::sessions::{Db, db_path};
 use diffy_providers::onedev::{
     Accounts, AddError, CredentialStore, InstanceUrl, ListState, MAX_PAGE_SIZE, Transport,
-    UrlError, list_url, number_lookup_url, pull_request_id, pull_requests_from_json,
-    revision_points, updates_url,
+    UrlError, list_url, number_lookup_url, pull_request_id, pull_request_target,
+    pull_requests_from_json, revision_points, updates_url, user_id,
 };
 use diffy_remote::{KeyringStore, UreqTransport};
 use diffy_storage::instances::{self, Instance};
@@ -266,15 +266,31 @@ pub struct PullRequestRevisions {
     pub head: String,
 }
 
-/// Ask the server for the head and the target head of the latest update of a
-/// pull request. OneDev's calls take the internal ID, so the number is looked
-/// up first (two requests). The sign-out rules are those of the list.
-pub fn pull_request_points_in(
+/// What the server says about a pull request, with the token that was used.
+/// It has no `Debug`, so the token cannot be printed by chance.
+pub struct Resolved {
+    pub instance: InstanceUrl,
+    pub token: String,
+    pub pull_request_id: u64,
+    /// The target project, only when asked for (`with_user`).
+    pub project_id: Option<u64>,
+    /// The ID of the signed-in user, only when asked for (`with_user`).
+    pub user_id: Option<u64>,
+    pub points: diffy_providers::onedev::RevisionPoints,
+}
+
+/// Ask the server about a pull request: its ID (OneDev's calls take the
+/// internal ID, so the number is looked up first) and the head and the target
+/// head of its latest update. With `with_user` it also reads the target project
+/// and the ID of the signed-in user, which a publication needs (three requests
+/// instead of two). The sign-out rules are those of the list.
+pub fn resolve_in(
     db: &Path,
     input: &PullRequestRef,
+    with_user: bool,
     transport: &dyn Transport,
     store: &dyn CredentialStore,
-) -> Result<diffy_providers::onedev::RevisionPoints, String> {
+) -> Result<Resolved, String> {
     let instance = InstanceUrl::parse(&input.url).map_err(|e| add_message(&AddError::Url(e)))?;
     let conn = connect(db)?;
     let known = instances::list(&conn).map_err(|e| e.to_string())?;
@@ -290,14 +306,24 @@ pub fn pull_request_points_in(
         .map_err(|e| add_message(&AddError::Store(e)))?
         .ok_or("the server has no token: add it again in the Servers dialog")?;
     let body = get_ok(&conn, &instance, &lookup, &token, transport)?;
-    let id = pull_request_id(&body, input.number)
-        .map_err(|_| "the answer of the server is not a list of pull requests".to_owned())?
-        .ok_or_else(|| {
-            format!(
-                "there is no pull request #{} in {}",
-                input.number, input.project
-            )
-        })?;
+    let not_a_list = || "the answer of the server is not a list of pull requests".to_owned();
+    let missing = || {
+        format!(
+            "there is no pull request #{} in {}",
+            input.number, input.project
+        )
+    };
+    let (id, project_id) = if with_user {
+        let t = pull_request_target(&body, input.number)
+            .map_err(|_| not_a_list())?
+            .ok_or_else(missing)?;
+        (t.id, Some(t.project_id))
+    } else {
+        let id = pull_request_id(&body, input.number)
+            .map_err(|_| not_a_list())?
+            .ok_or_else(missing)?;
+        (id, None)
+    };
     let body = get_ok(
         &conn,
         &instance,
@@ -307,10 +333,40 @@ pub fn pull_request_points_in(
     )?;
     let points = revision_points(&body)
         .map_err(|_| "the pull request has no update that Diffy can read".to_owned())?;
+    let user_id = if with_user {
+        let body = get_ok(
+            &conn,
+            &instance,
+            &instance.api_path("users/me"),
+            &token,
+            transport,
+        )?;
+        Some(user_id(&body).map_err(|_| "the answer of the server has no user ID".to_owned())?)
+    } else {
+        None
+    };
     if !was_signed_in {
         instances::set_signed_in(&conn, instance.as_str(), true).map_err(|e| e.to_string())?;
     }
-    Ok(points)
+    Ok(Resolved {
+        instance,
+        token,
+        pull_request_id: id,
+        project_id,
+        user_id,
+        points,
+    })
+}
+
+/// Ask the server for the head and the target head of the latest update of a
+/// pull request (two requests).
+pub fn pull_request_points_in(
+    db: &Path,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<diffy_providers::onedev::RevisionPoints, String> {
+    resolve_in(db, input, false, transport, store).map(|r| r.points)
 }
 
 /// A full commit id: 40 hex digits (SHA-1) or 64 (SHA-256).

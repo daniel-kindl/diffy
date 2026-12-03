@@ -690,6 +690,50 @@ pub fn updates_url(instance: &InstanceUrl, id: u64) -> String {
     instance.api(&format!("pulls/{id}/updates"))
 }
 
+/// A pull request as the publication needs it: its internal ID and the ID of
+/// its target project (the project that a comment belongs to).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PullRequestTarget {
+    pub id: u64,
+    pub project_id: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TargetJson {
+    id: u64,
+    number: u64,
+    target_project_id: u64,
+}
+
+/// Read the answer of [`number_lookup_url`] for the ID and the target project
+/// of the pull request with this number (`targetProjectId` is a field of the
+/// recorded Q49 object). `None` means that no entry has this number.
+pub fn pull_request_target(
+    json: &str,
+    number: u64,
+) -> Result<Option<PullRequestTarget>, serde_json::Error> {
+    let list: Vec<TargetJson> = serde_json::from_str(json)?;
+    Ok(list
+        .iter()
+        .find(|p| p.number == number)
+        .map(|p| PullRequestTarget {
+            id: p.id,
+            project_id: p.target_project_id,
+        }))
+}
+
+#[derive(Deserialize)]
+struct UserIdJson {
+    id: u64,
+}
+
+/// The ID of the user in the answer of `GET /~api/users/me` (the Q49 record has
+/// `id` and `name`). A comment of a user needs it (`PullRequestCommentResource`).
+pub fn user_id(json: &str) -> Result<u64, serde_json::Error> {
+    Ok(serde_json::from_str::<UserIdJson>(json)?.id)
+}
+
 #[derive(Deserialize)]
 struct IdJson {
     id: u64,
@@ -1281,5 +1325,28 @@ mod tests {
             .err()
             .unwrap();
         assert!(e.contains("cannot write") && !e.contains("tok"), "{e}");
+    }
+
+    #[test]
+    fn the_target_project_and_the_user_are_read_from_the_recorded_shapes() {
+        // The Q49 object has id 74, number 5 and targetProjectId 8; users/me has id and name.
+        let json =
+            r#"[{"id":74,"number":5,"status":"OPEN","targetProjectId":8,"sourceProjectId":9}]"#;
+        assert_eq!(
+            pull_request_target(json, 5).unwrap(),
+            Some(PullRequestTarget {
+                id: 74,
+                project_id: 8
+            })
+        );
+        assert_eq!(pull_request_target(json, 6).unwrap(), None);
+        assert!(
+            pull_request_target(r#"[{"id":1,"number":5}]"#, 5).is_err(),
+            "no target project"
+        );
+        assert!(pull_request_target("{}", 5).is_err());
+        assert_eq!(user_id(r#"{"id":2,"name":"ada"}"#).unwrap(), 2);
+        assert!(user_id(r#"{"name":"ada"}"#).is_err());
+        assert!(user_id("[]").is_err());
     }
 }

@@ -3,6 +3,7 @@ mod intraline;
 mod ipc;
 mod live;
 mod profiles;
+mod publish;
 mod remote;
 mod review;
 mod revisions;
@@ -266,6 +267,8 @@ fn run_app(launch: cli::Launch) {
             remote::remove_instance,
             remote::list_onedev_pull_requests,
             remote::onedev_pull_request_revisions,
+            publish::preview_onedev_publication,
+            publish::publish_to_onedev,
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,
