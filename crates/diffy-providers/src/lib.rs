@@ -4,6 +4,7 @@
 
 pub mod github;
 pub mod onedev;
+pub mod onedev_publish;
 
 use diffy_review::Finding;
 
