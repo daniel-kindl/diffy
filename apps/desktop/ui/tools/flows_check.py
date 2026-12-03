@@ -366,6 +366,7 @@ SCENARIO = r"""
     const summary1 = $('prs-status').textContent;
     await type($('prs-project'), 'other/proj');   // the form changes after the list
     $('prs-open-only').click(); await sleep(200);
+    $('prs-next').focus();                         // a real click focuses the button first
     $('prs-next').click(); await sleep(800);
     const c = lastCall('list_onedev_pull_requests').input;
     const ok = first === 100 && nextOn && prevOff && summary1.includes('More may exist')
@@ -375,10 +376,12 @@ SCENARIO = r"""
     return ok || JSON.stringify(c) + ' / ' + first + ' ' + nextOn + ' ' + prevOff + ' / ' + $('prs-status').textContent + ' / focus ' + (document.activeElement && document.activeElement.id);
   });
   await step('Previous page goes back to the first page', async () => {
+    $('prs-prev').focus();
     $('prs-prev').click(); await sleep(800);
     const c = lastCall('list_onedev_pull_requests').input;
-    return (c.offset === 0 && c.project === 'team/app' && $('prs-list').children.length === 100 && $('prs-prev').disabled && !$('prs-next').disabled)
-      || JSON.stringify(c) + ' / ' + $('prs-list').children.length;
+    return (c.offset === 0 && c.project === 'team/app' && $('prs-list').children.length === 100 && $('prs-prev').disabled && !$('prs-next').disabled
+      && document.activeElement === $('prs-list-button'))
+      || JSON.stringify(c) + ' / ' + $('prs-list').children.length + ' / focus ' + (document.activeElement && document.activeElement.id);
   });
   await step('a new list starts at the first page with the form values', async () => {
     $('prs-next').click(); await sleep(800);
@@ -388,6 +391,45 @@ SCENARIO = r"""
     window.__pages = false;
     await type($('prs-project'), 'team/app');
     return (second === 100 && c.offset === 0 && c.project === 'other/proj') || second + ' / ' + JSON.stringify(c);
+  });
+  await step('a page past the end says so, and an error after Next keeps Previous', async () => {
+    window.__pages = true; window.__pagesFull = true;
+    await type($('prs-project'), 'team/app');
+    $('prs-list-button').click(); await sleep(800);
+    $('prs-next').click(); await sleep(800);                        // offset 100: a full page
+    const page2 = $('prs-list').children.length;
+    $('prs-next').click(); await sleep(800);                        // offset 200: empty
+    const past = $('prs-status').textContent;
+    const pastOk = page2 === 100 && past === 'No more pull requests.' && $('prs-next').disabled && !$('prs-prev').disabled;
+    $('prs-prev').click(); await sleep(800);                        // back to offset 100
+    window.__fail = ['list_onedev_pull_requests'];
+    $('prs-next').click(); await sleep(800);                        // an error at offset 200
+    window.__fail = [];
+    const err = $('prs-status').textContent;
+    const errOk = err.includes('a test') && $('prs-next').disabled && !$('prs-prev').disabled && $('prs-list').children.length === 0;
+    window.__pages = false; window.__pagesFull = false;
+    return (pastOk && errOk) || page2 + ' / ' + past + ' / ' + err;
+  });
+  await step('a request that ends does not take the focus from the project field', async () => {
+    $('prs-project').focus();
+    $('prs-form').requestSubmit(); await sleep(800);
+    return document.activeElement === $('prs-project') || 'focus ' + (document.activeElement && document.activeElement.id);
+  });
+  await step('Open on the second page asks for the project of the list, not the form', async () => {
+    window.__pages = true;
+    await type($('prs-project'), 'team/app');
+    $('prs-list-button').click(); await sleep(800);
+    $('prs-next').click(); await sleep(800);                        // page 2: 3 items
+    await type($('prs-project'), 'other/proj');                     // the form changes
+    const before = called('onedev_pull_request_revisions').length;
+    $('prs-list').querySelector('button').click(); await sleep(1500);
+    const a = lastCall('onedev_pull_request_revisions');
+    const ok = called('onedev_pull_request_revisions').length === before + 1 && a.input.project === 'team/app' && a.input.number === 900;
+    window.__pages = false;
+    // The dialog closed after the open: open it again for the next step.
+    $('prs-open').click(); await sleep(600);
+    await type($('prs-project'), 'team/app');
+    return ok || JSON.stringify(a);
   });
   await step('Open on a listed pull request asks for its commits, compares them and closes the dialog', async () => {
     $('prs-list-button').click(); await sleep(800);

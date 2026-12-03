@@ -1800,9 +1800,19 @@ function requestPrs(
       if (seq !== prsSeq) return;
       if (prsListButton) prsListButton.disabled = false;
       if (prsPrev) prsPrev.disabled = offset === 0;
-      // The button that was used keeps the focus unless it is off now.
-      const target = focusAfter && !focusAfter.disabled ? focusAfter : prsListButton;
-      target?.focus();
+      // A disabled button loses the focus, so the button that was used gets it
+      // back (or the List button when that one is off now). The focus is moved
+      // only when it is lost: a person who pressed Enter in the project field,
+      // or went to another control while the reply was on its way, keeps it.
+      const active = document.activeElement;
+      const lost =
+        !active ||
+        active === document.body ||
+        (active instanceof HTMLButtonElement && active.disabled);
+      if (lost) {
+        const target = focusAfter && !focusAfter.disabled ? focusAfter : prsListButton;
+        target?.focus();
+      }
       // A 401 signs the server out and a good answer signs it in again.
       refreshPrsServers();
     });
