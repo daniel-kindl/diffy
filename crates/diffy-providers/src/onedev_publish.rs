@@ -17,8 +17,11 @@ use crate::onedev::with_marker;
 use diffy_review::{Category, Finding, Severity};
 use serde_json::{Value, json};
 
-/// OneDev cuts a comment at this length (`CodeComment.MAX_CONTENT_LEN`), so a
-/// longer text is refused here, not cut.
+/// The longest comment (`CodeComment.MAX_CONTENT_LEN` and the one of
+/// `EntityComment`). OneDev refuses a longer inline comment (`@Size`, which
+/// counts UTF-16 units) and cuts a longer pull request comment, so Diffy
+/// refuses both and never sends a cut text. The count here is in UTF-8 bytes,
+/// which is never smaller, so the check is stricter than the server's.
 pub const MAX_CONTENT_LEN: usize = 100_000;
 
 /// At most this many lines of the anchored text go into a pull request comment.
@@ -67,16 +70,21 @@ pub fn finding_text(f: &Finding) -> String {
     )
 }
 
-/// A Markdown code span around `text`, with a fence that is longer than any
-/// run of backticks inside it, so a path cannot end the span early.
-fn code_span(text: &str) -> String {
+/// The longest run of backticks in `text`.
+fn backtick_run(text: &str) -> usize {
     let mut longest = 0;
     let mut run = 0;
     for c in text.chars() {
         run = if c == '`' { run + 1 } else { 0 };
         longest = longest.max(run);
     }
-    let fence = "`".repeat(longest + 1);
+    longest
+}
+
+/// A Markdown code span around `text`, with a fence that is longer than any
+/// run of backticks inside it, so a path cannot end the span early.
+fn code_span(text: &str) -> String {
+    let fence = "`".repeat(backtick_run(text) + 1);
     let pad = if text.starts_with('`') || text.ends_with('`') {
         " "
     } else {
@@ -161,14 +169,19 @@ pub fn pull_request_comment_body(
         short
     );
     if let Some(text) = &a.text {
-        body.push_str(":\n");
-        for line in text.lines().take(MAX_QUOTED_LINES) {
-            body.push_str("\n> ");
-            body.push_str(line);
-        }
+        // The lines are code of the pull request author, and OneDev renders a
+        // comment as Markdown: a quote would turn `[t](url)` into a live link,
+        // `![](url)` into a fetched image and `# x` into a heading, under the
+        // reviewer's name. A fenced code block renders nothing. Its fence is
+        // longer than any run of backticks in the text, so the text cannot end
+        // the block.
+        let shown: Vec<&str> = text.lines().take(MAX_QUOTED_LINES).collect();
+        let fence = "`".repeat(backtick_run(text).max(2) + 1);
+        body.push_str(&format!(":\n\n{fence}\n{}", shown.join("\n")));
         if text.lines().count() > MAX_QUOTED_LINES {
-            body.push_str("\n> …");
+            body.push_str("\n…");
         }
+        body.push_str(&format!("\n{fence}"));
     }
     let content = with_marker(&body, &finding.id.0.to_string(), attempt)?;
     if content.len() > MAX_CONTENT_LEN {
@@ -285,13 +298,13 @@ mod tests {
         let content = body["content"].as_str().unwrap();
         assert_eq!(
             content,
-            "**major** security: Check the input.\n\n`src/lib.rs`, lines 10 to 12 (revision head12345678):\n\n> let a = 1;\n> let b = 2;\n> let c = 3;\n\n<!-- diffy:f=7 a=a1 -->"
+            "**major** security: Check the input.\n\n`src/lib.rs`, lines 10 to 12 (revision head12345678):\n\n```\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\n<!-- diffy:f=7 a=a1 -->"
         );
         // A single line, and a finding with no kept text.
         let one = pull_request_comment_body(74, 2, &finding("a.rs", 4..5, None), "a1").unwrap();
         let text = one["content"].as_str().unwrap();
         assert!(text.contains("`a.rs`, line 5 (revision"), "{text}");
-        assert!(!text.contains("\n> "), "no quote without text: {text}");
+        assert!(!text.contains("```"), "no code block without text: {text}");
     }
 
     #[test]
@@ -303,8 +316,8 @@ mod tests {
             .unwrap()
             .to_owned();
         assert!(content.contains("```we`ird``path```"), "{content}");
-        assert!(content.contains("> l20\n> …"), "{content}");
-        assert!(!content.contains("> l21"), "{content}");
+        assert!(content.contains("\nl20\n…\n```"), "{content}");
+        assert!(!content.contains("l21"), "{content}");
         // A path that starts or ends with a backtick gets a longer fence and a space.
         assert_eq!(code_span("`x"), "`` `x ``");
         assert_eq!(code_span("plain"), "`plain`");
@@ -327,5 +340,21 @@ mod tests {
             );
             assert_eq!(count_marked([c], "7", "a2"), Some(0), "another attempt");
         }
+    }
+
+    #[test]
+    fn the_quoted_code_is_a_fenced_block_that_renders_nothing() {
+        // Code of the pull request author that Markdown would turn into a link,
+        // an image, an unclosed comment and a closing fence.
+        let text = "[click](https://evil.example)\n![i](https://evil.example/x.png)\n<!-- unclosed\n```\n# a heading";
+        let f = finding("src/a.rs", 0..5, Some(text));
+        let c = pull_request_comment_body(1, 1, &f, "a1").unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // The text has a run of three backticks, so the fence has four.
+        let expected_tail = "````\n[click](https://evil.example)\n![i](https://evil.example/x.png)\n<!-- unclosed\n```\n# a heading\n````\n\n<!-- diffy:f=7 a=a1 -->";
+        assert!(c.ends_with(expected_tail), "{c}");
+        assert_eq!(count_marked([c.as_str()], "7", "a1"), Some(1));
     }
 }
