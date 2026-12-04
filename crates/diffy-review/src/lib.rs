@@ -216,8 +216,9 @@ pub struct Finding {
     pub category: Category,
     pub notes: String,
     pub resolved: bool,
-    /// The finding of an earlier review that this finding was carried from, as
-    /// `<review id>#<finding id>`. `None` for a finding that was made here.
+    /// The origin of a carried finding: the first finding of the chain that it
+    /// was carried from, as `<review id>#<finding id>`. `None` for a finding
+    /// that was made here.
     pub carried_from: Option<String>,
 }
 

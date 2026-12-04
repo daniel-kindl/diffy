@@ -771,7 +771,7 @@ SCENARIO = r"""
     const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
     const items = Array.from($('publish-list').children).map((li) => li.textContent);
     const ok = boxes.length === 2 && boxes[0].checked && !boxes[1].checked
-      && !items[0].includes('earlier commits') && items[1].includes('From earlier commits. It can already be on OneDev.')
+      && !items[0].includes('earlier commits') && items[1].includes('From earlier commits. Outdated: its lines changed or its file is gone. It can already be on OneDev.')
       && $('publish-choice').textContent === '1 finding will be sent.';
     return ok || items.join(' | ') + ' / ' + $('publish-choice').textContent;
   });

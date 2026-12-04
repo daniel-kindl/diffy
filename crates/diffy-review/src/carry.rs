@@ -30,7 +30,8 @@ pub struct CarryCounts {
     pub skipped: usize,
 }
 
-/// The key that a carried finding keeps: the review and the finding it came from.
+/// The key of a finding in a review: the review and the finding ID. A carried
+/// finding keeps the key of the first finding of its chain (its origin).
 pub fn carried_key(review: &RepositoryId, id: FindingId) -> String {
     format!("{}#{}", review.0, id.0)
 }
@@ -47,9 +48,30 @@ fn mapped(anchor: &Anchor, source: &CarrySource) -> Option<(String, std::ops::Ra
 }
 
 impl ReviewSession {
+    /// Does this review already have the finding with the origin `key`: a copy
+    /// carried from it, or the finding itself when this review is its origin?
+    fn has_copy_of(&self, key: &str) -> bool {
+        let findings = &self.review.findings;
+        if findings
+            .iter()
+            .any(|x| x.carried_from.as_deref() == Some(key))
+        {
+            return true;
+        }
+        let Some((review, id)) = key.rsplit_once('#') else {
+            return false;
+        };
+        review == self.repository.0
+            && id
+                .parse::<u64>()
+                .is_ok_and(|id| findings.iter().any(|x| x.id == FindingId(id)))
+    }
+
     /// Carry the findings `old` of the review `from` into this review, whose head
-    /// is `new_head`. `source` reads the files of one finding. A finding that was
-    /// carried before is skipped, so a second carry adds nothing. Each carried
+    /// is `new_head`. `source` reads the files of one finding. A carried finding
+    /// keeps the key of its origin. A finding is skipped when this review already
+    /// has a copy of its origin, or is its origin: a second carry adds nothing,
+    /// and a head that goes back gets no second copy of its own findings. Each carried
     /// finding gets a new ID and keeps its severity, category, notes and resolved
     /// mark.
     pub fn carry_findings(
@@ -61,13 +83,13 @@ impl ReviewSession {
     ) -> CarryCounts {
         let mut counts = CarryCounts::default();
         for f in old {
-            let key = carried_key(from, f.id);
-            if self
-                .review
-                .findings
-                .iter()
-                .any(|x| x.carried_from.as_deref() == Some(key.as_str()))
-            {
+            // The key of the first finding of the chain: a finding that was
+            // carried before keeps the key of its origin.
+            let key = f
+                .carried_from
+                .clone()
+                .unwrap_or_else(|| carried_key(from, f.id));
+            if self.has_copy_of(&key) {
                 counts.skipped += 1;
                 continue;
             }
@@ -286,6 +308,66 @@ mod tests {
         let gone = CarrySource::default();
         carry(&mut new, &old_review(None), gone);
         assert_eq!(new.findings()[0].anchor.text, None);
+    }
+
+    #[test]
+    fn a_carried_finding_keeps_the_key_of_its_origin_and_does_not_go_back_to_it() {
+        let a = RepositoryId(OLD.into());
+        let same = src(b"a\nb\nc\n", Some("f.txt"), Some(b"a\nb\nc\n"));
+        // A to B: the key is the finding of A.
+        let old = old_review(Some("b\nc"));
+        let mut b = session("h2");
+        b.carry_findings(&a, old.findings(), "h2", |_| same.clone());
+        assert_eq!(
+            b.findings()[0].carried_from.as_deref(),
+            Some("/repo@b1..h1#0")
+        );
+        // B to C: the key stays the one of A, not of B.
+        let mut c = session("h3");
+        let to_c = c.carry_findings(b.repository(), b.findings(), "h3", |_| same.clone());
+        assert_eq!(to_c.moved, 1);
+        assert_eq!(
+            c.findings()[0].carried_from.as_deref(),
+            Some("/repo@b1..h1#0")
+        );
+        // B back to A: A is the origin and has finding 0, so nothing is added.
+        let mut back = ReviewSession::from_parts(crate::SessionParts {
+            repository: a.clone(),
+            ..old.to_parts()
+        });
+        let before = back.clone();
+        let again = back.carry_findings(b.repository(), b.findings(), "h1", |_| same.clone());
+        assert_eq!(
+            again,
+            CarryCounts {
+                moved: 0,
+                outdated: 0,
+                skipped: 1
+            }
+        );
+        assert_eq!(back, before);
+        // A key without a finding ID, or with an ID that the origin does not have,
+        // is no copy of a finding of the origin.
+        let mut odd = b.to_parts();
+        odd.findings[0].carried_from = Some(format!("{}#x", a.0));
+        let odd = ReviewSession::from_parts(odd);
+        let mut fresh = before.clone();
+        assert_eq!(
+            fresh
+                .carry_findings(odd.repository(), odd.findings(), "h1", |_| same.clone())
+                .moved,
+            1
+        );
+        let mut gone = b.to_parts();
+        gone.findings[0].carried_from = Some(format!("{}#9", a.0));
+        let gone = ReviewSession::from_parts(gone);
+        let mut fresh = before.clone();
+        assert_eq!(
+            fresh
+                .carry_findings(gone.repository(), gone.findings(), "h1", |_| same.clone())
+                .moved,
+            1
+        );
     }
 
     #[test]

@@ -187,6 +187,9 @@ pub struct PreviewFinding {
     /// does not find a copy that the earlier review published. The page leaves it
     /// unchosen, so it is not posted twice by accident.
     pub carried: bool,
+    /// A carried finding that stayed on the earlier commits: its lines changed or
+    /// its file is gone. The same rule as the findings list.
+    pub outdated: bool,
 }
 
 /// What the user may do about the review of the pull request itself (Q71).
@@ -333,6 +336,7 @@ pub fn preview_in(
             digest: digest_of(f),
             inline: code_comment_body(&target, f, PREVIEW_ID).is_some(),
             carried: f.carried_from.is_some(),
+            outdated: crate::review::carried_off_head(f, Some(&current.head)),
         });
     }
     let review = review_state(&resolved, transport);
@@ -948,10 +952,19 @@ mod tests {
         let w = world();
         let mut carried = finding(8, &w.head, false);
         carried.carried_from = Some("/r@a..b#3".into());
-        let findings = [finding(7, &w.head, false), carried];
+        let mut outdated = finding(9, "an-older-commit", false);
+        outdated.carried_from = Some("/r@a..b#4".into());
+        let findings = [finding(7, &w.head, false), carried, outdated];
         let p = preview_in(&w.db, &pull(), &findings, &w.current, &w.server, &w.store).unwrap();
-        let shown: Vec<(u64, bool)> = p.findings.iter().map(|f| (f.id, f.carried)).collect();
-        assert_eq!(shown, vec![(7, false), (8, true)]);
+        let shown: Vec<(u64, bool, bool)> = p
+            .findings
+            .iter()
+            .map(|f| (f.id, f.carried, f.outdated))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![(7, false, false), (8, true, false), (9, true, true)]
+        );
     }
 
     #[test]

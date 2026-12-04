@@ -130,10 +130,10 @@ describe("open new commits", () => {
   it("says what is shown and how many findings moved or are outdated", () => {
     const now = { base: a.base, head: "c".repeat(40) };
     expect(describeCarried(5, { ...now, moved: 2, outdated: 1, skipped: 0 })).toBe(
-      "Showing pull request #5 at cccccccccccc. 2 findings moved to the new commits. 1 finding is outdated: its lines changed, so it stays on the earlier commits.",
+      "Showing pull request #5 at cccccccccccc. 2 findings moved to the new commits. 1 finding is outdated: its lines changed or its file is gone, so it stays on the earlier commits.",
     );
     expect(describeCarried(5, { ...now, moved: 1, outdated: 2, skipped: 0 })).toBe(
-      "Showing pull request #5 at cccccccccccc. 1 finding moved to the new commits. 2 findings are outdated: their lines changed, so they stay on the earlier commits.",
+      "Showing pull request #5 at cccccccccccc. 1 finding moved to the new commits. 2 findings are outdated: their lines changed or their files are gone, so they stay on the earlier commits.",
     );
     expect(describeCarried(5, { ...now, moved: 0, outdated: 0, skipped: 0 })).toBe(
       "Showing pull request #5 at cccccccccccc. There were no findings to move.",

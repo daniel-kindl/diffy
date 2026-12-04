@@ -49,7 +49,6 @@ pub(crate) fn replace_if(
     still: impl FnOnce(&RepoState) -> bool,
     before_replace: impl FnOnce(),
 ) -> Result<(), String> {
-    before_replace();
     let mut repo_guard = repository
         .lock()
         .map_err(|_| "the repository is locked".to_owned())?;
@@ -61,6 +60,9 @@ pub(crate) fn replace_if(
         Some(current) if current.root == new.root && still(current) => {}
         _ => return Err("the repository changed while the comparison opened".to_owned()),
     }
+    // Only a switch that goes ahead makes the jobs of the open comparison stale.
+    // It runs inside the lock, before the state is replaced.
+    before_replace();
     *repo_guard = Some(new);
     *open_guard = None;
     Ok(())
@@ -426,6 +428,25 @@ mod tests {
                 .unwrap()
                 .revisions
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn a_refused_switch_does_not_run_the_work_before_the_replacement() {
+        let (_d, repository, open) = fixture();
+        let new = {
+            let guard = repository.lock().unwrap();
+            guard
+                .as_ref()
+                .unwrap()
+                .compare_revisions("HEAD~1", "HEAD")
+                .unwrap()
+        };
+        let mut ran = false;
+        assert!(replace_if(&repository, &open, new, |_| false, || ran = true).is_err());
+        assert!(
+            !ran,
+            "the rename search of the open comparison is not cancelled"
         );
     }
 

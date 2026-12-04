@@ -960,7 +960,7 @@ interface Finding {
   resolved: boolean;
   /** Carried from the review of earlier commits (O-05). */
   carried: boolean;
-  /** A carried finding that stayed on the earlier commits: its lines changed. */
+  /** A carried finding that stayed on the earlier commits: its lines changed or its file is gone. */
   outdated: boolean;
 }
 

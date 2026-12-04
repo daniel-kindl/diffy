@@ -31,6 +31,7 @@ const f = (id: number, over: Partial<PreviewFinding> = {}): PreviewFinding => ({
   digest: `d${id}`,
   inline: true,
   carried: false,
+  outdated: false,
   ...over,
 });
 const preview: Preview = {
@@ -62,6 +63,9 @@ describe("publish text", () => {
     expect(carriedNote(f(1))).toBeNull();
     expect(carriedNote(f(2, { carried: true }))).toBe(
       "From earlier commits. It can already be on OneDev.",
+    );
+    expect(carriedNote(f(3, { carried: true, outdated: true }))).toBe(
+      "From earlier commits. Outdated: its lines changed or its file is gone. It can already be on OneDev.",
     );
   });
 

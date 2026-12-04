@@ -14,6 +14,9 @@ export interface PreviewFinding {
   /** Carried from the review of earlier commits (O-05). The marker check does not
    * find a copy that the earlier review published. */
   carried: boolean;
+  /** A carried finding that stayed on the earlier commits: its lines changed or
+   * its file is gone. The same rule as the findings list. */
+  outdated: boolean;
 }
 
 /** What the user may do about the review of the pull request itself (Q71). */
@@ -82,7 +85,9 @@ export function checkedAtFirst(f: PreviewFinding): boolean {
 
 /** The note shown next to a carried finding, or null. */
 export function carriedNote(f: PreviewFinding): string | null {
-  return f.carried ? "From earlier commits. It can already be on OneDev." : null;
+  if (!f.carried) return null;
+  const outdated = f.outdated ? " Outdated: its lines changed or its file is gone." : "";
+  return `From earlier commits.${outdated} It can already be on OneDev.`;
 }
 
 /** What the dialog says about the findings that are not offered. */

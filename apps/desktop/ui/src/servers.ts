@@ -122,10 +122,12 @@ export function describeCarried(number: number, r: NewCommits): string {
   const findings = (n: number) => (n === 1 ? "1 finding" : `${n} findings`);
   if (r.moved > 0) parts.push(`${findings(r.moved)} moved to the new commits.`);
   if (r.outdated === 1) {
-    parts.push("1 finding is outdated: its lines changed, so it stays on the earlier commits.");
+    parts.push(
+      "1 finding is outdated: its lines changed or its file is gone, so it stays on the earlier commits.",
+    );
   } else if (r.outdated > 1) {
     parts.push(
-      `${r.outdated} findings are outdated: their lines changed, so they stay on the earlier commits.`,
+      `${r.outdated} findings are outdated: their lines changed or their files are gone, so they stay on the earlier commits.`,
     );
   }
   if (r.skipped > 0) {

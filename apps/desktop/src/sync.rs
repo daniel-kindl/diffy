@@ -18,9 +18,11 @@ pub struct NewCommitsDto {
     pub head: String,
     /// Findings that moved onto the new lines.
     pub moved: usize,
-    /// Findings that stayed on the earlier commits, because their lines changed.
+    /// Findings that stayed on the earlier commits: their lines changed or their
+    /// file is gone, binary or not readable.
     pub outdated: usize,
-    /// Findings that the new review already had from an earlier carry.
+    /// Findings that the new review already has: a copy from an earlier carry,
+    /// or the finding itself when the new review is its origin.
     pub skipped: usize,
 }
 
@@ -57,6 +59,25 @@ pub fn open_new_commits_in(
     store: &dyn CredentialStore,
     before_replace: impl FnOnce(),
 ) -> Result<NewCommitsDto, String> {
+    let prepared = prepare(repository, db, input, transport, store)?;
+    finish(repository, open, prepared, before_replace)
+}
+
+/// What `prepare` read with no lock held.
+struct Prepared {
+    old_key: u64,
+    new: RepoState,
+    carry: crate::review::PreparedCarry,
+}
+
+/// Read the server, Git and the old review with no lock held. It writes nothing.
+fn prepare(
+    repository: &Mutex<Option<RepoState>>,
+    db: &Path,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<Prepared, String> {
     let old = snapshot(repository)?;
     let Some(shown) = old.revisions.clone() else {
         return Err("open the pull request first".into());
@@ -70,20 +91,48 @@ pub fn open_new_commits_in(
         ));
     }
     let new = old.compare_revisions(&now.base, &now.head)?;
-    // The findings are carried before the switch: a switch that fails leaves the
-    // open comparison, and a second try skips the findings that were carried.
-    let counts = crate::review::carry_findings(&old, &new)?;
-    let key = old.review_key;
+    let carry = crate::review::prepare_carry(&old, &new)?;
+    Ok(Prepared {
+        old_key: old.review_key,
+        new,
+        carry,
+    })
+}
+
+/// Carry the findings and switch the open comparison. The carry reloads the new
+/// review and saves it under the repository lock, as each other review write
+/// does. It is made before the switch: a switch that fails leaves the open
+/// comparison, and a second try skips the findings that were carried.
+fn finish(
+    repository: &Mutex<Option<RepoState>>,
+    open: &Open,
+    prepared: Prepared,
+    before_replace: impl FnOnce(),
+) -> Result<NewCommitsDto, String> {
+    let key = prepared.old_key;
+    let changed = || "the comparison changed while the new commits opened".to_owned();
+    let counts = {
+        let guard = repository
+            .lock()
+            .map_err(|_| "the repository is locked".to_owned())?;
+        if guard.as_ref().map(|r| r.review_key) != Some(key) {
+            return Err(changed());
+        }
+        crate::review::apply_carry(&prepared.new, prepared.carry)?
+    };
+    let Some(revisions) = prepared.new.revisions.clone() else {
+        return Err(changed());
+    };
     crate::revisions::replace_if(
         repository,
         open,
-        new,
+        prepared.new,
         |current| current.review_key == key,
         before_replace,
     )?;
     Ok(NewCommitsDto {
-        base: now.base,
-        head: now.head,
+        base: revisions.base,
+        head: revisions.head,
         moved: counts.moved,
         outdated: counts.outdated,
         skipped: counts.skipped,
@@ -462,15 +511,103 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_written_to_the_new_review_while_the_files_are_read_is_kept() {
+        let w = world();
+        let p = prepare(&w.repository, &w.db, &pull(), &w.server, &w.store).unwrap();
+        // A write to the new review after the files were read, before the save.
+        let (mut conn, mut session) = crate::review::load(&p.new).unwrap();
+        session.add_finding(
+            Anchor {
+                path: "move.txt".into(),
+                revision: w.new_head.clone(),
+                lines: 0..1,
+                text: None,
+            },
+            Severity::Nit,
+            Category::Docs,
+            "written meanwhile".into(),
+        );
+        diffy_storage::review_store::save(&mut conn, &session).unwrap();
+        let out = finish(&w.repository, &w.open, p, || {}).unwrap();
+        assert_eq!((out.moved, out.outdated), (2, 2));
+        let conn = diffy_storage::open(&w.db).unwrap();
+        let new =
+            diffy_storage::review_store::load(&conn, &review_id(&w, &w.new_head), &Baseline::Head)
+                .unwrap()
+                .unwrap();
+        let notes: Vec<&str> = new.findings().iter().map(|f| f.notes.as_str()).collect();
+        assert_eq!(
+            notes,
+            [
+                "written meanwhile",
+                "about move.txt",
+                "about edit.txt",
+                "about old.txt",
+                "about gone.txt"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_head_that_goes_back_gets_no_copy_and_its_review_does_not_change() {
+        let w = world();
+        let a = review_id(&w, &w.old_head);
+        let before = rows(&w, &a);
+        run(&w, || {}).unwrap();
+        // The head goes back to the old commit: A gets nothing from B.
+        *w.server.head.borrow_mut() = w.old_head.clone();
+        let out = run(&w, || {}).unwrap();
+        assert_eq!((out.moved, out.outdated, out.skipped), (0, 0, 4));
+        assert_eq!(pair(&w).1, w.old_head);
+        assert_eq!(rows(&w, &a), before);
+    }
+
+    #[test]
+    fn a_chain_of_heads_keeps_the_origin_and_a_second_carry_adds_nothing() {
+        let w = world();
+        run(&w, || {}).unwrap();
+        // A third head C after B.
+        fs::write(
+            w.root.join("move.txt"),
+            format!("top\nnew a\nnew b\n{}", lines(0..10)),
+        )
+        .unwrap();
+        git(&w.root, &["commit", "-q", "-am", "third head"]);
+        let c_head = git(&w.root, &["rev-parse", "HEAD"]);
+        *w.server.head.borrow_mut() = c_head.clone();
+        let out = run(&w, || {}).unwrap();
+        assert_eq!(out.moved + out.outdated, 4);
+        let c = review_id(&w, &c_head);
+        let after = rows(&w, &c);
+        let a = review_id(&w, &w.old_head);
+        let conn = diffy_storage::open(&w.db).unwrap();
+        let review = diffy_storage::review_store::load(&conn, &c, &Baseline::Head)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            review.findings()[0].carried_from,
+            Some(format!("{}#0", a.0)),
+            "the key is the one of A"
+        );
+        // Back to B, and carry into C again: nothing is added.
+        crate::revisions::compare_in(&w.repository, &w.open, &w.base, &w.new_head, || {}).unwrap();
+        let out = run(&w, || {}).unwrap();
+        assert_eq!((out.moved, out.outdated, out.skipped), (0, 0, 4));
+        assert_eq!(rows(&w, &c), after);
+    }
+
+    #[test]
     fn the_worktree_or_a_comparison_that_changed_meanwhile_is_refused() {
         let w = world();
-        // The comparison is replaced while the new commits are read: no switch.
-        let e = run(&w, || {
-            w.repository.lock().unwrap().as_mut().unwrap().review_key += 1;
-        })
-        .unwrap_err();
+        // The comparison is replaced while the new commits are read: nothing is
+        // carried, there is no switch, and the work before a switch does not run.
+        let p = prepare(&w.repository, &w.db, &pull(), &w.server, &w.store).unwrap();
+        w.repository.lock().unwrap().as_mut().unwrap().review_key += 1;
+        let count = sessions(&w);
+        let e = finish(&w.repository, &w.open, p, || panic!("no switch")).unwrap_err();
         assert!(e.contains("changed"), "{e}");
         assert_eq!(pair(&w).1, w.old_head);
+        assert_eq!(sessions(&w), count, "nothing is written");
         crate::revisions::worktree_in(&w.repository, &w.open, || {}).unwrap();
         let e = run(&w, || {}).unwrap_err();
         assert!(e.contains("open the pull request"), "{e}");
