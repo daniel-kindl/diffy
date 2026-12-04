@@ -1477,14 +1477,18 @@ const openFiles = document.getElementById("open-files") as HTMLButtonElement | n
 // Not `changeComparison`: that ends the pull request view and drops a running
 // read before Rust answers, and a cancel must change nothing. Rust tells the
 // page about a new pair with `diffy-changed` and `diffy-tabs-changed`, as for a
-// second diffy, so the reply only ends the pull request view.
+// second diffy, so the reply only ends what belonged to the tab that went away.
 openFiles?.addEventListener("click", () => {
   if (openFilesBusy || comparisonChangePending) return;
   openFilesBusy = true;
   updateComparisonControls();
   invoke<"opened" | "cancelled">("open_files")
     .then((result) => {
-      if (result === "opened") setOpenedPr(undefined);
+      if (result !== "opened") return;
+      // A new tab is active: as for a tab switch, the pull request view and
+      // the search for renames of the tab that went away are over.
+      setOpenedPr(undefined);
+      stopRenameSearch();
     })
     .catch((e: unknown) => fail(e, "the files"))
     .finally(() => {

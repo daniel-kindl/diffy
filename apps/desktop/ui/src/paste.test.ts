@@ -17,6 +17,7 @@ vi.mock("./editor", () => ({
 
 class FixtureElement extends EventTarget {
   value = "";
+  hidden = false;
   textContent = "";
   open = false;
   disabled = false;
@@ -63,6 +64,8 @@ const ids = [
   "paste-head",
   "paste-status",
   "open-files",
+  "pr-check",
+  "rev-cancel",
 ] as const;
 const elements = new Map<string, FixtureElement>();
 function element(id: (typeof ids)[number]) {
@@ -345,6 +348,37 @@ describe("open files", () => {
     expect(element("paste-open").disabled).toBe(false);
     reply.resolve("cancelled");
     await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+  });
+
+  it("only an opened pair ends the pull request view and the rename search, and Rust's event refreshes", async () => {
+    // As if a pull request is open and its rename search runs.
+    const pullRequestShown = () => {
+      element("pr-check").hidden = false;
+      element("rev-cancel").hidden = false;
+    };
+    for (const outcome of ["cancelled", "error"] as const) {
+      pullRequestShown();
+      const reply = deferOpenFiles();
+      element("open-files").click();
+      if (outcome === "error") reply.reject("no");
+      else reply.resolve(outcome);
+      await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+      expect([outcome, element("pr-check").hidden, element("rev-cancel").hidden]).toEqual([
+        outcome,
+        false,
+        false,
+      ]);
+    }
+    pullRequestShown();
+    const reply = deferOpenFiles();
+    const before = reads();
+    element("open-files").click();
+    reply.resolve("opened");
+    await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+    expect(element("pr-check").hidden).toBe(true);
+    expect(element("rev-cancel").hidden).toBe(true);
+    // The page reads the new pair when Rust says `diffy-changed`, not here too.
+    expect(reads()).toBe(before);
   });
 
   it("a cancel changes nothing that is shown", async () => {
