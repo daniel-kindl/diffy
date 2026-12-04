@@ -27,6 +27,7 @@ import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import {
   addProblem,
+  describeNewCommits,
   describeOpened,
   describePullRequest,
   describeServer,
@@ -411,6 +412,12 @@ function sayRevisions(text: string): void {
 // The similarity rename search (Q67) runs in the background after the list shows.
 // A newer search, a switch or a cancel makes an older answer stale.
 let renameToken = 0;
+// The search whose result line a later action took over (a check for new
+// commits wrote there): its answer still does its work, but writes no text.
+let renameLineTaken = 0;
+function sayRename(token: number, text: string): void {
+  if (renameLineTaken !== token) sayRevisions(text);
+}
 function stopRenameSearch(): void {
   renameToken++;
   if (revCancel) revCancel.hidden = true;
@@ -423,21 +430,21 @@ function startRenameSearch(summary: string): void {
     .then((o) => {
       if (token !== renameToken) return;
       if (revCancel) revCancel.hidden = true;
-      sayRevisions(`${summary} ${renameText(o)}`.trim());
+      sayRename(token, `${summary} ${renameText(o)}`.trim());
       if (o.renames > 0 && !o.cancelled) {
         refreshListing();
         // The old path of a rename left the list and the new path changed its
         // kind: the open file may be one of them, so it is chosen again.
         if (selectedPath !== undefined) {
           selectFile(undefined);
-          sayRevisions(`${summary} ${renameText(o)} The list changed: choose the file again.`);
+          sayRename(token, `${summary} ${renameText(o)} The list changed: choose the file again.`);
         }
       }
     })
     .catch((e: unknown) => {
       if (token !== renameToken) return;
       if (revCancel) revCancel.hidden = true;
-      sayRevisions(`${summary} The search for renames failed: ${String(e)}`);
+      sayRename(token, `${summary} The search for renames failed: ${String(e)}`);
     });
 }
 
@@ -1708,7 +1715,10 @@ function openPullRequest(number: number): void {
       ),
     (r) => {
       prsDialog?.close();
-      setOpenedPr({ url: listed.url, project: listed.project, number });
+      setOpenedPr(
+        { url: listed.url, project: listed.project, number },
+        { base: r.base, head: r.head },
+      );
       // The line that says what is shown is in the revisions section: open it
       // first, so the line is seen and announced, and let the two fields hold
       // the commits that are shown.
@@ -2156,10 +2166,55 @@ let publishSeq = 0;
 let publishShown: PublishPreview | undefined;
 let publishRunning = false;
 
-function setOpenedPr(pr: typeof openedPr): void {
+// The two commits that the open comparison shows, kept to compare with what the
+// server says later. Not sent to Rust.
+let openedShown: { base: string; head: string } | undefined;
+const prCheck = document.getElementById("pr-check") as HTMLButtonElement | null;
+// A newer check or a change of the comparison makes an older answer stale.
+let prCheckSeq = 0;
+
+function setOpenedPr(pr: typeof openedPr, shown?: { base: string; head: string }): void {
   openedPr = pr;
+  openedShown = pr === undefined ? undefined : shown;
+  prCheckSeq += 1;
+  if (prCheck) {
+    prCheck.hidden = pr === undefined;
+    prCheck.disabled = false;
+  }
   if (publishOpen) publishOpen.hidden = pr === undefined;
 }
+
+/** A reply that is too late is not shown. If the comparison changed meanwhile,
+ * the line that said "Checking…" would stay for ever: take it away. */
+function dropStaleCheck(checking: string): void {
+  if (openedPr === undefined && revStatus?.textContent === checking) sayRevisions("");
+}
+
+prCheck?.addEventListener("click", () => {
+  const pr = openedPr;
+  const shown = openedShown;
+  if (!pr || !shown || prCheck.disabled) return;
+  prCheckSeq += 1;
+  const seq = prCheckSeq;
+  prCheck.disabled = true;
+  showRevisionsSection();
+  const checking = `Checking pull request #${pr.number} for new commits…`;
+  // The rename search of the Open may still run: the line is the check's now.
+  renameLineTaken = renameToken;
+  sayRevisions(checking);
+  invoke<{ base: string; head: string }>("onedev_pull_request_revisions", { input: pr })
+    .then((now) => {
+      if (seq !== prCheckSeq) return dropStaleCheck(checking);
+      sayRevisions(describeNewCommits(pr.number, shown, now));
+    })
+    .catch((e) => {
+      if (seq !== prCheckSeq) return dropStaleCheck(checking);
+      sayRevisions(`The pull request was not checked: ${String(e)}`);
+    })
+    .finally(() => {
+      if (seq === prCheckSeq) prCheck.disabled = false;
+    });
+});
 
 function setPublishStatus(text: string): void {
   if (publishStatus) publishStatus.textContent = text;

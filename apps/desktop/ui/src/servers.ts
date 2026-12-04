@@ -77,6 +77,25 @@ export interface PullRequestRevisions {
   head: string;
 }
 
+/** What a check for new commits found. `shown` is the comparison that is open,
+ * `now` is what the server and the repository say today. Only the two commits
+ * are compared: a title or a comment that changed is not a new commit. */
+export function describeNewCommits(
+  number: number,
+  shown: PullRequestRevisions,
+  now: PullRequestRevisions,
+): string {
+  const short = (id: string) => id.slice(0, 12);
+  if (shown.base === now.base && shown.head === now.head) {
+    return `No new commits: pull request #${number} is still at ${short(shown.head)}.`;
+  }
+  const what =
+    shown.head === now.head
+      ? `The target branch changed: the merge base is now ${short(now.base)} (it was ${short(shown.base)})`
+      : `The pull request is now at ${short(now.head)} (it was at ${short(shown.head)})`;
+  return `Pull request #${number} has changed. ${what}. Findings stay on the commits that you reviewed. Open it again in Pull requests to see the current changes.`;
+}
+
 /** The line that says which comparison an opened pull request shows. */
 export function describeOpened(number: number, revisions: PullRequestRevisions): string {
   const short = (id: string) => id.slice(0, 12);

@@ -78,6 +78,7 @@ def make_stub(theme=""):
         const n = off === 0 ? 100 : (off === 100 ? (window.__pagesFull ? 100 : 3) : 0);
         return Array.from({ length: n }, (_, i) => ({ number: 1000 - off - i, title: 'Change ' + (off + i + 1), open: true }));
       }
+      if (cmd === 'onedev_pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };
