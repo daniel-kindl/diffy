@@ -39,7 +39,7 @@ def make_stub(theme=""):
     preview_onedev_publication: {
       server: 'https://onedev.example', project: 'team/app', number: 5, base: 'a'.repeat(40), head: 'b'.repeat(40), resolved_skipped: 1,
       findings: [
-        { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'bug', notes: 'check it', digest: 'd7', inline: true },
+        { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true },
         { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false }] },
     publish_to_onedev: { token_refused: false, results: [
       { id: 7, status: 'published', remote_id: '11', reason: null },

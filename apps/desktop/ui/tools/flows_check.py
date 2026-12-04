@@ -456,13 +456,22 @@ SCENARIO = r"""
     const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
     const text = $('publish-list').textContent;
     const ok = boxes.length === 2 && boxes.every((b) => b.checked)
-      && text.includes('src/main.rs lines 1 to 2, major, bug: inline comment')
+      && text.includes('src/main.rs lines 1 to 2, major, correctness: inline comment')
       && text.includes('<b>x</b>.rs line 3, nit, style: pull request comment') && $('publish-list').querySelector('b') === null
       && $('publish-skipped').textContent.includes('1 resolved finding')
       && $('publish-target').textContent === 'Pull request #5 of team/app on https://onedev.example'
       && $('publish-choice').textContent === '2 findings will be sent.' && !$('publish-send').disabled
       && called('publish_to_onedev').length === before;
     return ok || text + ' / ' + $('publish-choice').textContent;
+  });
+  await step('Enter on a checkbox does not publish: only the Publish button does', async () => {
+    const before = called('publish_to_onedev').length;
+    const box = $('publish-list').querySelector('input[type=checkbox]');
+    box.focus();
+    box.form.requestSubmit();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(400);
+    return (called('publish_to_onedev').length === before && $('publish-send').type === 'button') || 'sent: ' + (called('publish_to_onedev').length - before);
   });
   await step('unchecking every finding turns Publish off, and Publish sends the checked ones with their digests', async () => {
     const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
@@ -487,6 +496,28 @@ SCENARIO = r"""
     window.__fail = [];
     const t = $('publish-status').textContent;
     return (t.includes('Nothing was confirmed') && t.includes('safe') && !$('publish-send').disabled) || t;
+  });
+  await step('a reply that comes after Close is dropped and does not show in the next dialog', async () => {
+    window.__delay = { publish_to_onedev: 500 };
+    $('publish-send').click(); await sleep(100);
+    $('publish-close').click(); await sleep(100);
+    // Open again while the first reply is still on its way: it must not show here.
+    const keep = window.__delay; window.__delay = {};
+    $('publish-open').click(); await sleep(1000);
+    window.__delay = keep;
+    const ok = $('publish-results').children.length === 0 && !$('publish-status').textContent.includes('published');
+    $('publish-close').click(); await sleep(200);
+    $('publish-open').click(); await sleep(300);
+    window.__delay = { preview_onedev_publication: 500 };
+    $('publish-close').click(); await sleep(100);
+    $('publish-open').click(); await sleep(100);
+    $('publish-close').click(); await sleep(900);
+    window.__delay = {};
+    return (ok && $('publish-list').children.length === 0) || 'results ' + $('publish-results').children.length + ' / ' + $('publish-status').textContent + ' / list ' + $('publish-list').children.length;
+  });
+  await step('the dialog is shown again with the findings after a late reply was dropped', async () => {
+    $('publish-open').click(); await sleep(700);
+    return ($('publish-list').children.length === 2 && !$('publish-send').disabled) || 'list ' + $('publish-list').children.length;
   });
   await step('Close gives the focus back, and a later change of the comparison hides the button', async () => {
     $('publish-close').click(); await sleep(300);

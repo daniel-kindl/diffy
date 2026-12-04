@@ -18,7 +18,7 @@ const f = (id: number, over: Partial<PreviewFinding> = {}): PreviewFinding => ({
   start_line: 1,
   end_line: 2,
   severity: "major",
-  category: "bug",
+  category: "correctness",
   notes: "n",
   digest: `d${id}`,
   inline: true,
@@ -40,9 +40,9 @@ describe("publish text", () => {
   });
 
   it("says how each finding would be posted", () => {
-    expect(describeFinding(f(7))).toBe("src/a.rs lines 1 to 2, major, bug: inline comment");
+    expect(describeFinding(f(7))).toBe("src/a.rs lines 1 to 2, major, correctness: inline comment");
     expect(describeFinding(f(8, { inline: false, start_line: 3, end_line: 3 }))).toBe(
-      "src/a.rs line 3, major, bug: pull request comment",
+      "src/a.rs line 3, major, correctness: pull request comment",
     );
   });
 

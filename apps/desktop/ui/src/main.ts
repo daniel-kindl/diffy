@@ -2228,8 +2228,10 @@ publishOpen?.addEventListener("click", () => {
     });
 });
 
-publishForm?.addEventListener("submit", (event) => {
-  event.preventDefault();
+// Enter on a checkbox submits a form. Publishing is only the press of the
+// Publish button, which is not a submit button, so a submit does nothing.
+publishForm?.addEventListener("submit", (event) => event.preventDefault());
+publishSend?.addEventListener("click", () => {
   const shown = publishShown;
   if (!shown || publishRunning) return;
   const input = buildPublishInput(shown, checkedPublishIds());
@@ -2240,8 +2242,8 @@ publishForm?.addEventListener("submit", (event) => {
   setPublishStatus("Publishing…");
   invoke<PublishResult>("publish_to_onedev", { input })
     .then((r) => {
-      publishRunning = false;
       if (seq !== publishSeq) return;
+      publishRunning = false;
       publishResults?.replaceChildren(
         ...r.results.map((x) => {
           const item = document.createElement("li");
@@ -2254,8 +2256,8 @@ publishForm?.addEventListener("submit", (event) => {
       updatePublishChoice();
     })
     .catch((e) => {
-      publishRunning = false;
       if (seq !== publishSeq) return;
+      publishRunning = false;
       setPublishStatus(`Nothing was confirmed: ${String(e)}. Publishing again is safe.`);
       if (publishSend) publishSend.textContent = "Publish again";
       updatePublishChoice();
