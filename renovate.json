@@ -21,6 +21,12 @@
     {
       "matchPackageNames": ["/^@tauri-apps\\//", "/^tauri$/", "/^tauri-/"],
       "groupName": "tauri"
+    },
+    {
+      "description": "Keep the pinned runner images. Ubuntu 22.04 is the AppImage build base, and the required checks name it (map decision Q93).",
+      "matchDatasources": ["github-runners"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }
