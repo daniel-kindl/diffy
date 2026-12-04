@@ -169,6 +169,7 @@ def make_stub(theme=""):
           return c;
         }
       }
+      if (cmd === 'open_files') return window.__cancelFiles ? 'cancelled' : 'opened';
       if (cmd === 'open_text') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.sides = [{ label: 'Pasted text (base)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (head)', encoding: 'UTF-8', encoding_override: null, first_error: null }];

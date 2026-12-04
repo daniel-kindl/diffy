@@ -1,0 +1,231 @@
+//! Open two files that the person chooses in the file dialog (C-02b, Q87).
+//!
+//! Rust opens the dialog. The page has no dialog permission and never names a
+//! path: it only asks Rust to choose the files, and Rust opens the comparison.
+
+use std::path::PathBuf;
+
+/// What happened to a request to choose two files.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Opened {
+    /// The two files are read and shown in a tab.
+    Opened,
+    /// The person closed a dialog with no file. Nothing changed.
+    Cancelled,
+}
+
+/// Show the two chosen files like a second `diffy <left> <right>`: in a tab of
+/// their own, or in the tab that already shows them. `None` is a cancel. A
+/// file that cannot be read is an error that names it, and nothing changes.
+pub fn open_chosen<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    chosen: Option<(PathBuf, PathBuf)>,
+) -> Result<Opened, String> {
+    let Some((left, right)) = chosen else {
+        return Ok(Opened::Cancelled);
+    };
+    let read = |path: &PathBuf| {
+        crate::cli::read_snapshot(path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let start = crate::Startup {
+        session: Some(crate::ipc::Session::new(read(&left)?, read(&right)?)),
+        repository: None,
+    };
+    crate::open_start(app, start, None)?;
+    Ok(Opened::Opened)
+}
+
+/// Ask for the left file, then the right file. A cancel of either dialog is
+/// `None`. It blocks until the person answers, so never call it on the main
+/// thread: the dialog waits for the main thread.
+fn pick_pair<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<(PathBuf, PathBuf)> {
+    let left = pick(app, "Choose the base file (left side)")?;
+    let right = pick(app, "Choose the head file (right side)")?;
+    Some((left, right))
+}
+
+fn pick<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: &str) -> Option<PathBuf> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+    let mut dialog = app.dialog().file().set_title(title);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.blocking_pick_file()?.into_path().ok()
+}
+
+/// The page asks Rust to choose two files. It sends no path (Q87). The dialogs
+/// and the reads run off the main thread.
+#[tauri::command]
+pub async fn open_files(app: tauri::AppHandle) -> Result<Opened, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen = pick_pair(&app);
+        open_chosen(&app, chosen)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ipc, live, revisions, tabs};
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tauri::{Listener, Manager};
+
+    fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_app();
+        app.manage(ipc::Open::default());
+        app.manage(ipc::Repository::default());
+        app.manage(revisions::RenameJob::default());
+        app.manage(tabs::Tabs::default());
+        app.manage(live::Live::default());
+        app
+    }
+
+    fn titles(app: &tauri::App<tauri::test::MockRuntime>) -> Vec<(String, bool)> {
+        app.state::<tabs::Tabs>()
+            .list(&app.state::<ipc::Repository>().0, &app.state::<ipc::Open>())
+            .unwrap()
+            .tabs
+            .into_iter()
+            .map(|t| (t.title, t.active))
+            .collect()
+    }
+
+    fn counter(app: &tauri::App<tauri::test::MockRuntime>, event: &str) -> Arc<AtomicUsize> {
+        let n = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&n);
+        app.listen(event, move |_| {
+            c.fetch_add(1, Ordering::SeqCst);
+        });
+        n
+    }
+
+    fn files(d: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        for (n, text) in [
+            ("a.txt", "a\n"),
+            ("b.txt", "b\n"),
+            ("c.txt", "c\n"),
+            ("d.txt", "d\n"),
+        ] {
+            std::fs::write(d.join(n), text).unwrap();
+        }
+        (
+            d.join("a.txt"),
+            d.join("b.txt"),
+            d.join("c.txt"),
+            d.join("d.txt"),
+        )
+    }
+
+    fn open_pair(app: &tauri::App<tauri::test::MockRuntime>) -> (String, String) {
+        let open = app.state::<ipc::Open>();
+        let guard = open.0.lock().unwrap();
+        let c = guard.as_ref().unwrap().comparison().unwrap();
+        (c.base, c.head)
+    }
+
+    #[test]
+    fn chosen_files_open_in_a_new_tab_and_tell_the_page() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, c, e) = files(d.path());
+        let app = mock_app();
+        assert_eq!(open_chosen(app.handle(), Some((a, b))), Ok(Opened::Opened));
+        let changed = counter(&app, "diffy-changed");
+        let tabs_changed = counter(&app, "diffy-tabs-changed");
+        assert_eq!(open_chosen(app.handle(), Some((c, e))), Ok(Opened::Opened));
+        assert_eq!(
+            titles(&app),
+            [
+                ("a.txt \u{2194} b.txt".to_owned(), false),
+                ("c.txt \u{2194} d.txt".to_owned(), true)
+            ]
+        );
+        assert_eq!(open_pair(&app), ("c\n".to_owned(), "d\n".to_owned()));
+        assert_eq!(
+            (
+                changed.load(Ordering::SeqCst),
+                tabs_changed.load(Ordering::SeqCst)
+            ),
+            (1, 1)
+        );
+    }
+
+    #[test]
+    fn the_same_chosen_pair_selects_its_tab() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, c, e) = files(d.path());
+        let app = mock_app();
+        open_chosen(app.handle(), Some((a.clone(), b.clone()))).unwrap();
+        open_chosen(app.handle(), Some((c, e))).unwrap();
+        assert_eq!(open_chosen(app.handle(), Some((a, b))), Ok(Opened::Opened));
+        let list = titles(&app);
+        assert_eq!(list.len(), 2);
+        assert!(list[0].1);
+        assert_eq!(open_pair(&app), ("a\n".to_owned(), "b\n".to_owned()));
+    }
+
+    #[test]
+    fn a_cancel_changes_nothing_and_sends_no_event() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, _, _) = files(d.path());
+        let app = mock_app();
+        open_chosen(app.handle(), Some((a, b))).unwrap();
+        let changed = counter(&app, "diffy-changed");
+        let tabs_changed = counter(&app, "diffy-tabs-changed");
+        assert_eq!(open_chosen(app.handle(), None), Ok(Opened::Cancelled));
+        assert_eq!(titles(&app), [("a.txt \u{2194} b.txt".to_owned(), true)]);
+        assert_eq!(
+            (
+                changed.load(Ordering::SeqCst),
+                tabs_changed.load(Ordering::SeqCst)
+            ),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_chosen_file_is_an_error_that_names_it_and_changes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, _, _) = files(d.path());
+        let app = mock_app();
+        open_chosen(app.handle(), Some((a.clone(), b.clone()))).unwrap();
+        let changed = counter(&app, "diffy-changed");
+        let missing = d.path().join("missing.txt");
+        // The message names the file that failed, and only that file.
+        let named = |err: &str, failed: &Path, other: &Path| {
+            err.starts_with(&format!("{}: ", failed.display()))
+                && !err.contains(&other.display().to_string())
+        };
+        let err = open_chosen(app.handle(), Some((a.clone(), missing.clone()))).unwrap_err();
+        assert!(named(&err, &missing, &a), "{err}");
+        let err = open_chosen(app.handle(), Some((missing.clone(), b.clone()))).unwrap_err();
+        assert!(named(&err, &missing, &b), "{err}");
+        assert_eq!(titles(&app).len(), 1);
+        assert_eq!(changed.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_reply_is_a_plain_word_for_the_page() {
+        assert_eq!(
+            serde_json::to_string(&Opened::Opened).unwrap(),
+            "\"opened\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Opened::Cancelled).unwrap(),
+            "\"cancelled\""
+        );
+    }
+
+    #[test]
+    fn the_capability_grants_no_dialog_or_file_system_permission() {
+        // Q87: Rust opens the dialog, so the page needs no permission for it.
+        let capability = include_str!("../capabilities/main.json");
+        assert!(!capability.contains("dialog"), "{capability}");
+        assert!(!capability.contains("fs:"), "{capability}");
+    }
+}

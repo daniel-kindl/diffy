@@ -165,6 +165,7 @@ let refreshAfterChange = false;
 let liveRefreshAfterChange = false;
 let readRevision = 0;
 let pasteBusy = false;
+let openFilesBusy = false;
 
 function show(c: Comparison): void {
   if (!left || !right) return;
@@ -467,6 +468,7 @@ const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[d
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
 function updateComparisonControls(): void {
+  if (openFiles) openFiles.disabled = comparisonChangePending || openFilesBusy;
   if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
@@ -1473,6 +1475,34 @@ function setCollapseMode(collapse: boolean, redraw = true): void {
 document.getElementById("collapse-mode")?.addEventListener("click", () => {
   markCustom();
   setCollapseMode(!collapseMode);
+});
+
+// Open two files from a file dialog (C-02b, Q87). Rust opens the dialog and
+// reads the files; the page sends no path and has no dialog permission. The
+// pair opens like a second `diffy <left> <right>`: in a tab of its own.
+const openFiles = document.getElementById("open-files") as HTMLButtonElement | null;
+// Not `changeComparison`: that ends the pull request view and drops a running
+// read before Rust answers, and a cancel must change nothing. Rust tells the
+// page about a new pair with `diffy-changed` and `diffy-tabs-changed`, as for a
+// second diffy, so the reply only ends what belonged to the tab that went away.
+openFiles?.addEventListener("click", () => {
+  if (openFilesBusy || comparisonChangePending) return;
+  openFilesBusy = true;
+  updateComparisonControls();
+  invoke<"opened" | "cancelled">("open_files")
+    .then((result) => {
+      if (result !== "opened") return;
+      // A new tab is active: as for a tab switch, the pull request view and
+      // the search for renames of the tab that went away are over.
+      setOpenedPr(undefined);
+      stopRenameSearch();
+    })
+    .catch((e: unknown) => fail(e, "the files"))
+    .finally(() => {
+      openFilesBusy = false;
+      updateComparisonControls();
+      openFiles.focus();
+    });
 });
 
 // Compare two pasted texts (C-02). Rust keeps them as the current comparison, so
