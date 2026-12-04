@@ -104,6 +104,14 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
 **Open**, next to a pull request, compares its changes in the repository that is open. The comparison goes from the merge base of the target head and the head to the head. In the usual case this is what OneDev compares. Open the repository first (`diffy <repo-path>`). Diffy never writes to a repository, so it does not fetch. If a commit of the pull request is not in the repository, Diffy says which one. Then you fetch it yourself. A commit id from the server must be a full id. Findings that you add to the review stay in Diffy. They are not sent to the server yet.
 
+**Publish findings** appears after you open a pull request. It shows the findings of this review that would be sent. Each has the file, the lines, the severity and the kind of comment: inline, or a pull request comment. Nothing is sent when the dialog opens. Every finding is checked. Uncheck the ones you do not want, then press **Publish**. Only that button sends. Resolved findings are never sent.
+
+A finding that is already on the pull request is found by a hidden marker and is not sent again. So **Publish again** after a failure or a lost answer is safe. If the server refuses the token, add a new token in Servers and publish again. A finding that changed after the preview is refused: open the dialog again.
+
+Any change of the comparison hides the button, also a change that fails. This covers the revisions form, a tab, a swap and the whitespace and encoding settings. Open the pull request again to get it back. Diffy also checks the comparison itself, and refuses to publish for any other one.
+
+If you close the dialog while a publish runs, its result is not shown. Open the dialog after a moment and press Publish again. Nothing is sent twice, and the dialog says so while the first publish still runs.
+
 ## Known limitations
 - `git difftool` passes two paths, so it works with `diffy <local> <remote>`. Set it up once:
 

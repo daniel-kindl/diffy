@@ -39,6 +39,18 @@ import {
   type PullRequestRevisions,
   type ServerInstance,
 } from "./servers";
+import {
+  canRetry as canRetryPublish,
+  describeChoice as describePublishChoice,
+  describeFinding as describePublishFinding,
+  describeResult as describePublishResult,
+  describeSkipped as describePublishSkipped,
+  describeTarget as describePublishTarget,
+  publishInput as buildPublishInput,
+  summarize as summarizePublish,
+  type Preview as PublishPreview,
+  type PublishResult,
+} from "./publish";
 import { overviewText, type Overview } from "./overview";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
@@ -483,6 +495,10 @@ function changeComparison<T>(
 ): void {
   if (comparisonChangePending) return;
   comparisonChangePending = true;
+  // Any change of the comparison ends the pull request view: its own success
+  // handler sets it again. Rust refuses a publish for a comparison that is not
+  // the pull request's, and the button is hidden so no one asks it.
+  setOpenedPr(undefined);
   // A line that an earlier restore left must not scroll a comparison it was not for.
   pendingScrollLine = 0;
   readRevision++;
@@ -1692,6 +1708,7 @@ function openPullRequest(number: number): void {
       ),
     (r) => {
       prsDialog?.close();
+      setOpenedPr({ url: listed.url, project: listed.project, number });
       // The line that says what is shown is in the revisions section: open it
       // first, so the line is seen and announced, and let the two fields hold
       // the commits that are shown.
@@ -2118,3 +2135,137 @@ profileDeleteButton?.addEventListener("click", () => {
 });
 
 void refreshProfiles();
+
+// ---- Publish findings to the pull request that is open (O-04) ----
+// A pull request that is open as a comparison: the Publish findings button is
+// shown only then. Rust checks it again and refuses anything else.
+let openedPr: { url: string; project: string; number: number } | undefined;
+const publishOpen = document.getElementById("publish-open") as HTMLButtonElement | null;
+const publishDialog = document.getElementById("publish") as HTMLDialogElement | null;
+const publishTarget = document.getElementById("publish-target");
+const publishList = document.getElementById("publish-list");
+const publishSkipped = document.getElementById("publish-skipped");
+const publishChoice = document.getElementById("publish-choice");
+const publishStatus = document.getElementById("publish-status");
+const publishSend = document.getElementById("publish-send") as HTMLButtonElement | null;
+const publishClose = document.getElementById("publish-close") as HTMLButtonElement | null;
+const publishResults = document.getElementById("publish-results");
+const publishForm = document.getElementById("publish-form") as HTMLFormElement | null;
+// A reply is shown only if no newer request or close came after it.
+let publishSeq = 0;
+let publishShown: PublishPreview | undefined;
+let publishRunning = false;
+
+function setOpenedPr(pr: typeof openedPr): void {
+  openedPr = pr;
+  if (publishOpen) publishOpen.hidden = pr === undefined;
+}
+
+function setPublishStatus(text: string): void {
+  if (publishStatus) publishStatus.textContent = text;
+}
+
+function checkedPublishIds(): Set<number> {
+  const ids = new Set<number>();
+  publishList?.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((box) => {
+    if (box.checked) ids.add(Number(box.value));
+  });
+  return ids;
+}
+
+function updatePublishChoice(): void {
+  const total = publishShown?.findings.length ?? 0;
+  const chosen = checkedPublishIds().size;
+  if (publishChoice) publishChoice.textContent = describePublishChoice(chosen, total);
+  if (publishSend) publishSend.disabled = publishRunning || chosen === 0;
+}
+
+function renderPublishPreview(p: PublishPreview): void {
+  publishShown = p;
+  if (publishTarget) publishTarget.textContent = describePublishTarget(p);
+  if (publishSkipped) publishSkipped.textContent = describePublishSkipped(p) ?? "";
+  publishList?.replaceChildren(
+    ...p.findings.map((f) => {
+      const item = document.createElement("li");
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = String(f.id);
+      box.checked = true;
+      box.addEventListener("change", updatePublishChoice);
+      label.append(box, ` ${describePublishFinding(f)}`);
+      item.append(label);
+      return item;
+    }),
+  );
+  updatePublishChoice();
+}
+
+publishOpen?.addEventListener("click", () => {
+  const pr = openedPr;
+  if (!pr || publishDialog?.open) return;
+  publishSeq += 1;
+  const seq = publishSeq;
+  publishShown = undefined;
+  publishRunning = false;
+  publishList?.replaceChildren();
+  publishResults?.replaceChildren();
+  if (publishTarget) publishTarget.textContent = "";
+  if (publishSkipped) publishSkipped.textContent = "";
+  if (publishChoice) publishChoice.textContent = "";
+  if (publishSend) publishSend.disabled = true;
+  setPublishStatus("Reading the findings. Nothing is sent yet…");
+  publishDialog?.showModal();
+  invoke<PublishPreview>("preview_onedev_publication", { input: pr })
+    .then((p) => {
+      if (seq !== publishSeq) return;
+      renderPublishPreview(p);
+      setPublishStatus("Nothing is sent until you press Publish.");
+    })
+    .catch((e) => {
+      if (seq !== publishSeq) return;
+      setPublishStatus(`The findings were not read: ${String(e)}`);
+    });
+});
+
+// Enter on a checkbox submits a form. Publishing is only the press of the
+// Publish button, which is not a submit button, so a submit does nothing.
+publishForm?.addEventListener("submit", (event) => event.preventDefault());
+publishSend?.addEventListener("click", () => {
+  const shown = publishShown;
+  if (!shown || publishRunning) return;
+  const input = buildPublishInput(shown, checkedPublishIds());
+  if (input.findings.length === 0) return;
+  const seq = publishSeq;
+  publishRunning = true;
+  updatePublishChoice();
+  setPublishStatus("Publishing…");
+  invoke<PublishResult>("publish_to_onedev", { input })
+    .then((r) => {
+      if (seq !== publishSeq) return;
+      publishRunning = false;
+      publishResults?.replaceChildren(
+        ...r.results.map((x) => {
+          const item = document.createElement("li");
+          item.textContent = describePublishResult(x);
+          return item;
+        }),
+      );
+      setPublishStatus(summarizePublish(r));
+      if (publishSend) publishSend.textContent = canRetryPublish(r) ? "Publish again" : "Publish";
+      updatePublishChoice();
+    })
+    .catch((e) => {
+      if (seq !== publishSeq) return;
+      publishRunning = false;
+      setPublishStatus(`Nothing was confirmed: ${String(e)}. Publishing again is safe.`);
+      if (publishSend) publishSend.textContent = "Publish again";
+      updatePublishChoice();
+    });
+});
+publishClose?.addEventListener("click", () => publishDialog?.close());
+publishDialog?.addEventListener("close", () => {
+  publishSeq += 1; // a reply that comes later is dropped
+  if (publishSend) publishSend.textContent = "Publish";
+  publishOpen?.focus();
+});

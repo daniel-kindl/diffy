@@ -36,6 +36,14 @@ def make_stub(theme=""):
     list_onedev_pull_requests: [
       { number: 5, title: 'Fix the parser', open: true },
       { number: 4, title: '<b>Old</b> idea', open: false }],
+    preview_onedev_publication: {
+      server: 'https://onedev.example', project: 'team/app', number: 5, base: 'a'.repeat(40), head: 'b'.repeat(40), resolved_skipped: 1,
+      findings: [
+        { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true },
+        { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false }] },
+    publish_to_onedev: { token_refused: false, results: [
+      { id: 7, status: 'published', remote_id: '11', reason: null },
+      { id: 8, status: 'failed', remote_id: null, reason: 'connection reset' }] },
     delete_profile: null,
     rename_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40, repository: false, selected_file: null, note: null },

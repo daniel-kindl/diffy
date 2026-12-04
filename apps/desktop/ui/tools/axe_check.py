@@ -42,6 +42,8 @@ STATES = [
     ("servers dialog", "document.getElementById('servers-open').click();"),
     ("pull requests dialog", "document.getElementById('prs-open').click();"),
     ("pull requests listed", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800));"),
+    ("publish dialog", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-list').querySelector('button').click(); await new Promise((r) => setTimeout(r, 1500)); document.getElementById('publish-open').click(); await new Promise((r) => setTimeout(r, 800));"),
+    ("publish results", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-list').querySelector('button').click(); await new Promise((r) => setTimeout(r, 1500)); document.getElementById('publish-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('publish-send').click(); await new Promise((r) => setTimeout(r, 800));"),
 ]
 all_results = {}
 exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails
