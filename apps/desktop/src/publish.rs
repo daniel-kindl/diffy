@@ -901,7 +901,7 @@ mod tests {
             "the target project"
         );
 
-        // The same attempt again, as after a lost answer: nothing is made twice.
+        // Publishing again, as after a lost answer: the stored ID is the same, so nothing is made twice.
         let retry = publish_in(
             &w.db,
             &input(&[7, 8], &findings),
@@ -930,11 +930,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(w.server.posts.borrow().len(), 3, "only finding 9 is new");
-        // The ID is made from the review and the pull request, so it is the same
-        // in every window and after a restart: publishing a finding again, even
-        // from a preview made later, finds its marker and sends nothing. (This is
-        // also the only way a finding that was published and is on the server
-        // is never posted twice.)
+        // The ID is stored per review and pull request, so it is the same in every
+        // window and after a restart: publishing a finding again finds its marker
+        // and sends nothing.
         publish_in(
             &w.db,
             &input(&[7, 8, 9], &findings),
