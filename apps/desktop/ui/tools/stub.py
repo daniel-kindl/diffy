@@ -84,6 +84,7 @@ def make_stub(theme=""):
       if (cmd === 'onedev_pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
       if (cmd === 'preview_onedev_publication' && window.__notReviewer) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.review = { can_review: false, status: 'none', reason: 'you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer' }; return p; }
       if (cmd === 'review_onedev_pull_request' && window.__reviewResult) return window.__reviewResult;
+      if (cmd === 'parse_onedev_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };

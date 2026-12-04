@@ -1754,6 +1754,10 @@ function openPullRequest(number: number, from?: { url: string; project: string }
 // nothing and reads no token), then the pull request opens as a row of the list does.
 const prsUrlForm = document.getElementById("prs-url-form") as HTMLFormElement | null;
 const prsAddress = document.getElementById("prs-address") as HTMLInputElement | null;
+// Its own counter: a list request that is on its way must keep its own reply and
+// its buttons (the list uses prsSeq), and a newer address or a Close makes an
+// older answer here stale.
+let prsUrlSeq = 0;
 prsUrlForm?.addEventListener("submit", (event) => {
   event.preventDefault();
   const text = prsAddress?.value ?? "";
@@ -1762,18 +1766,18 @@ prsUrlForm?.addEventListener("submit", (event) => {
     setPrsStatus(problem);
     return;
   }
-  prsSeq += 1;
-  const seq = prsSeq;
+  prsUrlSeq += 1;
+  const seq = prsUrlSeq;
   setPrsStatus("Reading the address…");
   invoke<{ url: string; project: string; number: number }>("parse_onedev_pull_request_url", {
     input: { address: text },
   })
     .then((p) => {
-      if (seq !== prsSeq || !prsDialog?.open) return;
+      if (seq !== prsUrlSeq || !prsDialog?.open) return;
       openPullRequest(p.number, { url: p.url, project: p.project });
     })
     .catch((e) => {
-      if (seq !== prsSeq) return;
+      if (seq !== prsUrlSeq) return;
       setPrsStatus(String(e));
     });
 });
@@ -1821,6 +1825,7 @@ prsOpen?.addEventListener("click", () => {
 prsClose?.addEventListener("click", () => prsDialog?.close());
 prsDialog?.addEventListener("close", () => {
   prsSeq += 1; // a reply that comes later is dropped
+  prsUrlSeq += 1;
   if (prsListButton) prsListButton.disabled = false;
   prsOpen?.focus();
 });

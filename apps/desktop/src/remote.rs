@@ -247,6 +247,10 @@ pub fn list_pull_requests_in(
         .collect())
 }
 
+/// The largest number that the page holds exactly (2^53 - 1). A larger one would
+/// be shown and sent as another pull request.
+const JS_SAFE_NUMBER: u64 = 9_007_199_254_740_991;
+
 /// A pull request address that a person pasted (O-02).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -275,6 +279,15 @@ pub fn parse_url_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, St
         .collect();
     let refs: Vec<&InstanceUrl> = known.iter().collect();
     parse_pull_request_url(&input.address, &refs)
+        // The same checks as the lookup that follows, so an address that the lookup
+        // would refuse is refused here with this message, and a number that a
+        // JavaScript number cannot hold exactly is not opened as another one.
+        .filter(|p| {
+            p.number <= JS_SAFE_NUMBER
+                && InstanceUrl::parse(&p.instance)
+                    .ok()
+                    .is_some_and(|i| number_lookup_url(&i, &p.repository, p.number).is_some())
+        })
         .map(|p| ParsedPullRequest {
             url: p.instance,
             project: p.repository,
@@ -609,6 +622,13 @@ mod tests {
             },
             "case of the host, spaces around"
         );
+        // The largest number that a JavaScript number holds exactly is accepted.
+        assert_eq!(
+            p("https://h.example/team/app/~pulls/9007199254740991")
+                .unwrap()
+                .number,
+            9_007_199_254_740_991
+        );
         // A signed-out server is still a server that was added: the address is read
         // here and the list or the open call says that the token is refused.
         save_instance(&path, "https://old.example", false);
@@ -627,6 +647,10 @@ mod tests {
             "https://h.example/team/app/~pulls/0",
             "https://h.example/~pulls/12",
             "https://h.example/../x/~pulls/1",
+            "https://h.example/team/app/~pulls/9007199254740992",
+            "https://h.example/team/app/~pulls/9223372036854775808",
+            "https://h.example/-team/app/~pulls/1",
+            "https://h.example/team/app./~pulls/1",
             "not an address",
             "",
         ] {
