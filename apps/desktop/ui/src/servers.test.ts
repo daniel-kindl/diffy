@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addProblem,
+  addressProblem,
   describeNewCommits,
   describeOpened,
   describePullRequest,
@@ -83,6 +84,15 @@ describe("pull request list text", () => {
     expect(listSummary(0, 100)).toBe("No more pull requests.");
     expect(hasNextPage(99)).toBe(false);
     expect(hasNextPage(100)).toBe(true);
+  });
+});
+
+describe("address text", () => {
+  it("asks for an address when the field is empty, and takes any other text to Rust", () => {
+    expect(addressProblem("")).toContain("Paste the address of a pull request");
+    expect(addressProblem("   ")).toContain("https://server/team/app/~pulls/5");
+    expect(addressProblem("https://h.example/team/app/~pulls/5")).toBeNull();
+    expect(addressProblem("nonsense")).toBeNull();
   });
 });
 

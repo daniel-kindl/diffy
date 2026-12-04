@@ -448,6 +448,69 @@ SCENARIO = r"""
       && $('revisions').open && $('rev-base').value === 'a'.repeat(40) && $('rev-head').value === 'b'.repeat(40);
     return ok || JSON.stringify(a) + ' / ' + JSON.stringify(b) + ' / open: ' + $('prs').open + ' / details: ' + $('revisions').open + ' / ' + $('rev-status').textContent;
   });
+  await step('an empty address asks for one and reads nothing', async () => {
+    $('prs-open').click(); await sleep(600);
+    const before = called('parse_onedev_pull_request_url').length;
+    $('prs-url-form').requestSubmit(); await sleep(200);
+    const ok = $('prs').open && $('prs-address').value === '' && $('prs-status').textContent.includes('Paste the address of a pull request')
+      && called('parse_onedev_pull_request_url').length === before;
+    return ok || $('prs-status').textContent;
+  });
+  await step('a pasted address is read by Rust and the pull request opens like a row of the list', async () => {
+    const address = '  https://onedev.example/team/app/~pulls/5  ';
+    await type($('prs-address'), address);
+    window.__parsedUrl = 'https://onedev.example/od';        // Rust names the saved server: the page must use it, not the pasted host
+    const beforeOpen = called('onedev_pull_request_revisions').length;
+    $('revisions').open = false;
+    $('prs-url-form').requestSubmit(); await sleep(1500);
+    const p = lastCall('parse_onedev_pull_request_url');
+    const o = lastCall('onedev_pull_request_revisions');
+    const ok = p && p.input.address === address && Object.keys(p.input).length === 1
+      && called('onedev_pull_request_revisions').length === beforeOpen + 1 && o.input.url === 'https://onedev.example/od' && o.input.project === 'team/app' && o.input.number === 5
+      && !$('prs').open && $('rev-status').textContent.includes('Showing pull request #5') && !$('publish-open').hidden;
+    window.__parsedUrl = '';
+    // Open it again from the list, so the next steps have the pull request of the stub server.
+    $('prs-open').click(); await sleep(600);
+    $('prs-list-button').click(); await sleep(800);
+    $('prs-list').querySelector('button').click(); await sleep(1500);
+    return ok || JSON.stringify(p) + ' / ' + JSON.stringify(o) + ' / ' + $('rev-status').textContent;
+  });
+  await step('a refused address says why, keeps the dialog and opens nothing', async () => {
+    $('prs-open').click(); await sleep(600);
+    const before = called('compare_revisions').length;
+    await type($('prs-address'), 'https://evil.example/team/app/~pulls/5');
+    window.__fail = ['parse_onedev_pull_request_url'];
+    $('prs-url-form').requestSubmit(); await sleep(600);
+    window.__fail = [];
+    const ok = $('prs').open && $('prs-status').textContent.includes('a test') && called('compare_revisions').length === before;
+    $('prs-close').click(); await sleep(300);
+    return ok || $('prs-status').textContent;
+  });
+  await step('an address that is refused while a list request is running leaves the list working', async () => {
+    $('prs-open').click(); await sleep(600);
+    await type($('prs-project'), 'team/app');
+    window.__delay = { list_onedev_pull_requests: 1500 };
+    $('prs-list-button').click(); await sleep(100);
+    await type($('prs-address'), 'https://evil.example/team/app/~pulls/5');
+    window.__fail = ['parse_onedev_pull_request_url'];
+    $('prs-url-form').requestSubmit(); await sleep(300);
+    window.__fail = [];
+    await sleep(1500);
+    window.__delay = {};
+    const ok = !$('prs-list-button').disabled && $('prs-list').children.length > 0;
+    $('prs-close').click(); await sleep(300);
+    return ok || 'list disabled ' + $('prs-list-button').disabled + ' / items ' + $('prs-list').children.length;
+  });
+  await step('an address that is read after the dialog was closed opens nothing', async () => {
+    $('prs-open').click(); await sleep(600);
+    const before = called('onedev_pull_request_revisions').length;
+    await type($('prs-address'), 'https://onedev.example/team/app/~pulls/5');
+    window.__delay = { parse_onedev_pull_request_url: 500 };
+    $('prs-url-form').requestSubmit(); await sleep(100);
+    $('prs-close').click(); await sleep(1000);
+    window.__delay = {};
+    return called('onedev_pull_request_revisions').length === before || 'it opened after Close';
+  });
   await step('Check for new commits says that nothing is new when the commits are the same', async () => {
     if ($('pr-check').hidden) return 'the button is hidden';
     $('revisions').open = false;

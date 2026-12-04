@@ -266,6 +266,7 @@ fn run_app(launch: cli::Launch) {
             remote::add_onedev_instance,
             remote::remove_instance,
             remote::list_onedev_pull_requests,
+            remote::parse_onedev_pull_request_url,
             remote::onedev_pull_request_revisions,
             publish::preview_onedev_publication,
             publish::publish_to_onedev,
