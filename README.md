@@ -140,7 +140,7 @@ The same dialog has a section for the review of the pull request. It shows your 
 
 - Read [AGENTS.md](AGENTS.md). The project follows the [dkstack](https://github.com/daniel-kindl/dkstack) rules.
 - Each change has one issue, one branch and one pull request. The pull request title is a conventional commit with 50 characters or fewer.
-- Pull requests merge with squash only, after the `validate` check passes and a reviewer approves.
+- Pull requests merge with squash only, after each required check passes and a reviewer approves. [AGENTS.md](AGENTS.md) lists the required checks.
 - Report a vulnerability as [SECURITY.md](SECURITY.md) says.
 
 ## License

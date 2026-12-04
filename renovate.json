@@ -10,7 +10,7 @@
   "semanticCommitScope": "deps",
   "packageRules": [
     {
-      "description": "Short titles: dkstack check-title allows 50 characters.",
+      "description": "Short commit titles: a title has 50 characters at most.",
       "matchManagers": ["cargo", "npm", "github-actions"],
       "commitMessageTopic": "{{depName}}"
     },

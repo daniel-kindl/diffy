@@ -177,6 +177,10 @@ test("a bot author is skipped", () => {
   assert.deepEqual(checkPrBody("", "renovate[bot]"), []);
 });
 
+test("an author that only contains bot is checked", () => {
+  assert.equal(checkPrBody("", "robot").length, 2);
+});
+
 test("the input comes from the pull_request event", () => {
   const dir = mkdtempSync(join(tmpdir(), "pr-body-"));
   const path = join(dir, "event.json");
