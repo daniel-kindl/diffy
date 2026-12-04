@@ -11,6 +11,9 @@ export interface PreviewFinding {
   notes: string;
   digest: string;
   inline: boolean;
+  /** Carried from the review of earlier commits (O-05). The marker check does not
+   * find a copy that the earlier review published. */
+  carried: boolean;
 }
 
 /** What the user may do about the review of the pull request itself (Q71). */
@@ -68,6 +71,18 @@ export function describeFinding(f: PreviewFinding): string {
     f.start_line === f.end_line ? `line ${f.start_line}` : `lines ${f.start_line} to ${f.end_line}`;
   const how = f.inline ? "inline comment" : "pull request comment";
   return `${f.path} ${lines}, ${f.severity}, ${f.category}: ${how}`;
+}
+
+/** Whether a finding is chosen when the dialog opens. A carried finding is not:
+ * the earlier review can have published it, and the marker check of this review
+ * does not find that copy. The person can still choose it. */
+export function checkedAtFirst(f: PreviewFinding): boolean {
+  return !f.carried;
+}
+
+/** The note shown next to a carried finding, or null. */
+export function carriedNote(f: PreviewFinding): string | null {
+  return f.carried ? "From earlier commits. It can already be on OneDev." : null;
 }
 
 /** What the dialog says about the findings that are not offered. */

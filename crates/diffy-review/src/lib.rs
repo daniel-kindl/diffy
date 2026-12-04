@@ -4,6 +4,7 @@
 //! state (what the person did). A change of the source never edits the review
 //! state, and a review action never edits the source.
 
+pub mod carry;
 pub mod explorer;
 pub mod overview;
 
@@ -215,6 +216,9 @@ pub struct Finding {
     pub category: Category,
     pub notes: String,
     pub resolved: bool,
+    /// The finding of an earlier review that this finding was carried from, as
+    /// `<review id>#<finding id>`. `None` for a finding that was made here.
+    pub carried_from: Option<String>,
 }
 
 /// An edit to the reviewer's own fields. It cannot name the source or the anchor.
@@ -388,6 +392,7 @@ impl ReviewSession {
             category,
             notes,
             resolved: false,
+            carried_from: None,
         });
         id
     }

@@ -37,6 +37,18 @@ fn replace(
     new: RepoState,
     before_replace: impl FnOnce(),
 ) -> Result<(), String> {
+    replace_if(repository, open, new, |_| true, before_replace)
+}
+
+/// The same as `replace`, and the state that is open must also pass `still`, so
+/// a switch made from one comparison does not replace another one.
+pub(crate) fn replace_if(
+    repository: &Mutex<Option<RepoState>>,
+    open: &Open,
+    new: RepoState,
+    still: impl FnOnce(&RepoState) -> bool,
+    before_replace: impl FnOnce(),
+) -> Result<(), String> {
     before_replace();
     let mut repo_guard = repository
         .lock()
@@ -46,7 +58,7 @@ fn replace(
         .lock()
         .map_err(|_| "the session is locked".to_owned())?;
     match repo_guard.as_ref() {
-        Some(current) if current.root == new.root => {}
+        Some(current) if current.root == new.root && still(current) => {}
         _ => return Err("the repository changed while the comparison opened".to_owned()),
     }
     *repo_guard = Some(new);
@@ -218,17 +230,17 @@ pub(crate) fn root_of(repository: &Mutex<Option<RepoState>>) -> Result<std::path
 /// Run a switch on a blocking thread (it reads Git). The refresh jobs are made
 /// stale before the state is replaced, and that also ends the watcher, so the
 /// watcher starts again after the switch, whether it worked or not.
-async fn switch(
+pub(crate) async fn switch<T: Send + 'static>(
     app: tauri::AppHandle,
     run: impl FnOnce(
         &Mutex<Option<RepoState>>,
         &Open,
         &mut bool,
         &tauri::AppHandle,
-    ) -> Result<(), String>
+    ) -> Result<T, String>
     + Send
     + 'static,
-) -> Result<(), String> {
+) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let repository = app.state::<Repository>();
         let open = app.state::<Open>();

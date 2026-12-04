@@ -477,6 +477,7 @@ mod tests {
             category: Category::Security,
             notes: "  Check the input.  ".into(),
             resolved: false,
+            carried_from: None,
         }
     }
 

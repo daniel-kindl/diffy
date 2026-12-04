@@ -38,6 +38,10 @@ pub struct FindingDto {
     pub category: String,
     pub notes: String,
     pub resolved: bool,
+    /// The finding was carried from the review of earlier commits (O-05).
+    pub carried: bool,
+    /// A carried finding that stayed on the earlier commits: its lines changed.
+    pub outdated: bool,
 }
 
 pub fn parse_severity(s: &str) -> Result<Severity, String> {
@@ -129,7 +133,7 @@ fn changed(r: &RepoState, path: &str) -> Result<(), String> {
     }
 }
 
-fn load(r: &RepoState) -> Result<(rusqlite::Connection, ReviewSession), String> {
+pub(crate) fn load(r: &RepoState) -> Result<(rusqlite::Connection, ReviewSession), String> {
     let conn = diffy_storage::open(db_path(r)?).map_err(|e| e.to_string())?;
     let id = repository_id(r);
     let session = diffy_storage::review_store::load(&conn, &id, &Baseline::Head)
@@ -144,6 +148,18 @@ fn load(r: &RepoState) -> Result<(rusqlite::Connection, ReviewSession), String> 
             )
         });
     Ok((conn, session))
+}
+
+/// Whether a carried finding is outdated (O-05): it is when it is not on the head
+/// of the open comparison, because its lines did not map onto the new commits.
+/// `None` for a finding that was not carried: the overview judges it by its text.
+fn carried_outdated(r: &RepoState, f: &diffy_review::Finding) -> Option<bool> {
+    f.carried_from.as_ref()?;
+    Some(
+        r.revisions
+            .as_ref()
+            .is_none_or(|v| v.head != f.anchor.revision),
+    )
 }
 
 fn save(conn: &mut rusqlite::Connection, session: &ReviewSession) -> Result<(), String> {
@@ -236,9 +252,76 @@ pub fn findings(r: &RepoState) -> Result<Vec<FindingDto>, String> {
                 category: cat.into(),
                 notes: f.notes.clone(),
                 resolved: f.resolved,
+                carried: f.carried_from.is_some(),
+                outdated: carried_outdated(r, f).unwrap_or(false),
             }
         })
         .collect())
+}
+
+/// The renames from the commit `from` to the commit `to`: the old path to the new
+/// path, exact renames and renames with edits (Q67). A failed search gives none.
+fn renames_between(repo: &Repo, from: &str, to: &str) -> std::collections::HashMap<String, String> {
+    let Ok(changes) = repo.changes(from, to) else {
+        return Default::default();
+    };
+    let mut out: std::collections::HashMap<String, String> = changes
+        .iter()
+        .filter_map(|c| match &c.kind {
+            diffy_git::ChangeKind::Renamed { from } => Some((from.clone(), c.path.clone())),
+            _ => None,
+        })
+        .collect();
+    if let Ok(Some(found)) = repo.find_renames(from, to, &changes, &|| false) {
+        out.extend(found.renames);
+    }
+    out
+}
+
+/// Carry the findings of the review of `old` into the review of `new` (O-05,
+/// Q88), and save the new review in one transaction. Both are comparisons of
+/// two revisions. The review of `old` is read only. Each finding is read at its
+/// own revision. A file that is gone at the new head is looked for as a rename
+/// from the old head.
+pub(crate) fn carry_findings(
+    old: &RepoState,
+    new: &RepoState,
+) -> Result<diffy_review::carry::CarryCounts, String> {
+    let (Some(from), Some(to)) = (&old.revisions, &new.revisions) else {
+        return Err("findings are carried only between two comparisons of commits".to_owned());
+    };
+    let (_, old_session) = load(old)?;
+    let (mut conn, mut session) = load(new)?;
+    let repo = Repo::discover(&new.root).map_err(|e| e.to_string())?;
+    let read = |rev: &str, path: &str| repo.read_file(rev, path).ok().flatten();
+    let mut renames = None;
+    let counts =
+        session.carry_findings(&repository_id(old), old_session.findings(), &to.head, |f| {
+            let old_bytes = read(&f.anchor.revision, &f.anchor.path);
+            let (new_path, new_bytes) = match read(&to.head, &f.anchor.path) {
+                Some(bytes) => (Some(f.anchor.path.clone()), Some(bytes)),
+                None => {
+                    let target = renames
+                        .get_or_insert_with(|| renames_between(&repo, &from.head, &to.head))
+                        .get(&f.anchor.path)
+                        .cloned();
+                    let bytes = target.as_deref().and_then(|p| read(&to.head, p));
+                    (target, bytes)
+                }
+            };
+            diffy_review::carry::CarrySource {
+                old: old_bytes,
+                new_path,
+                new: new_bytes,
+            }
+        });
+    if counts.moved + counts.outdated > 0 {
+        session.update_source(SourceState {
+            head_revision: to.head.clone(),
+        });
+        save(&mut conn, &session)?;
+    }
+    Ok(counts)
 }
 
 /// The findings of the review of the open repository, whole (the publication
@@ -346,8 +429,8 @@ pub struct OverviewDto {
     pub findings_unresolved: usize,
     pub blockers_unresolved: usize,
     /// Unresolved findings whose anchor cannot fit the file any more: the file
-    /// is no longer changed, or the range is past its end. A finding keeps only
-    /// its line range, not the text it was made on, so a moved line is not found.
+    /// is no longer changed, its text is gone, or the range is past its end. A
+    /// carried finding is outdated when it is not on the head (O-05).
     pub outdated: usize,
     pub progress_percent: u32,
 }
@@ -397,6 +480,9 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
         );
     }
     let o = diffy_review::overview::overview(&session, &current, |f| {
+        if let Some(outdated) = carried_outdated(r, f) {
+            return outdated;
+        }
         if !current.contains_key(&f.anchor.path) {
             // The file is no longer changed.
             return true;
@@ -731,6 +817,44 @@ mod tests {
         state.refresh().unwrap();
         let o = overview_of(&state).unwrap();
         assert_eq!((o.files_total, o.progress_percent, o.outdated), (0, 100, 1));
+    }
+
+    #[test]
+    fn a_carried_finding_is_outdated_when_it_is_not_on_the_head_of_the_comparison() {
+        let (d, _db, worktree) = fixture();
+        git(d.path(), &["commit", "-q", "-am", "second"]);
+        let state = worktree.compare_revisions("HEAD~1", "HEAD").unwrap();
+        let head = state.revisions.as_ref().unwrap().head.clone();
+        let (mut conn, mut session) = load(&state).unwrap();
+        let anchor = |revision: &str| Anchor {
+            path: "a.txt".into(),
+            revision: revision.into(),
+            lines: 1..2,
+            text: Some("TWO".into()),
+        };
+        let sev = parse_severity("major").unwrap();
+        let cat = parse_category("tests").unwrap();
+        session.add_finding(anchor(&head), sev, cat, "made here".into());
+        session.add_finding(anchor(&head), sev, cat, "moved".into());
+        session.add_finding(anchor("an-older-commit"), sev, cat, "outdated".into());
+        let mut parts = session.to_parts();
+        parts.findings[1].carried_from = Some("old#0".into());
+        parts.findings[2].carried_from = Some("old#1".into());
+        save(&mut conn, &ReviewSession::from_parts(parts)).unwrap();
+        let shown: Vec<(String, bool, bool)> = findings(&state)
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.notes, f.carried, f.outdated))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("made here".into(), false, false),
+                ("moved".into(), true, false),
+                ("outdated".into(), true, true),
+            ]
+        );
+        assert_eq!(overview_of(&state).unwrap().outdated, 1);
     }
 
     #[test]

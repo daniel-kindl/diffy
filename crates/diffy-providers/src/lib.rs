@@ -186,6 +186,7 @@ mod tests {
                 category: Category::Style,
                 notes: "n".into(),
                 resolved: false,
+                carried_from: None,
             };
             p.publish(&pr, &rev, &[f]).unwrap()
         }

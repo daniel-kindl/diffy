@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   canRetry,
+  carriedNote,
+  checkedAtFirst,
   describeArmed,
   describeChoice,
   describeFinding,
@@ -28,6 +30,7 @@ const f = (id: number, over: Partial<PreviewFinding> = {}): PreviewFinding => ({
   notes: "n",
   digest: `d${id}`,
   inline: true,
+  carried: false,
   ...over,
 });
 const preview: Preview = {
@@ -50,6 +53,15 @@ describe("publish text", () => {
     expect(describeFinding(f(7))).toBe("src/a.rs lines 1 to 2, major, correctness: inline comment");
     expect(describeFinding(f(8, { inline: false, start_line: 3, end_line: 3 }))).toBe(
       "src/a.rs line 3, major, correctness: pull request comment",
+    );
+  });
+
+  it("leaves a carried finding unchosen, with a note that it can already be on OneDev", () => {
+    expect(checkedAtFirst(f(1))).toBe(true);
+    expect(checkedAtFirst(f(2, { carried: true }))).toBe(false);
+    expect(carriedNote(f(1))).toBeNull();
+    expect(carriedNote(f(2, { carried: true }))).toBe(
+      "From earlier commits. It can already be on OneDev.",
     );
   });
 
