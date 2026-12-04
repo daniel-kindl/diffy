@@ -448,6 +448,52 @@ SCENARIO = r"""
       && $('revisions').open && $('rev-base').value === 'a'.repeat(40) && $('rev-head').value === 'b'.repeat(40);
     return ok || JSON.stringify(a) + ' / ' + JSON.stringify(b) + ' / open: ' + $('prs').open + ' / details: ' + $('revisions').open + ' / ' + $('rev-status').textContent;
   });
+  await step('Publish findings is offered for the open pull request, shows what would be sent and sends nothing yet', async () => {
+    if ($('publish-open').hidden) return 'the button is hidden';
+    const before = called('publish_to_onedev').length;
+    $('publish-open').click(); await sleep(600);
+    if (!$('publish').open) return 'the dialog did not open';
+    const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
+    const text = $('publish-list').textContent;
+    const ok = boxes.length === 2 && boxes.every((b) => b.checked)
+      && text.includes('src/main.rs lines 1 to 2, major, bug: inline comment')
+      && text.includes('<b>x</b>.rs line 3, nit, style: pull request comment') && $('publish-list').querySelector('b') === null
+      && $('publish-skipped').textContent.includes('1 resolved finding')
+      && $('publish-target').textContent === 'Pull request #5 of team/app on https://onedev.example'
+      && $('publish-choice').textContent === '2 findings will be sent.' && !$('publish-send').disabled
+      && called('publish_to_onedev').length === before;
+    return ok || text + ' / ' + $('publish-choice').textContent;
+  });
+  await step('unchecking every finding turns Publish off, and Publish sends the checked ones with their digests', async () => {
+    const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
+    boxes.forEach((b) => b.click());
+    const off = $('publish-send').disabled && $('publish-choice').textContent.includes('Choose at least one');
+    boxes[0].click();
+    $('publish-send').click(); await sleep(600);
+    const a = lastCall('publish_to_onedev');
+    const ok = off && a && a.input.url === 'https://onedev.example' && a.input.project === 'team/app' && a.input.number === 5
+      && JSON.stringify(a.input.findings) === JSON.stringify([{ id: 7, digest: 'd7' }]) && !('attempt' in a.input);
+    return ok || off + ' / ' + JSON.stringify(a);
+  });
+  await step('the results are said in words and a failure offers Publish again', async () => {
+    const text = $('publish-results').textContent;
+    const ok = text.includes('Finding 7: published.') && text.includes('Finding 8: failed, connection reset')
+      && $('publish-status').textContent === '1 of 2 published, 1 not.' && $('publish-send').textContent === 'Publish again';
+    return ok || text + ' / ' + $('publish-status').textContent + ' / ' + $('publish-send').textContent;
+  });
+  await step('a failed publish says that nothing was confirmed and that trying again is safe', async () => {
+    window.__fail = ['publish_to_onedev'];
+    $('publish-send').click(); await sleep(600);
+    window.__fail = [];
+    const t = $('publish-status').textContent;
+    return (t.includes('Nothing was confirmed') && t.includes('safe') && !$('publish-send').disabled) || t;
+  });
+  await step('Close gives the focus back, and a later change of the comparison hides the button', async () => {
+    $('publish-close').click(); await sleep(300);
+    const focus = !$('publish').open && document.activeElement === $('publish-open') && $('publish-send').textContent === 'Publish';
+    $('swap').click(); await sleep(800);
+    return (focus && $('publish-open').hidden) || 'focus ' + focus + ' hidden ' + $('publish-open').hidden;
+  });
   await step('a pull request that cannot be opened says why and keeps the dialog open', async () => {
     $('prs-open').click(); await sleep(600);
     $('prs-list-button').click(); await sleep(800);
