@@ -510,7 +510,7 @@ pub fn publish_in(
     let server = InstanceUrl::parse(&input.url)
         .map_err(|_| "the address of the server is not valid".to_owned())?;
     let _running = Running::take(server.as_str(), &input.project, input.number)
-        .ok_or("a publication to this pull request is running: wait for it to end")?;
+        .ok_or("another action on this pull request is running: wait for it to end")?;
     // The stored ID, made now when there is none, before any request.
     let attempt = publication_id(db, current, server.as_str(), &input.project, input.number)?;
     let pull = PullRequestRef {
@@ -683,6 +683,8 @@ mod tests {
         dead: Cell<bool>,
         /// The status of user 2 (the signed-in user) in the reviews, or none.
         reviewer: RefCell<Option<&'static str>>,
+        /// The reviews list answers 500, as when the server cannot read it.
+        reviews_down: Cell<bool>,
         /// The inline create answers 401 from this POST on (counted from 0).
         refuse_from: Cell<Option<usize>>,
         posts: RefCell<Vec<(String, Value)>>,
@@ -700,6 +702,7 @@ mod tests {
                 placement_406: Cell::new(false),
                 dead: Cell::new(false),
                 reviewer: RefCell::new(Some("PENDING")),
+                reviews_down: Cell::new(false),
                 refuse_from: Cell::new(None),
                 posts: RefCell::default(),
                 gets: RefCell::default(),
@@ -734,6 +737,12 @@ mod tests {
             } else if url.ends_with("/pulls/74/comments") {
                 Self::list(&self.pr.borrow())
             } else if url.ends_with("/pulls/74/reviews") {
+                if self.reviews_down.get() {
+                    return Ok(Response {
+                        status: 500,
+                        body: "boom".into(),
+                    });
+                }
                 match *self.reviewer.borrow() {
                     Some(st) => format!(r#"[{{"userId":2,"status":"{st}"}}]"#),
                     None => r#"[{"userId":9,"status":"APPROVED"}]"#.to_owned(),
@@ -1434,6 +1443,61 @@ mod tests {
             w.server.posts.borrow().is_empty(),
             "a preview writes nothing"
         );
+    }
+
+    #[test]
+    fn unreadable_reviews_give_a_reason_and_the_preview_still_works() {
+        let w = world();
+        w.server.reviews_down.set(true);
+        let p = preview_in(&w.db, &pull(), &[], &w.current, &w.server, &w.store).unwrap();
+        assert!(!p.review.can_review && p.review.status == "none");
+        let reason = p.review.reason.unwrap();
+        assert!(
+            reason.contains("could not be read") && reason.contains("500"),
+            "{reason}"
+        );
+        assert!(w.server.posts.borrow().is_empty());
+        // And an action does not send when the reviews cannot be read.
+        let r = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.status, "failed");
+        assert!(w.server.posts.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_second_action_on_the_same_pull_request_is_refused_while_one_runs() {
+        let w = world();
+        let running = Running::take("https://h.example", "Team/App", 5).unwrap();
+        let e = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap_err();
+        assert!(e.contains("is running"), "{e}");
+        assert!(
+            w.server.gets.borrow().is_empty() && w.server.posts.borrow().is_empty(),
+            "asks no one, sends nothing"
+        );
+        drop(running);
+        // Released: the same call goes through.
+        let r = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.status, "done");
     }
 
     #[test]
