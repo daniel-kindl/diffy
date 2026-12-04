@@ -8,9 +8,9 @@ Next: none
 
 - The specification is `Diffy_Master_Specification.md` (version 0.1 planning baseline, 2026-11-24). It is not tracked in Git yet. The owner decided to leave it untracked for now. Source: Q39 in this map.
 - The specification makes DKSTACK the authoritative engineering guidance. Source: Diffy_Master_Specification.md section 19.
-- DKSTACK requires one issue, one branch and one pull request, squash merge only, and a reviewer that is not the author. Source: https://raw.githubusercontent.com/daniel-kindl/dkstack/v1/workflow/review-and-merge.md
-- DKSTACK requires that prototype branches are tagged and never merged. Source: https://raw.githubusercontent.com/daniel-kindl/dkstack/v1/skills/chart-route/SKILL.md
-- DKSTACK allows a release only when the owner starts it, and a release workflow starts only by `workflow_dispatch`. Source: https://raw.githubusercontent.com/daniel-kindl/dkstack/v1/workflow/safety.md
+- DKSTACK requires one issue, one branch and one pull request, squash merge only, and a reviewer that is not the author. Source: the retired dkstack workflow rules, page review-and-merge.
+- DKSTACK requires that prototype branches are tagged and never merged. Source: the retired dkstack workflow rules, skill chart-route.
+- DKSTACK allows a release only when the owner starts it, and a release workflow starts only by `workflow_dispatch`. Source: the retired dkstack workflow rules, page safety.
 - The repository has the 10 DKSTACK labels (six `type:` and four `priority:` labels) and no other labels. Source: `gh label list` on 2026-11-24.
 - The specification links the logo as `diffy-assets/media/image1.png`, but the file is `image1.png` at the repository root. Source: Diffy_Master_Specification.md line 3.
 - Some decisions change the specification. The changed sections are signing (Q6), M3 scope (Q16), OneDev versions (Q17) and the Windows minimum (Q18). Q24 adds requirement C-09 for the CLI. Q28 adds requirement R-08 for the Markdown copy. Source: the Decisions section of this map.
@@ -112,7 +112,7 @@ Next: none
 - On 2026-11-25 a workflow run for a pull request from each external contributor needs approval. Source: `gh api repos/daniel-kindl/diffy/actions/permissions/fork-pr-contributor-approval` on 2026-11-25.
 - On 2026-11-25 the repository has no Actions secret and no environment. Source: `gh api repos/daniel-kindl/diffy/actions/secrets` and `gh api repos/daniel-kindl/diffy/environments` on 2026-11-25.
 - `tauri signer generate` makes the updater key pair. The build reads `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without the private key, the installed apps get no more updates. Source: https://github.com/tauri-apps/tauri-docs/blob/d930b9e2a538d6326de3d92d60604cba69218096/src/content/docs/plugin/updater.mdx#L89-L113
-- A dkstack release workflow runs in an environment with a required reviewer, and no bot can be that reviewer. Source: https://raw.githubusercontent.com/daniel-kindl/dkstack/v1/coding/security.md#release-and-deploy-workflows
+- A dkstack release workflow runs in an environment with a required reviewer, and no bot can be that reviewer. Source: the retired dkstack coding rules, page security, section "Release and deploy workflows".
 - A job gets the environment secrets only after the environment rules pass, for example the required reviewers. Source: https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments
 - An OAuth App must have the device flow enabled in its settings before the device flow works. Source: https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow
 - M1 is the universal comparison, M3 is the remote review and M4 has the signed packaging and updates. Source: Diffy_Master_Specification.md lines 382 to 386.

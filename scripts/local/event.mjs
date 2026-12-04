@@ -1,6 +1,6 @@
-// Read the GitHub Actions event from GITHUB_EVENT_PATH. The scripts read the
-// pull request title and body from this file, not from the environment, so
-// the CI log does not show them.
+// Read the GitHub Actions event from GITHUB_EVENT_PATH. The body check reads
+// the pull request body from this file, not from the environment, so
+// the CI log does not show it.
 // Each error has a fixed message. No message contains text from the event.
 
 import { readFileSync } from "node:fs";

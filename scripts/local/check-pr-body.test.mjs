@@ -173,22 +173,18 @@ test("example lines in comments and code blocks do not count", () => {
   assert.equal(checkPrBody(body).length, 2);
 });
 
-test("a bot author is skipped", () => {
-  assert.deepEqual(checkPrBody("", "renovate[bot]"), []);
-});
-
 test("the input comes from the pull_request event", () => {
   const dir = mkdtempSync(join(tmpdir(), "pr-body-"));
   const path = join(dir, "event.json");
   writeFileSync(path, JSON.stringify({ pull_request: { body: null, user: { login: "renovate[bot]" } } }));
-  assert.deepEqual(readInput([], { GITHUB_EVENT_PATH: path }), { body: "", author: "renovate[bot]" });
+  assert.deepEqual(readInput([], { GITHUB_EVENT_PATH: path }), { body: "" });
 });
 
 test("the input comes from a body file", () => {
   const dir = mkdtempSync(join(tmpdir(), "pr-body-"));
   const path = join(dir, "body.md");
   writeFileSync(path, VALID);
-  assert.deepEqual(readInput([path], {}), { body: VALID, author: "" });
+  assert.deepEqual(readInput([path], {}), { body: VALID });
 });
 
 test("no file and no event is an error", () => {

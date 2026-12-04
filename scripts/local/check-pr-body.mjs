@@ -1,15 +1,11 @@
 #!/usr/bin/env node
 // Check the body of a pull request: an issue link with a closing keyword, an
 // "Evidence" section of level 2 and one "Observability:" line with a value in
-// that section. The rules are in the dkstack write-pr skill and the issue rules:
-// https://raw.githubusercontent.com/daniel-kindl/dkstack/v1/skills/write-pr/SKILL.md#evidence
-// https://raw.githubusercontent.com/daniel-kindl/dkstack/v1/workflow/issues.md
+// that section. The rules are in the dkstack dk-pr skill.
 // The issue link needs a closing keyword ("Closes #12"), because the merge
 // closes the issue. A link with no keyword does not close the issue.
-// This is a project script, not a dkstack copy. dkstack v1.6.0 has no body
-// check. Replace this script with the dkstack copy when a dkstack release has one.
-// A pull request from a bot account is skipped. See the exception in AGENTS.md.
-// The script prints only its diagnostics. It never prints the body or the author.
+// The script checks each pull request, also one from a bot account.
+// The script prints only its diagnostics. It never prints the body.
 // Usage in CI: node scripts/local/check-pr-body.mjs
 //   (reads the pull_request event from GITHUB_EVENT_PATH)
 // Usage locally: node scripts/local/check-pr-body.mjs <body file>
@@ -164,8 +160,7 @@ const observabilityValues = (lines) =>
   lines.map((line) => OBSERVABILITY.exec(line)).filter(Boolean).map((m) => m[1].trim());
 
 // Return the list of problems. An empty list means a valid body.
-export function checkPrBody(rawBody, author = "") {
-  if (author.endsWith("[bot]")) return [];
+export function checkPrBody(rawBody) {
   const lines = stripExamples(rawBody ?? "");
   const errors = [];
   if (!ISSUE_LINK.test(linkProse(lines))) {
@@ -190,12 +185,12 @@ export function checkPrBody(rawBody, author = "") {
   return errors;
 }
 
-// Return { body, author } from a body file, or from the pull_request event.
+// Return { body } from a body file, or from the pull_request event.
 export function readInput(args, env) {
-  if (args.length > 0) return { body: readFileSync(args[0], "utf8"), author: "" };
+  if (args.length > 0) return { body: readFileSync(args[0], "utf8") };
   const pr = readEvent(env).pull_request;
   if (!pr) throw new FixedError("the event has no pull_request");
-  return { body: pr.body ?? "", author: pr.user?.login ?? "" };
+  return { body: pr.body ?? "" };
 }
 
 function main() {
@@ -206,11 +201,7 @@ function main() {
     console.error(`PR body: ${safeMessage(error, "cannot read the body")}`);
     return 2;
   }
-  if (input.author.endsWith("[bot]")) {
-    console.log("A bot opened this pull request. The body check is skipped (see AGENTS.md).");
-    return 0;
-  }
-  const errors = checkPrBody(input.body, input.author);
+  const errors = checkPrBody(input.body);
   for (const error of errors) console.error(`PR body: ${error}`);
   if (errors.length > 0) return 1;
   console.log("The PR body links an issue and has the Evidence section with one Observability line.");
