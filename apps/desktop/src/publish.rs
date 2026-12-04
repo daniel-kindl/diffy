@@ -18,15 +18,18 @@
 use crate::remote::{PullRequestRef, resolve_in, revisions_in_repo};
 use crate::sessions::{Db, db_path};
 use diffy_providers::Outcome;
-use diffy_providers::onedev::{CredentialStore, Transport, marker};
+use diffy_providers::onedev::{CredentialStore, InstanceUrl, Transport, marker};
 use diffy_providers::onedev_publish::{
     CompareTarget, Publication, code_comment_body, publish_findings,
 };
 use diffy_remote::{KeyringStore, UreqTransport};
 use diffy_review::{Category, Finding, Severity};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 /// The comparison of two revisions that is open: where the repository is, and
 /// the two full commit ids.
@@ -37,8 +40,9 @@ pub struct OpenComparison {
     pub head: String,
 }
 
-/// A new ID for a publication: made of the time and a counter, so two
-/// publications never share one, and only letters and digits, so it is safe in
+/// A new ID for a publication: made of the time, the process and a counter, so
+/// two publications do not share one (two windows share the counter, two
+/// processes differ by their ID), and only letters and digits, so it is safe in
 /// a marker.
 fn new_attempt() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -46,7 +50,57 @@ fn new_attempt() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    format!("p{ms:x}n{:x}", COUNTER.fetch_add(1, Ordering::Relaxed))
+    format!(
+        "p{ms:x}x{:x}n{:x}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// The publications that are running, by server, project and pull request. A
+/// second call for the same pull request, such as a double click, is refused
+/// while the first runs: both would read the comments before either wrote, and
+/// both would post. The guard is released when the call ends, also by an error.
+static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct Running(String);
+
+impl Running {
+    fn take(server: &str, project: &str, number: u64) -> Option<Running> {
+        // OneDev matches a project path without regard to case.
+        let key = format!("{server}|{}|{number}", project.to_ascii_lowercase());
+        let mut set = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        // Lazy: `then_some(Running(key))` would build the value, and drop it,
+        // while `set` is still locked, and its `Drop` locks the same mutex.
+        set.insert(key.clone()).then(|| Running(key))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+/// A short fingerprint of what a finding says and where it points. The preview
+/// gives it, and publish refuses a finding whose fingerprint changed, so the
+/// text that goes out is the text that the person saw. It detects a change; it
+/// is not a secret and not a defence against an attacker.
+fn digest_of(f: &Finding) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    f.id.0.hash(&mut h);
+    f.anchor.path.hash(&mut h);
+    f.anchor.revision.hash(&mut h);
+    f.anchor.lines.start.hash(&mut h);
+    f.anchor.lines.end.hash(&mut h);
+    f.anchor.text.hash(&mut h);
+    severity_word(f.severity).hash(&mut h);
+    category_word(f.category).hash(&mut h);
+    f.notes.hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -59,6 +113,8 @@ pub struct PreviewFinding {
     pub severity: &'static str,
     pub category: &'static str,
     pub notes: String,
+    /// Publish sends it back: a finding that changed since is refused.
+    pub digest: String,
     /// It goes as an inline comment. When false it goes as a pull request
     /// comment with the path, the lines and the text.
     pub inline: bool,
@@ -78,6 +134,14 @@ pub struct PreviewDto {
     pub resolved_skipped: usize,
 }
 
+/// A finding that the person chose, with the digest that the preview gave.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChosenFinding {
+    pub id: u64,
+    pub digest: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublishInput {
@@ -85,7 +149,7 @@ pub struct PublishInput {
     pub project: String,
     pub number: u64,
     pub attempt: String,
-    pub finding_ids: Vec<u64>,
+    pub findings: Vec<ChosenFinding>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -168,6 +232,8 @@ pub fn preview_in(
         old_commit: &current.base,
         new_commit: &current.head,
     };
+    // The attempt first: the length of the marker decides whether a text fits.
+    let attempt = new_attempt();
     let mut list = Vec::new();
     let mut resolved_skipped = 0;
     for f in findings {
@@ -178,16 +244,21 @@ pub fn preview_in(
         list.push(PreviewFinding {
             id: f.id.0,
             path: f.anchor.path.clone(),
-            start_line: f.anchor.lines.start + 1,
-            end_line: f.anchor.lines.end.max(f.anchor.lines.start + 1),
+            start_line: f.anchor.lines.start.saturating_add(1),
+            end_line: f
+                .anchor
+                .lines
+                .end
+                .max(f.anchor.lines.start.saturating_add(1)),
             severity: severity_word(f.severity),
             category: category_word(f.category),
             notes: f.notes.clone(),
-            inline: code_comment_body(&target, f, "preview").is_some(),
+            digest: digest_of(f),
+            inline: code_comment_body(&target, f, &attempt).is_some(),
         });
     }
     Ok(PreviewDto {
-        attempt: new_attempt(),
+        attempt,
         server: resolved.instance.as_str().to_owned(),
         project: input.project.clone(),
         number: input.number,
@@ -208,28 +279,40 @@ pub fn publish_in(
     transport: &dyn Transport,
     store: &dyn CredentialStore,
 ) -> Result<PublishResultDto, String> {
-    if input.finding_ids.is_empty() {
+    if input.findings.is_empty() {
         return Err("choose at least one finding to publish".to_owned());
     }
     if marker("0", &input.attempt).is_none() {
         return Err("the ID of this publication is not valid: preview again".to_owned());
     }
     let mut chosen: Vec<Finding> = Vec::new();
-    for id in &input.finding_ids {
-        if chosen.iter().any(|f| f.id.0 == *id) {
+    for c in &input.findings {
+        let id = c.id;
+        if chosen.iter().any(|f| f.id.0 == id) {
             continue; // a finding that is named twice is sent once
         }
         let f = findings
             .iter()
-            .find(|f| f.id.0 == *id)
+            .find(|f| f.id.0 == id)
             .ok_or_else(|| format!("there is no finding {id} in this review"))?;
         if f.resolved {
             return Err(format!(
                 "finding {id} is resolved, and a resolved finding is not published"
             ));
         }
+        if digest_of(f) != c.digest {
+            return Err(format!(
+                "finding {id} changed after the preview: preview again"
+            ));
+        }
         chosen.push(f.clone());
     }
+    // One publication at a time for a pull request. Everything above only
+    // reads local state; the guard covers the requests.
+    let server = InstanceUrl::parse(&input.url)
+        .map_err(|_| "the address of the server is not valid".to_owned())?;
+    let _running = Running::take(server.as_str(), &input.project, input.number)
+        .ok_or("a publication to this pull request is running: wait for it to end")?;
     let pull = PullRequestRef {
         url: input.url.clone(),
         project: input.project.clone(),
@@ -318,8 +401,8 @@ pub async fn preview_onedev_publication(
     input: PullRequestRef,
 ) -> Result<PreviewDto, String> {
     let path = db_path(&db)?;
-    let (findings, current) = snapshot(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let (findings, current) = snapshot(&app)?;
         let store = KeyringStore::native()
             .map_err(|e| format!("the credential store is not available: {e:?}"))?;
         preview_in(
@@ -342,8 +425,8 @@ pub async fn publish_to_onedev(
     input: PublishInput,
 ) -> Result<PublishResultDto, String> {
     let path = db_path(&db)?;
-    let (findings, current) = snapshot(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let (findings, current) = snapshot(&app)?;
         let store = KeyringStore::native()
             .map_err(|e| format!("the credential store is not available: {e:?}"))?;
         publish_in(
@@ -485,7 +568,12 @@ mod tests {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
+    /// The in-flight guard is process-wide and these tests share one server,
+    /// project and pull request number, so they run one at a time.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
     struct World {
+        _serial: std::sync::MutexGuard<'static, ()>,
         _repo: tempfile::TempDir,
         _data: tempfile::TempDir,
         db: PathBuf,
@@ -498,6 +586,7 @@ mod tests {
     /// A repository with a root, a topic branch (the head) and a main branch
     /// (the target), a saved server and a OneDev that knows the pull request.
     fn world() -> World {
+        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let repo = tempfile::tempdir().unwrap();
         let d = repo.path();
         git(d, &["init", "-q", "-b", "main"]);
@@ -537,6 +626,7 @@ mod tests {
             head: head.clone(),
         };
         World {
+            _serial: serial,
             _repo: repo,
             _data: data,
             db,
@@ -571,13 +661,24 @@ mod tests {
         }
     }
 
-    fn input(attempt: &str, ids: &[u64]) -> PublishInput {
+    /// The input of a publish, with the digests that a preview would have given.
+    fn input(attempt: &str, ids: &[u64], findings: &[Finding]) -> PublishInput {
         PublishInput {
             url: "https://h.example".into(),
             project: "team/app".into(),
             number: 5,
             attempt: attempt.into(),
-            finding_ids: ids.to_vec(),
+            findings: ids
+                .iter()
+                .map(|id| ChosenFinding {
+                    id: *id,
+                    digest: findings
+                        .iter()
+                        .find(|f| f.id.0 == *id)
+                        .map(digest_of)
+                        .unwrap_or_default(),
+                })
+                .collect(),
         }
     }
 
@@ -635,7 +736,7 @@ mod tests {
             preview_in(&w.db, &pull(), &findings, &other, &w.server, &w.store).unwrap_err(),
             publish_in(
                 &w.db,
-                &input("a1", &[7]),
+                &input("a1", &[7], &findings),
                 &findings,
                 &other,
                 &w.server,
@@ -658,7 +759,7 @@ mod tests {
         ];
         let first = publish_in(
             &w.db,
-            &input("a1", &[7, 8]),
+            &input("a1", &[7, 8], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -692,7 +793,7 @@ mod tests {
         // The same attempt again, as after a lost answer: nothing is made twice.
         let retry = publish_in(
             &w.db,
-            &input("a1", &[7, 8]),
+            &input("a1", &[7, 8], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -710,7 +811,7 @@ mod tests {
         // The retry may also add a finding that was left out.
         publish_in(
             &w.db,
-            &input("a1", &[7, 8, 9]),
+            &input("a1", &[7, 8, 9], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -721,7 +822,7 @@ mod tests {
         // Another publication is another attempt, and it is a new set of comments.
         publish_in(
             &w.db,
-            &input("a2", &[7]),
+            &input("a2", &[7], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -736,11 +837,11 @@ mod tests {
         let w = world();
         let findings = [finding(7, &w.head, false), finding(9, &w.head, true)];
         for bad in [
-            input("a1", &[]),   // nothing chosen
-            input("a b", &[7]), // an attempt ID that is not safe in a marker
-            input("", &[7]),
-            input("a1", &[7, 99]), // a finding that is not in the review
-            input("a1", &[9]),     // a resolved finding
+            input("a1", &[], &findings),   // nothing chosen
+            input("a b", &[7], &findings), // an attempt ID that is not safe in a marker
+            input("", &[7], &findings),
+            input("a1", &[7, 99], &findings), // a finding that is not in the review
+            input("a1", &[9], &findings),     // a resolved finding
         ] {
             assert!(publish_in(&w.db, &bad, &findings, &w.current, &w.server, &w.store).is_err());
         }
@@ -753,7 +854,7 @@ mod tests {
         // A finding that is named twice is sent once.
         publish_in(
             &w.db,
-            &input("a1", &[7, 7]),
+            &input("a1", &[7, 7], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -774,7 +875,7 @@ mod tests {
         w.server.refuse_from.set(Some(1));
         let r = publish_in(
             &w.db,
-            &input("a1", &[7, 8, 9]),
+            &input("a1", &[7, 8, 9], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -794,12 +895,16 @@ mod tests {
             "no token in the result"
         );
 
+        // The first world holds the lock of these tests: let it go before the second.
+        drop(w);
         let w = world();
         w.server.placement_406.set(true);
+        // This world has its own head commit, so its finding is built here.
+        let findings = [finding(7, &w.head, false)];
         let r = publish_in(
             &w.db,
-            &input("a1", &[7]),
-            &[finding(7, &w.head, false)],
+            &input("a1", &[7], &findings),
+            &findings,
             &w.current,
             &w.server,
             &w.store,
@@ -821,5 +926,166 @@ mod tests {
             ],
             "the inline comment was refused, then the pull request comment"
         );
+    }
+
+    #[test]
+    fn a_second_publication_to_the_same_pull_request_is_refused_while_one_runs() {
+        let w = world();
+        let findings = [finding(7, &w.head, false)];
+        // A publication is running: another call for the same pull request, with
+        // another case in the project path, sends nothing and asks nothing.
+        let running = Running::take("https://h.example", "Team/App", 5).unwrap();
+        let e = publish_in(
+            &w.db,
+            &input("a1", &[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap_err();
+        assert!(e.contains("is running"), "{e}");
+        assert!(w.server.gets.borrow().is_empty() && w.server.posts.borrow().is_empty());
+        assert!(
+            Running::take("https://h.example", "team/app", 5).is_none(),
+            "the same key"
+        );
+        assert!(
+            Running::take("https://h.example", "team/app", 6).is_some(),
+            "another pull request is free"
+        );
+        drop(running);
+        // It is released at the end of a call, also by an error: a request that
+        // got as far as the guard and failed, and a good one, both leave it free.
+        let other = OpenComparison {
+            head: w.current.base.clone(),
+            ..w.current.clone()
+        };
+        assert!(
+            publish_in(
+                &w.db,
+                &input("a1", &[7], &findings),
+                &findings,
+                &other,
+                &w.server,
+                &w.store
+            )
+            .is_err()
+        );
+        publish_in(
+            &w.db,
+            &input("a1", &[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert!(
+            Running::take("https://h.example", "team/app", 5).is_some(),
+            "free again"
+        );
+    }
+
+    #[test]
+    fn a_finding_that_changed_after_the_preview_is_refused() {
+        let w = world();
+        let findings = [finding(7, &w.head, false)];
+        let p = preview_in(&w.db, &pull(), &findings, &w.current, &w.server, &w.store).unwrap();
+        let chosen = |digest: &str| PublishInput {
+            url: "https://h.example".into(),
+            project: "team/app".into(),
+            number: 5,
+            attempt: p.attempt.clone(),
+            findings: vec![ChosenFinding {
+                id: 7,
+                digest: digest.into(),
+            }],
+        };
+        // The text, the lines or the severity changed: the digest differs.
+        let mut edited = finding(7, &w.head, false);
+        edited.notes = "something else".into();
+        let mut moved = finding(7, &w.head, false);
+        moved.anchor.lines = 5..6;
+        let mut serious = finding(7, &w.head, false);
+        serious.severity = Severity::Blocker;
+        for changed in [edited, moved, serious] {
+            let e = publish_in(
+                &w.db,
+                &chosen(&p.findings[0].digest),
+                &[changed],
+                &w.current,
+                &w.server,
+                &w.store,
+            )
+            .unwrap_err();
+            assert!(e.contains("changed after the preview"), "{e}");
+        }
+        assert!(w.server.posts.borrow().is_empty());
+        // The same finding publishes with the digest of the preview.
+        publish_in(
+            &w.db,
+            &chosen(&p.findings[0].digest),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(w.server.posts.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_preview_says_inline_by_the_real_attempt_id_and_not_a_shorter_one() {
+        let w = world();
+        // A note at the limit: with a short attempt ID it fits, and with a real one it does not.
+        let target = CompareTarget {
+            project_id: 8,
+            pull_request_id: 74,
+            old_commit: &w.current.base,
+            new_commit: &w.head,
+        };
+        let mut f = finding(7, &w.head, false);
+        let real = new_attempt();
+        let mut found = false;
+        for len in 99_900..100_100 {
+            f.notes = "x".repeat(len);
+            if code_comment_body(&target, &f, "p").is_some()
+                && code_comment_body(&target, &f, &real).is_none()
+            {
+                found = true;
+                break;
+            }
+        }
+        assert!(
+            found,
+            "a note length that fits with a short ID and not with a real one"
+        );
+        let p = preview_in(
+            &w.db,
+            &pull(),
+            &[f.clone()],
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(
+            p.findings[0].inline,
+            code_comment_body(&target, &f, &p.attempt).is_some()
+        );
+        assert!(
+            !p.findings[0].inline,
+            "this note does not fit as an inline comment with a real attempt ID"
+        );
+    }
+
+    #[test]
+    fn an_attempt_has_the_process_and_is_new_each_time() {
+        let a = new_attempt();
+        let b = new_attempt();
+        assert_ne!(a, b);
+        assert!(a.contains(&format!("x{:x}n", std::process::id())), "{a}");
+        assert!(marker("0", &a).is_some());
     }
 }
