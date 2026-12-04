@@ -230,7 +230,10 @@ fn run_app(launch: cli::Launch) {
             forward(app, argv, cwd);
         }))
         // Rust opens the file dialog (Q87). The window has no dialog
-        // permission, so the page cannot call the plugin itself.
+        // permission, so the page cannot call the plugin itself. The plugin
+        // also replaces `window.alert` and `window.confirm` in the page with
+        // calls that the window may not make: `confirm` then gives a Promise,
+        // which is true. So the page must not use them.
         .plugin(tauri_plugin_dialog::init())
         .manage(ipc::Open::default())
         .manage(ipc::Repository::default())

@@ -25,16 +25,13 @@ pub fn open_chosen<R: tauri::Runtime>(
     let Some((left, right)) = chosen else {
         return Ok(Opened::Cancelled);
     };
-    for path in [&left, &right] {
-        if let Err(e) = std::fs::metadata(path) {
-            return Err(format!("{}: {e}", path.display()));
-        }
-    }
-    let start = crate::startup_for(crate::cli::Launch::Files {
-        left: left.clone(),
-        right: right.clone(),
-    })
-    .map_err(|e| format!("{} or {}: {e}", left.display(), right.display()))?;
+    let read = |path: &PathBuf| {
+        crate::cli::read_snapshot(path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let start = crate::Startup {
+        session: Some(crate::ipc::Session::new(read(&left)?, read(&right)?)),
+        repository: None,
+    };
     crate::open_start(app, start, None)?;
     Ok(Opened::Opened)
 }
@@ -199,10 +196,15 @@ mod tests {
         open_chosen(app.handle(), Some((a.clone(), b.clone()))).unwrap();
         let changed = counter(&app, "diffy-changed");
         let missing = d.path().join("missing.txt");
-        let err = open_chosen(app.handle(), Some((a, missing.clone()))).unwrap_err();
-        assert!(err.contains(&missing.display().to_string()), "{err}");
-        let err = open_chosen(app.handle(), Some((missing.clone(), b))).unwrap_err();
-        assert!(err.contains(&missing.display().to_string()), "{err}");
+        // The message names the file that failed, and only that file.
+        let named = |err: &str, failed: &Path, other: &Path| {
+            err.starts_with(&format!("{}: ", failed.display()))
+                && !err.contains(&other.display().to_string())
+        };
+        let err = open_chosen(app.handle(), Some((a.clone(), missing.clone()))).unwrap_err();
+        assert!(named(&err, &missing, &a), "{err}");
+        let err = open_chosen(app.handle(), Some((missing.clone(), b.clone()))).unwrap_err();
+        assert!(named(&err, &missing, &b), "{err}");
         assert_eq!(titles(&app).len(), 1);
         assert_eq!(changed.load(Ordering::SeqCst), 0);
     }

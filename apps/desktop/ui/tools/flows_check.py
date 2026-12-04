@@ -549,6 +549,26 @@ SCENARIO = r"""
     const failed = $('rev-status').textContent.includes('was not checked') && !$('pr-check').disabled && !$('pr-check').hidden && $('rev-base').value === 'a'.repeat(40);
     return (moved && failed) || text + ' / ' + $('rev-status').textContent;
   });
+  await step('a cancelled or failed Open files keeps the pull request view, and an opened pair ends it', async () => {
+    if ($('pr-check').hidden) return 'the pull request is not open';
+    window.__cancelFiles = true;
+    $('open-files').click(); await sleep(600);
+    window.__cancelFiles = false;
+    const keptAfterCancel = !$('pr-check').hidden;
+    window.__fail = ['open_files'];
+    $('open-files').click(); await sleep(600);
+    window.__fail = [];
+    const keptAfterFailure = !$('pr-check').hidden;
+    $('open-files').click(); await sleep(800);
+    const ended = $('pr-check').hidden;
+    $('prs-open').click(); await sleep(600);
+    $('prs-list-button').click(); await sleep(800);
+    $('prs-list').querySelector('button').click(); await sleep(1500);
+    if ($('prs').open) $('prs-close').click();
+    await sleep(300);
+    return (keptAfterCancel && keptAfterFailure && ended && !$('pr-check').hidden)
+      || JSON.stringify({ keptAfterCancel, keptAfterFailure, ended, reopened: !$('pr-check').hidden });
+  });
   await step('Publish findings is offered for the open pull request, shows what would be sent and sends nothing yet', async () => {
     if ($('publish-open').hidden) return 'the button is hidden';
     const before = called('publish_to_onedev').length;

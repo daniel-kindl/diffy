@@ -334,10 +334,17 @@ describe("open files", () => {
     element("open-files").click();
     const calls = invoke.mock.calls.filter(([c]) => c === "open_files");
     expect(calls).toEqual([["open_files"]]);
-    const before = reads();
     reply.resolve("opened");
     await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
-    await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it("other comparison controls stay usable while the dialog is open", async () => {
+    const reply = deferOpenFiles();
+    element("open-files").click();
+    // Other controls stay usable: the dialog is not a change of the comparison.
+    expect(element("paste-open").disabled).toBe(false);
+    reply.resolve("cancelled");
+    await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
   });
 
   it("a cancel changes nothing that is shown", async () => {

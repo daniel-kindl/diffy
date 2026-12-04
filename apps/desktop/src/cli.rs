@@ -94,13 +94,15 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Launch, CliError> {
 /// Read both files into snapshots, with the default Rust share mode. Call it
 /// in the single instance callback, before it returns (Q74).
 pub fn read_snapshots(left: &Path, right: &Path) -> std::io::Result<(Snapshot, Snapshot)> {
-    let read = |p: &Path| -> std::io::Result<Snapshot> {
-        Ok(Snapshot::new(
-            Source::File(p.display().to_string()),
-            diffy_git::read_stable(p)?,
-        ))
-    };
-    Ok((read(left)?, read(right)?))
+    Ok((read_snapshot(left)?, read_snapshot(right)?))
+}
+
+/// Read one file into a snapshot, with the default Rust share mode (Q75).
+pub fn read_snapshot(path: &Path) -> std::io::Result<Snapshot> {
+    Ok(Snapshot::new(
+        Source::File(path.display().to_string()),
+        diffy_git::read_stable(path)?,
+    ))
 }
 
 #[cfg(test)]
