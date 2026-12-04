@@ -32,6 +32,7 @@ def make_stub(theme=""):
       { url: 'http://lab.example:6610', provider: 'onedev', version: '17.2.4', user: 'bob', signed_in: false, plain_http: true }],
     add_onedev_instance: { url: 'https://new.example', provider: 'onedev', version: '17.2.4', user: 'eve', signed_in: true, plain_http: false },
     remove_instance: null,
+    parse_onedev_pull_request_url: { url: 'https://onedev.example', project: 'team/app', number: 5 },
     onedev_pull_request_revisions: { base: 'a'.repeat(40), head: 'b'.repeat(40) },
     list_onedev_pull_requests: [
       { number: 5, title: 'Fix the parser', open: true },

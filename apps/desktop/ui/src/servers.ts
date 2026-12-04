@@ -77,6 +77,13 @@ export interface PullRequestRevisions {
   head: string;
 }
 
+/** What to say when the address field is empty. */
+export function addressProblem(text: string): string | null {
+  return text.trim() === ""
+    ? "Paste the address of a pull request, for example https://server/team/app/~pulls/5."
+    : null;
+}
+
 /** What a check for new commits found. `shown` is the comparison that is open,
  * `now` is what the server and the repository say today. Only the two commits
  * are compared: a title or a comment that changed is not a new commit. */

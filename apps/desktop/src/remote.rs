@@ -7,8 +7,8 @@
 use crate::sessions::{Db, db_path};
 use diffy_providers::onedev::{
     Accounts, AddError, CredentialStore, InstanceUrl, ListState, MAX_PAGE_SIZE, Transport,
-    UrlError, list_url, number_lookup_url, pull_request_id, pull_request_target,
-    pull_requests_from_json, revision_points, updates_url, user_id,
+    UrlError, list_url, number_lookup_url, parse_pull_request_url, pull_request_id,
+    pull_request_target, pull_requests_from_json, revision_points, updates_url, user_id,
 };
 use diffy_remote::{KeyringStore, UreqTransport};
 use diffy_storage::instances::{self, Instance};
@@ -245,6 +245,52 @@ pub fn list_pull_requests_in(
             open: p.open,
         })
         .collect())
+}
+
+/// A pull request address that a person pasted (O-02).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UrlInput {
+    pub address: String,
+}
+
+/// Which pull request an address names: the server (as it was added), the
+/// project and the number. The page uses it as it uses a row of the list.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ParsedPullRequest {
+    pub url: String,
+    pub project: String,
+    pub number: u64,
+}
+
+/// Read a pasted pull request address. It sends nothing and reads no token:
+/// only the saved servers decide, so an address of a server that was not added
+/// is refused here, and no token can go to it.
+pub fn parse_url_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, String> {
+    let conn = connect(db)?;
+    let known: Vec<InstanceUrl> = instances::list(&conn)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter_map(|i| InstanceUrl::parse(&i.url).ok())
+        .collect();
+    let refs: Vec<&InstanceUrl> = known.iter().collect();
+    parse_pull_request_url(&input.address, &refs)
+        .map(|p| ParsedPullRequest {
+            url: p.instance,
+            project: p.repository,
+            number: p.number,
+        })
+        .ok_or_else(|| {
+            "this is not the address of a pull request on a server that you added. It looks like https://server/team/app/~pulls/5. Add the server in Servers first".to_owned()
+        })
+}
+
+#[tauri::command]
+pub fn parse_onedev_pull_request_url(
+    db: tauri::State<'_, Db>,
+    input: UrlInput,
+) -> Result<ParsedPullRequest, String> {
+    parse_url_in(&db_path(&db)?, &input)
 }
 
 #[derive(Deserialize)]
@@ -531,6 +577,65 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("diffy.db");
         (dir, path)
+    }
+
+    fn save_instance(path: &std::path::Path, url: &str, signed_in: bool) {
+        let conn = diffy_storage::open(path).unwrap();
+        instances::save(
+            &conn,
+            &Instance {
+                url: url.into(),
+                provider: "onedev".into(),
+                version: "17.2.4".into(),
+                user_name: "ada".into(),
+                signed_in,
+                plain_http: false,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_pasted_address_names_the_server_the_project_and_the_number() {
+        let (_d, path) = db();
+        save_instance(&path, "https://h.example", true);
+        let p = |a: &str| parse_url_in(&path, &UrlInput { address: a.into() });
+        assert_eq!(
+            p("  https://H.example/team/app/~pulls/12  ").unwrap(),
+            ParsedPullRequest {
+                url: "https://h.example".into(),
+                project: "team/app".into(),
+                number: 12
+            },
+            "case of the host, spaces around"
+        );
+        // A signed-out server is still a server that was added: the address is read
+        // here and the list or the open call says that the token is refused.
+        save_instance(&path, "https://old.example", false);
+        assert!(p("https://old.example/a/~pulls/1").is_ok());
+    }
+
+    #[test]
+    fn an_address_of_a_server_that_was_not_added_is_refused_and_no_token_is_read() {
+        let (_d, path) = db();
+        save_instance(&path, "https://h.example", true);
+        let p = |a: &str| parse_url_in(&path, &UrlInput { address: a.into() });
+        for bad in [
+            "https://evil.example/team/app/~pulls/12",
+            "https://h.example.evil.example/team/app/~pulls/12",
+            "https://h.example/team/app/~pulls/12/changes",
+            "https://h.example/team/app/~pulls/0",
+            "https://h.example/~pulls/12",
+            "https://h.example/../x/~pulls/1",
+            "not an address",
+            "",
+        ] {
+            let e = p(bad).unwrap_err();
+            assert!(
+                e.contains("not the address of a pull request on a server that you added"),
+                "{bad}: {e}"
+            );
+        }
     }
 
     #[test]

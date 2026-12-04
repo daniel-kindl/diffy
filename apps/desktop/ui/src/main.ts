@@ -27,6 +27,7 @@ import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import {
   addProblem,
+  addressProblem,
   describeNewCommits,
   describeOpened,
   describePullRequest,
@@ -1706,8 +1707,8 @@ function showRevisionsSection(): void {
 
 /** Open a pull request of the list: ask Rust for its two commits in the open
  * repository, then compare them as the revisions form does. */
-function openPullRequest(number: number): void {
-  const listed = prsListed;
+function openPullRequest(number: number, from?: { url: string; project: string }): void {
+  const listed = from ?? prsListed;
   if (!listed) return;
   if (comparisonChangePending) {
     setPrsStatus("Another change is in progress. Try again in a moment.");
@@ -1749,6 +1750,34 @@ function openPullRequest(number: number): void {
   );
 }
 
+// A pasted address: Rust reads it against the servers that were added (it sends
+// nothing and reads no token), then the pull request opens as a row of the list does.
+const prsUrlForm = document.getElementById("prs-url-form") as HTMLFormElement | null;
+const prsAddress = document.getElementById("prs-address") as HTMLInputElement | null;
+prsUrlForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = prsAddress?.value ?? "";
+  const problem = addressProblem(text);
+  if (problem) {
+    setPrsStatus(problem);
+    return;
+  }
+  prsSeq += 1;
+  const seq = prsSeq;
+  setPrsStatus("Reading the address…");
+  invoke<{ url: string; project: string; number: number }>("parse_onedev_pull_request_url", {
+    input: { address: text },
+  })
+    .then((p) => {
+      if (seq !== prsSeq || !prsDialog?.open) return;
+      openPullRequest(p.number, { url: p.url, project: p.project });
+    })
+    .catch((e) => {
+      if (seq !== prsSeq) return;
+      setPrsStatus(String(e));
+    });
+});
+
 function setPrsStatus(text: string): void {
   if (prsStatus) prsStatus.textContent = text;
 }
@@ -1784,6 +1813,7 @@ prsOpen?.addEventListener("click", () => {
   if (prsListButton) prsListButton.disabled = false;
   for (const b of [prsPrev, prsNext]) if (b) b.disabled = true;
   prsListed = undefined;
+  if (prsAddress) prsAddress.value = "";
   prsDialog?.showModal();
   prsProject?.focus();
   refreshPrsServers();
