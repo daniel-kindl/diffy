@@ -241,6 +241,13 @@ pub fn findings(r: &RepoState) -> Result<Vec<FindingDto>, String> {
         .collect())
 }
 
+/// The findings of the review of the open repository, whole (the publication
+/// needs the anchors and the text, not only what the page shows).
+pub fn session_findings(r: &RepoState) -> Result<Vec<diffy_review::Finding>, String> {
+    let (_, session) = load(r)?;
+    Ok(session.findings().to_vec())
+}
+
 pub fn set_resolved(r: &RepoState, id: u64, resolved: bool) -> Result<(), String> {
     let (mut conn, mut session) = load(r)?;
     if !session.set_resolved(FindingId(id), resolved) {
