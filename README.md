@@ -35,6 +35,7 @@ The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 
 - `diffy <left> <right>` compares two files. Two folders are accepted by the parser but not compared yet: the window opens empty.
 - `diffy <repo-path>` opens a Git repository and lists its changed files as a folder tree. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** freezes what you see until you resume. The status shows live, paused, stale or error.
+- Select **Open files** to choose two files in the file dialogs of the system: first the base file (left), then the head file (right). Cancel either dialog to change nothing. The two files open like a second `diffy <left> <right>`.
 - Select **Paste text** to compare two text inputs without opening files. Select a changed file again
   to mark it as reviewed or add a finding.
 - `diffy --help` and `diffy --version` print the usage and the version.
@@ -45,7 +46,7 @@ Diffy only reads. It does not change a file or a repository.
 
 The window has one tab for each comparison or review (Q25). **New tab** opens an empty tab. **Close tab** closes the active one, and the last tab is emptied instead of removed.
 
-A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected.
+A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected. Two files from **Open files** open in the same way.
 
 What you open from inside the window replaces what the active tab shows. That means pasted text, a restored session and a revision comparison. A tab in the background keeps its comparison and its review. Diffy watches the repository of the active tab only, and reads it again when you select the tab.
 
@@ -128,7 +129,7 @@ The same dialog has a section for the review of the pull request. It shows your 
   ```
 
   A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. The test has not been run with the app itself. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. That has not been tried.
-- To compare files outside a repository, open them from the command line. There is no file dialog yet.
+- **Open files** has tests for what happens after the files are chosen, but nobody has used the real file dialog in the app window yet. That means the GTK dialog in the AppImage and the dialog on Windows. A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
 - The AppImage is about 113 MB and is not signed. It has no updater and no release channel yet.
 - The window has been built and started on Linux only. The Windows build compiles and its tests run in CI, and nobody has run the app there. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
 - The live status still reads "Live" while a comparison of two revisions is shown, though the two commits do not change.

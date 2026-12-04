@@ -6,7 +6,7 @@ events: the controls here are plain buttons, inputs and selects, not Monaco) and
 checks what the page shows after each step: the context lines and the profile settings, the tabs, a live refresh (selected file, ticked finding, scroll), the file list with its folders, search,
 filters and the generated files box, opening a file, Pause live, the view and context toggles, the ignore
 blank lines box, the go to line dialog, marking a file reviewed, adding a finding,
-saving and renaming a session, saving and applying a profile, the paste dialog and
+saving and renaming a session, saving and applying a profile, the Open files button, the paste dialog and
 the revision form. The stub records what the page asked for (window.__calls). It exits with 1 when a
 step fails. The keyboard and the editor selection have their own tools
 (keys_check.py, memory_check.py).
@@ -244,6 +244,22 @@ SCENARIO = r"""
     const c = lastCall('save_profile');
     const i = c && c.input;
     return (i && i.context_lines === 6 && i.show_generated === true && i.generated_globs.join('|') === 'gen/**|*.lock') || JSON.stringify(c);
+  });
+  await step('Open files asks Rust with no path; a cancel and a failure change nothing else', async () => {
+    const asked = () => called('open_files');
+    const n = asked().length;
+    window.__cancelFiles = true;
+    $('open-files').click(); await sleep(600);
+    const afterCancel = $('status').textContent;
+    window.__cancelFiles = false;
+    $('open-files').click(); await sleep(1200);
+    const opened = asked().length === n + 2 && asked().every((a) => a == null || Object.keys(a).length === 0);
+    window.__fail = ['open_files'];
+    $('open-files').click(); await sleep(600);
+    window.__fail = [];
+    const failed = $('status').textContent.startsWith('Diffy could not load the files:');
+    return (opened && failed && !$('open-files').disabled && !afterCancel.startsWith('Diffy could not'))
+      || JSON.stringify({ calls: asked(), afterCancel, status: $('status').textContent });
   });
   await step('the paste dialog compares two texts', async () => {
     $('paste-open').click(); await sleep(400);
@@ -532,6 +548,26 @@ SCENARIO = r"""
     window.__fail = [];
     const failed = $('rev-status').textContent.includes('was not checked') && !$('pr-check').disabled && !$('pr-check').hidden && $('rev-base').value === 'a'.repeat(40);
     return (moved && failed) || text + ' / ' + $('rev-status').textContent;
+  });
+  await step('a cancelled or failed Open files keeps the pull request view, and an opened pair ends it', async () => {
+    if ($('pr-check').hidden) return 'the pull request is not open';
+    window.__cancelFiles = true;
+    $('open-files').click(); await sleep(600);
+    window.__cancelFiles = false;
+    const keptAfterCancel = !$('pr-check').hidden;
+    window.__fail = ['open_files'];
+    $('open-files').click(); await sleep(600);
+    window.__fail = [];
+    const keptAfterFailure = !$('pr-check').hidden;
+    $('open-files').click(); await sleep(800);
+    const ended = $('pr-check').hidden;
+    $('prs-open').click(); await sleep(600);
+    $('prs-list-button').click(); await sleep(800);
+    $('prs-list').querySelector('button').click(); await sleep(1500);
+    if ($('prs').open) $('prs-close').click();
+    await sleep(300);
+    return (keptAfterCancel && keptAfterFailure && ended && !$('pr-check').hidden)
+      || JSON.stringify({ keptAfterCancel, keptAfterFailure, ended, reopened: !$('pr-check').hidden });
   });
   await step('Publish findings is offered for the open pull request, shows what would be sent and sends nothing yet', async () => {
     if ($('publish-open').hidden) return 'the button is hidden';
