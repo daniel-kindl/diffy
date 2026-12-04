@@ -31,7 +31,7 @@ jobs:
     # Not 22.04: the prebuilt cargo-mutants needs glibc 2.39, which 24.04 has. The
     # AppImage baseline of Q19 does not matter here: only the tests of two pure
     # crates run.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       - name: Check out the repository
