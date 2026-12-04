@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   canRetry,
+  describeArmed,
   describeChoice,
   describeFinding,
   describeResult,
+  describeReviewResult,
+  describeReviewState,
   describeSkipped,
   describeTarget,
   publishInput,
+  reviewButtonLabel,
+  reviewInput,
+  reviewStatusAfter,
   summarize,
   type Preview,
   type PreviewFinding,
@@ -32,6 +38,7 @@ const preview: Preview = {
   head: "h",
   findings: [f(7), f(8, { inline: false, start_line: 3, end_line: 3 }), f(9)],
   resolved_skipped: 1,
+  review: { can_review: true, status: "pending", reason: null },
 };
 
 describe("publish text", () => {
@@ -115,5 +122,69 @@ describe("publish results", () => {
     expect(canRetry({ results: [ok, no], token_refused: false })).toBe(false);
     expect(canRetry({ results: [ok, bad], token_refused: false })).toBe(true);
     expect(canRetry({ results: [ok], token_refused: true })).toBe(true);
+  });
+});
+
+describe("review actions", () => {
+  it("says the user's status, or why there is no approve", () => {
+    const r = (status: string) => ({ can_review: true, status, reason: null });
+    expect(describeReviewState(r("pending"))).toBe("Your review of this pull request is pending.");
+    expect(describeReviewState(r("approved"))).toBe("You approved this pull request.");
+    expect(describeReviewState(r("requested_changes"))).toBe(
+      "You requested changes on this pull request.",
+    );
+    expect(
+      describeReviewState({ can_review: false, status: "none", reason: "you are not a reviewer" }),
+    ).toBe("you are not a reviewer");
+    expect(describeReviewState({ can_review: false, status: "none", reason: null })).toContain(
+      "not available",
+    );
+  });
+
+  it("labels a button and says that the second press sends", () => {
+    expect(reviewButtonLabel("approve", false)).toBe("Approve");
+    expect(reviewButtonLabel("request_changes", false)).toBe("Request changes");
+    expect(reviewButtonLabel("approve", true)).toBe("Press again to approve");
+    expect(reviewButtonLabel("request_changes", true)).toBe("Press again to request changes");
+    expect(describeArmed("approve")).toBe("Press again to approve. Nothing is sent until then.");
+  });
+
+  it("sends the pull request and the action and nothing else", () => {
+    expect(reviewInput(preview, "approve")).toEqual({
+      url: "https://h.example",
+      project: "team/app",
+      number: 5,
+      action: "approve",
+    });
+    expect(Object.keys(reviewInput(preview, "request_changes")).sort()).toEqual([
+      "action",
+      "number",
+      "project",
+      "url",
+    ]);
+  });
+
+  it("says each result in words", () => {
+    const r = (status: string, reason: string | null = null) => ({ status, reason });
+    expect(describeReviewResult("approve", r("done"))).toBe("You approved the pull request.");
+    expect(describeReviewResult("request_changes", r("done"))).toBe(
+      "You requested changes on the pull request.",
+    );
+    expect(describeReviewResult("approve", r("already_done"))).toContain("Nothing was sent");
+    expect(describeReviewResult("approve", r("not_reviewer"))).toContain("not a reviewer");
+    expect(describeReviewResult("approve", r("token_refused"))).toContain("Add a new token");
+    const failed = describeReviewResult("approve", r("failed", "not confirmed: 500"));
+    expect(failed).toContain("Not done: not confirmed: 500");
+    expect(failed).toContain("Check the pull request on the server");
+  });
+
+  it("changes the shown status only when the action is done or was already so", () => {
+    const r = (status: string) => ({ status, reason: null });
+    expect(reviewStatusAfter("approve", r("done"), "pending")).toBe("approved");
+    expect(reviewStatusAfter("request_changes", r("already_done"), "approved")).toBe(
+      "requested_changes",
+    );
+    expect(reviewStatusAfter("approve", r("failed"), "pending")).toBe("pending");
+    expect(reviewStatusAfter("approve", r("token_refused"), "pending")).toBe("pending");
   });
 });

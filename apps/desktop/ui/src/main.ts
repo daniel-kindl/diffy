@@ -42,6 +42,14 @@ import {
 } from "./servers";
 import {
   canRetry as canRetryPublish,
+  describeArmed as describeReviewArmed,
+  describeReviewResult,
+  describeReviewState,
+  reviewButtonLabel,
+  reviewInput as buildReviewInput,
+  reviewStatusAfter,
+  type ReviewAction,
+  type ReviewResult,
   describeChoice as describePublishChoice,
   describeFinding as describePublishFinding,
   describeResult as describePublishResult,
@@ -2235,8 +2243,95 @@ function updatePublishChoice(): void {
   if (publishSend) publishSend.disabled = publishRunning || chosen === 0;
 }
 
+// Approve and Request changes: the first press arms, the second one sends
+// (confirm.ts). They are shown only to a reviewer of the pull request (Q71).
+const reviewConfirm = new Confirm();
+const reviewState = document.getElementById("publish-review-state");
+const prReviewStatus = document.getElementById("publish-review-status");
+const reviewButtons: Record<ReviewAction, HTMLButtonElement | null> = {
+  approve: document.getElementById("publish-approve") as HTMLButtonElement | null,
+  request_changes: document.getElementById("publish-request") as HTMLButtonElement | null,
+};
+const REVIEW_ID: Record<ReviewAction, number> = { approve: 1, request_changes: 2 };
+let reviewRunning = false;
+// The status of the user: what the dialog shows, and what a failed action keeps.
+let reviewCurrent = "none";
+
+function setReviewStatus(text: string): void {
+  if (prReviewStatus) prReviewStatus.textContent = text;
+}
+
+function paintReviewButtons(): void {
+  for (const action of ["approve", "request_changes"] as const) {
+    const b = reviewButtons[action];
+    if (!b) continue;
+    b.textContent = reviewButtonLabel(action, reviewConfirm.armedId === REVIEW_ID[action]);
+    b.disabled = reviewRunning;
+  }
+}
+
+function resetReview(): void {
+  reviewConfirm.disarm();
+  reviewRunning = false;
+  reviewCurrent = "none";
+  if (reviewState) reviewState.textContent = "";
+  setReviewStatus("");
+  for (const b of Object.values(reviewButtons)) if (b) b.hidden = true;
+  paintReviewButtons();
+}
+
+function showReview(p: PublishPreview): void {
+  reviewConfirm.disarm();
+  reviewCurrent = p.review.status;
+  if (reviewState) reviewState.textContent = describeReviewState(p.review);
+  for (const b of Object.values(reviewButtons)) if (b) b.hidden = !p.review.can_review;
+  paintReviewButtons();
+}
+
+function pressReview(action: ReviewAction): void {
+  const shown = publishShown;
+  if (!shown || reviewRunning || !shown.review.can_review) return;
+  const press = reviewConfirm.press(REVIEW_ID[action], performance.now());
+  paintReviewButtons();
+  if (press === "ignore") return;
+  if (press === "arm") {
+    setReviewStatus(describeReviewArmed(action));
+    return;
+  }
+  const seq = publishSeq;
+  reviewRunning = true;
+  paintReviewButtons();
+  setReviewStatus("Sending…");
+  invoke<ReviewResult>("review_onedev_pull_request", { input: buildReviewInput(shown, action) })
+    .then((r) => {
+      if (seq !== publishSeq) return;
+      reviewRunning = false;
+      reviewCurrent = reviewStatusAfter(action, r, reviewCurrent);
+      if (reviewState) {
+        reviewState.textContent = describeReviewState({
+          can_review: true,
+          status: reviewCurrent,
+          reason: null,
+        });
+      }
+      setReviewStatus(describeReviewResult(action, r));
+      paintReviewButtons();
+    })
+    .catch((e) => {
+      if (seq !== publishSeq) return;
+      reviewRunning = false;
+      setReviewStatus(
+        `Not done: ${String(e)}. Check the pull request on the server before you try again.`,
+      );
+      paintReviewButtons();
+    });
+}
+reviewButtons.approve?.addEventListener("click", () => pressReview("approve"));
+reviewButtons.request_changes?.addEventListener("click", () => pressReview("request_changes"));
+
 function renderPublishPreview(p: PublishPreview): void {
   publishShown = p;
+  showReview(p);
   if (publishTarget) publishTarget.textContent = describePublishTarget(p);
   if (publishSkipped) publishSkipped.textContent = describePublishSkipped(p) ?? "";
   publishList?.replaceChildren(
@@ -2263,6 +2358,7 @@ publishOpen?.addEventListener("click", () => {
   const seq = publishSeq;
   publishShown = undefined;
   publishRunning = false;
+  resetReview();
   publishList?.replaceChildren();
   publishResults?.replaceChildren();
   if (publishTarget) publishTarget.textContent = "";
@@ -2321,6 +2417,7 @@ publishSend?.addEventListener("click", () => {
 publishClose?.addEventListener("click", () => publishDialog?.close());
 publishDialog?.addEventListener("close", () => {
   publishSeq += 1; // a reply that comes later is dropped
+  resetReview();
   if (publishSend) publishSend.textContent = "Publish";
   publishOpen?.focus();
 });

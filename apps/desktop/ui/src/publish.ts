@@ -13,6 +13,20 @@ export interface PreviewFinding {
   inline: boolean;
 }
 
+/** What the user may do about the review of the pull request itself (Q71). */
+export interface ReviewInfo {
+  can_review: boolean;
+  status: "pending" | "approved" | "requested_changes" | "none" | string;
+  reason: string | null;
+}
+
+export type ReviewAction = "approve" | "request_changes";
+
+export interface ReviewResult {
+  status: "done" | "already_done" | "not_reviewer" | "token_refused" | "failed" | string;
+  reason: string | null;
+}
+
 export interface Preview {
   server: string;
   project: string;
@@ -21,6 +35,7 @@ export interface Preview {
   head: string;
   findings: PreviewFinding[];
   resolved_skipped: number;
+  review: ReviewInfo;
 }
 
 export interface PublishResultItem {
@@ -113,4 +128,72 @@ export function summarize(r: PublishResult): string {
 /** Whether the person should be offered a retry: some finding failed. */
 export function canRetry(r: PublishResult): boolean {
   return r.token_refused || r.results.some((x) => x.status === "failed");
+}
+
+/** What the dialog says about the review of the pull request. With no right to
+ * review, it says why: Diffy does not add the user as a reviewer. */
+export function describeReviewState(r: ReviewInfo): string {
+  if (!r.can_review) return r.reason ?? "Approve and request changes are not available.";
+  switch (r.status) {
+    case "approved":
+      return "You approved this pull request.";
+    case "requested_changes":
+      return "You requested changes on this pull request.";
+    default:
+      return "Your review of this pull request is pending.";
+  }
+}
+
+const VERB: Record<ReviewAction, string> = {
+  approve: "approve",
+  request_changes: "request changes",
+};
+
+/** The text of a review button. An armed button says that a second press sends. */
+export function reviewButtonLabel(action: ReviewAction, armed: boolean): string {
+  const verb = VERB[action];
+  const first = verb.charAt(0).toUpperCase() + verb.slice(1);
+  return armed ? `Press again to ${verb}` : first;
+}
+
+/** The line shown after the first press: nothing is sent until the second. */
+export function describeArmed(action: ReviewAction): string {
+  return `Press again to ${VERB[action]}. Nothing is sent until then.`;
+}
+
+export interface ReviewInput {
+  url: string;
+  project: string;
+  number: number;
+  action: ReviewAction;
+}
+
+export function reviewInput(p: Preview, action: ReviewAction): ReviewInput {
+  return { url: p.server, project: p.project, number: p.number, action };
+}
+
+/** The line after an action. A failure says what to do next. */
+export function describeReviewResult(action: ReviewAction, r: ReviewResult): string {
+  switch (r.status) {
+    case "done":
+      return action === "approve"
+        ? "You approved the pull request."
+        : "You requested changes on the pull request.";
+    case "already_done":
+      return "You already have this status on the pull request. Nothing was sent.";
+    case "not_reviewer":
+      return "You are not a reviewer of this pull request. Nothing was sent.";
+    case "token_refused":
+      return "The server refused the token. Add a new token in Servers, then try again.";
+    default:
+      return `Not done: ${r.reason ?? "unknown reason"}. Check the pull request on the server before you try again.`;
+  }
+}
+
+/** The review state after a result: what the dialog shows as the user's status. */
+export function reviewStatusAfter(action: ReviewAction, r: ReviewResult, before: string): string {
+  if (r.status === "done" || r.status === "already_done") {
+    return action === "approve" ? "approved" : "requested_changes";
+  }
+  return before;
 }
