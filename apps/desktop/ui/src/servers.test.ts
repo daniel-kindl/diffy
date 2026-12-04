@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addProblem,
+  describeNewCommits,
   describeOpened,
   describePullRequest,
   hasNextPage,
@@ -82,6 +83,25 @@ describe("pull request list text", () => {
     expect(listSummary(0, 100)).toBe("No more pull requests.");
     expect(hasNextPage(99)).toBe(false);
     expect(hasNextPage(100)).toBe(true);
+  });
+});
+
+describe("new commits text", () => {
+  const a = { base: "a".repeat(40), head: "b".repeat(40) };
+  it("says nothing changed when both commits are the same", () => {
+    expect(describeNewCommits(5, a, { ...a })).toBe(
+      "No new commits: pull request #5 is still at bbbbbbbbbbbb.",
+    );
+  });
+  it("names the new head and the old one, and what to do", () => {
+    const text = describeNewCommits(5, a, { base: a.base, head: "c".repeat(40) });
+    expect(text).toContain("has new commits");
+    expect(text).toContain("now at cccccccccccc (it was at bbbbbbbbbbbb)");
+    expect(text).toContain("Open it again in Pull requests");
+  });
+  it("names a moved merge base when the head is the same", () => {
+    const text = describeNewCommits(5, a, { base: "d".repeat(40), head: a.head });
+    expect(text).toContain("The merge base is now dddddddddddd (it was aaaaaaaaaaaa)");
   });
 });
 

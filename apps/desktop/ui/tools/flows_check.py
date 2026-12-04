@@ -448,6 +448,25 @@ SCENARIO = r"""
       && $('revisions').open && $('rev-base').value === 'a'.repeat(40) && $('rev-head').value === 'b'.repeat(40);
     return ok || JSON.stringify(a) + ' / ' + JSON.stringify(b) + ' / open: ' + $('prs').open + ' / details: ' + $('revisions').open + ' / ' + $('rev-status').textContent;
   });
+  await step('Check for new commits says that nothing is new when the commits are the same', async () => {
+    if ($('pr-check').hidden) return 'the button is hidden';
+    $('revisions').open = false;
+    $('pr-check').click(); await sleep(600);
+    const ok = $('revisions').open && $('rev-status').textContent === 'No new commits: pull request #5 is still at ' + 'b'.repeat(12) + '.' && !$('pr-check').disabled;
+    return ok || $('rev-status').textContent + ' / disabled ' + $('pr-check').disabled;
+  });
+  await step('Check for new commits names the new head, and an error is said and keeps the comparison', async () => {
+    window.__prHead = 'c'.repeat(40);
+    $('pr-check').click(); await sleep(600);
+    window.__prHead = '';
+    const text = $('rev-status').textContent;
+    const moved = text.includes('has new commits') && text.includes('now at ' + 'c'.repeat(12) + ' (it was at ' + 'b'.repeat(12) + ')');
+    window.__fail = ['onedev_pull_request_revisions'];
+    $('pr-check').click(); await sleep(600);
+    window.__fail = [];
+    const failed = $('rev-status').textContent.includes('was not checked') && !$('pr-check').disabled && !$('pr-check').hidden && $('rev-base').value === 'a'.repeat(40);
+    return (moved && failed) || text + ' / ' + $('rev-status').textContent;
+  });
   await step('Publish findings is offered for the open pull request, shows what would be sent and sends nothing yet', async () => {
     if ($('publish-open').hidden) return 'the button is hidden';
     const before = called('publish_to_onedev').length;
@@ -524,6 +543,19 @@ SCENARIO = r"""
     const focus = !$('publish').open && document.activeElement === $('publish-open') && $('publish-send').textContent === 'Publish';
     $('swap').click(); await sleep(800);
     return (focus && $('publish-open').hidden) || 'focus ' + focus + ' hidden ' + $('publish-open').hidden;
+  });
+  await step('a check reply that comes after the comparison changed is dropped', async () => {
+    $('prs-open').click(); await sleep(600);
+    $('prs-list-button').click(); await sleep(800);
+    $('prs-list').querySelector('button').click(); await sleep(1500);
+    if ($('pr-check').hidden) return 'the pull request did not open again';
+    window.__delay = { onedev_pull_request_revisions: 500 };
+    window.__prHead = 'c'.repeat(40);
+    $('pr-check').click(); await sleep(100);
+    $('swap').click(); await sleep(900);
+    window.__delay = {}; window.__prHead = '';
+    const t = $('rev-status').textContent;
+    return ($('pr-check').hidden && !t.includes('new commits')) || 'hidden ' + $('pr-check').hidden + ' / ' + t;
   });
   await step('a pull request that cannot be opened says why and keeps the dialog open', async () => {
     $('prs-open').click(); await sleep(600);
