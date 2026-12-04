@@ -19,10 +19,13 @@ use crate::remote::{PullRequestRef, resolve_in, revisions_in_repo};
 use crate::sessions::{Db, db_path};
 use diffy_comparison::{Snapshot, Source};
 use diffy_providers::Outcome;
-use diffy_providers::onedev::{CredentialStore, InstanceUrl, Transport};
+use diffy_providers::onedev::{
+    CredentialStore, InstanceUrl, ReviewStatus, Transport, reviewer_status,
+};
 use diffy_providers::onedev_publish::{
     CompareTarget, Publication, code_comment_body, publish_findings,
 };
+use diffy_providers::onedev_review::{ReviewAction, ReviewOutcome, send_review};
 use diffy_remote::{KeyringStore, UreqTransport};
 use diffy_review::{Category, Finding, Severity};
 use serde::{Deserialize, Serialize};
@@ -181,6 +184,18 @@ pub struct PreviewFinding {
     pub inline: bool,
 }
 
+/// What the user may do about the review of the pull request itself (Q71).
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ReviewDto {
+    /// The dialog offers Approve and Request changes only when this is true.
+    pub can_review: bool,
+    /// `pending`, `approved`, `requested_changes`, or `none` when the user is
+    /// not a reviewer or the reviews could not be read.
+    pub status: &'static str,
+    /// Why there is no approve and no request changes.
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct PreviewDto {
     pub server: String,
@@ -191,6 +206,7 @@ pub struct PreviewDto {
     pub findings: Vec<PreviewFinding>,
     /// Resolved findings are not published.
     pub resolved_skipped: usize,
+    pub review: ReviewDto,
 }
 
 /// A finding that the person chose, with the digest that the preview gave.
@@ -313,6 +329,7 @@ pub fn preview_in(
             inline: code_comment_body(&target, f, PREVIEW_ID).is_some(),
         });
     }
+    let review = review_state(&resolved, transport);
     Ok(PreviewDto {
         server: resolved.instance.as_str().to_owned(),
         project: input.project.clone(),
@@ -321,6 +338,135 @@ pub fn preview_in(
         head: current.head.clone(),
         findings: list,
         resolved_skipped,
+        review,
+    })
+}
+
+fn no_review(reason: impl Into<String>) -> ReviewDto {
+    ReviewDto {
+        can_review: false,
+        status: "none",
+        reason: Some(reason.into()),
+    }
+}
+
+/// Read the reviewers (a read: it sends nothing) and say what the user may do
+/// (Q71). A user who is not a reviewer gets comments only, and Diffy never adds
+/// them as a reviewer. A failure to read is a reason, not an error of the preview.
+fn review_state(r: &crate::remote::Resolved, transport: &dyn Transport) -> ReviewDto {
+    let Some(user_id) = r.user_id else {
+        return no_review("the server did not say who you are: comments only");
+    };
+    let url = r
+        .instance
+        .api_path(&format!("pulls/{}/reviews", r.pull_request_id));
+    match transport.get(&url, &r.token) {
+        Err(e) => no_review(format!(
+            "the reviewers could not be read ({e}): comments only"
+        )),
+        Ok(resp) if resp.status != 200 => no_review(format!(
+            "the reviewers could not be read (the server answered with the status {}): comments only",
+            resp.status
+        )),
+        Ok(resp) => match reviewer_status(&resp.body, user_id) {
+            Err(_) => no_review("the reviewers could not be read: comments only"),
+            Ok(None) => no_review(
+                "you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer",
+            ),
+            Ok(Some(ReviewStatus::Other)) => no_review(
+                "your review status is not one that Diffy knows, so there is no approve and no request changes",
+            ),
+            Ok(Some(s)) => ReviewDto {
+                can_review: true,
+                status: match s {
+                    ReviewStatus::Approved => "approved",
+                    ReviewStatus::RequestedForChanges => "requested_changes",
+                    _ => "pending",
+                },
+                reason: None,
+            },
+        },
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewInput {
+    pub url: String,
+    pub project: String,
+    pub number: u64,
+    /// `approve` or `request_changes`.
+    pub action: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ReviewResultDto {
+    /// `done`, `already_done`, `not_reviewer`, `token_refused` or `failed`.
+    pub status: &'static str,
+    pub reason: Option<String>,
+}
+
+/// Approve the pull request, or request changes. It acts only on the pull
+/// request whose own comparison is open (what you reviewed is what you approve),
+/// reads the reviews first, and confirms with a read after (see
+/// `onedev_review`). A second call for the same pull request is refused while
+/// one runs.
+pub fn review_in(
+    db: &Path,
+    input: &ReviewInput,
+    current: &OpenComparison,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<ReviewResultDto, String> {
+    let action = match input.action.as_str() {
+        "approve" => ReviewAction::Approve,
+        "request_changes" => ReviewAction::RequestChanges,
+        _ => return Err("the action is not known".to_owned()),
+    };
+    let server = InstanceUrl::parse(&input.url)
+        .map_err(|_| "the address of the server is not valid".to_owned())?;
+    let _running = Running::take(server.as_str(), &input.project, input.number)
+        .ok_or("an action on this pull request is running: wait for it to end")?;
+    let pull = PullRequestRef {
+        url: input.url.clone(),
+        project: input.project.clone(),
+        number: input.number,
+    };
+    let resolved = resolve_checked(db, &pull, current, transport, store)?;
+    let user_id = resolved
+        .user_id
+        .ok_or("the server did not say who the signed-in user is")?;
+    let outcome = send_review(
+        &resolved.instance,
+        &resolved.token,
+        user_id,
+        resolved.pull_request_id,
+        action,
+        transport,
+    );
+    Ok(match outcome {
+        ReviewOutcome::Done => ReviewResultDto {
+            status: "done",
+            reason: None,
+        },
+        ReviewOutcome::AlreadyDone => ReviewResultDto {
+            status: "already_done",
+            reason: Some(
+                "you already have this status on the pull request: nothing was sent".into(),
+            ),
+        },
+        ReviewOutcome::NotReviewer => ReviewResultDto {
+            status: "not_reviewer",
+            reason: Some("you are not a reviewer of this pull request: nothing was sent".into()),
+        },
+        ReviewOutcome::TokenRefused => ReviewResultDto {
+            status: "token_refused",
+            reason: Some("the server refused the token: add a new token in Servers".into()),
+        },
+        ReviewOutcome::Failed { reason } => ReviewResultDto {
+            status: "failed",
+            reason: Some(reason),
+        },
     })
 }
 
@@ -364,7 +510,7 @@ pub fn publish_in(
     let server = InstanceUrl::parse(&input.url)
         .map_err(|_| "the address of the server is not valid".to_owned())?;
     let _running = Running::take(server.as_str(), &input.project, input.number)
-        .ok_or("a publication to this pull request is running: wait for it to end")?;
+        .ok_or("another action on this pull request is running: wait for it to end")?;
     // The stored ID, made now when there is none, before any request.
     let attempt = publication_id(db, current, server.as_str(), &input.project, input.number)?;
     let pull = PullRequestRef {
@@ -473,6 +619,23 @@ pub async fn preview_onedev_publication(
 }
 
 #[tauri::command]
+pub async fn review_onedev_pull_request(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    input: ReviewInput,
+) -> Result<ReviewResultDto, String> {
+    let path = db_path(&db)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_findings, current) = snapshot(&app)?;
+        let store = KeyringStore::native()
+            .map_err(|e| format!("the credential store is not available: {e:?}"))?;
+        review_in(&path, &input, &current, &UreqTransport::new(), &store)
+    })
+    .await
+    .map_err(|_| "the action stopped".to_owned())?
+}
+
+#[tauri::command]
 pub async fn publish_to_onedev(
     app: tauri::AppHandle,
     db: tauri::State<'_, Db>,
@@ -518,6 +681,10 @@ mod tests {
         placement_406: Cell<bool>,
         /// Every POST fails as if the connection died, from the moment this is on.
         dead: Cell<bool>,
+        /// The status of user 2 (the signed-in user) in the reviews, or none.
+        reviewer: RefCell<Option<&'static str>>,
+        /// The reviews list answers 500, as when the server cannot read it.
+        reviews_down: Cell<bool>,
         /// The inline create answers 401 from this POST on (counted from 0).
         refuse_from: Cell<Option<usize>>,
         posts: RefCell<Vec<(String, Value)>>,
@@ -534,6 +701,8 @@ mod tests {
                 next_id: Cell::new(100),
                 placement_406: Cell::new(false),
                 dead: Cell::new(false),
+                reviewer: RefCell::new(Some("PENDING")),
+                reviews_down: Cell::new(false),
                 refuse_from: Cell::new(None),
                 posts: RefCell::default(),
                 gets: RefCell::default(),
@@ -567,6 +736,17 @@ mod tests {
                 Self::list(&self.code.borrow())
             } else if url.ends_with("/pulls/74/comments") {
                 Self::list(&self.pr.borrow())
+            } else if url.ends_with("/pulls/74/reviews") {
+                if self.reviews_down.get() {
+                    return Ok(Response {
+                        status: 500,
+                        body: "boom".into(),
+                    });
+                }
+                match *self.reviewer.borrow() {
+                    Some(st) => format!(r#"[{{"userId":2,"status":"{st}"}}]"#),
+                    None => r#"[{"userId":9,"status":"APPROVED"}]"#.to_owned(),
+                }
             } else {
                 panic!("unexpected GET {url}");
             };
@@ -575,6 +755,20 @@ mod tests {
 
         fn post_json(&self, url: &str, _token: &str, body: &str) -> Result<Response, String> {
             let n = self.posts.borrow().len();
+            if url.ends_with("/approve") || url.ends_with("/request-for-changes") {
+                self.posts
+                    .borrow_mut()
+                    .push((url.into(), Value::String(body.into())));
+                *self.reviewer.borrow_mut() = Some(if url.ends_with("/approve") {
+                    "APPROVED"
+                } else {
+                    "REQUESTED_FOR_CHANGES"
+                });
+                return Ok(Response {
+                    status: 200,
+                    body: String::new(),
+                });
+            }
             let json: Value = serde_json::from_str(body).unwrap();
             self.posts.borrow_mut().push((url.into(), json.clone()));
             if self.dead.get() {
@@ -1209,6 +1403,196 @@ mod tests {
         assert!(
             !p.findings[0].inline,
             "this note does not fit as an inline comment with a real attempt ID"
+        );
+    }
+
+    fn review_input(action: &str) -> ReviewInput {
+        ReviewInput {
+            url: "https://h.example".into(),
+            project: "team/app".into(),
+            number: 5,
+            action: action.into(),
+        }
+    }
+
+    #[test]
+    fn the_preview_says_whether_the_user_may_approve_or_request_changes() {
+        let w = world();
+        let p = |w: &World| {
+            preview_in(&w.db, &pull(), &[], &w.current, &w.server, &w.store)
+                .unwrap()
+                .review
+        };
+        let r = p(&w);
+        assert_eq!((r.can_review, r.status, r.reason), (true, "pending", None));
+        *w.server.reviewer.borrow_mut() = Some("APPROVED");
+        assert_eq!(p(&w).status, "approved");
+        *w.server.reviewer.borrow_mut() = Some("REQUESTED_FOR_CHANGES");
+        assert_eq!(p(&w).status, "requested_changes");
+        // Not a reviewer: comments only, and the reason says that Diffy does not add the user.
+        *w.server.reviewer.borrow_mut() = None;
+        let r = p(&w);
+        assert!(!r.can_review && r.status == "none");
+        assert!(r.reason.unwrap().contains("does not add you as a reviewer"));
+        *w.server.reviewer.borrow_mut() = Some("EXCLUDED");
+        assert!(
+            !p(&w).can_review,
+            "a status that Q49 did not record is comments only"
+        );
+        assert!(
+            w.server.posts.borrow().is_empty(),
+            "a preview writes nothing"
+        );
+    }
+
+    #[test]
+    fn unreadable_reviews_give_a_reason_and_the_preview_still_works() {
+        let w = world();
+        w.server.reviews_down.set(true);
+        let p = preview_in(&w.db, &pull(), &[], &w.current, &w.server, &w.store).unwrap();
+        assert!(!p.review.can_review && p.review.status == "none");
+        let reason = p.review.reason.unwrap();
+        assert!(
+            reason.contains("could not be read") && reason.contains("500"),
+            "{reason}"
+        );
+        assert!(w.server.posts.borrow().is_empty());
+        // And an action does not send when the reviews cannot be read.
+        let r = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.status, "failed");
+        assert!(w.server.posts.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_second_action_on_the_same_pull_request_is_refused_while_one_runs() {
+        let w = world();
+        let running = Running::take("https://h.example", "Team/App", 5).unwrap();
+        let e = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap_err();
+        assert!(e.contains("is running"), "{e}");
+        assert!(
+            w.server.gets.borrow().is_empty() && w.server.posts.borrow().is_empty(),
+            "asks no one, sends nothing"
+        );
+        drop(running);
+        // Released: the same call goes through.
+        let r = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.status, "done");
+    }
+
+    #[test]
+    fn a_reviewer_approves_once_and_a_second_press_sends_nothing() {
+        let w = world();
+        let r = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.status, "done");
+        assert_eq!(w.server.posts.borrow().len(), 1);
+        assert!(
+            w.server.posts.borrow()[0]
+                .0
+                .ends_with("/~api/pulls/74/approve")
+        );
+        let r = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.status, "already_done");
+        assert_eq!(
+            w.server.posts.borrow().len(),
+            1,
+            "a repeated approve would add a second activity entry"
+        );
+        let r = review_in(
+            &w.db,
+            &review_input("request_changes"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.status, "done");
+        assert!(
+            w.server.posts.borrow()[1]
+                .0
+                .ends_with("/pulls/74/request-for-changes")
+        );
+    }
+
+    #[test]
+    fn a_user_who_is_not_a_reviewer_sends_nothing_and_a_bad_request_asks_no_one() {
+        let w = world();
+        *w.server.reviewer.borrow_mut() = None;
+        let r = review_in(
+            &w.db,
+            &review_input("approve"),
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.status, "not_reviewer");
+        assert!(w.server.posts.borrow().is_empty());
+        let gets = w.server.gets.borrow().len();
+        assert!(
+            review_in(
+                &w.db,
+                &review_input("merge"),
+                &w.current,
+                &w.server,
+                &w.store
+            )
+            .is_err()
+        );
+        assert_eq!(
+            w.server.gets.borrow().len(),
+            gets,
+            "an unknown action asks no one"
+        );
+    }
+
+    #[test]
+    fn a_review_action_needs_the_pull_requests_own_comparison() {
+        let w = world();
+        let other = OpenComparison {
+            head: "f".repeat(40),
+            ..w.current.clone()
+        };
+        let e =
+            review_in(&w.db, &review_input("approve"), &other, &w.server, &w.store).unwrap_err();
+        assert!(e.contains("not the comparison of this pull request"), "{e}");
+        assert!(
+            w.server.posts.borrow().is_empty(),
+            "you approve what you reviewed"
         );
     }
 

@@ -269,6 +269,7 @@ fn run_app(launch: cli::Launch) {
             remote::onedev_pull_request_revisions,
             publish::preview_onedev_publication,
             publish::publish_to_onedev,
+            publish::review_onedev_pull_request,
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,
