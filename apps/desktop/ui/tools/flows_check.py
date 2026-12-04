@@ -558,7 +558,7 @@ SCENARIO = r"""
     $('swap').click(); await sleep(900);
     window.__delay = {}; window.__prHead = '';
     const t = $('rev-status').textContent;
-    return ($('pr-check').hidden && !t.includes('has changed')) || 'hidden ' + $('pr-check').hidden + ' / ' + t;
+    return ($('pr-check').hidden && !t.includes('has changed') && !t.startsWith('Checking pull request')) || 'hidden ' + $('pr-check').hidden + ' / ' + t;
   });
   await step('a check while the rename search runs keeps its result when the search ends', async () => {
     $('prs-open').click(); await sleep(600);
@@ -567,7 +567,7 @@ SCENARIO = r"""
     $('prs-list').querySelector('button').click(); await sleep(400);
     window.__prHead = 'c'.repeat(40);
     $('pr-check').click(); await sleep(300);
-    window.__prHead = ''; 
+    window.__prHead = '';
     const during = $('rev-status').textContent;
     await sleep(900);
     window.__delay = {};
