@@ -9,6 +9,7 @@ mod remote;
 mod review;
 mod revisions;
 mod sessions;
+mod sync;
 mod tabs;
 
 /// Turn a launch request into the state to show. It reads the inputs into
@@ -291,6 +292,7 @@ fn run_app(launch: cli::Launch) {
             publish::preview_onedev_publication,
             publish::publish_to_onedev,
             publish::review_onedev_pull_request,
+            sync::open_new_commits,
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,

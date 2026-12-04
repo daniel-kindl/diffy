@@ -100,7 +100,43 @@ export function describeNewCommits(
     shown.head === now.head
       ? `The target branch changed: the merge base is now ${short(now.base)} (it was ${short(shown.base)})`
       : `The pull request is now at ${short(now.head)} (it was at ${short(shown.head)})`;
-  return `Pull request #${number} has changed. ${what}. Findings stay on the commits that you reviewed. Open it again in Pull requests to see the current changes.`;
+  return `Pull request #${number} has changed. ${what}. Press Open new commits to review them. Your findings come with them.`;
+}
+
+/** Whether a check found other commits than the ones that are shown. */
+export function hasNewCommits(shown: PullRequestRevisions, now: PullRequestRevisions): boolean {
+  return shown.base !== now.base || shown.head !== now.head;
+}
+
+/** What Open new commits did (from Rust). */
+export interface NewCommits extends PullRequestRevisions {
+  moved: number;
+  outdated: number;
+  skipped: number;
+}
+
+/** The line after Open new commits: what is shown, and what happened to the
+ * findings of the earlier review. */
+export function describeCarried(number: number, r: NewCommits): string {
+  const parts = [`Showing pull request #${number} at ${r.head.slice(0, 12)}.`];
+  const findings = (n: number) => (n === 1 ? "1 finding" : `${n} findings`);
+  if (r.moved > 0) parts.push(`${findings(r.moved)} moved to the new commits.`);
+  if (r.outdated === 1) {
+    parts.push(
+      "1 finding is outdated: its lines changed or its file is gone, so it stays on the earlier commits.",
+    );
+  } else if (r.outdated > 1) {
+    parts.push(
+      `${r.outdated} findings are outdated: their lines changed or their files are gone, so they stay on the earlier commits.`,
+    );
+  }
+  if (r.skipped > 0) {
+    parts.push(
+      `${findings(r.skipped)} ${r.skipped === 1 ? "was" : "were"} already in this review.`,
+    );
+  }
+  if (parts.length === 1) parts.push("There were no findings to move.");
+  return parts.join(" ");
 }
 
 /** The line that says which comparison an opened pull request shows. */

@@ -28,21 +28,26 @@ import { Confirm } from "./confirm";
 import {
   addProblem,
   addressProblem,
+  describeCarried,
   describeNewCommits,
   describeOpened,
   describePullRequest,
   describeServer,
+  hasNewCommits,
   hasNextPage,
   listProblem,
   listSummary,
   plainHttpNote,
   type PullRequestInfo,
   PULL_REQUEST_PAGE,
+  type NewCommits,
   type PullRequestRevisions,
   type ServerInstance,
 } from "./servers";
 import {
   canRetry as canRetryPublish,
+  carriedNote,
+  checkedAtFirst,
   describeArmed as describeReviewArmed,
   describeReviewResult,
   describeReviewState,
@@ -62,6 +67,7 @@ import {
   type PublishResult,
 } from "./publish";
 import { overviewText, type Overview } from "./overview";
+import { describeReviewFinding } from "./findingText";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
 import { buildTree, type TreeFolder } from "./tree";
@@ -952,6 +958,10 @@ interface Finding {
   category: string;
   notes: string;
   resolved: boolean;
+  /** Carried from the review of earlier commits (O-05). */
+  carried: boolean;
+  /** A carried finding that stayed on the earlier commits: its lines changed or its file is gone. */
+  outdated: boolean;
 }
 
 interface ReviewFindings {
@@ -1030,10 +1040,7 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
       checkbox.value = String(f.id);
       checkbox.checked = selectedIds.has(f.id);
       checkbox.addEventListener("change", updateSelectedCopy);
-      label.append(
-        checkbox,
-        ` ${f.resolved ? "Resolved: " : ""}${f.severity} ${f.category} ${f.path}:${String(f.start_line)}-${String(f.end_line)} ${f.notes} `,
-      );
+      label.append(checkbox, ` ${describeReviewFinding(f)} `);
       li.append(label);
       const toggle = document.createElement("button");
       toggle.type = "button";
@@ -2243,6 +2250,8 @@ let publishRunning = false;
 // server says later. Not sent to Rust.
 let openedShown: { base: string; head: string } | undefined;
 const prCheck = document.getElementById("pr-check") as HTMLButtonElement | null;
+// Shown when a check found other commits: it opens them as a new review (O-05).
+const prOpenNew = document.getElementById("pr-open-new") as HTMLButtonElement | null;
 // A newer check or a change of the comparison makes an older answer stale.
 let prCheckSeq = 0;
 
@@ -2254,6 +2263,8 @@ function setOpenedPr(pr: typeof openedPr, shown?: { base: string; head: string }
     prCheck.hidden = pr === undefined;
     prCheck.disabled = false;
   }
+  // A check must find new commits again for the comparison that is shown now.
+  if (prOpenNew) prOpenNew.hidden = true;
   if (publishOpen) publishOpen.hidden = pr === undefined;
 }
 
@@ -2270,6 +2281,8 @@ prCheck?.addEventListener("click", () => {
   prCheckSeq += 1;
   const seq = prCheckSeq;
   prCheck.disabled = true;
+  // The answer of this check decides again whether new commits are offered.
+  if (prOpenNew) prOpenNew.hidden = true;
   showRevisionsSection();
   const checking = `Checking pull request #${pr.number} for new commits…`;
   // The rename search of the Open may still run: the line is the check's now.
@@ -2279,6 +2292,7 @@ prCheck?.addEventListener("click", () => {
     .then((now) => {
       if (seq !== prCheckSeq) return dropStaleCheck(checking);
       sayRevisions(describeNewCommits(pr.number, shown, now));
+      if (prOpenNew) prOpenNew.hidden = !hasNewCommits(shown, now);
     })
     .catch((e) => {
       if (seq !== prCheckSeq) return dropStaleCheck(checking);
@@ -2287,6 +2301,32 @@ prCheck?.addEventListener("click", () => {
     .finally(() => {
       if (seq === prCheckSeq) prCheck.disabled = false;
     });
+});
+
+// Rust reads the pull request again and takes the commits that are shown from
+// the open comparison: the page names no commit. A failure leaves the comparison
+// as it was, so the pull request view comes back.
+prOpenNew?.addEventListener("click", () => {
+  const pr = openedPr;
+  const shown = openedShown;
+  if (!pr || !shown || comparisonChangePending) return;
+  showRevisionsSection();
+  renameLineTaken = renameToken;
+  sayRevisions(`Opening the new commits of pull request #${pr.number}…`);
+  changeComparison(
+    () => invoke<NewCommits>("open_new_commits", { input: pr }),
+    (r) => {
+      setOpenedPr(pr, { base: r.base, head: r.head });
+      if (revBase) revBase.value = r.base;
+      if (revHead) revHead.value = r.head;
+      inputChanged();
+      startRenameSearch(describeCarried(pr.number, r));
+    },
+    (e) => {
+      setOpenedPr(pr, shown);
+      sayRevisions(`The new commits were not opened: ${String(e)}`);
+    },
+  );
 });
 
 function setPublishStatus(text: string): void {
@@ -2463,9 +2503,11 @@ function renderPublishPreview(p: PublishPreview): void {
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = String(f.id);
-      box.checked = true;
+      box.checked = checkedAtFirst(f);
       box.addEventListener("change", updatePublishChoice);
       label.append(box, ` ${describePublishFinding(f)}`);
+      const note = carriedNote(f);
+      if (note) label.append(`. ${note}`);
       item.append(label);
       return item;
     }),

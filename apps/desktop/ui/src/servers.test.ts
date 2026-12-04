@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   addProblem,
   addressProblem,
+  describeCarried,
   describeNewCommits,
+  hasNewCommits,
   describeOpened,
   describePullRequest,
   hasNextPage,
@@ -107,13 +109,37 @@ describe("new commits text", () => {
     const text = describeNewCommits(5, a, { base: a.base, head: "c".repeat(40) });
     expect(text).toContain("has changed");
     expect(text).toContain("now at cccccccccccc (it was at bbbbbbbbbbbb)");
-    expect(text).toContain("Open it again in Pull requests");
+    expect(text).toContain("Press Open new commits to review them. Your findings come with them.");
     expect(text).not.toContain("target branch");
   });
   it("names a moved merge base when the head is the same", () => {
     const text = describeNewCommits(5, a, { base: "d".repeat(40), head: a.head });
     expect(text).toContain(
       "The target branch changed: the merge base is now dddddddddddd (it was aaaaaaaaaaaa)",
+    );
+  });
+});
+
+describe("open new commits", () => {
+  const a = { base: "a".repeat(40), head: "b".repeat(40) };
+  it("offers the new commits only when a commit moved", () => {
+    expect(hasNewCommits(a, { ...a })).toBe(false);
+    expect(hasNewCommits(a, { ...a, head: "c".repeat(40) })).toBe(true);
+    expect(hasNewCommits(a, { ...a, base: "d".repeat(40) })).toBe(true);
+  });
+  it("says what is shown and how many findings moved or are outdated", () => {
+    const now = { base: a.base, head: "c".repeat(40) };
+    expect(describeCarried(5, { ...now, moved: 2, outdated: 1, skipped: 0 })).toBe(
+      "Showing pull request #5 at cccccccccccc. 2 findings moved to the new commits. 1 finding is outdated: its lines changed or its file is gone, so it stays on the earlier commits.",
+    );
+    expect(describeCarried(5, { ...now, moved: 1, outdated: 2, skipped: 0 })).toBe(
+      "Showing pull request #5 at cccccccccccc. 1 finding moved to the new commits. 2 findings are outdated: their lines changed or their files are gone, so they stay on the earlier commits.",
+    );
+    expect(describeCarried(5, { ...now, moved: 0, outdated: 0, skipped: 0 })).toBe(
+      "Showing pull request #5 at cccccccccccc. There were no findings to move.",
+    );
+    expect(describeCarried(5, { ...now, moved: 0, outdated: 0, skipped: 3 })).toBe(
+      "Showing pull request #5 at cccccccccccc. 3 findings were already in this review.",
     );
   });
 });

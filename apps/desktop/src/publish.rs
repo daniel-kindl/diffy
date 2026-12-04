@@ -182,6 +182,14 @@ pub struct PreviewFinding {
     /// It goes as an inline comment. When false it goes as a pull request
     /// comment with the path, the lines and the text.
     pub inline: bool,
+    /// The finding was carried from the review of earlier commits (O-05). It has
+    /// a new ID and the new review has a new publication ID, so the marker check
+    /// does not find a copy that the earlier review published. The page leaves it
+    /// unchosen, so it is not posted twice by accident.
+    pub carried: bool,
+    /// A carried finding that stayed on the earlier commits: its lines changed or
+    /// its file is gone. The same rule as the findings list.
+    pub outdated: bool,
 }
 
 /// What the user may do about the review of the pull request itself (Q71).
@@ -327,6 +335,8 @@ pub fn preview_in(
             notes: f.notes.clone(),
             digest: digest_of(f),
             inline: code_comment_body(&target, f, PREVIEW_ID).is_some(),
+            carried: f.carried_from.is_some(),
+            outdated: crate::review::carried_off_head(f, Some(&current.head)),
         });
     }
     let review = review_state(&resolved, transport);
@@ -905,6 +915,7 @@ mod tests {
             category: Category::Security,
             notes: format!("note {id}"),
             resolved,
+            carried_from: None,
         }
     }
 
@@ -934,6 +945,26 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_preview_marks_a_finding_that_was_carried_from_earlier_commits() {
+        let w = world();
+        let mut carried = finding(8, &w.head, false);
+        carried.carried_from = Some("/r@a..b#3".into());
+        let mut outdated = finding(9, "an-older-commit", false);
+        outdated.carried_from = Some("/r@a..b#4".into());
+        let findings = [finding(7, &w.head, false), carried, outdated];
+        let p = preview_in(&w.db, &pull(), &findings, &w.current, &w.server, &w.store).unwrap();
+        let shown: Vec<(u64, bool, bool)> = p
+            .findings
+            .iter()
+            .map(|f| (f.id, f.carried, f.outdated))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![(7, false, false), (8, true, false), (9, true, true)]
+        );
     }
 
     #[test]

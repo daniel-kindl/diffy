@@ -549,6 +549,35 @@ SCENARIO = r"""
     const failed = $('rev-status').textContent.includes('was not checked') && !$('pr-check').disabled && !$('pr-check').hidden && $('rev-base').value === 'a'.repeat(40);
     return (moved && failed) || text + ' / ' + $('rev-status').textContent;
   });
+  await step('Open new commits is offered after a check finds them, opens them and says what moved', async () => {
+    window.__prHead = 'c'.repeat(40);
+    $('pr-check').click(); await sleep(600);
+    window.__prHead = '';
+    if ($('pr-open-new').hidden) return 'the button is hidden after a check found new commits';
+    window.__carriedFindings = true;
+    $('pr-open-new').click(); await sleep(1500);
+    const text = $('rev-status').textContent;
+    const args = lastCall('open_new_commits');
+    // The same pull request as the check asked about, and no commit.
+    const checked = lastCall('onedev_pull_request_revisions');
+    const sent = args && JSON.stringify(args) === JSON.stringify(checked) && Object.keys(args.input).join() === 'url,project,number';
+    const findings = $('findings').textContent;
+    window.__carriedFindings = false;
+    const ok = sent && text.startsWith('Showing pull request #5 at ' + 'c'.repeat(12) + '. 2 findings moved to the new commits. 1 finding is outdated')
+      && $('rev-head').value === 'c'.repeat(40) && $('pr-open-new').hidden && !$('pr-check').hidden && !$('publish-open').hidden
+      && findings.includes('Outdated: major correctness src/main.rs:3-3 carried');
+    return ok || 'sent ' + JSON.stringify(args) + ' / ' + text + ' / ' + findings + ' / hidden ' + $('pr-open-new').hidden;
+  });
+  await step('Open new commits that fails says why and keeps the pull request open', async () => {
+    window.__prHead = 'd'.repeat(40);
+    $('pr-check').click(); await sleep(600);
+    window.__prHead = '';
+    window.__fail = ['open_new_commits'];
+    $('pr-open-new').click(); await sleep(800);
+    window.__fail = [];
+    const text = $('rev-status').textContent;
+    return (text.includes('The new commits were not opened') && !$('pr-check').hidden && !$('publish-open').hidden && $('pr-open-new').hidden) || text;
+  });
   await step('a cancelled or failed Open files keeps the pull request view, and an opened pair ends it', async () => {
     if ($('pr-check').hidden) return 'the pull request is not open';
     window.__cancelFiles = true;
@@ -733,6 +762,18 @@ SCENARIO = r"""
   await step('the dialog is shown again with the findings after a late reply was dropped', async () => {
     $('publish-open').click(); await sleep(700);
     return ($('publish-list').children.length === 2 && !$('publish-send').disabled) || 'list ' + $('publish-list').children.length;
+  });
+  await step('a finding carried from earlier commits is not chosen at first and says why', async () => {
+    $('publish-close').click(); await sleep(300);
+    window.__carried = true;
+    $('publish-open').click(); await sleep(700);
+    window.__carried = false;
+    const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
+    const items = Array.from($('publish-list').children).map((li) => li.textContent);
+    const ok = boxes.length === 2 && boxes[0].checked && !boxes[1].checked
+      && !items[0].includes('earlier commits') && items[1].includes('From earlier commits. Outdated: its lines changed or its file is gone. It can already be on OneDev.')
+      && $('publish-choice').textContent === '1 finding will be sent.';
+    return ok || items.join(' | ') + ' / ' + $('publish-choice').textContent;
   });
   await step('Close gives the focus back, and a later change of the comparison hides the button', async () => {
     $('publish-close').click(); await sleep(300);

@@ -41,8 +41,9 @@ def make_stub(theme=""):
       server: 'https://onedev.example', project: 'team/app', number: 5, base: 'a'.repeat(40), head: 'b'.repeat(40), resolved_skipped: 1,
       review: { can_review: true, status: 'pending', reason: null },
       findings: [
-        { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true },
-        { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false }] },
+        { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true, carried: false, outdated: false },
+        { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false, carried: false, outdated: false }] },
+    open_new_commits: { base: 'a'.repeat(40), head: 'c'.repeat(40), moved: 2, outdated: 1, skipped: 0 },
     review_onedev_pull_request: { status: 'done', reason: null },
     publish_to_onedev: { token_refused: false, results: [
       { id: 7, status: 'published', remote_id: '11', reason: null },
@@ -59,7 +60,7 @@ def make_stub(theme=""):
       total: 4, hidden: 1, generated: 1 },
     review_findings: { review_key: 0, findings: [ { id: 0, path: "src/main.rs",
       start_line: 3, end_line: 3, severity: "major", category: "correctness",
-      notes: "b changed to 3: is that intended?", resolved: false } ] },
+      notes: "b changed to 3: is that intended?", resolved: false, carried: false, outdated: false } ] },
   };
   window.__TAURI_INTERNALS__ = {
     // Keep the callbacks, so a test can fire an event: window.__fire().
@@ -84,6 +85,10 @@ def make_stub(theme=""):
       if (cmd === 'onedev_pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
       if (cmd === 'preview_onedev_publication' && window.__notReviewer) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.review = { can_review: false, status: 'none', reason: 'you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer' }; return p; }
       if (cmd === 'review_onedev_pull_request' && window.__reviewResult) return window.__reviewResult;
+      // window.__carried: finding 8 of the preview was carried from earlier commits (O-05) and is outdated.
+      if (cmd === 'preview_onedev_publication' && window.__carried) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.findings[1].carried = true; p.findings[1].outdated = true; return p; }
+      // window.__carriedFindings: the review has a carried finding that is outdated.
+      if (cmd === 'review_findings' && window.__carriedFindings) return { review_key: 1, findings: [{ id: 0, path: 'src/main.rs', start_line: 3, end_line: 3, severity: 'major', category: 'correctness', notes: 'carried', resolved: false, carried: true, outdated: true }] };
       if (cmd === 'parse_onedev_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };

@@ -52,6 +52,10 @@ _Avoid_: Location, pin
 A finding whose anchor Diffy cannot map to the current revision without ambiguity. It keeps its original anchor. The person must confirm a new one.
 _Avoid_: Stale finding, orphaned finding
 
+**Carried finding**:
+A copy of a finding of an earlier review in the review of new commits of the same pull request. It has a new ID and keeps the key of the finding it came from. When its lines map, its anchor is on the new head. Otherwise it keeps its original anchor and is an outdated finding. The earlier review does not change.
+_Avoid_: Migrated finding, moved finding, synced finding
+
 ### Publication
 
 **Publication**:

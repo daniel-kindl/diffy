@@ -84,6 +84,10 @@ const MIGRATION_SQL: &[&str] = &[
         signed_in INTEGER NOT NULL,
         plain_http INTEGER NOT NULL
     ) STRICT;",
+    // 6: the finding of an earlier review that a finding was carried from (O-05,
+    // Q88), as `<review id>#<finding id>`. NULL for a finding that was made in its
+    // own review, and for each finding from before this migration.
+    "ALTER TABLE findings ADD COLUMN carried_from TEXT;",
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -333,5 +337,44 @@ mod tests {
             .unwrap();
         assert_eq!(notes, "old");
         assert!(crate::instances::list(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_carried_from_column_is_added_and_an_older_finding_keeps_null() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diffy.db");
+        // A database of version 5 (before the carried findings) with one finding.
+        {
+            let mut c = Connection::open(&path).unwrap();
+            migrations().to_version(&mut c, 5).unwrap();
+            c.execute(
+                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
+                 VALUES ('/r', 'head', '', 'abc', 1)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'abc', 1, 2, 'major', 'security', 'old', 0, 'x')",
+                [],
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        assert_eq!(version(&conn), MIGRATION_SQL.len() as u32);
+        assert!(
+            backup_path(&path, 5).exists(),
+            "a copy is made before the migration"
+        );
+        let (notes, text, from): (String, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT notes, anchor_text, carried_from FROM findings",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (notes.as_str(), text.as_deref(), from),
+            ("old", Some("x"), None)
+        );
     }
 }
