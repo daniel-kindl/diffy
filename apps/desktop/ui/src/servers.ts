@@ -91,9 +91,9 @@ export function describeNewCommits(
   }
   const what =
     shown.head === now.head
-      ? `The merge base is now ${short(now.base)} (it was ${short(shown.base)})`
+      ? `The target branch changed: the merge base is now ${short(now.base)} (it was ${short(shown.base)})`
       : `The pull request is now at ${short(now.head)} (it was at ${short(shown.head)})`;
-  return `Pull request #${number} has new commits. ${what}. Findings stay on the commits that you reviewed. Open it again in Pull requests to see the new ones.`;
+  return `Pull request #${number} has changed. ${what}. Findings stay on the commits that you reviewed. Open it again in Pull requests to see the current changes.`;
 }
 
 /** The line that says which comparison an opened pull request shows. */

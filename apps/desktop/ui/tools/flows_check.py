@@ -451,7 +451,10 @@ SCENARIO = r"""
   await step('Check for new commits says that nothing is new when the commits are the same', async () => {
     if ($('pr-check').hidden) return 'the button is hidden';
     $('revisions').open = false;
+    const writes = ['compare_revisions', 'publish_to_onedev', 'preview_onedev_publication', 'remove_instance', 'add_onedev_instance'].map((c) => called(c).length);
     $('pr-check').click(); await sleep(600);
+    const same = ['compare_revisions', 'publish_to_onedev', 'preview_onedev_publication', 'remove_instance', 'add_onedev_instance'].every((c, i) => called(c).length === writes[i]);
+    if (!same) return 'the check called a command that changes something';
     const ok = $('revisions').open && $('rev-status').textContent === 'No new commits: pull request #5 is still at ' + 'b'.repeat(12) + '.' && !$('pr-check').disabled;
     return ok || $('rev-status').textContent + ' / disabled ' + $('pr-check').disabled;
   });
@@ -460,7 +463,7 @@ SCENARIO = r"""
     $('pr-check').click(); await sleep(600);
     window.__prHead = '';
     const text = $('rev-status').textContent;
-    const moved = text.includes('has new commits') && text.includes('now at ' + 'c'.repeat(12) + ' (it was at ' + 'b'.repeat(12) + ')');
+    const moved = text.includes('has changed') && text.includes('now at ' + 'c'.repeat(12) + ' (it was at ' + 'b'.repeat(12) + ')');
     window.__fail = ['onedev_pull_request_revisions'];
     $('pr-check').click(); await sleep(600);
     window.__fail = [];
@@ -555,7 +558,21 @@ SCENARIO = r"""
     $('swap').click(); await sleep(900);
     window.__delay = {}; window.__prHead = '';
     const t = $('rev-status').textContent;
-    return ($('pr-check').hidden && !t.includes('new commits')) || 'hidden ' + $('pr-check').hidden + ' / ' + t;
+    return ($('pr-check').hidden && !t.includes('has changed')) || 'hidden ' + $('pr-check').hidden + ' / ' + t;
+  });
+  await step('a check while the rename search runs keeps its result when the search ends', async () => {
+    $('prs-open').click(); await sleep(600);
+    $('prs-list-button').click(); await sleep(800);
+    window.__delay = { detect_renames: 700 };
+    $('prs-list').querySelector('button').click(); await sleep(400);
+    window.__prHead = 'c'.repeat(40);
+    $('pr-check').click(); await sleep(300);
+    window.__prHead = ''; 
+    const during = $('rev-status').textContent;
+    await sleep(900);
+    window.__delay = {};
+    const after = $('rev-status').textContent;
+    return (during.includes('has changed') && after === during) || during + ' / ' + after;
   });
   await step('a pull request that cannot be opened says why and keeps the dialog open', async () => {
     $('prs-open').click(); await sleep(600);

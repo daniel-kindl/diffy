@@ -412,6 +412,12 @@ function sayRevisions(text: string): void {
 // The similarity rename search (Q67) runs in the background after the list shows.
 // A newer search, a switch or a cancel makes an older answer stale.
 let renameToken = 0;
+// The search whose result line a later action took over (a check for new
+// commits wrote there): its answer still does its work, but writes no text.
+let renameLineTaken = 0;
+function sayRename(token: number, text: string): void {
+  if (renameLineTaken !== token) sayRevisions(text);
+}
 function stopRenameSearch(): void {
   renameToken++;
   if (revCancel) revCancel.hidden = true;
@@ -424,21 +430,21 @@ function startRenameSearch(summary: string): void {
     .then((o) => {
       if (token !== renameToken) return;
       if (revCancel) revCancel.hidden = true;
-      sayRevisions(`${summary} ${renameText(o)}`.trim());
+      sayRename(token, `${summary} ${renameText(o)}`.trim());
       if (o.renames > 0 && !o.cancelled) {
         refreshListing();
         // The old path of a rename left the list and the new path changed its
         // kind: the open file may be one of them, so it is chosen again.
         if (selectedPath !== undefined) {
           selectFile(undefined);
-          sayRevisions(`${summary} ${renameText(o)} The list changed: choose the file again.`);
+          sayRename(token, `${summary} ${renameText(o)} The list changed: choose the file again.`);
         }
       }
     })
     .catch((e: unknown) => {
       if (token !== renameToken) return;
       if (revCancel) revCancel.hidden = true;
-      sayRevisions(`${summary} The search for renames failed: ${String(e)}`);
+      sayRename(token, `${summary} The search for renames failed: ${String(e)}`);
     });
 }
 
@@ -2193,6 +2199,8 @@ prCheck?.addEventListener("click", () => {
   prCheck.disabled = true;
   showRevisionsSection();
   const checking = `Checking pull request #${pr.number} for new commits…`;
+  // The rename search of the Open may still run: the line is the check's now.
+  renameLineTaken = renameToken;
   sayRevisions(checking);
   invoke<{ base: string; head: string }>("onedev_pull_request_revisions", { input: pr })
     .then((now) => {

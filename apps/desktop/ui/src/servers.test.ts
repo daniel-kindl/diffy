@@ -95,13 +95,16 @@ describe("new commits text", () => {
   });
   it("names the new head and the old one, and what to do", () => {
     const text = describeNewCommits(5, a, { base: a.base, head: "c".repeat(40) });
-    expect(text).toContain("has new commits");
+    expect(text).toContain("has changed");
     expect(text).toContain("now at cccccccccccc (it was at bbbbbbbbbbbb)");
     expect(text).toContain("Open it again in Pull requests");
+    expect(text).not.toContain("target branch");
   });
   it("names a moved merge base when the head is the same", () => {
     const text = describeNewCommits(5, a, { base: "d".repeat(40), head: a.head });
-    expect(text).toContain("The merge base is now dddddddddddd (it was aaaaaaaaaaaa)");
+    expect(text).toContain(
+      "The target branch changed: the merge base is now dddddddddddd (it was aaaaaaaaaaaa)",
+    );
   });
 });
 
