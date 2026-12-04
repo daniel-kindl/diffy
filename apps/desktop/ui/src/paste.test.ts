@@ -62,6 +62,7 @@ const ids = [
   "paste-base",
   "paste-head",
   "paste-status",
+  "open-files",
 ] as const;
 const elements = new Map<string, FixtureElement>();
 function element(id: (typeof ids)[number]) {
@@ -307,5 +308,58 @@ describe("comparison ordering", () => {
     await finishSwap("swapped old comparison");
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("current_comparison"));
     await vi.waitFor(() => expect(element("status").textContent).toContain("initial"));
+  });
+});
+
+describe("open files", () => {
+  function deferOpenFiles() {
+    const baseline = invoke.getMockImplementation();
+    let resolve: (value: unknown) => void = () => {};
+    let reject: (reason: unknown) => void = () => {};
+    const waiting = new Promise((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    invoke.mockImplementation((command, ...args) =>
+      command === "open_files" ? waiting : baseline?.(command, ...args),
+    );
+    return { resolve, reject };
+  }
+  const reads = () => invoke.mock.calls.filter(([c]) => c === "current_comparison").length;
+
+  it("asks Rust with no path, once, and disables the button while Rust works", async () => {
+    const reply = deferOpenFiles();
+    element("open-files").click();
+    expect(element("open-files").disabled).toBe(true);
+    element("open-files").click();
+    const calls = invoke.mock.calls.filter(([c]) => c === "open_files");
+    expect(calls).toEqual([["open_files"]]);
+    const before = reads();
+    reply.resolve("opened");
+    await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it("a cancel changes nothing that is shown", async () => {
+    const reply = deferOpenFiles();
+    const shown = element("status").textContent;
+    const before = reads();
+    element("open-files").click();
+    reply.resolve("cancelled");
+    await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+    expect(element("status").textContent).toBe(shown);
+    expect(reads()).toBe(before);
+  });
+
+  it("an error from Rust is shown in the status", async () => {
+    const reply = deferOpenFiles();
+    element("open-files").click();
+    reply.reject("/tmp/missing.txt: No such file or directory");
+    await vi.waitFor(() =>
+      expect(element("status").textContent).toBe(
+        "Diffy could not load the files: /tmp/missing.txt: No such file or directory",
+      ),
+    );
+    expect(element("open-files").disabled).toBe(false);
   });
 });

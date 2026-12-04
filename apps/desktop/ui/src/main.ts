@@ -461,6 +461,7 @@ const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[d
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
 function updateComparisonControls(): void {
+  if (openFiles) openFiles.disabled = comparisonChangePending;
   if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
@@ -1466,6 +1467,21 @@ function setCollapseMode(collapse: boolean, redraw = true): void {
 document.getElementById("collapse-mode")?.addEventListener("click", () => {
   markCustom();
   setCollapseMode(!collapseMode);
+});
+
+// Open two files from a file dialog (C-02b, Q87). Rust opens the dialog and
+// reads the files; the page sends no path and has no dialog permission. The
+// pair opens like a second `diffy <left> <right>`: in a tab of its own.
+const openFiles = document.getElementById("open-files") as HTMLButtonElement | null;
+openFiles?.addEventListener("click", () => {
+  changeComparison(
+    () => invoke<"opened" | "cancelled">("open_files"),
+    (result) => {
+      if (result === "opened") inputChanged();
+    },
+    (e) => fail(e, "the files"),
+    () => openFiles.focus(),
+  );
 });
 
 // Compare two pasted texts (C-02). Rust keeps them as the current comparison, so

@@ -1,4 +1,5 @@
 mod cli;
+mod files;
 mod intraline;
 mod ipc;
 mod live;
@@ -152,7 +153,6 @@ fn forward_in<R: tauri::Runtime>(
     cwd: &str,
     db: Option<&std::path::Path>,
 ) {
-    use tauri::{Emitter, Manager};
     let args: Vec<String> = argv.into_iter().skip(1).collect();
     let launch = match cli::parse(&args, std::path::Path::new(cwd)) {
         Ok(l) => l,
@@ -163,48 +163,62 @@ fn forward_in<R: tauri::Runtime>(
     };
     match startup_for(launch) {
         Ok(start) => {
-            // The running refresh jobs of the tab that was active are made stale
-            // before anything moves.
-            if start.session.is_some() || start.repository.is_some() {
-                live::invalidate(app);
-                let mut repository = start.repository;
-                if let Some(r) = repository.as_mut() {
-                    r.db = db.map(std::path::Path::to_path_buf);
-                }
-                let was_new = app.state::<tabs::Tabs>().open_in_tab(
-                    &app.state::<ipc::Repository>().0,
-                    &app.state::<ipc::Open>(),
-                    start.session,
-                    repository,
-                );
-                if let Err(e) = &was_new {
-                    eprintln!("diffy: {e}");
-                }
-                // The repository of the active tab is watched, and the old one is not.
-                // A tab that was selected, not opened, was not watched in the background:
-                // it is read again. A tab with no repository watches nothing.
-                let root = app
-                    .state::<ipc::Repository>()
-                    .0
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.as_ref().map(|r| r.root.clone()));
-                match root {
-                    Some(root) => {
-                        live::start(app, root);
-                        if matches!(was_new, Ok(false)) {
-                            let app = app.clone();
-                            std::thread::spawn(move || live::refresh_now(&app));
-                        }
-                    }
-                    None => live::stop(app),
-                }
-                let _ = app.emit("diffy-tabs-changed", ());
+            if let Err(e) = open_start(app, start, db) {
+                eprintln!("diffy: {e}");
             }
-            let _ = app.emit("diffy-changed", ());
         }
         Err(e) => eprintln!("diffy: {e}"),
     }
+}
+
+/// Show an input that was read into snapshots: in a tab of its own (Q25), or
+/// in the tab that already shows it. Then tell the page. It returns whether
+/// a tab was opened (true) or selected (false). With no input it only tells
+/// the page to look again.
+fn open_start<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    start: Startup,
+    db: Option<&std::path::Path>,
+) -> Result<bool, String> {
+    use tauri::{Emitter, Manager};
+    let mut was_new = Ok(false);
+    // The running refresh jobs of the tab that was active are made stale
+    // before anything moves.
+    if start.session.is_some() || start.repository.is_some() {
+        live::invalidate(app);
+        let mut repository = start.repository;
+        if let Some(r) = repository.as_mut() {
+            r.db = db.map(std::path::Path::to_path_buf);
+        }
+        was_new = app.state::<tabs::Tabs>().open_in_tab(
+            &app.state::<ipc::Repository>().0,
+            &app.state::<ipc::Open>(),
+            start.session,
+            repository,
+        );
+        // The repository of the active tab is watched, and the old one is not.
+        // A tab that was selected, not opened, was not watched in the background:
+        // it is read again. A tab with no repository watches nothing.
+        let root = app
+            .state::<ipc::Repository>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|r| r.root.clone()));
+        match root {
+            Some(root) => {
+                live::start(app, root);
+                if matches!(was_new, Ok(false)) {
+                    let app = app.clone();
+                    std::thread::spawn(move || live::refresh_now(&app));
+                }
+            }
+            None => live::stop(app),
+        }
+        let _ = app.emit("diffy-tabs-changed", ());
+    }
+    let _ = app.emit("diffy-changed", ());
+    was_new
 }
 
 fn run_app(launch: cli::Launch) {
@@ -215,6 +229,9 @@ fn run_app(launch: cli::Launch) {
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             forward(app, argv, cwd);
         }))
+        // Rust opens the file dialog (Q87). The window has no dialog
+        // permission, so the page cannot call the plugin itself.
+        .plugin(tauri_plugin_dialog::init())
         .manage(ipc::Open::default())
         .manage(ipc::Repository::default())
         .manage(revisions::RenameJob::default())
@@ -274,6 +291,7 @@ fn run_app(launch: cli::Launch) {
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,
+            files::open_files,
             ipc::compare_text,
             ipc::open_text,
             ipc::report_ui_error,
