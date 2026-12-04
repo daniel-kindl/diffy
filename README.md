@@ -114,6 +114,8 @@ Any change of the comparison hides the button, also a change that fails. This co
 
 If you close the dialog while a publish runs, its result is not shown. Open the dialog after a moment and press Publish again. Nothing is sent twice, and the dialog says so while the first publish still runs.
 
+The same dialog has a section for the review of the pull request. It shows your status: pending, approved or changes requested. If you are a reviewer, it has **Approve** and **Request changes**. The first press arms a button and the second press sends. A held key counts as one press. It can arm a button, but it never arms and sends in one gesture. An armed button times out after 8 seconds and nothing is sent. If you are not a reviewer, there are no buttons and the section says why. Diffy does not add you as a reviewer. It acts only on the pull request that is open, so you approve what you reviewed. If you already have that status, nothing is sent. After a failure, check the pull request on the server before you try again.
+
 ## Known limitations
 - `git difftool` passes two paths, so it works with `diffy <local> <remote>`. Set it up once:
 

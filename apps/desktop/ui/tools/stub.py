@@ -38,9 +38,11 @@ def make_stub(theme=""):
       { number: 4, title: '<b>Old</b> idea', open: false }],
     preview_onedev_publication: {
       server: 'https://onedev.example', project: 'team/app', number: 5, base: 'a'.repeat(40), head: 'b'.repeat(40), resolved_skipped: 1,
+      review: { can_review: true, status: 'pending', reason: null },
       findings: [
         { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true },
         { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false }] },
+    review_onedev_pull_request: { status: 'done', reason: null },
     publish_to_onedev: { token_refused: false, results: [
       { id: 7, status: 'published', remote_id: '11', reason: null },
       { id: 8, status: 'failed', remote_id: null, reason: 'connection reset' }] },
@@ -79,6 +81,8 @@ def make_stub(theme=""):
         return Array.from({ length: n }, (_, i) => ({ number: 1000 - off - i, title: 'Change ' + (off + i + 1), open: true }));
       }
       if (cmd === 'onedev_pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
+      if (cmd === 'preview_onedev_publication' && window.__notReviewer) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.review = { can_review: false, status: 'none', reason: 'you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer' }; return p; }
+      if (cmd === 'review_onedev_pull_request' && window.__reviewResult) return window.__reviewResult;
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };

@@ -163,6 +163,13 @@
     <dialog id="publish" aria-labelledby="publish-title">
       <h2 id="publish-title">Publish findings</h2>
       <p id="publish-target"></p>
+      <section aria-labelledby="publish-review-title">
+        <h3 id="publish-review-title">Review of the pull request</h3>
+        <p id="publish-review-state"></p>
+        <button type="button" id="publish-approve" hidden>Approve</button>
+        <button type="button" id="publish-request" hidden>Request changes</button>
+        <p id="publish-review-status" role="status"></p>
+      </section>
       <form id="publish-form">
         <fieldset>
           <legend>Findings to publish</legend>

@@ -486,6 +486,100 @@ SCENARIO = r"""
       && called('publish_to_onedev').length === before;
     return ok || text + ' / ' + $('publish-choice').textContent;
   });
+  await step('the review section shows the status and offers Approve and Request changes to a reviewer', async () => {
+    const ok = $('publish-review-state').textContent === 'Your review of this pull request is pending.'
+      && !$('publish-approve').hidden && !$('publish-request').hidden
+      && $('publish-approve').textContent === 'Approve' && $('publish-request').textContent === 'Request changes'
+      && called('review_onedev_pull_request').length === 0;
+    return ok || $('publish-review-state').textContent + ' / ' + $('publish-approve').hidden;
+  });
+  await step('the first press of Approve only arms it, a fast second press does nothing, and a slow one sends once', async () => {
+    $('publish-approve').click(); await sleep(50);
+    const armed = $('publish-approve').textContent === 'Press again to approve' && $('publish-review-status').textContent.includes('Nothing is sent until then')
+      && called('review_onedev_pull_request').length === 0;
+    $('publish-approve').click(); await sleep(100);      // too fast: ignored
+    const fast = called('review_onedev_pull_request').length === 0;
+    await sleep(300);
+    $('publish-approve').click(); await sleep(500);
+    const calls = called('review_onedev_pull_request');
+    const a = calls[0] && calls[0].input;
+    const ok = armed && fast && calls.length === 1 && a.url === 'https://onedev.example' && a.project === 'team/app' && a.number === 5 && a.action === 'approve'
+      && Object.keys(a).length === 4
+      && $('publish-review-state').textContent === 'You approved this pull request.' && $('publish-review-status').textContent === 'You approved the pull request.'
+      && $('publish-approve').textContent === 'Approve';
+    return ok || JSON.stringify([armed, fast, calls.length]) + ' / ' + $('publish-review-status').textContent;
+  });
+  await step('pressing the other button arms that one instead, and Request changes sends after two presses', async () => {
+    const before = called('review_onedev_pull_request').length;
+    $('publish-request').click(); await sleep(50);
+    $('publish-approve').click(); await sleep(50);       // arms Approve, disarms Request changes
+    const swapped = $('publish-approve').textContent === 'Press again to approve' && $('publish-request').textContent === 'Request changes'
+      && called('review_onedev_pull_request').length === before;
+    $('publish-request').click(); await sleep(400);
+    $('publish-request').click(); await sleep(500);
+    const calls = called('review_onedev_pull_request');
+    const ok = swapped && calls.length === before + 1 && calls[calls.length - 1].input.action === 'request_changes'
+      && $('publish-review-state').textContent === 'You requested changes on this pull request.';
+    return ok || JSON.stringify([swapped, calls.length - before]) + ' / ' + $('publish-review-state').textContent;
+  });
+  await step('a result that is not done keeps the status and says what to do', async () => {
+    window.__reviewResult = { status: 'failed', reason: 'not confirmed: the server answered with the status 500' };
+    $('publish-approve').click(); await sleep(400);
+    $('publish-approve').click(); await sleep(500);
+    window.__reviewResult = null;
+    const t = $('publish-review-status').textContent;
+    const ok = t.includes('Not done: not confirmed') && t.includes('Check the pull request on the server')
+      && $('publish-review-state').textContent === 'You requested changes on this pull request.' && !$('publish-approve').disabled;
+    return ok || t + ' / ' + $('publish-review-state').textContent;
+  });
+  await step('a held key never confirms: a keydown with no keyup in between is a repeat', async () => {
+    const before = called('review_onedev_pull_request').length;
+    const b = $('publish-approve');
+    const key = (type) => b.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', bubbles: true, cancelable: true }));
+    b.focus();
+    key('keydown'); b.click(); await sleep(50);             // the first press arms
+    const armed = b.textContent === 'Press again to approve';
+    await sleep(500);                                       // the key is still down: the repeats start
+    key('keydown'); b.click(); key('keydown'); b.click(); await sleep(100);
+    const held = called('review_onedev_pull_request').length === before && b.textContent === 'Press again to approve';
+    key('keyup'); await sleep(400);                         // released, then a new, deliberate press
+    key('keydown'); b.click(); key('keyup'); await sleep(500);
+    const calls = called('review_onedev_pull_request');
+    const ok = armed && held && calls.length === before + 1 && b.textContent === 'Approve';
+    return ok || JSON.stringify([armed, held, calls.length - before]) + ' / ' + b.textContent;
+  });
+  await step('after a slow action the focus goes back to the button that was pressed', async () => {
+    window.__delay = { review_onedev_pull_request: 700 };
+    const b = $('publish-approve');
+    b.focus(); b.click(); await sleep(400); b.click(); await sleep(300);
+    const during = b.disabled;
+    await sleep(900);
+    window.__delay = {};
+    const f = document.activeElement && document.activeElement.id;
+    return (during && f === 'publish-approve') || 'disabled during ' + during + ', focus is on ' + f;
+  });
+  await step('an armed button times out and the status says that nothing was sent', async () => {
+    const before = called('review_onedev_pull_request').length;
+    $('publish-request').click(); await sleep(100);
+    const armed = $('publish-request').textContent === 'Press again to request changes';
+    await sleep(8400);
+    const ok = armed && $('publish-request').textContent === 'Request changes' && $('publish-review-status').textContent.includes('timed out')
+      && called('review_onedev_pull_request').length === before;
+    return ok || $('publish-request').textContent + ' / ' + $('publish-review-status').textContent;
+  });
+  await step('Close disarms a button, and a user who is not a reviewer gets no buttons and the reason', async () => {
+    $('publish-approve').click(); await sleep(50);
+    $('publish-close').click(); await sleep(300);
+    window.__notReviewer = true;
+    $('publish-open').click(); await sleep(700);
+    const t = $('publish-review-state').textContent;
+    const ok = $('publish-approve').hidden && $('publish-request').hidden && t.includes('not a reviewer') && t.includes('does not add you as a reviewer')
+      && $('publish-approve').textContent === 'Approve' && $('publish-review-status').textContent === '';
+    window.__notReviewer = false;
+    $('publish-close').click(); await sleep(300);
+    $('publish-open').click(); await sleep(700);          // the next steps need the dialog open with a reviewer
+    return (ok && !$('publish-approve').hidden && $('publish-approve').textContent === 'Approve') || t;
+  });
   await step('Enter on a checkbox does not publish: only the Publish button does', async () => {
     const before = called('publish_to_onedev').length;
     const box = $('publish-list').querySelector('input[type=checkbox]');
