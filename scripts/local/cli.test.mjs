@@ -36,8 +36,14 @@ test("an invalid PR body is not in the output", () => {
   assertNoMarker(result);
 });
 
-test("a pull request from a bot gets the same body check", () => {
+test("a pull request from a bot skips the body check", () => {
   const result = run("check-pr-body.mjs", { pull_request: { body: "", user: { login: "renovate[bot]" } } });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /bot opened this pull request/);
+});
+
+test("a pull request from a person with an empty body fails", () => {
+  const result = run("check-pr-body.mjs", { pull_request: { body: "", user: { login: "someone" } } });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /must link an issue/);
 });

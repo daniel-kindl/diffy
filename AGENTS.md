@@ -33,11 +33,12 @@ These limits apply to every task. A project rule cannot remove them.
 
 ## Project facts
 
-- Diffy has no application code yet. The spikes come first, then the M0 scaffold. See [the v0.1 map](docs/maps/diffy-v0.1.md), decision Q3.
+- Diffy is in early development and has no release. The Rust crates are in `crates/` and the desktop app is in `apps/desktop/`. The Status section of [README.md](README.md#status) says which features are built.
 - The v0.1 plan and its open questions are in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md). The decisions are in [docs/adr/](docs/adr/).
-- The specification `Diffy_Master_Specification.md` is not tracked in Git. The owner keeps it locally. See map decision Q39.
+- The specification `Diffy_Master_Specification.md` is at the repository root and is not tracked in Git. The owner keeps it locally. See map decision Q39.
 - The default branch is `main`. Pull requests merge with squash merge only. Each pull request comes from the owner's GitHub account, so the `main` ruleset requires 0 approvals.
-- The CI workflow `.github/workflows/validate.yml` runs the repository checks. The job name `validate` is the required status check.
+- The `main` ruleset `protect-main` requires these checks: `validate`, `coverage`, `rust (ubuntu-22.04)`, `rust (windows-latest)`, `ui (ubuntu-22.04)` and `ui (windows-latest)`. Do not rename these jobs.
+- The CI workflow `.github/workflows/validate.yml` runs the repository checks.
 - The CI workflow `.github/workflows/rust.yml` runs the Rust checks. Run them from the repository root:
   - Format: `cargo fmt --all --check`
   - Lint: `cargo clippy --workspace --all-targets --locked -- -D warnings`
@@ -47,12 +48,12 @@ These limits apply to every task. A project rule cannot remove them.
   - Types and build: `npm run build`
   - Tests: `npm test`
   - Format: `npm run format`
-- The specification is `Diffy_Master_Specification.md` at the repository root. The ADRs are in `docs/adr/`.
 - The user docs are `README.md` and `docs/release-notes.md`. The developer docs are `AGENTS.md`, the Contribute section of `README.md`, `CONTEXT.md` and `docs/benchmarks.md`. The project has no operator docs.
 - Run the repository checks locally with Node.js 26 from the repository root:
   - `node scripts/local/check-pr-body.mjs body.md`
   - `node --test scripts/local/*.test.mjs`
-- `scripts/local/check-pr-body.mjs` checks the body of each pull request, also a pull request from a bot such as Renovate. The body links an issue and has an Evidence section with one `Observability:` line. See the `dk-pr` skill. The script reads the pull request from `GITHUB_EVENT_PATH`, not from the environment.
+- `scripts/local/check-pr-body.mjs` checks the body of each pull request. The body links an issue and has an Evidence section with one `Observability:` line. See the `dk-pr` skill. The script reads the pull request from `GITHUB_EVENT_PATH`, not from the environment.
+- Bot rule: the body check skips a pull request from a bot account (a login that ends in `[bot]`), for example Renovate. A dependency update from a bot has no issue to link. A bot pull request still needs the other CI checks and a review. The owner approved this rule on 2026-12-04 (#427).
 - CI scans the full Git history for secrets with gitleaks.
 - CI pins actionlint and gitleaks by version and SHA-256 in `validate.yml`. Renovate does not update these pins. Update them by hand.
 - Renovate proposes the dependency updates (`renovate.json`). Dependabot gives only the security alerts. See map decision Q22.

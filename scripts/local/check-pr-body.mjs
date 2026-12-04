@@ -4,8 +4,9 @@
 // that section. The rules are in the dkstack dk-pr skill.
 // The issue link needs a closing keyword ("Closes #12"), because the merge
 // closes the issue. A link with no keyword does not close the issue.
-// The script checks each pull request, also one from a bot account.
-// The script prints only its diagnostics. It never prints the body.
+// A pull request from a bot account (a login that ends in "[bot]") is
+// skipped. See the bot rule in AGENTS.md.
+// The script prints only its diagnostics. It never prints the body or the author.
 // Usage in CI: node scripts/local/check-pr-body.mjs
 //   (reads the pull_request event from GITHUB_EVENT_PATH)
 // Usage locally: node scripts/local/check-pr-body.mjs <body file>
@@ -160,7 +161,8 @@ const observabilityValues = (lines) =>
   lines.map((line) => OBSERVABILITY.exec(line)).filter(Boolean).map((m) => m[1].trim());
 
 // Return the list of problems. An empty list means a valid body.
-export function checkPrBody(rawBody) {
+export function checkPrBody(rawBody, author = "") {
+  if (author.endsWith("[bot]")) return [];
   const lines = stripExamples(rawBody ?? "");
   const errors = [];
   if (!ISSUE_LINK.test(linkProse(lines))) {
@@ -185,12 +187,12 @@ export function checkPrBody(rawBody) {
   return errors;
 }
 
-// Return { body } from a body file, or from the pull_request event.
+// Return { body, author } from a body file, or from the pull_request event.
 export function readInput(args, env) {
-  if (args.length > 0) return { body: readFileSync(args[0], "utf8") };
+  if (args.length > 0) return { body: readFileSync(args[0], "utf8"), author: "" };
   const pr = readEvent(env).pull_request;
   if (!pr) throw new FixedError("the event has no pull_request");
-  return { body: pr.body ?? "" };
+  return { body: pr.body ?? "", author: pr.user?.login ?? "" };
 }
 
 function main() {
@@ -201,7 +203,11 @@ function main() {
     console.error(`PR body: ${safeMessage(error, "cannot read the body")}`);
     return 2;
   }
-  const errors = checkPrBody(input.body);
+  if (input.author.endsWith("[bot]")) {
+    console.log("A bot opened this pull request. The body check is skipped (see AGENTS.md).");
+    return 0;
+  }
+  const errors = checkPrBody(input.body, input.author);
   for (const error of errors) console.error(`PR body: ${error}`);
   if (errors.length > 0) return 1;
   console.log("The PR body links an issue and has the Evidence section with one Observability line.");
