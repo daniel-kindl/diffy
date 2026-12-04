@@ -532,6 +532,41 @@ SCENARIO = r"""
       && $('publish-review-state').textContent === 'You requested changes on this pull request.' && !$('publish-approve').disabled;
     return ok || t + ' / ' + $('publish-review-state').textContent;
   });
+  await step('a held key never confirms: a keydown with no keyup in between is a repeat', async () => {
+    const before = called('review_onedev_pull_request').length;
+    const b = $('publish-approve');
+    const key = (type) => b.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', bubbles: true, cancelable: true }));
+    b.focus();
+    key('keydown'); b.click(); await sleep(50);             // the first press arms
+    const armed = b.textContent === 'Press again to approve';
+    await sleep(500);                                       // the key is still down: the repeats start
+    key('keydown'); b.click(); key('keydown'); b.click(); await sleep(100);
+    const held = called('review_onedev_pull_request').length === before && b.textContent === 'Press again to approve';
+    key('keyup'); await sleep(400);                         // released, then a new, deliberate press
+    key('keydown'); b.click(); key('keyup'); await sleep(500);
+    const calls = called('review_onedev_pull_request');
+    const ok = armed && held && calls.length === before + 1 && b.textContent === 'Approve';
+    return ok || JSON.stringify([armed, held, calls.length - before]) + ' / ' + b.textContent;
+  });
+  await step('after a slow action the focus goes back to the button that was pressed', async () => {
+    window.__delay = { review_onedev_pull_request: 700 };
+    const b = $('publish-approve');
+    b.focus(); b.click(); await sleep(400); b.click(); await sleep(300);
+    const during = b.disabled;
+    await sleep(900);
+    window.__delay = {};
+    const f = document.activeElement && document.activeElement.id;
+    return (during && f === 'publish-approve') || 'disabled during ' + during + ', focus is on ' + f;
+  });
+  await step('an armed button times out and the status says that nothing was sent', async () => {
+    const before = called('review_onedev_pull_request').length;
+    $('publish-request').click(); await sleep(100);
+    const armed = $('publish-request').textContent === 'Press again to request changes';
+    await sleep(8400);
+    const ok = armed && $('publish-request').textContent === 'Request changes' && $('publish-review-status').textContent.includes('timed out')
+      && called('review_onedev_pull_request').length === before;
+    return ok || $('publish-request').textContent + ' / ' + $('publish-review-status').textContent;
+  });
   await step('Close disarms a button, and a user who is not a reviewer gets no buttons and the reason', async () => {
     $('publish-approve').click(); await sleep(50);
     $('publish-close').click(); await sleep(300);

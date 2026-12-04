@@ -178,6 +178,70 @@ def focus_step(next_step):
     GLib.timeout_add(150, lambda: one(1) or False)
 
 
+def key_event(kind, keyval):
+    ok, keys = keymap.get_entries_for_keyval(keyval)
+    e = Gdk.Event.new(kind)
+    e.window = view.get_window()
+    e.keyval, e.state, e.time = keyval, 0, Gdk.CURRENT_TIME
+    e.hardware_keycode = keys[0].keycode if ok and keys else 0
+    e.group = keys[0].group if ok and keys else 0
+    e.set_device(keyboard)
+    view.event(e)
+
+
+def js(code, then=None):
+    def done(v, res):
+        r = v.run_javascript_finish(res).get_js_value().to_string()
+        if then:
+            then(r)
+    view.run_javascript(code, None, done)
+
+
+def held_enter_step(next_step):
+    """A held Enter on Approve must not confirm it (the review of PR 424).
+
+    Open a pull request and its Publish dialog through the page, focus Approve,
+    and send real GDK events: one key press, then auto-repeat presses with no
+    release (a held key), then the release. The page must have sent nothing.
+    """
+    calls = "(window.__calls || []).filter((c) => c[0] === 'review_onedev_pull_request').length"
+    wait = lambda ms, f: GLib.timeout_add(ms, lambda: f() or False)
+
+    def setup3():
+        js("document.getElementById('publish-open').click()")
+        wait(900, focus_approve)
+
+    def focus_approve():
+        js("document.getElementById('publish-approve').focus(); document.activeElement.id")
+        wait(200, hold)
+
+    def hold():
+        key_event(Gdk.EventType.KEY_PRESS, Gdk.KEY_Return)          # the first press arms
+        wait(500, lambda: repeat(0))                                 # the repeats start after a delay
+
+    def repeat(n):
+        if n < 15:
+            key_event(Gdk.EventType.KEY_PRESS, Gdk.KEY_Return)       # no release: a held key
+            wait(33, lambda: repeat(n + 1))
+        else:
+            key_event(Gdk.EventType.KEY_RELEASE, Gdk.KEY_Return)
+            wait(300, read_result)
+
+    def read_result():
+        js("JSON.stringify({ calls: " + calls + ", label: document.getElementById('publish-approve').textContent })", finish)
+
+    def finish(r):
+        s = json.loads(r)
+        good = s["calls"] == 0 and s["label"] == "Press again to approve"
+        print(("ok   " if good else "FAIL ") + "a held Enter on Approve arms it and never sends " + r)
+        if not good:
+            failures.append("held Enter confirms")
+        next_step()
+
+    js("document.getElementById('prs-open').click()")
+    wait(800, lambda: (js("document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click()"), wait(900, lambda: (js("document.getElementById('prs-list').querySelector('button').click()"), wait(1600, setup3)))))
+
+
 steps = [
     check("F3 goes to the first change and the live region names it", Gdk.KEY_F3, 0, lambda s: s["line"] == "20" and not s["find"] and s["caret"] == "Head, line 20, modified"),
     check("F3 goes to the next change and the live region names it", Gdk.KEY_F3, 0, lambda s: s["line"] == "34" and not s["find"] and s["caret"] == "Head, line 34, added"),
@@ -195,6 +259,7 @@ steps = [
     # Tab is never a trap: within 40 presses the focus leaves the two editors.
     tab_step,
     focus_step,
+    held_enter_step,
 ]
 
 

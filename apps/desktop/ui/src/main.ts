@@ -2271,6 +2271,7 @@ function paintReviewButtons(): void {
 }
 
 function resetReview(): void {
+  expireReviewArm();
   reviewConfirm.disarm();
   reviewRunning = false;
   reviewCurrent = "none";
@@ -2288,16 +2289,70 @@ function showReview(p: PublishPreview): void {
   paintReviewButtons();
 }
 
+// A held key repeats. For Enter each repeat clicks the button again, so a held
+// Enter would arm and then confirm in one gesture. A second keydown with no keyup
+// in between is a repeat, whether or not the engine sets `repeat`: it is never a
+// press. A new press after the key is released is a new gesture.
+let reviewKeyDown = false;
+let reviewKeyHeld = false;
+for (const b of Object.values(reviewButtons)) {
+  b?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (reviewKeyDown || e.repeat) {
+      reviewKeyHeld = true;
+      e.preventDefault();
+    }
+    reviewKeyDown = true;
+  });
+  const released = () => {
+    reviewKeyDown = false;
+    reviewKeyHeld = false;
+  };
+  b?.addEventListener("keyup", released);
+  b?.addEventListener("blur", released);
+}
+
+// An armed button does not stay armed: a press long after the first one is a
+// first press again.
+const REVIEW_ARM_MS = 8000;
+let reviewArmTimer: ReturnType<typeof setTimeout> | undefined;
+function expireReviewArm(): void {
+  if (reviewArmTimer !== undefined) clearTimeout(reviewArmTimer);
+  reviewArmTimer = undefined;
+}
+
+// A disabled button loses the focus. When the action ends, the focus goes back
+// to the button that was pressed, so a keyboard user keeps their place.
+function keepFocus(action: ReviewAction): void {
+  const b = reviewButtons[action];
+  if (
+    b &&
+    !b.hidden &&
+    (document.activeElement === document.body || document.activeElement === null)
+  ) {
+    b.focus();
+  }
+}
+
 function pressReview(action: ReviewAction): void {
   const shown = publishShown;
-  if (!shown || reviewRunning || !shown.review.can_review) return;
+  if (!shown || reviewRunning || !shown.review.can_review || reviewKeyHeld) return;
   const press = reviewConfirm.press(REVIEW_ID[action], performance.now());
   paintReviewButtons();
   if (press === "ignore") return;
   if (press === "arm") {
     setReviewStatus(describeReviewArmed(action));
+    expireReviewArm();
+    reviewArmTimer = setTimeout(() => {
+      reviewArmTimer = undefined;
+      if (reviewConfirm.armedId === undefined || reviewRunning) return;
+      reviewConfirm.disarm();
+      setReviewStatus("The first press timed out. Nothing was sent.");
+      paintReviewButtons();
+    }, REVIEW_ARM_MS);
     return;
   }
+  expireReviewArm();
   const seq = publishSeq;
   reviewRunning = true;
   paintReviewButtons();
@@ -2316,6 +2371,7 @@ function pressReview(action: ReviewAction): void {
       }
       setReviewStatus(describeReviewResult(action, r));
       paintReviewButtons();
+      keepFocus(action);
     })
     .catch((e) => {
       if (seq !== publishSeq) return;
@@ -2324,6 +2380,7 @@ function pressReview(action: ReviewAction): void {
         `Not done: ${String(e)}. Check the pull request on the server before you try again.`,
       );
       paintReviewButtons();
+      keepFocus(action);
     });
 }
 reviewButtons.approve?.addEventListener("click", () => pressReview("approve"));
