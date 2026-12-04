@@ -17,8 +17,9 @@
 
 use crate::remote::{PullRequestRef, resolve_in, revisions_in_repo};
 use crate::sessions::{Db, db_path};
+use diffy_comparison::{Snapshot, Source};
 use diffy_providers::Outcome;
-use diffy_providers::onedev::{CredentialStore, InstanceUrl, Transport, marker};
+use diffy_providers::onedev::{CredentialStore, InstanceUrl, Transport};
 use diffy_providers::onedev_publish::{
     CompareTarget, Publication, code_comment_body, publish_findings,
 };
@@ -40,21 +41,81 @@ pub struct OpenComparison {
     pub head: String,
 }
 
-/// A new ID for a publication: made of the time, the process and a counter, so
-/// two publications do not share one (two windows share the counter, two
-/// processes differ by their ID), and only letters and digits, so it is safe in
-/// a marker.
-fn new_attempt() -> String {
+/// What a stored publication ID is kept under: a SHA-256 of what identifies the
+/// review and the pull request (the repository, the two commits of the
+/// comparison, the server, the project without regard to case, and the number).
+/// It is only a key and it is not the ID. It is a fixed text hashed with a fixed
+/// algorithm, so it does not change when Diffy is updated: a changed key would
+/// lose the stored ID, and the findings that were published would be posted again.
+fn publication_key(current: &OpenComparison, server: &str, project: &str, number: u64) -> String {
+    let root = current
+        .root
+        .canonicalize()
+        .unwrap_or_else(|_| current.root.clone());
+    let text = format!(
+        "diffy-publication-v1\0{}\0{}\0{}\0{server}\0{}\0{number}",
+        root.display(),
+        current.base,
+        current.head,
+        project.to_ascii_lowercase()
+    );
+    Snapshot::new(Source::File("publication".into()), text.into_bytes())
+        .id()
+        .to_hex()
+}
+
+/// A new random publication ID: `r` and 24 hex digits, so it is safe in a
+/// marker. It is random, and not derived from the review, on purpose: finding
+/// IDs start at 1 in every review, so two reviews with the same publication ID
+/// (two people on the same pull request and the same path in a container, or a
+/// review database that was rebuilt) would take the findings of each other for
+/// their own, and a finding would be reported as published and never sent. A
+/// random ID can only fail the other way, as a duplicate that a person sees.
+/// It mixes the time, the process, a counter and the random seeds of the
+/// standard library, so two machines do not make the same one.
+fn new_publication_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let ms = std::time::SystemTime::now()
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
+        .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!(
-        "p{ms:x}x{:x}n{:x}",
+    let mut text = format!(
+        "diffy-publication-id\0{nanos}\0{}\0{}",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    for _ in 0..2 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u8(0);
+        text.push_str(&format!("\0{:x}", h.finish()));
+    }
+    let id = Snapshot::new(Source::File("publication".into()), text.into_bytes()).id();
+    format!("r{}", &id.to_hex()[..24])
+}
+
+/// What the preview uses where it needs a publication ID: it writes nothing and
+/// stores no ID, and this has the length of one, which decides whether a long
+/// text fits as an inline comment.
+const PREVIEW_ID: &str = "r000000000000000000000000";
+
+/// The stored publication ID of this review on this pull request, made now if
+/// there is none. It is stored before anything is sent, so a call that dies in
+/// the middle finds the same ID when it is tried again.
+fn publication_id(
+    db: &Path,
+    current: &OpenComparison,
+    server: &str,
+    project: &str,
+    number: u64,
+) -> Result<String, String> {
+    let conn = diffy_storage::open(db).map_err(|e| e.to_string())?;
+    diffy_storage::publications::get_or_create(
+        &conn,
+        &publication_key(current, server, project, number),
+        new_publication_id,
     )
+    .map_err(|e| e.to_string())
 }
 
 /// The publications that are running, by server, project and pull request. A
@@ -122,8 +183,6 @@ pub struct PreviewFinding {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct PreviewDto {
-    /// The ID of this publication. The page sends it back with the findings.
-    pub attempt: String,
     pub server: String,
     pub project: String,
     pub number: u64,
@@ -148,7 +207,6 @@ pub struct PublishInput {
     pub url: String,
     pub project: String,
     pub number: u64,
-    pub attempt: String,
     pub findings: Vec<ChosenFinding>,
 }
 
@@ -232,8 +290,6 @@ pub fn preview_in(
         old_commit: &current.base,
         new_commit: &current.head,
     };
-    // The attempt first: the length of the marker decides whether a text fits.
-    let attempt = new_attempt();
     let mut list = Vec::new();
     let mut resolved_skipped = 0;
     for f in findings {
@@ -254,11 +310,10 @@ pub fn preview_in(
             category: category_word(f.category),
             notes: f.notes.clone(),
             digest: digest_of(f),
-            inline: code_comment_body(&target, f, &attempt).is_some(),
+            inline: code_comment_body(&target, f, PREVIEW_ID).is_some(),
         });
     }
     Ok(PreviewDto {
-        attempt,
         server: resolved.instance.as_str().to_owned(),
         project: input.project.clone(),
         number: input.number,
@@ -281,9 +336,6 @@ pub fn publish_in(
 ) -> Result<PublishResultDto, String> {
     if input.findings.is_empty() {
         return Err("choose at least one finding to publish".to_owned());
-    }
-    if marker("0", &input.attempt).is_none() {
-        return Err("the ID of this publication is not valid: preview again".to_owned());
     }
     let mut chosen: Vec<Finding> = Vec::new();
     for c in &input.findings {
@@ -313,6 +365,8 @@ pub fn publish_in(
         .map_err(|_| "the address of the server is not valid".to_owned())?;
     let _running = Running::take(server.as_str(), &input.project, input.number)
         .ok_or("a publication to this pull request is running: wait for it to end")?;
+    // The stored ID, made now when there is none, before any request.
+    let attempt = publication_id(db, current, server.as_str(), &input.project, input.number)?;
     let pull = PullRequestRef {
         url: input.url.clone(),
         project: input.project.clone(),
@@ -335,7 +389,7 @@ pub fn publish_in(
             new_commit: &current.head,
         },
         user_id,
-        attempt: &input.attempt,
+        attempt: &attempt,
     };
     let done = publish_findings(&publication, &chosen, transport)?;
     let results = done
@@ -447,6 +501,7 @@ mod tests {
     use super::*;
     use crate::remote::AddInstance;
     use diffy_providers::onedev::Response;
+    use diffy_providers::onedev::marker;
     use diffy_review::{Anchor, FindingId};
     use serde_json::Value;
     use std::cell::{Cell, RefCell};
@@ -461,6 +516,8 @@ mod tests {
         next_id: Cell<u64>,
         /// The inline create answers 406 "cannot place" while this is on.
         placement_406: Cell<bool>,
+        /// Every POST fails as if the connection died, from the moment this is on.
+        dead: Cell<bool>,
         /// The inline create answers 401 from this POST on (counted from 0).
         refuse_from: Cell<Option<usize>>,
         posts: RefCell<Vec<(String, Value)>>,
@@ -476,6 +533,7 @@ mod tests {
                 pr: RefCell::default(),
                 next_id: Cell::new(100),
                 placement_406: Cell::new(false),
+                dead: Cell::new(false),
                 refuse_from: Cell::new(None),
                 posts: RefCell::default(),
                 gets: RefCell::default(),
@@ -519,6 +577,9 @@ mod tests {
             let n = self.posts.borrow().len();
             let json: Value = serde_json::from_str(body).unwrap();
             self.posts.borrow_mut().push((url.into(), json.clone()));
+            if self.dead.get() {
+                return Err("connection reset".into());
+            }
             let inline = url.ends_with("/~api/code-comments");
             if inline && self.refuse_from.get().is_some_and(|from| n >= from) {
                 return Ok(Response {
@@ -662,12 +723,11 @@ mod tests {
     }
 
     /// The input of a publish, with the digests that a preview would have given.
-    fn input(attempt: &str, ids: &[u64], findings: &[Finding]) -> PublishInput {
+    fn input(ids: &[u64], findings: &[Finding]) -> PublishInput {
         PublishInput {
             url: "https://h.example".into(),
             project: "team/app".into(),
             number: 5,
-            attempt: attempt.into(),
             findings: ids
                 .iter()
                 .map(|id| ChosenFinding {
@@ -711,15 +771,65 @@ mod tests {
         );
         assert_eq!(p.resolved_skipped, 1);
         assert_eq!((p.findings[0].start_line, p.findings[0].end_line), (1, 2));
-        assert!(
-            marker("0", &p.attempt).is_some(),
-            "safe in a marker: {}",
-            p.attempt
+        // A preview writes nothing: no publication ID is stored by it.
+        let conn = diffy_storage::open(&w.db).unwrap();
+        let key = publication_key(&w.current, "https://h.example", "team/app", 5);
+        assert_eq!(diffy_storage::publications::get(&conn, &key).unwrap(), None);
+        // The key (what a stored ID is kept under) is made from what identifies the
+        // review and the pull request, and it is only a key.
+        let k = |c: &OpenComparison, server: &str, project: &str, number: u64| {
+            publication_key(c, server, project, number)
+        };
+        assert_eq!(
+            key,
+            k(&w.current, "https://h.example", "Team/App", 5),
+            "OneDev ignores the case of a project path"
         );
-        let again = preview_in(&w.db, &pull(), &findings, &w.current, &w.server, &w.store).unwrap();
         assert_ne!(
-            p.attempt, again.attempt,
-            "each preview is a new publication"
+            key,
+            k(&w.current, "https://h.example", "team/app", 6),
+            "another pull request"
+        );
+        assert_ne!(
+            key,
+            k(&w.current, "https://h.example", "team/other", 5),
+            "another project"
+        );
+        assert_ne!(
+            key,
+            k(&w.current, "https://other.example", "team/app", 5),
+            "another server"
+        );
+        let other_head = OpenComparison {
+            head: "f".repeat(40),
+            ..w.current.clone()
+        };
+        assert_ne!(
+            key,
+            k(&other_head, "https://h.example", "team/app", 5),
+            "another comparison"
+        );
+        let other_clone = OpenComparison {
+            root: PathBuf::from("/somewhere/else"),
+            ..w.current.clone()
+        };
+        assert_ne!(
+            key,
+            k(&other_clone, "https://h.example", "team/app", 5),
+            "another clone has another review"
+        );
+        // A fixed value, computed outside this code (Python hashlib). A key that
+        // changed with an update would lose the stored IDs, and the findings that
+        // were published would be posted again.
+        let fixed = OpenComparison {
+            root: PathBuf::from("/nonexistent/repo"),
+            base: "b".repeat(40),
+            head: "h".repeat(40),
+        };
+        assert_eq!(
+            k(&fixed, "https://h.example", "team/app", 5),
+            "435c1dd0021cdf69ef3f5c04fe05f31898f5cddbbb12753d62232883b625079b",
+            "the key is stable"
         );
     }
 
@@ -736,7 +846,7 @@ mod tests {
             preview_in(&w.db, &pull(), &findings, &other, &w.server, &w.store).unwrap_err(),
             publish_in(
                 &w.db,
-                &input("a1", &[7], &findings),
+                &input(&[7], &findings),
                 &findings,
                 &other,
                 &w.server,
@@ -750,7 +860,8 @@ mod tests {
     }
 
     #[test]
-    fn publishing_sends_the_chosen_findings_and_a_retry_with_the_same_attempt_sends_nothing_new() {
+    fn publishing_sends_the_chosen_findings_and_a_later_publish_of_the_same_review_sends_nothing_new()
+     {
         let w = world();
         let findings = [
             finding(7, &w.head, false),
@@ -759,7 +870,7 @@ mod tests {
         ];
         let first = publish_in(
             &w.db,
-            &input("a1", &[7, 8], &findings),
+            &input(&[7, 8], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -790,10 +901,10 @@ mod tests {
             "the target project"
         );
 
-        // The same attempt again, as after a lost answer: nothing is made twice.
+        // Publishing again, as after a lost answer: the stored ID is the same, so nothing is made twice.
         let retry = publish_in(
             &w.db,
-            &input("a1", &[7, 8], &findings),
+            &input(&[7, 8], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -811,7 +922,7 @@ mod tests {
         // The retry may also add a finding that was left out.
         publish_in(
             &w.db,
-            &input("a1", &[7, 8, 9], &findings),
+            &input(&[7, 8, 9], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -819,17 +930,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(w.server.posts.borrow().len(), 3, "only finding 9 is new");
-        // Another publication is another attempt, and it is a new set of comments.
+        // The ID is stored per review and pull request, so it is the same in every
+        // window and after a restart: publishing a finding again finds its marker
+        // and sends nothing.
         publish_in(
             &w.db,
-            &input("a2", &[7], &findings),
+            &input(&[7, 8, 9], &findings),
             &findings,
             &w.current,
             &w.server,
             &w.store,
         )
         .unwrap();
-        assert_eq!(w.server.posts.borrow().len(), 4);
+        assert_eq!(w.server.posts.borrow().len(), 3, "nothing is posted twice");
+        // A comment that was deleted on the server is found missing, and it is posted again.
+        w.server.code.borrow_mut().clear();
+        w.server.pr.borrow_mut().clear();
+        publish_in(
+            &w.db,
+            &input(&[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(
+            w.server.posts.borrow().len(),
+            4,
+            "a comment that is gone is made again"
+        );
     }
 
     #[test]
@@ -837,11 +967,9 @@ mod tests {
         let w = world();
         let findings = [finding(7, &w.head, false), finding(9, &w.head, true)];
         for bad in [
-            input("a1", &[], &findings),   // nothing chosen
-            input("a b", &[7], &findings), // an attempt ID that is not safe in a marker
-            input("", &[7], &findings),
-            input("a1", &[7, 99], &findings), // a finding that is not in the review
-            input("a1", &[9], &findings),     // a resolved finding
+            input(&[], &findings),      // nothing chosen
+            input(&[7, 99], &findings), // a finding that is not in the review
+            input(&[9], &findings),     // a resolved finding
         ] {
             assert!(publish_in(&w.db, &bad, &findings, &w.current, &w.server, &w.store).is_err());
         }
@@ -854,7 +982,7 @@ mod tests {
         // A finding that is named twice is sent once.
         publish_in(
             &w.db,
-            &input("a1", &[7, 7], &findings),
+            &input(&[7, 7], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -875,7 +1003,7 @@ mod tests {
         w.server.refuse_from.set(Some(1));
         let r = publish_in(
             &w.db,
-            &input("a1", &[7, 8, 9], &findings),
+            &input(&[7, 8, 9], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -903,7 +1031,7 @@ mod tests {
         let findings = [finding(7, &w.head, false)];
         let r = publish_in(
             &w.db,
-            &input("a1", &[7], &findings),
+            &input(&[7], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -937,7 +1065,7 @@ mod tests {
         let running = Running::take("https://h.example", "Team/App", 5).unwrap();
         let e = publish_in(
             &w.db,
-            &input("a1", &[7], &findings),
+            &input(&[7], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -964,7 +1092,7 @@ mod tests {
         assert!(
             publish_in(
                 &w.db,
-                &input("a1", &[7], &findings),
+                &input(&[7], &findings),
                 &findings,
                 &other,
                 &w.server,
@@ -974,7 +1102,7 @@ mod tests {
         );
         publish_in(
             &w.db,
-            &input("a1", &[7], &findings),
+            &input(&[7], &findings),
             &findings,
             &w.current,
             &w.server,
@@ -996,7 +1124,6 @@ mod tests {
             url: "https://h.example".into(),
             project: "team/app".into(),
             number: 5,
-            attempt: p.attempt.clone(),
             findings: vec![ChosenFinding {
                 id: 7,
                 digest: digest.into(),
@@ -1046,7 +1173,12 @@ mod tests {
             new_commit: &w.head,
         };
         let mut f = finding(7, &w.head, false);
-        let real = new_attempt();
+        let real = new_publication_id();
+        assert_eq!(
+            PREVIEW_ID.len(),
+            real.len(),
+            "the placeholder has the length of a real ID"
+        );
         let mut found = false;
         for len in 99_900..100_100 {
             f.notes = "x".repeat(len);
@@ -1072,7 +1204,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             p.findings[0].inline,
-            code_comment_body(&target, &f, &p.attempt).is_some()
+            code_comment_body(&target, &f, PREVIEW_ID).is_some()
         );
         assert!(
             !p.findings[0].inline,
@@ -1081,11 +1213,176 @@ mod tests {
     }
 
     #[test]
-    fn an_attempt_has_the_process_and_is_new_each_time() {
-        let a = new_attempt();
-        let b = new_attempt();
-        assert_ne!(a, b);
-        assert!(a.contains(&format!("x{:x}n", std::process::id())), "{a}");
-        assert!(marker("0", &a).is_some());
+    fn a_new_publication_id_is_letters_and_digits_safe_in_a_marker_and_never_repeats() {
+        let ids: Vec<String> = (0..2000).map(|_| new_publication_id()).collect();
+        let unique: std::collections::HashSet<&String> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len(), "2000 IDs, no two alike");
+        for id in &ids {
+            assert!(id.starts_with('r') && id.len() == 25, "{id}");
+            assert!(id[1..].bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+            assert!(marker("0", id).is_some());
+        }
+    }
+
+    /// The `a=` of the marker of a posted comment.
+    fn attempt_of(content: &str) -> String {
+        let tail = content.lines().last().unwrap();
+        tail.split(" a=")
+            .nth(1)
+            .unwrap()
+            .trim_end_matches(" -->")
+            .to_owned()
+    }
+
+    #[test]
+    fn the_id_is_stored_before_the_first_request_and_a_retry_uses_it() {
+        let w = world();
+        let findings = [finding(7, &w.head, false)];
+        let conn = diffy_storage::open(&w.db).unwrap();
+        let key = publication_key(&w.current, "https://h.example", "team/app", 5);
+        // The connection dies on the first POST: the result is unknown.
+        w.server.dead.set(true);
+        let r = publish_in(
+            &w.db,
+            &input(&[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(r.results[0].status, "failed");
+        let stored = diffy_storage::publications::get(&conn, &key)
+            .unwrap()
+            .expect("stored before the request");
+        let first = w.server.posts.borrow()[0].1["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            attempt_of(&first),
+            stored,
+            "the comment that may have been made has the stored ID"
+        );
+        // The app is started again and the person publishes again: the same ID, so
+        // what did arrive is found and what did not is sent, and nothing is twice.
+        w.server.dead.set(false);
+        publish_in(
+            &w.db,
+            &input(&[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        let second = w.server.posts.borrow().last().unwrap().1["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(attempt_of(&second), stored);
+        assert_eq!(
+            diffy_storage::publications::get(&conn, &key)
+                .unwrap()
+                .as_deref(),
+            Some(stored.as_str())
+        );
+    }
+
+    #[test]
+    fn two_reviews_that_look_alike_do_not_take_each_others_findings_for_their_own() {
+        // Two people (or two containers) review the same pull request at the same
+        // commits from the same path. Finding IDs start at 1 in each review, so
+        // both have a finding 7. With one shared publication ID the second finding
+        // would be taken for the first one and never sent.
+        let w = world();
+        let findings = [finding(7, &w.head, false)];
+        publish_in(
+            &w.db,
+            &input(&[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(w.server.posts.borrow().len(), 1);
+        let other_data = tempfile::tempdir().unwrap();
+        let other_db = other_data.path().join("diffy.db");
+        crate::remote::add_in(
+            &other_db,
+            &AddInstance {
+                url: "https://h.example".into(),
+                token: "tok-1".into(),
+                accept_plain_http: false,
+            },
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        publish_in(
+            &other_db,
+            &input(&[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(
+            w.server.posts.borrow().len(),
+            2,
+            "the second review's finding 7 is sent, not taken for the first one's"
+        );
+        let ids: Vec<String> = w
+            .server
+            .posts
+            .borrow()
+            .iter()
+            .map(|(_, b)| attempt_of(b["content"].as_str().unwrap()))
+            .collect();
+        assert_ne!(ids[0], ids[1], "each review has its own publication ID");
+    }
+
+    #[test]
+    fn a_rebuilt_database_posts_a_finding_again_and_never_loses_it() {
+        let w = world();
+        let findings = [finding(7, &w.head, false)];
+        publish_in(
+            &w.db,
+            &input(&[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(w.server.posts.borrow().len(), 1);
+        // The review database is deleted. The IDs start again: a duplicate on the
+        // server that a person can see, and not a finding that is silently skipped.
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", w.db.display()));
+        }
+        crate::remote::add_in(
+            &w.db,
+            &AddInstance {
+                url: "https://h.example".into(),
+                token: "tok-1".into(),
+                accept_plain_http: false,
+            },
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        publish_in(
+            &w.db,
+            &input(&[7], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        assert_eq!(w.server.posts.borrow().len(), 2, "posted again, not lost");
     }
 }
