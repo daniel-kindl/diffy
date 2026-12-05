@@ -5,10 +5,12 @@
 //! log or to an error text.
 
 use crate::sessions::{Db, db_path};
+use diffy_providers::github_auth::Endpoints;
+use diffy_providers::github_pulls::is_github;
 use diffy_providers::onedev::{
     Accounts, AddError, CredentialStore, InstanceUrl, ListState, MAX_PAGE_SIZE, Transport,
-    UrlError, list_url, number_lookup_url, parse_pull_request_url, pull_request_id,
-    pull_request_target, pull_requests_from_json, revision_points, updates_url, user_id,
+    UrlError, list_url, number_lookup_url, pull_request_id, pull_request_target,
+    pull_requests_from_json, revision_points, updates_url, user_id,
 };
 use diffy_remote::{KeyringStore, UreqTransport};
 use diffy_storage::instances::{self, Instance};
@@ -279,7 +281,7 @@ pub fn parse_url_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, St
         .filter_map(|i| InstanceUrl::parse(&i.url).ok())
         .collect();
     let refs: Vec<&InstanceUrl> = known.iter().collect();
-    parse_pull_request_url(&input.address, &refs)
+    diffy_providers::onedev::parse_pull_request_url(&input.address, &refs)
         // The same checks as the lookup that follows, so an address that the lookup
         // would refuse is refused here with this message, and a number that a
         // JavaScript number cannot hold exactly is not opened as another one.
@@ -295,16 +297,40 @@ pub fn parse_url_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, St
             number: p.number,
         })
         .ok_or_else(|| {
-            "this is not the address of a pull request on a server that you added. It looks like https://server/team/app/~pulls/5. Add the server in Servers first".to_owned()
+            "this is not the address of a GitHub pull request or of a pull request on a OneDev server that you added. It looks like https://github.com/owner/repository/pull/5 or https://server/team/app/~pulls/5. Add a OneDev server in Servers first".to_owned()
         })
 }
 
+/// List one page of the pull requests of a GitHub repository or of a project
+/// on a OneDev server that was added. The URL decides which.
+pub fn list_any_in(
+    db: &Path,
+    input: &ListPullRequests,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<Vec<PullRequestDto>, String> {
+    if is_github(&input.url) {
+        crate::github_pulls::list_in(db, input, transport, store, &Endpoints::production())
+    } else {
+        list_pull_requests_in(db, input, transport, store)
+    }
+}
+
+/// Read a pasted pull request address of GitHub or of a OneDev server that
+/// was added. It sends nothing and reads no token.
+pub fn parse_any_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, String> {
+    match crate::github_pulls::parse_url(&input.address) {
+        Some(p) => Ok(p),
+        None => parse_url_in(db, input),
+    }
+}
+
 #[tauri::command]
-pub fn parse_onedev_pull_request_url(
+pub fn parse_pull_request_url(
     db: tauri::State<'_, Db>,
     input: UrlInput,
 ) -> Result<ParsedPullRequest, String> {
-    parse_url_in(&db_path(&db)?, &input)
+    parse_any_in(&db_path(&db)?, &input)
 }
 
 #[derive(Deserialize)]
@@ -429,6 +455,30 @@ pub fn pull_request_points_in(
     resolve_in(db, input, false, transport, store).map(|r| r.points)
 }
 
+/// The comparison of a pull request in the open repository, from GitHub or
+/// from a OneDev server that was added. The URL decides which.
+pub fn revisions_of(
+    db: &Path,
+    root: &Path,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<PullRequestRevisions, String> {
+    if is_github(&input.url) {
+        crate::github_pulls::revisions_in(
+            db,
+            root,
+            input,
+            transport,
+            store,
+            &Endpoints::production(),
+        )
+    } else {
+        let points = pull_request_points_in(db, input, transport, store)?;
+        revisions_in_repo(root, &points.head, &points.target_head, None)
+    }
+}
+
 /// A full commit id: 40 hex digits (SHA-1) or 64 (SHA-256).
 fn is_full_commit_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -518,14 +568,14 @@ pub async fn remove_instance(db: tauri::State<'_, Db>, url: String) -> Result<()
 
 // A network call and the credential store can block (see add_onedev_instance).
 #[tauri::command]
-pub async fn list_onedev_pull_requests(
+pub async fn list_pull_requests(
     db: tauri::State<'_, Db>,
     input: ListPullRequests,
 ) -> Result<Vec<PullRequestDto>, String> {
     let path = db_path(&db)?;
     tauri::async_runtime::spawn_blocking(move || {
         let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
-        list_pull_requests_in(&path, &input, &UreqTransport::new(), &store)
+        list_any_in(&path, &input, &UreqTransport::new(), &store)
     })
     .await
     .map_err(|_| "the list stopped".to_owned())?
@@ -533,7 +583,7 @@ pub async fn list_onedev_pull_requests(
 
 // The server and the repository are both read on a blocking thread.
 #[tauri::command]
-pub async fn onedev_pull_request_revisions(
+pub async fn pull_request_revisions(
     app: tauri::AppHandle,
     db: tauri::State<'_, Db>,
     input: PullRequestRef,
@@ -547,8 +597,7 @@ pub async fn onedev_pull_request_revisions(
         })?;
     tauri::async_runtime::spawn_blocking(move || {
         let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
-        let points = pull_request_points_in(&path, &input, &UreqTransport::new(), &store)?;
-        revisions_in_repo(&root, &points.head, &points.target_head, None)
+        revisions_of(&path, &root, &input, &UreqTransport::new(), &store)
     })
     .await
     .map_err(|_| "the lookup stopped".to_owned())?
@@ -661,7 +710,7 @@ mod tests {
         ] {
             let e = p(bad).unwrap_err();
             assert!(
-                e.contains("not the address of a pull request on a server that you added"),
+                e.contains("not the address of a GitHub pull request or of a pull request on a OneDev server that you added"),
                 "{bad}: {e}"
             );
         }
@@ -1164,6 +1213,95 @@ mod tests {
             e.contains("target commit") && e.contains("fetch it first"),
             "{e}"
         );
+    }
+
+    /// OneDev on `get` and GitHub on `get_with_headers`. It records which one
+    /// each request used.
+    struct Both {
+        seen: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Transport for Both {
+        fn get(&self, url: &str, _: &str) -> Result<Response, String> {
+            self.seen.lock().unwrap().push(format!("onedev {url}"));
+            Ok(Response {
+                status: 200,
+                body: LIST.into(),
+            })
+        }
+
+        fn get_with_headers(
+            &self,
+            url: &str,
+            _: &str,
+            _: &[(&str, &str)],
+        ) -> Result<Response, String> {
+            self.seen.lock().unwrap().push(format!("github {url}"));
+            Ok(Response {
+                status: 200,
+                body: r#"[{"number":3,"title":"G","state":"open"}]"#.into(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_github_url_goes_to_github_and_an_instance_url_to_onedev() {
+        let (_d, path) = db();
+        let s = store();
+        added(&path, &s);
+        crate::github_pulls::tests::signed_in(&path, &s);
+        let t = Both {
+            seen: Default::default(),
+        };
+        let github = ListPullRequests {
+            url: "https://github.com".into(),
+            project: "o/r".into(),
+            open_only: false,
+            offset: 0,
+        };
+        let numbers = |l: Vec<PullRequestDto>| l.iter().map(|p| p.number).collect::<Vec<_>>();
+        assert_eq!(numbers(list_any_in(&path, &github, &t, &s).unwrap()), [3]);
+        assert_eq!(
+            numbers(list_any_in(&path, &list_input("team/app"), &t, &s).unwrap()),
+            [5, 4]
+        );
+        let seen = t.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2);
+        assert!(
+            seen[0].starts_with("github https://api.github.com/repos/o/r/pulls?"),
+            "{seen:?}"
+        );
+        assert!(
+            seen[1].starts_with("onedev https://h.example/~api/"),
+            "{seen:?}"
+        );
+        // A pasted address: GitHub with no server added, OneDev for a server
+        // that was added. It sends nothing.
+        let p = |a: &str| parse_any_in(&path, &UrlInput { address: a.into() });
+        assert_eq!(
+            p("https://github.com/O/R/pull/8/files").unwrap(),
+            ParsedPullRequest {
+                url: "https://github.com".into(),
+                project: "o/r".into(),
+                number: 8
+            }
+        );
+        assert_eq!(
+            p("https://h.example/team/app/~pulls/12").unwrap().url,
+            "https://h.example"
+        );
+        for bad in [
+            "https://github.com/o/r/pull/0",
+            "https://evil.example/o/r/pull/1",
+        ] {
+            let e = p(bad).unwrap_err();
+            assert!(
+                e.contains("https://github.com/owner/repository/pull/5")
+                    && e.contains("https://server/team/app/~pulls/5"),
+                "{e}"
+            );
+        }
+        assert_eq!(t.seen.lock().unwrap().len(), 2);
     }
 
     #[test]

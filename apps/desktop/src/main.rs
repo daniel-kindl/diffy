@@ -1,6 +1,7 @@
 mod cli;
 mod files;
 mod github;
+mod github_pulls;
 mod intraline;
 mod ipc;
 mod live;
@@ -295,9 +296,9 @@ fn run_app(launch: cli::Launch) {
             remote::list_instances,
             remote::add_onedev_instance,
             remote::remove_instance,
-            remote::list_onedev_pull_requests,
-            remote::parse_onedev_pull_request_url,
-            remote::onedev_pull_request_revisions,
+            remote::list_pull_requests,
+            remote::parse_pull_request_url,
+            remote::pull_request_revisions,
             publish::preview_onedev_publication,
             publish::publish_to_onedev,
             publish::review_onedev_pull_request,

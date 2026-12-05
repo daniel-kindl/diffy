@@ -38,9 +38,9 @@ def make_stub(theme=""):
       { user_id: 2, login: 'hubot', signed_in: true, selected: false }],
     start_github_sign_in: { sign_in: 7, user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device', expires_in: 900 },
     finish_github_sign_in: { user_id: 3, login: 'mona', signed_in: true, selected: true },
-    parse_onedev_pull_request_url: { url: 'https://onedev.example', project: 'team/app', number: 5 },
-    onedev_pull_request_revisions: { base: 'a'.repeat(40), head: 'b'.repeat(40) },
-    list_onedev_pull_requests: [
+    parse_pull_request_url: { url: 'https://onedev.example', project: 'team/app', number: 5 },
+    pull_request_revisions: { base: 'a'.repeat(40), head: 'b'.repeat(40) },
+    list_pull_requests: [
       { number: 5, title: 'Fix the parser', open: true },
       { number: 4, title: '<b>Old</b> idea', open: false }],
     preview_onedev_publication: {
@@ -85,12 +85,12 @@ def make_stub(theme=""):
       if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
       // window.__pages: the list has a full first page (100), a short second one (3) and then nothing.
       // With window.__pagesFull the second page is full too, so a third one is asked for and is empty.
-      if (cmd === 'list_onedev_pull_requests' && window.__pages) {
+      if (cmd === 'list_pull_requests' && window.__pages) {
         const off = (args && args.input && args.input.offset) || 0;
         const n = off === 0 ? 100 : (off === 100 ? (window.__pagesFull ? 100 : 3) : 0);
         return Array.from({ length: n }, (_, i) => ({ number: 1000 - off - i, title: 'Change ' + (off + i + 1), open: true }));
       }
-      if (cmd === 'onedev_pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
+      if (cmd === 'pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
       if (cmd === 'preview_onedev_publication' && window.__notReviewer) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.review = { can_review: false, status: 'none', reason: 'you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer' }; return p; }
       if (cmd === 'review_onedev_pull_request' && window.__reviewResult) return window.__reviewResult;
       // window.__carried: finding 8 of the preview was carried from earlier commits (O-05) and is outdated.
@@ -107,11 +107,11 @@ def make_stub(theme=""):
       if (cmd === 'cancel_github_sign_in' && window.__cancelFailed) return { outcome: 'failed', error: 'the account could not be saved in the database, and the credential store did not take back the new token. The entry github:3 can hold it: sign in again, or delete the entry in the credential store' };
       if (cmd === 'cancel_github_sign_in') return { outcome: window.__cancelLate ? 'signed_in' : 'stopped' };
       if (cmd === 'remove_github_account') return data.list_github_accounts.filter((a) => a.user_id !== args.input.user_id);
-      if (cmd === 'parse_onedev_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };
+      if (cmd === 'parse_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };
-        if (cmd === 'list_sessions' || cmd === 'list_profiles' || cmd === 'list_instances' || cmd === 'list_github_accounts' || cmd === 'list_onedev_pull_requests') return [];
+        if (cmd === 'list_sessions' || cmd === 'list_profiles' || cmd === 'list_instances' || cmd === 'list_github_accounts' || cmd === 'list_pull_requests') return [];
         if (cmd === 'review_overview') return { files_total: 0, files_reviewed: 0, findings_total: 0, findings_unresolved: 0, blockers_unresolved: 0, outdated: 0, progress_percent: 0 };
       }
       if (window.__big && cmd === 'current_comparison') {

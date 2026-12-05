@@ -486,15 +486,15 @@ SCENARIO = r"""
     if (!$('prs').open) return 'the dialog did not open';
     if (document.activeElement !== $('prs-project')) return 'the focus is not in the project field: ' + (document.activeElement && document.activeElement.id);
     const options = Array.from($('prs-server').options).map((o) => o.textContent);
-    const before = called('list_onedev_pull_requests').length;
+    const before = called('list_pull_requests').length;
     $('prs-list-button').click(); await sleep(400);
     return (options.length === 2 && options[1].includes('signed out') && $('prs-status').textContent.includes('Type the path')
-      && called('list_onedev_pull_requests').length === before) || options.join('|') + ' / ' + $('prs-status').textContent;
+      && called('list_pull_requests').length === before) || options.join('|') + ' / ' + $('prs-status').textContent;
   });
   await step('listing sends the server, the project and the open flag and shows the titles as text', async () => {
     await type($('prs-project'), ' team/app ');
     $('prs-list-button').click(); await sleep(800);
-    const c = lastCall('list_onedev_pull_requests');
+    const c = lastCall('list_pull_requests');
     const i = c && c.input;
     const text = $('prs-list').textContent;
     const ok = i && i.url === 'https://onedev.example' && i.project === 'team/app' && i.open_only === true
@@ -505,7 +505,7 @@ SCENARIO = r"""
   await step('unchecking Open pull requests only sends open_only false', async () => {
     $('prs-open-only').click(); await sleep(200);
     $('prs-list-button').click(); await sleep(800);
-    const c = lastCall('list_onedev_pull_requests');
+    const c = lastCall('list_pull_requests');
     return (c && c.input.open_only === false) || JSON.stringify(c);
   });
   await step('after a list the saved servers are read again', async () => {
@@ -514,7 +514,7 @@ SCENARIO = r"""
     return called('list_instances').length > before || 'list_instances was not asked again';
   });
   await step('a reply that comes after Close is dropped, and the button works when the dialog opens again', async () => {
-    window.__delay = { list_onedev_pull_requests: 1200 };
+    window.__delay = { list_pull_requests: 1200 };
     $('prs-list-button').click(); await sleep(200);
     const offWhileBusy = $('prs-list-button').disabled;
     $('prs-close').click(); await sleep(200);
@@ -526,7 +526,7 @@ SCENARIO = r"""
     return ok || offWhileBusy + ' ' + enabledAgain + ' ' + $('prs-list').children.length + ' / ' + $('prs-status').textContent;
   });
   await step('a failed list shows the error and no stale list', async () => {
-    window.__fail = ['list_onedev_pull_requests'];
+    window.__fail = ['list_pull_requests'];
     $('prs-list-button').click(); await sleep(800);
     window.__fail = [];
     return ($('prs-status').textContent.includes('a test') && $('prs-list').children.length === 0 && !$('prs-list-button').disabled)
@@ -544,7 +544,7 @@ SCENARIO = r"""
     $('prs-open-only').click(); await sleep(200);
     $('prs-next').focus();                         // a real click focuses the button first
     $('prs-next').click(); await sleep(800);
-    const c = lastCall('list_onedev_pull_requests').input;
+    const c = lastCall('list_pull_requests').input;
     const ok = first === 100 && nextOn && prevOff && summary1.includes('More may exist')
       && c.offset === 100 && c.project === 'team/app' && c.open_only === flagAtList
       && $('prs-list').children.length === 3 && $('prs-status').textContent.includes('Pull requests 101 to 103')
@@ -554,16 +554,16 @@ SCENARIO = r"""
   await step('Previous page goes back to the first page', async () => {
     $('prs-prev').focus();
     $('prs-prev').click(); await sleep(800);
-    const c = lastCall('list_onedev_pull_requests').input;
+    const c = lastCall('list_pull_requests').input;
     return (c.offset === 0 && c.project === 'team/app' && $('prs-list').children.length === 100 && $('prs-prev').disabled && !$('prs-next').disabled
       && document.activeElement === $('prs-list-button'))
       || JSON.stringify(c) + ' / ' + $('prs-list').children.length + ' / focus ' + (document.activeElement && document.activeElement.id);
   });
   await step('a new list starts at the first page with the form values', async () => {
     $('prs-next').click(); await sleep(800);
-    const second = lastCall('list_onedev_pull_requests').input.offset;
+    const second = lastCall('list_pull_requests').input.offset;
     $('prs-list-button').click(); await sleep(800);
-    const c = lastCall('list_onedev_pull_requests').input;
+    const c = lastCall('list_pull_requests').input;
     window.__pages = false;
     await type($('prs-project'), 'team/app');
     return (second === 100 && c.offset === 0 && c.project === 'other/proj') || second + ' / ' + JSON.stringify(c);
@@ -578,7 +578,7 @@ SCENARIO = r"""
     const past = $('prs-status').textContent;
     const pastOk = page2 === 100 && past === 'No more pull requests.' && $('prs-next').disabled && !$('prs-prev').disabled;
     $('prs-prev').click(); await sleep(800);                        // back to offset 100
-    window.__fail = ['list_onedev_pull_requests'];
+    window.__fail = ['list_pull_requests'];
     $('prs-next').click(); await sleep(800);                        // an error at offset 200
     window.__fail = [];
     const err = $('prs-status').textContent;
@@ -597,10 +597,10 @@ SCENARIO = r"""
     $('prs-list-button').click(); await sleep(800);
     $('prs-next').click(); await sleep(800);                        // page 2: 3 items
     await type($('prs-project'), 'other/proj');                     // the form changes
-    const before = called('onedev_pull_request_revisions').length;
+    const before = called('pull_request_revisions').length;
     $('prs-list').querySelector('button').click(); await sleep(1500);
-    const a = lastCall('onedev_pull_request_revisions');
-    const ok = called('onedev_pull_request_revisions').length === before + 1 && a.input.project === 'team/app' && a.input.number === 900;
+    const a = lastCall('pull_request_revisions');
+    const ok = called('pull_request_revisions').length === before + 1 && a.input.project === 'team/app' && a.input.number === 900;
     window.__pages = false;
     // The dialog closed after the open: open it again for the next step.
     $('prs-open').click(); await sleep(600);
@@ -616,7 +616,7 @@ SCENARIO = r"""
     await type($('prs-project'), 'other/proj');
     $('revisions').open = false;
     open.click(); await sleep(1500);
-    const a = lastCall('onedev_pull_request_revisions');
+    const a = lastCall('pull_request_revisions');
     const b = lastCall('compare_revisions');
     const ok = a && a.input.url === 'https://onedev.example' && a.input.project === 'team/app' && a.input.number === 5
       && b && b.base === 'a'.repeat(40) && b.head === 'b'.repeat(40)
@@ -626,23 +626,23 @@ SCENARIO = r"""
   });
   await step('an empty address asks for one and reads nothing', async () => {
     $('prs-open').click(); await sleep(600);
-    const before = called('parse_onedev_pull_request_url').length;
+    const before = called('parse_pull_request_url').length;
     $('prs-url-form').requestSubmit(); await sleep(200);
     const ok = $('prs').open && $('prs-address').value === '' && $('prs-status').textContent.includes('Paste the address of a pull request')
-      && called('parse_onedev_pull_request_url').length === before;
+      && called('parse_pull_request_url').length === before;
     return ok || $('prs-status').textContent;
   });
   await step('a pasted address is read by Rust and the pull request opens like a row of the list', async () => {
     const address = '  https://onedev.example/team/app/~pulls/5  ';
     await type($('prs-address'), address);
     window.__parsedUrl = 'https://onedev.example/od';        // Rust names the saved server: the page must use it, not the pasted host
-    const beforeOpen = called('onedev_pull_request_revisions').length;
+    const beforeOpen = called('pull_request_revisions').length;
     $('revisions').open = false;
     $('prs-url-form').requestSubmit(); await sleep(1500);
-    const p = lastCall('parse_onedev_pull_request_url');
-    const o = lastCall('onedev_pull_request_revisions');
+    const p = lastCall('parse_pull_request_url');
+    const o = lastCall('pull_request_revisions');
     const ok = p && p.input.address === address && Object.keys(p.input).length === 1
-      && called('onedev_pull_request_revisions').length === beforeOpen + 1 && o.input.url === 'https://onedev.example/od' && o.input.project === 'team/app' && o.input.number === 5
+      && called('pull_request_revisions').length === beforeOpen + 1 && o.input.url === 'https://onedev.example/od' && o.input.project === 'team/app' && o.input.number === 5
       && !$('prs').open && $('rev-status').textContent.includes('Showing pull request #5') && !$('publish-open').hidden;
     window.__parsedUrl = '';
     // Open it again from the list, so the next steps have the pull request of the stub server.
@@ -655,7 +655,7 @@ SCENARIO = r"""
     $('prs-open').click(); await sleep(600);
     const before = called('compare_revisions').length;
     await type($('prs-address'), 'https://evil.example/team/app/~pulls/5');
-    window.__fail = ['parse_onedev_pull_request_url'];
+    window.__fail = ['parse_pull_request_url'];
     $('prs-url-form').requestSubmit(); await sleep(600);
     window.__fail = [];
     const ok = $('prs').open && $('prs-status').textContent.includes('a test') && called('compare_revisions').length === before;
@@ -665,10 +665,10 @@ SCENARIO = r"""
   await step('an address that is refused while a list request is running leaves the list working', async () => {
     $('prs-open').click(); await sleep(600);
     await type($('prs-project'), 'team/app');
-    window.__delay = { list_onedev_pull_requests: 1500 };
+    window.__delay = { list_pull_requests: 1500 };
     $('prs-list-button').click(); await sleep(100);
     await type($('prs-address'), 'https://evil.example/team/app/~pulls/5');
-    window.__fail = ['parse_onedev_pull_request_url'];
+    window.__fail = ['parse_pull_request_url'];
     $('prs-url-form').requestSubmit(); await sleep(300);
     window.__fail = [];
     await sleep(1500);
@@ -679,13 +679,13 @@ SCENARIO = r"""
   });
   await step('an address that is read after the dialog was closed opens nothing', async () => {
     $('prs-open').click(); await sleep(600);
-    const before = called('onedev_pull_request_revisions').length;
+    const before = called('pull_request_revisions').length;
     await type($('prs-address'), 'https://onedev.example/team/app/~pulls/5');
-    window.__delay = { parse_onedev_pull_request_url: 500 };
+    window.__delay = { parse_pull_request_url: 500 };
     $('prs-url-form').requestSubmit(); await sleep(100);
     $('prs-close').click(); await sleep(1000);
     window.__delay = {};
-    return called('onedev_pull_request_revisions').length === before || 'it opened after Close';
+    return called('pull_request_revisions').length === before || 'it opened after Close';
   });
   await step('Check for new commits says that nothing is new when the commits are the same', async () => {
     if ($('pr-check').hidden) return 'the button is hidden';
@@ -703,7 +703,7 @@ SCENARIO = r"""
     window.__prHead = '';
     const text = $('rev-status').textContent;
     const moved = text.includes('has changed') && text.includes('now at ' + 'c'.repeat(12) + ' (it was at ' + 'b'.repeat(12) + ')');
-    window.__fail = ['onedev_pull_request_revisions'];
+    window.__fail = ['pull_request_revisions'];
     $('pr-check').click(); await sleep(600);
     window.__fail = [];
     const failed = $('rev-status').textContent.includes('was not checked') && !$('pr-check').disabled && !$('pr-check').hidden && $('rev-base').value === 'a'.repeat(40);
@@ -719,7 +719,7 @@ SCENARIO = r"""
     const text = $('rev-status').textContent;
     const args = lastCall('open_new_commits');
     // The same pull request as the check asked about, and no commit.
-    const checked = lastCall('onedev_pull_request_revisions');
+    const checked = lastCall('pull_request_revisions');
     const sent = args && JSON.stringify(args) === JSON.stringify(checked) && Object.keys(args.input).join() === 'url,project,number';
     const findings = $('findings').textContent;
     window.__carriedFindings = false;
@@ -1020,7 +1020,7 @@ SCENARIO = r"""
     $('prs-list-button').click(); await sleep(800);
     $('prs-list').querySelector('button').click(); await sleep(1500);
     if ($('pr-check').hidden) return 'the pull request did not open again';
-    window.__delay = { onedev_pull_request_revisions: 500 };
+    window.__delay = { pull_request_revisions: 500 };
     window.__prHead = 'c'.repeat(40);
     $('pr-check').click(); await sleep(100);
     $('swap').click(); await sleep(900);
@@ -1046,7 +1046,7 @@ SCENARIO = r"""
     $('prs-open').click(); await sleep(600);
     $('prs-list-button').click(); await sleep(800);
     const before = called('compare_revisions').length;
-    window.__fail = ['onedev_pull_request_revisions'];
+    window.__fail = ['pull_request_revisions'];
     $('prs-list').querySelector('button').click(); await sleep(1000);
     window.__fail = [];
     const text = $('prs-status').textContent;
@@ -1056,8 +1056,8 @@ SCENARIO = r"""
   await step('a failure that comes after Close is shown in the revisions section', async () => {
     $('prs-list-button').click(); await sleep(800);
     $('revisions').open = false;
-    window.__delay = { onedev_pull_request_revisions: 600 };
-    window.__fail = ['onedev_pull_request_revisions'];
+    window.__delay = { pull_request_revisions: 600 };
+    window.__fail = ['pull_request_revisions'];
     $('prs-list').querySelector('button').click(); await sleep(150);
     $('prs-close').click(); await sleep(1200);
     window.__delay = {}; window.__fail = [];

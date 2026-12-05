@@ -2048,7 +2048,7 @@ function openPullRequest(number: number, from?: { url: string; project: string }
   const input = { url: listed.url, project: listed.project, number };
   changeComparison(
     () =>
-      invoke<PullRequestRevisions>("onedev_pull_request_revisions", { input })
+      invoke<PullRequestRevisions>("pull_request_revisions", { input })
         .then((r) =>
           invoke<null>("compare_revisions", { base: r.base, head: r.head }).then(() => r),
         )
@@ -2105,7 +2105,7 @@ prsUrlForm?.addEventListener("submit", (event) => {
   prsUrlSeq += 1;
   const seq = prsUrlSeq;
   setPrsStatus("Reading the address…");
-  invoke<{ url: string; project: string; number: number }>("parse_onedev_pull_request_url", {
+  invoke<{ url: string; project: string; number: number }>("parse_pull_request_url", {
     input: { address: text },
   })
     .then((p) => {
@@ -2179,7 +2179,7 @@ function requestPrs(
   for (const b of [prsListButton, prsPrev, prsNext]) if (b) b.disabled = true;
   setPrsStatus("Asking the server…");
   prsList?.replaceChildren();
-  invoke<PullRequestInfo[]>("list_onedev_pull_requests", {
+  invoke<PullRequestInfo[]>("list_pull_requests", {
     input: { url, project, open_only: openOnly, offset },
   })
     .then((list) => {
@@ -2606,7 +2606,7 @@ prCheck?.addEventListener("click", () => {
   // The rename search of the Open may still run: the line is the check's now.
   renameLineTaken = renameToken;
   sayRevisions(checking);
-  invoke<{ base: string; head: string }>("onedev_pull_request_revisions", { input: pr })
+  invoke<{ base: string; head: string }>("pull_request_revisions", { input: pr })
     .then((now) => {
       if (seq !== prCheckSeq) return dropStaleCheck(checking);
       const line = describeNewCommits(pr.number, shown, now);

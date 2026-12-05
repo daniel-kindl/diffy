@@ -401,3 +401,53 @@ fn a_github_key_and_an_instance_url_are_separate_entries() {
     assert_eq!(store.load(&github).unwrap(), None);
     assert_eq!(store.load(&onedev).unwrap().as_deref(), Some("od-token"));
 }
+
+#[test]
+fn a_github_list_over_http_sends_the_api_headers_and_reads_the_page() {
+    use diffy_providers::github_auth::{Endpoints, api_headers};
+    use diffy_providers::github_pulls::{
+        ListState, Repository, check_status, list_url, pull_requests_from_json,
+    };
+    let page = include_str!("../../diffy-providers/tests/fixtures/github/list-page.json");
+    let (url, seen, server) = serve(vec![
+        http("200 OK", "Content-Type: application/json\r\n", page),
+        http(
+            "301 Moved Permanently",
+            "Location: http://127.0.0.1:1/repositories/1/pulls\r\n",
+            r#"{"message":"Moved Permanently"}"#,
+        ),
+    ]);
+    let endpoints = Endpoints::at(&url, &format!("{url}/api"));
+    let repository = Repository::parse("Octo-Org/App").unwrap();
+    let list = list_url(&endpoints, &repository, ListState::Open, 0).unwrap();
+    let t = UreqTransport::new();
+    let r = t.get_with_headers(&list, "tok-gh", &api_headers()).unwrap();
+    assert_eq!(check_status(r.status, &r.body), Ok(()));
+    let prs = pull_requests_from_json(&r.body, &repository).unwrap();
+    assert_eq!(
+        prs.iter().map(|p| p.reference.number).collect::<Vec<_>>(),
+        [12, 9]
+    );
+    // A moved repository answers 301: the redirect is not followed.
+    let r = t.get_with_headers(&list, "tok-gh", &api_headers()).unwrap();
+    server.join().unwrap();
+    assert_eq!(
+        check_status(r.status, &r.body),
+        Err(diffy_providers::github_pulls::CallError::Moved)
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "the redirect target got nothing");
+    let head = seen[0].to_ascii_lowercase();
+    assert!(
+        head.starts_with(
+            "get /api/repos/octo-org/app/pulls?state=open&sort=created&direction=desc&per_page=100&page=1 http/1.1"
+        ),
+        "{head}"
+    );
+    assert!(head.contains("authorization: bearer tok-gh"), "{head}");
+    assert!(
+        head.contains("accept: application/vnd.github+json"),
+        "{head}"
+    );
+    assert!(head.contains("x-github-api-version: 2022-11-28"), "{head}");
+}
