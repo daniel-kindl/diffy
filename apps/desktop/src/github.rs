@@ -353,23 +353,35 @@ pub fn finish_in(
         let user = who(transport, token.secret(), endpoints)?;
         // Hold the lock from the check to the end of the save: a cancel then
         // comes before the check (nothing is kept) or after the save.
-        let mut inner = state.lock();
-        // Authorized, but the person cancelled meanwhile: keep nothing.
-        if !inner.live.as_ref().is_some_and(|f| f.id == id) {
-            return Err(CANCELLED.to_owned());
-        }
-        let kept = keep(db, store, &user, token.secret());
-        if kept.is_ok() {
-            inner.saved = Some(id);
-        }
-        // Note a failed save in this lock: a cancel that waits for the save
-        // must see it.
-        note_failure(&mut inner, id, &kept);
-        inner.live = None;
-        kept
+        save(&mut state.lock(), id, db, store, &user, token.secret())
     })();
     state.end(id, &result);
     result
+}
+
+/// The save step of the sign-in `id`. The caller holds the lock of the
+/// sign-in state for the whole step.
+fn save(
+    inner: &mut Inner,
+    id: u64,
+    db: &Path,
+    store: &dyn CredentialStore,
+    user: &Result<GithubUser, u16>,
+    token: &str,
+) -> Result<AccountDto, String> {
+    // Authorized, but the person cancelled meanwhile: keep nothing.
+    if !inner.live.as_ref().is_some_and(|f| f.id == id) {
+        return Err(CANCELLED.to_owned());
+    }
+    let kept = keep(db, store, user, token);
+    if kept.is_ok() {
+        inner.saved = Some(id);
+    }
+    // Note a failed save in this lock: a cancel that waits for the save
+    // must see it before the finish ends.
+    note_failure(inner, id, &kept);
+    inner.live = None;
+    kept
 }
 
 /// Keep the error of the sign-in `id` for a cancel. A cancelled sign-in has
@@ -1362,6 +1374,33 @@ mod tests {
         assert_eq!(said, CancelDto::failed(e.clone()));
         assert!(!e.contains("Nothing was stored"), "{e}");
         assert!(!serde_json::to_string(&said).unwrap().contains(TOKEN));
+    }
+
+    #[test]
+    fn a_cancel_between_a_failed_save_and_the_end_gives_the_finish_error() {
+        // The cancel waits for the save lock. It can take the lock after the
+        // save and before the finish ends. This test runs in that order.
+        let (_d, path) = db();
+        let mut s = Hooked::new();
+        s.broken_delete = true;
+        let conn = diffy_storage::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER no_insert BEFORE INSERT ON github_accounts BEGIN SELECT RAISE(FAIL, 'read only'); END;",
+        )
+        .unwrap();
+        let state = SignIn::default();
+        let fake = Fake::signs_in(TOKEN, &user(5, "ada"));
+        let id = start_in(&state, &fake, &s, &FakeClock::default(), &endpoints())
+            .unwrap()
+            .sign_in;
+        let ada = Ok(GithubUser {
+            id: 5,
+            login: "ada".into(),
+        });
+        let e = save(&mut state.lock(), id, &path, &s, &ada, TOKEN).unwrap_err();
+        assert!(e.contains("github:5"), "{e}");
+        // The lock is free again, and `end` has not run yet.
+        assert_eq!(cancel_in(&state, id), CancelDto::failed(e));
     }
 
     #[test]
