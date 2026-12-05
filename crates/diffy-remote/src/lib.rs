@@ -4,10 +4,13 @@
 //! - [`UreqTransport`] checks an HTTPS certificate against the OS trust store
 //!   and has no option to skip the check (Q86). It never follows a redirect,
 //!   so a token cannot reach another host.
-//! - [`KeyringStore`] keeps a token in the OS credential store under the
-//!   instance URL. A token is never in a log or an error message.
+//! - [`KeyringStore`] keeps a token in the OS credential store under a
+//!   [`CredentialKey`]: the instance URL of a OneDev server, or
+//!   `github:<user id>` of a GitHub account. A token is never in a log or an
+//!   error message.
 
-use diffy_providers::onedev::{CredentialStore, InstanceUrl, Response, StoreError, Transport};
+use diffy_providers::credentials::{CredentialKey, CredentialStore, StoreError};
+use diffy_providers::transport::{Response, Transport};
 use keyring_core::api::CredentialStore as KeyringApi;
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,6 +40,9 @@ impl UreqTransport {
             // The proxy comes from the environment, as ureq does by default. A
             // plain `http` instance is clear text on the whole path anyway (ADR 0006).
             .timeout_global(Some(Duration::from_secs(30)))
+            // GitHub refuses a request with no User-Agent. The name says
+            // nothing about the person or the system.
+            .user_agent("diffy")
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),
@@ -50,43 +56,65 @@ impl Default for UreqTransport {
     }
 }
 
+/// The status and the text of an answer. A redirect is an answer too.
+fn read(
+    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<Response, String> {
+    let mut response = response.map_err(|e| e.to_string())?;
+    let status = response.status().as_u16();
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    Ok(Response { status, body })
+}
+
 impl Transport for UreqTransport {
     fn get(&self, url: &str, token: &str) -> Result<Response, String> {
-        let mut response = self
+        self.get_with_headers(url, token, &[("Accept", "application/json")])
+    }
+
+    fn get_with_headers(
+        &self,
+        url: &str,
+        token: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Response, String> {
+        let mut request = self
             .agent
             .get(url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Accept", "application/json")
-            .call()
-            .map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| e.to_string())?;
-        Ok(Response { status, body })
+            .header("Authorization", format!("Bearer {token}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        read(request.call())
     }
 
     fn post_json(&self, url: &str, token: &str, body: &str) -> Result<Response, String> {
-        let mut response = self
-            .agent
-            .post(url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Accept", "application/json")
-            .content_type("application/json")
-            .send(body)
-            .map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| e.to_string())?;
-        Ok(Response { status, body })
+        read(
+            self.agent
+                .post(url)
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Accept", "application/json")
+                .content_type("application/json")
+                .send(body),
+        )
+    }
+
+    fn post_form(&self, url: &str, fields: &[(&str, &str)]) -> Result<Response, String> {
+        // No token: the device flow has none yet. The text of a ureq error
+        // names the URL and the cause, not the body, so no field value is in it.
+        read(
+            self.agent
+                .post(url)
+                .header("Accept", "application/json")
+                .send_form(fields.iter().copied()),
+        )
     }
 }
 
 /// The OS credential store, or any `keyring-core` store (the tests use the
-/// mock store). The entry is `(SERVICE, instance URL)`.
+/// mock store). The entry is `(SERVICE, key)`.
 pub struct KeyringStore {
     store: Arc<KeyringApi>,
 }
@@ -104,8 +132,8 @@ impl KeyringStore {
         native_store().map(|store| Self { store })
     }
 
-    fn entry(&self, instance: &InstanceUrl) -> Result<keyring_core::Entry, StoreError> {
-        keyring_core::Entry::new_in_store(&self.store, SERVICE, instance.as_str()).map_err(map_err)
+    fn entry(&self, key: &CredentialKey) -> Result<keyring_core::Entry, StoreError> {
+        keyring_core::Entry::new_in_store(&self.store, SERVICE, key.as_str()).map_err(map_err)
     }
 }
 
@@ -115,20 +143,20 @@ fn map_err(e: keyring_core::Error) -> StoreError {
 }
 
 impl CredentialStore for KeyringStore {
-    fn save(&self, instance: &InstanceUrl, token: &str) -> Result<(), StoreError> {
-        self.entry(instance)?.set_password(token).map_err(map_err)
+    fn save(&self, key: &CredentialKey, token: &str) -> Result<(), StoreError> {
+        self.entry(key)?.set_password(token).map_err(map_err)
     }
 
-    fn load(&self, instance: &InstanceUrl) -> Result<Option<String>, StoreError> {
-        match self.entry(instance)?.get_password() {
+    fn load(&self, key: &CredentialKey) -> Result<Option<String>, StoreError> {
+        match self.entry(key)?.get_password() {
             Ok(token) => Ok(Some(token)),
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(e) => Err(map_err(e)),
         }
     }
 
-    fn delete(&self, instance: &InstanceUrl) -> Result<(), StoreError> {
-        match self.entry(instance)?.delete_credential() {
+    fn delete(&self, key: &CredentialKey) -> Result<(), StoreError> {
+        match self.entry(key)?.delete_credential() {
             Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(e) => Err(map_err(e)),
         }

@@ -1,5 +1,6 @@
 mod cli;
 mod files;
+mod github;
 mod intraline;
 mod ipc;
 mod live;
@@ -242,6 +243,7 @@ fn run_app(launch: cli::Launch) {
         .manage(tabs::Tabs::default())
         .manage(sessions::Db::default())
         .manage(live::Live::default())
+        .manage(github::SignIn::default())
         .setup(move |app| {
             use tauri::Manager;
             // Read the inputs into snapshots now (Q74). A bad input is an error.
@@ -283,6 +285,13 @@ fn run_app(launch: cli::Launch) {
             profiles::save_profile,
             profiles::delete_profile,
             profiles::apply_profile,
+            github::start_github_sign_in,
+            github::finish_github_sign_in,
+            github::cancel_github_sign_in,
+            github::list_github_accounts,
+            github::select_github_account,
+            github::remove_github_account,
+            github::check_github_account,
             remote::list_instances,
             remote::add_onedev_instance,
             remote::remove_instance,

@@ -122,6 +122,24 @@
       <h2 id="servers-title">Servers</h2>
       <ul id="servers-list" aria-label="Added servers"></ul>
       <p id="servers-empty" hidden>No server is added yet.</p>
+      <section id="github" aria-labelledby="github-title">
+        <h3 id="github-title">GitHub</h3>
+        <ul id="github-list" aria-label="GitHub accounts"></ul>
+        <p id="github-empty" hidden>No GitHub account is signed in yet.</p>
+        <button type="button" id="github-sign-in">Sign in to GitHub</button>
+        <div id="github-code" hidden>
+          <p>
+            In your browser, open <span id="github-url"></span> and type this code.
+            <span id="github-expiry"></span>
+          </p>
+          <p>
+            <code id="github-user-code" tabindex="-1"></code>
+            <button type="button" id="github-copy">Copy code</button>
+            <button type="button" id="github-cancel">Cancel sign-in</button>
+          </p>
+        </div>
+        <p id="github-status" role="status"></p>
+      </section>
       <form id="servers-form">
         <h3>Add a OneDev server</h3>
         <label

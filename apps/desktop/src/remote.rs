@@ -51,7 +51,8 @@ fn dto(i: Instance) -> InstanceDto {
     }
 }
 
-fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
+/// Open the central database. The GitHub accounts use it too.
+pub(crate) fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
     diffy_storage::open(db).map_err(|e| e.to_string())
 }
 
@@ -103,7 +104,7 @@ pub fn add_in(
     // a failure below can put it back and the account that worked still works.
     let previous = InstanceUrl::parse(&input.url)
         .ok()
-        .and_then(|url| store.load(&url).ok().flatten());
+        .and_then(|url| store.load(&url.key()).ok().flatten());
     let mut accounts = Accounts::default();
     let account = accounts
         .add(
@@ -127,8 +128,8 @@ pub fn add_in(
     // nothing that the list does not show.
     if let Err(e) = instances::save(&conn, &row) {
         let _ = match &previous {
-            Some(old) => store.save(&account.instance, old),
-            None => store.delete(&account.instance),
+            Some(old) => store.save(&account.instance.key(), old),
+            None => store.delete(&account.instance.key()),
         };
         return Err(e.to_string());
     }
@@ -139,7 +140,7 @@ pub fn add_in(
 pub fn remove_in(db: &Path, url: &str, store: &dyn CredentialStore) -> Result<(), String> {
     let instance = InstanceUrl::parse(url).map_err(|e| add_message(&AddError::Url(e)))?;
     store
-        .delete(&instance)
+        .delete(&instance.key())
         .map_err(|e| add_message(&AddError::Store(e)))?;
     instances::delete(&connect(db)?, instance.as_str()).map_err(|e| e.to_string())
 }
@@ -228,7 +229,7 @@ pub fn list_pull_requests_in(
     )
     .ok_or("the project path is not valid: use the path of one project, for example team/app")?;
     let token = store
-        .load(&instance)
+        .load(&instance.key())
         .map_err(|e| add_message(&AddError::Store(e)))?
         .ok_or("the server has no token: add it again in the Servers dialog")?;
     let body = get_ok(&conn, &instance, &url, &token, transport)?;
@@ -361,7 +362,7 @@ pub fn resolve_in(
     let lookup = number_lookup_url(&instance, &input.project, input.number)
         .ok_or("the project path or the number is not valid")?;
     let token = store
-        .load(&instance)
+        .load(&instance.key())
         .map_err(|e| add_message(&AddError::Store(e)))?
         .ok_or("the server has no token: add it again in the Servers dialog")?;
     let body = get_ok(&conn, &instance, &lookup, &token, transport)?;
@@ -680,7 +681,11 @@ mod tests {
         assert!(i.signed_in && !i.plain_http);
         assert_eq!(list_in(&path).unwrap(), vec![i]);
         let key = InstanceUrl::parse("https://h.example").unwrap();
-        assert_eq!(s.load(&key).unwrap().as_deref(), Some("tok-1"), "trimmed");
+        assert_eq!(
+            s.load(&key.key()).unwrap().as_deref(),
+            Some("tok-1"),
+            "trimmed"
+        );
         let raw = std::fs::read(&path).unwrap();
         assert!(
             !String::from_utf8_lossy(&raw).contains("tok-1"),
@@ -721,7 +726,7 @@ mod tests {
         assert!(e.contains("401") && !e.contains("secret-token-xyz"), "{e}");
         assert!(list_in(&path).unwrap().is_empty());
         let key = InstanceUrl::parse("https://h.example").unwrap();
-        assert_eq!(s.load(&key).unwrap(), None);
+        assert_eq!(s.load(&key.key()).unwrap(), None);
     }
 
     #[test]
@@ -759,7 +764,7 @@ mod tests {
         remove_in(&path, "https://h.example", &s).unwrap();
         assert!(list_in(&path).unwrap().is_empty());
         let key = InstanceUrl::parse("https://h.example").unwrap();
-        assert_eq!(s.load(&key).unwrap(), None);
+        assert_eq!(s.load(&key.key()).unwrap(), None);
         remove_in(&path, "https://h.example", &s).unwrap();
     }
 
@@ -778,7 +783,7 @@ mod tests {
         .unwrap_err();
         assert!(!e.is_empty());
         let key = InstanceUrl::parse("https://h.example").unwrap();
-        assert_eq!(s.load(&key).unwrap(), None, "no token without a row");
+        assert_eq!(s.load(&key.key()).unwrap(), None, "no token without a row");
         drop(dir);
     }
 
@@ -806,7 +811,7 @@ mod tests {
         assert!(add_in(&path, &again, &Server { me_status: 200 }, &s).is_err());
         let key = InstanceUrl::parse("https://h.example").unwrap();
         assert_eq!(
-            s.load(&key).unwrap().as_deref(),
+            s.load(&key.key()).unwrap().as_deref(),
             Some("tok-1"),
             "the account that worked still has its token"
         );
@@ -926,7 +931,7 @@ mod tests {
         added(&path, &s);
         let e = list_pull_requests_in(&path, &list_input("team/"), &t, &s).unwrap_err();
         assert!(e.contains("project path"), "{e}");
-        s.delete(&InstanceUrl::parse("https://h.example").unwrap())
+        s.delete(&InstanceUrl::parse("https://h.example").unwrap().key())
             .unwrap();
         let e = list_pull_requests_in(&path, &list_input("team/app"), &t, &s).unwrap_err();
         assert!(e.contains("no token"), "{e}");

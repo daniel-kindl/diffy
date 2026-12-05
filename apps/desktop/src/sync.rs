@@ -539,7 +539,7 @@ mod tests {
         let db = dir.path().join("diffy.db");
         let store = KeyringStore::with_store(keyring_core::mock::Store::new().unwrap());
         let instance = InstanceUrl::parse("https://h.example").unwrap();
-        store.save(&instance, "tok-1").unwrap();
+        store.save(&instance.key(), "tok-1").unwrap();
         diffy_storage::instances::save(
             &diffy_storage::open(&db).unwrap(),
             &diffy_storage::instances::Instance {

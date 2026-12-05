@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. You can add a OneDev server, list the pull requests of a project on it and open one as a comparison in a repository. You can publish your findings to the pull request and approve it or request changes. When the pull request gets new commits, you can open them as a new review, and Diffy carries your findings onto them. The OneDev features have not run against a real OneDev server yet (#152). The GitHub provider, the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. You can add a OneDev server, list the pull requests of a project on it and open one as a comparison in a repository. You can publish your findings to the pull request and approve it or request changes. When the pull request gets new commits, you can open them as a new review, and Diffy carries your findings onto them. The OneDev features have not run against a real OneDev server yet (#152). You can sign in to GitHub with one or more accounts and select one. The other GitHub features (pull requests, comments, publication), the signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -100,6 +100,23 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 - Diffy does not follow a redirect, so the token cannot go to another host.
 - **Remove** needs a second click. It deletes the token and the entry.
 - A server that rejects the token (401) is not added. A saved server that rejects its token later is shown as signed out, and the next good answer signs it in again.
+
+### GitHub accounts
+
+The **GitHub** part of **Servers** signs you in to GitHub with the device flow. Diffy has no client secret.
+
+1. Press **Sign in to GitHub**. Diffy shows a code and the address `https://github.com/login/device`. The address is text, not a link: open it in your browser. **Copy code** copies the code.
+2. Type the code on GitHub and authorize Diffy. Diffy asks for the scope `repo`.
+3. Diffy waits for GitHub and then shows the account as selected. **Cancel sign-in**, or closing the dialog, stops the wait. Then nothing is stored.
+
+Rules:
+
+- The token is kept in the credential store of the system, under `github:<user ID>`. It is never in the database, in a log, in an error text or in the page. If the system has no credential store, Diffy says so before it asks GitHub for a code.
+- You can sign in with more than one account. One account is selected. **Select** selects another account and then asks GitHub whether its token still works. If GitHub refuses the token (401), the account is shown as signed out: sign in again.
+- Signing in with the same account again replaces its token.
+- **Remove** needs a second click. It deletes the token and the account.
+- The code expires after the time that GitHub gives, usually 15 minutes. Then sign in again.
+- A token does not expire and Diffy does not refresh it. To end access, remove the account in Diffy and revoke the Diffy app in your GitHub settings.
 
 **Pull requests** lists the pull requests of a project on a server that you added. Choose the server and type the path of the project, for example `team/app`. Then choose whether only open pull requests are listed. The list shows the number, the title and the state, 100 at a time. **Next page** and **Previous page** move through them, and they keep the server, the project and the open choice of the list that is shown. Diffy asks the server with the token from the credential store, so the page never holds the token. A project path must name one project. A path that ends in `/` or has `*` or `?` is refused, because OneDev would match other projects too.
 

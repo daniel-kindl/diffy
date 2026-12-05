@@ -1,6 +1,7 @@
 //! The adapters against a local HTTP server and the mock credential store.
 //! No test needs a network, a display or a Secret Service.
 
+use diffy_providers::credentials::CredentialKey;
 use diffy_providers::onedev::{
     Accounts, AddError, CredentialStore, InstanceUrl, Status, StoreError, Transport,
 };
@@ -124,16 +125,16 @@ fn the_store_keeps_a_token_under_the_instance_url() {
     let store = mock_store();
     let a = InstanceUrl::parse("https://a.example").unwrap();
     let b = InstanceUrl::parse("https://b.example/od").unwrap();
-    assert_eq!(store.load(&a).unwrap(), None);
-    store.save(&a, "one").unwrap();
-    store.save(&b, "two").unwrap();
-    assert_eq!(store.load(&a).unwrap().as_deref(), Some("one"));
-    store.save(&a, "three").unwrap();
-    assert_eq!(store.load(&a).unwrap().as_deref(), Some("three"));
-    assert_eq!(store.load(&b).unwrap().as_deref(), Some("two"));
-    store.delete(&a).unwrap();
-    assert_eq!(store.load(&a).unwrap(), None);
-    store.delete(&a).unwrap();
+    assert_eq!(store.load(&a.key()).unwrap(), None);
+    store.save(&a.key(), "one").unwrap();
+    store.save(&b.key(), "two").unwrap();
+    assert_eq!(store.load(&a.key()).unwrap().as_deref(), Some("one"));
+    store.save(&a.key(), "three").unwrap();
+    assert_eq!(store.load(&a.key()).unwrap().as_deref(), Some("three"));
+    assert_eq!(store.load(&b.key()).unwrap().as_deref(), Some("two"));
+    store.delete(&a.key()).unwrap();
+    assert_eq!(store.load(&a.key()).unwrap(), None);
+    store.delete(&a.key()).unwrap();
     assert_eq!(SERVICE, "diffy");
 }
 
@@ -143,7 +144,7 @@ fn the_store_entry_is_service_and_instance_url() {
         keyring_core::mock::Store::new().unwrap();
     let store = KeyringStore::with_store(backing.clone());
     let i = InstanceUrl::parse("https://h.example").unwrap();
-    store.save(&i, "tok").unwrap();
+    store.save(&i.key(), "tok").unwrap();
     let entry = keyring_core::Entry::new_in_store(&backing, SERVICE, "https://h.example").unwrap();
     assert_eq!(entry.get_password().unwrap(), "tok");
 }
@@ -154,7 +155,7 @@ fn a_store_error_has_no_token() {
         keyring_core::mock::Store::new().unwrap();
     let store = KeyringStore::with_store(backing.clone());
     let i = InstanceUrl::parse("https://h.example").unwrap();
-    store.save(&i, "old").unwrap();
+    store.save(&i.key(), "old").unwrap();
     let entry = keyring_core::Entry::new_in_store(&backing, SERVICE, "https://h.example").unwrap();
     entry
         .get_credential()
@@ -163,7 +164,7 @@ fn a_store_error_has_no_token() {
         .downcast_ref::<keyring_core::mock::Cred>()
         .unwrap()
         .set_error(keyring_core::Error::NoStorageAccess("locked".into()));
-    match store.save(&i, "secret-token-xyz") {
+    match store.save(&i.key(), "secret-token-xyz") {
         Err(StoreError::Unavailable(m)) => assert!(!m.contains("secret-token-xyz"), "{m}"),
         other => panic!("expected an unavailable store, got {other:?}"),
     }
@@ -190,7 +191,7 @@ fn adding_an_account_over_http_stores_the_token_in_the_store() {
     assert_eq!(account.version, "17.2.4");
     assert_eq!(account.status, Status::SignedIn);
     let key = InstanceUrl::parse(&url).unwrap();
-    assert_eq!(store.load(&key).unwrap().as_deref(), Some("tok-9"));
+    assert_eq!(store.load(&key.key()).unwrap().as_deref(), Some("tok-9"));
     assert_eq!(seen.lock().unwrap().len(), 2);
 }
 
@@ -203,7 +204,9 @@ fn a_401_from_a_real_request_stores_nothing() {
     server.join().unwrap();
     assert_eq!(r.unwrap_err(), AddError::Unauthorized);
     assert_eq!(
-        store.load(&InstanceUrl::parse(&url).unwrap()).unwrap(),
+        store
+            .load(&InstanceUrl::parse(&url).unwrap().key())
+            .unwrap(),
         None
     );
 }
@@ -290,4 +293,111 @@ fn a_post_to_nowhere_is_an_error_without_the_token_or_the_body() {
         !e.contains("secret-token-xyz") && !e.contains("secret-body-abc"),
         "{e}"
     );
+}
+
+#[test]
+fn a_form_post_sends_no_token_and_asks_for_json() {
+    let (url, seen, server) = serve(vec![http("200 OK", "", "{}")]);
+    let r = UreqTransport::new()
+        .post_form(
+            &format!("{url}/login/device/code"),
+            &[("client_id", "Ov23-test"), ("scope", "repo")],
+        )
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!((r.status, r.body.as_str()), (200, "{}"));
+    let req = seen.lock().unwrap()[0].clone();
+    let lower = req.to_ascii_lowercase();
+    assert!(
+        lower.starts_with("post /login/device/code http/1.1"),
+        "{req}"
+    );
+    assert!(!lower.contains("authorization:"), "{req}");
+    assert!(lower.contains("accept: application/json"), "{req}");
+    assert!(
+        lower.contains("content-type: application/x-www-form-urlencoded"),
+        "{req}"
+    );
+    assert!(lower.contains("user-agent: diffy\r\n"), "{req}");
+    assert!(req.ends_with("client_id=Ov23-test&scope=repo"), "{req}");
+}
+
+#[test]
+fn a_form_post_redirect_is_not_followed() {
+    let (url, seen, server) = serve(vec![http(
+        "307 Temporary Redirect",
+        "Location: http://127.0.0.1:1/x\r\n",
+        "",
+    )]);
+    let r = UreqTransport::new()
+        .post_form(&format!("{url}/x"), &[("device_code", "dc")])
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(r.status, 307);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_form_post_to_nowhere_is_an_error_without_the_fields() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let e = UreqTransport::new()
+        .post_form(
+            &format!("http://127.0.0.1:{port}/x"),
+            &[("device_code", "secret-device-code")],
+        )
+        .err()
+        .expect("the connection must fail");
+    assert!(!e.contains("secret-device-code"), "{e}");
+}
+
+#[test]
+fn a_get_with_headers_sends_them_with_the_token() {
+    let (url, seen, server) = serve(vec![http("200 OK", "", "{}")]);
+    let r = UreqTransport::new()
+        .get_with_headers(
+            &format!("{url}/user"),
+            "tok-123",
+            &diffy_providers::github_auth::api_headers(),
+        )
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(r.status, 200);
+    let lower = seen.lock().unwrap()[0].to_ascii_lowercase();
+    assert!(lower.contains("authorization: bearer tok-123"), "{lower}");
+    assert!(
+        lower.contains("accept: application/vnd.github+json"),
+        "{lower}"
+    );
+    assert!(
+        !lower.contains("accept: application/json"),
+        "one accept: {lower}"
+    );
+    assert!(
+        lower.contains("x-github-api-version: 2022-11-28"),
+        "{lower}"
+    );
+    assert!(lower.contains("user-agent: diffy\r\n"), "{lower}");
+}
+
+#[test]
+fn a_github_key_and_an_instance_url_are_separate_entries() {
+    let backing: Arc<keyring_core::api::CredentialStore> =
+        keyring_core::mock::Store::new().unwrap();
+    let store = KeyringStore::with_store(backing.clone());
+    let github = CredentialKey::github(583231);
+    let onedev = InstanceUrl::parse("https://h.example").unwrap().key();
+    store.save(&github, "gh-token").unwrap();
+    store.save(&onedev, "od-token").unwrap();
+    assert_eq!(store.load(&github).unwrap().as_deref(), Some("gh-token"));
+    assert_eq!(store.load(&onedev).unwrap().as_deref(), Some("od-token"));
+    // The entry names stay readable for a person who looks in the OS store.
+    let entry = keyring_core::Entry::new_in_store(&backing, SERVICE, "github:583231").unwrap();
+    assert_eq!(entry.get_password().unwrap(), "gh-token");
+    store.delete(&github).unwrap();
+    assert_eq!(store.load(&github).unwrap(), None);
+    assert_eq!(store.load(&onedev).unwrap().as_deref(), Some("od-token"));
 }
