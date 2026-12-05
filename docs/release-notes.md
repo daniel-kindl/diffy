@@ -9,6 +9,7 @@ These are the draft notes for the first pre-release. Nothing is released yet. Th
 - Compares two revisions of a repository and finds renamed files that also have edits.
 - Keeps a review: reviewed files, findings with anchors, a progress overview, and a Markdown copy of the findings for an agent.
 - Opens the new commits of a OneDev pull request as a new review and carries the findings onto them. A finding whose lines changed stays on the old commits and is marked outdated. When you open a newer head with Open in Pull requests, also after a restart, Diffy offers to carry the findings of the last review, and **Carry findings** carries them. The Publish dialog leaves a carried finding unchecked, because it can already be on the pull request.
+- Signs in to GitHub with the device flow, keeps more than one account and selects one. The token stays in the credential store of the system. Listing and reviewing GitHub pull requests is not built yet.
 - Watches the repository and refreshes. You can pause it.
 - Saves and restores sessions (of two files, and of a changed file of a repository) and named view profiles.
 - Reads only. It does not change a file or a repository.
