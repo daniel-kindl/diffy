@@ -26,6 +26,10 @@ import {
   ownNote,
   publishButtonLabel,
   summarizeGithub,
+  reconcileInput,
+  describeReconcile,
+  describeReconcileResult,
+  offersCheck,
   type GithubFinding,
   type GithubPreview,
   type GithubPublishResult,
@@ -355,6 +359,8 @@ describe("GitHub review text", () => {
       results,
       sent: true,
       signed_out: false,
+      wait: null,
+      note: null,
       ...over,
     });
     expect(summarizeGithub(d([r(1, "published"), r(2, "already")]))).toBe("2 of 2 are on GitHub.");
@@ -363,6 +369,111 @@ describe("GitHub review text", () => {
     );
     expect(summarizeGithub(d([r(1, "failed")], { signed_out: true }))).toBe(
       "GitHub did not accept the token: sign in to GitHub again in Servers. 0 of 1 are on GitHub.",
+    );
+  });
+});
+
+describe("GitHub sync and reconcile", () => {
+  const r = (id: number, status: string, reason: string | null = null): GithubResultItem => ({
+    id,
+    status,
+    review_id: null,
+    reason,
+  });
+  const d = (results: GithubResultItem[], over: Partial<GithubPublishResult> = {}) => ({
+    results,
+    sent: false,
+    signed_out: false,
+    wait: null,
+    note: null,
+    ...over,
+  });
+
+  it("describes a finding that waits for the quiet time", () => {
+    expect(describeGithubResult(r(3, "waiting", "it was not sent"))).toBe(
+      "Finding 3: not sent yet, it was not sent.",
+    );
+    expect(summarizeGithub(d([r(1, "waiting")], { wait: "in 2 minutes" }))).toBe(
+      "0 of 1 are on GitHub. Nothing was sent: the last Publish got no clear answer. Publish again in 2 minutes, or Check GitHub.",
+    );
+  });
+
+  it("adds the note of a push after the send", () => {
+    const text = summarizeGithub(
+      d([r(1, "published")], { sent: true, note: "its comments may show as outdated" }),
+    );
+    expect(text).toBe("1 of 1 are on GitHub. its comments may show as outdated");
+  });
+
+  it("offers Check GitHub after a lost answer or in the quiet time only", () => {
+    expect(offersCheck(d([r(1, "unknown")]))).toBe(true);
+    expect(offersCheck(d([r(1, "waiting")]))).toBe(true);
+    expect(offersCheck(d([r(1, "published"), r(2, "failed")]))).toBe(false);
+  });
+
+  it("builds the check input with no event", () => {
+    const p: GithubPreview = {
+      account: "octocat",
+      target: "github.com/o/r #5",
+      url: "https://github.com",
+      project: "o/r",
+      number: 5,
+      head: "h",
+      short_head: "h",
+      own_pull_request: false,
+      events: ["comment"],
+      findings: [
+        {
+          id: 1,
+          path: "a",
+          start_line: 1,
+          end_line: 1,
+          severity: "major",
+          category: "bug",
+          notes: "",
+          digest: "d1",
+          place: "inline",
+          place_text: "x",
+          carried: false,
+          outdated: false,
+        },
+      ],
+      resolved_skipped: 0,
+    };
+    const input = reconcileInput(p, new Set([1]));
+    expect(input).toEqual({
+      url: "https://github.com",
+      project: "o/r",
+      number: 5,
+      head: "h",
+      account: "octocat",
+      findings: [{ id: 1, digest: "d1" }],
+    });
+    expect("event" in input).toBe(false);
+  });
+
+  it("says what Check GitHub found, and that it sent nothing", () => {
+    expect(describeReconcileResult(r(1, "already"))).toBe("Finding 1: on GitHub.");
+    expect(describeReconcileResult(r(2, "missing"))).toBe("Finding 2: not on GitHub.");
+    expect(describeReconcileResult(r(3, "waiting", "wait"))).toBe(
+      "Finding 3: not on GitHub yet, wait.",
+    );
+    expect(describeReconcileResult(r(4, "failed", "a person must look"))).toBe(
+      "Finding 4: a person must look.",
+    );
+    const all = { results: [r(1, "already")], unknown: false, wait: null };
+    expect(describeReconcile(all)).toBe("Checked GitHub: 1 of 1 are on GitHub. Nothing was sent.");
+    const quiet = {
+      results: [r(1, "already"), r(2, "missing")],
+      unknown: true,
+      wait: "in 2 minutes",
+    };
+    expect(describeReconcile(quiet)).toBe(
+      "Checked GitHub: 1 of 2 are on GitHub. Nothing was sent. GitHub can still show the last review: check again or publish again in 2 minutes.",
+    );
+    const after = { results: [r(2, "missing")], unknown: true, wait: null };
+    expect(describeReconcile(after)).toBe(
+      "Checked GitHub: 0 of 1 are on GitHub. Nothing was sent. Publish again to send what is not on GitHub.",
     );
   });
 });

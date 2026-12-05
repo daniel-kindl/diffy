@@ -50,7 +50,12 @@ pub struct OpenComparison {
 /// It is only a key and it is not the ID. It is a fixed text hashed with a fixed
 /// algorithm, so it does not change when Diffy is updated: a changed key would
 /// lose the stored ID, and the findings that were published would be posted again.
-fn publication_key(current: &OpenComparison, server: &str, project: &str, number: u64) -> String {
+pub(crate) fn publication_key(
+    current: &OpenComparison,
+    server: &str,
+    project: &str,
+    number: u64,
+) -> String {
     let root = current
         .root
         .canonicalize()
@@ -766,10 +771,7 @@ mod tests {
                 Self::list(&self.pr.borrow())
             } else if url.ends_with("/pulls/74/reviews") {
                 if self.reviews_down.get() {
-                    return Ok(Response {
-                        status: 500,
-                        body: "boom".into(),
-                    });
+                    return Ok(Response::new(500, "boom"));
                 }
                 match *self.reviewer.borrow() {
                     Some(st) => format!(r#"[{{"userId":2,"status":"{st}"}}]"#),
@@ -778,7 +780,7 @@ mod tests {
             } else {
                 panic!("unexpected GET {url}");
             };
-            Ok(Response { status: 200, body })
+            Ok(Response::new(200, body))
         }
 
         fn post_json(&self, url: &str, _token: &str, body: &str) -> Result<Response, String> {
@@ -792,10 +794,7 @@ mod tests {
                 } else {
                     "REQUESTED_FOR_CHANGES"
                 });
-                return Ok(Response {
-                    status: 200,
-                    body: String::new(),
-                });
+                return Ok(Response::new(200, String::new()));
             }
             let json: Value = serde_json::from_str(body).unwrap();
             self.posts.borrow_mut().push((url.into(), json.clone()));
@@ -804,16 +803,13 @@ mod tests {
             }
             let inline = url.ends_with("/~api/code-comments");
             if inline && self.refuse_from.get().is_some_and(|from| n >= from) {
-                return Ok(Response {
-                    status: 401,
-                    body: String::new(),
-                });
+                return Ok(Response::new(401, String::new()));
             }
             if inline && self.placement_406.get() {
-                return Ok(Response {
-                    status: 406,
-                    body: "Comment range must be within a diff hunk".into(),
-                });
+                return Ok(Response::new(
+                    406,
+                    "Comment range must be within a diff hunk",
+                ));
             }
             let id = self.next_id.get();
             self.next_id.set(id + 1);
@@ -823,10 +819,7 @@ mod tests {
             } else {
                 self.pr.borrow_mut().push((id, content));
             }
-            Ok(Response {
-                status: 200,
-                body: id.to_string(),
-            })
+            Ok(Response::new(200, id.to_string()))
         }
     }
 

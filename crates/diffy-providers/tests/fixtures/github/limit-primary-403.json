@@ -1,0 +1,15 @@
+{
+  "provenance": "hand-written from https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api, read 2026-12-05; not recorded. The message text is an assumption: the docs give no example.",
+  "status": 403,
+  "headers": {
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-used": "5000",
+    "x-ratelimit-reset": "1767225600",
+    "x-ratelimit-resource": "core"
+  },
+  "body": {
+    "message": "API rate limit exceeded for user ID 1.",
+    "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"
+  }
+}

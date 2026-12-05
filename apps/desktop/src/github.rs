@@ -702,10 +702,7 @@ mod tests {
             if let Some(hook) = self.on_get.lock().unwrap().as_ref() {
                 hook();
             }
-            Ok(Response {
-                status: self.user.0,
-                body: self.user.1.clone(),
-            })
+            Ok(Response::new(self.user.0, self.user.1.clone()))
         }
 
         fn post_form(&self, url: &str, fields: &[(&str, &str)]) -> Result<Response, String> {
@@ -728,9 +725,9 @@ mod tests {
                 } else {
                     polls[0].clone()
                 };
-                return Ok(Response { status, body });
+                return Ok(Response::new(status, body));
             };
-            Ok(Response { status: 200, body })
+            Ok(Response::new(200, body))
         }
     }
 

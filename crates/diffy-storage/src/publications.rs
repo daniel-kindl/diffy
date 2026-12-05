@@ -50,6 +50,44 @@ pub fn get_or_create(
     Ok(read(conn, key)?.expect("the row was just inserted or already there"))
 }
 
+const UNKNOWN: &str = "publication-unknown:";
+
+/// Store that the last create call of the publication `key` got no clear
+/// answer at `at` (UTC epoch seconds): the review can be on the server. Each
+/// call replaces the stored time with `at`. The next Publish reads the markers
+/// first, and waits a quiet time after `at` before it sends again.
+pub fn set_unknown(conn: &Connection, key: &str, at: u64) -> Result<(), StorageError> {
+    conn.execute(
+        "INSERT INTO app_meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![format!("{UNKNOWN}{key}"), at.to_string()],
+    )?;
+    Ok(())
+}
+
+/// When the last create call of `key` got no clear answer, or `None`. A
+/// value that is not a number counts as no time: the markers are still read.
+pub fn unknown_since(conn: &Connection, key: &str) -> Result<Option<u64>, StorageError> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = ?1",
+            [format!("{UNKNOWN}{key}")],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|v| v.parse().ok()))
+}
+
+/// Forget the unknown state of `key`: the markers were found, or a clear
+/// answer came.
+pub fn clear_unknown(conn: &Connection, key: &str) -> Result<(), StorageError> {
+    conn.execute(
+        "DELETE FROM app_meta WHERE key = ?1",
+        [format!("{UNKNOWN}{key}")],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +96,40 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = crate::open(&dir.path().join("diffy.db")).unwrap();
         (dir, conn)
+    }
+
+    #[test]
+    fn an_unknown_is_stored_with_its_time_and_cleared() {
+        let (_d, c) = db();
+        assert_eq!(unknown_since(&c, "k").unwrap(), None);
+        set_unknown(&c, "k", 100).unwrap();
+        assert_eq!(unknown_since(&c, "k").unwrap(), Some(100));
+        set_unknown(&c, "k", 250).unwrap();
+        assert_eq!(unknown_since(&c, "k").unwrap(), Some(250));
+        assert_eq!(unknown_since(&c, "other").unwrap(), None);
+        // It is not the ID of the publication.
+        assert_eq!(get(&c, "k").unwrap(), None);
+        clear_unknown(&c, "k").unwrap();
+        assert_eq!(unknown_since(&c, "k").unwrap(), None);
+        clear_unknown(&c, "k").unwrap();
+        // A value that is not a time counts as none.
+        c.execute(
+            "INSERT INTO app_meta (key, value) VALUES ('publication-unknown:bad', 'x')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(unknown_since(&c, "bad").unwrap(), None);
+    }
+
+    #[test]
+    fn get_never_creates_an_id() {
+        let (_d, c) = db();
+        assert_eq!(get(&c, "k").unwrap(), None);
+        assert_eq!(get(&c, "k").unwrap(), None);
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM app_meta", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "a read writes no row");
     }
 
     #[test]

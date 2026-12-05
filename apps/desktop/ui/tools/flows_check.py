@@ -812,6 +812,7 @@ SCENARIO = r"""
       && radios.map((r) => r.value).join(',') === 'comment,request_changes,approve' && radios.every((r) => !r.checked)
       && $('publish-target').textContent === 'As octocat on github.com/octo-org/app #12 at commit bbbbbbbbbbbb: choose an event. 2 findings.'
       && $('publish-send').disabled && $('publish-send').textContent === 'Publish'
+      && $('publish-check').hidden
       && called('publish_github_review').length === before;
     return ok || [JSON.stringify(c), radios.length, $('publish-target').textContent, $('publish-send').disabled].join(' / ');
   });
@@ -858,6 +859,49 @@ SCENARIO = r"""
     // The dialog cannot close while a review is sent: wait for the answer.
     const done = await waitFor(() => !$('publish-status').textContent.includes('Publishing') && $('publish-send').textContent === 'Publish again');
     return (once && done && a.event === 'comment') || JSON.stringify([once, done, a]);
+  });
+  await step('a lost answer shows Check GitHub, and the check reads and resends nothing', async () => {
+    const shown = !$('publish-check').hidden;
+    const publishes = called('publish_github_review').length;
+    $('publish-check').click();
+    const said = await waitFor(() => $('publish-results').textContent.includes('Finding 7: on GitHub.')
+      && $('publish-results').textContent.includes('Finding 8: not on GitHub.')
+      && $('publish-status').textContent.includes('Nothing was sent')
+      && $('publish-status').textContent.includes('in 2 minutes'));
+    const c = lastCall('reconcile_github_review');
+    const input = c && c.input;
+    const ok = shown && said && input && Object.keys(input).sort().join(',') === 'account,findings,head,number,project,url'
+      && input.head === 'b'.repeat(40) && called('publish_github_review').length === publishes;
+    return ok || JSON.stringify([shown, said, input]) + ' / ' + $('publish-status').textContent;
+  });
+  await step('Publish again in the quiet time says when, and nothing is resent', async () => {
+    window.__quiet = true;
+    $('publish-send').click();
+    const said = await waitFor(() => $('publish-results').textContent.includes('Finding 7: not sent yet')
+      && $('publish-status').textContent.includes('Publish again in 2 minutes, or Check GitHub'));
+    window.__quiet = false;
+    const ok = said && !$('publish-check').hidden && $('publish-send').textContent === 'Publish again';
+    return ok || $('publish-status').textContent + ' / ' + $('publish-results').textContent;
+  });
+  await step('a rate-limited Check says when to try again', async () => {
+    await waitFor(() => !$('publish-check').disabled);
+    window.__limited = true;
+    $('publish-check').click();
+    const said = await waitFor(() => $('publish-status').textContent.includes('try again in 3 minutes')
+      && $('publish-status').textContent.includes('Nothing was sent'));
+    window.__limited = false;
+    const on = await waitFor(() => !$('publish-check').disabled);
+    return (said && on) || $('publish-status').textContent;
+  });
+  await step('a rate-limited Check for new commits says when to try again', async () => {
+    const closed = await closePublish();
+    const visible = !$('pr-check').hidden;
+    window.__limited = true;
+    $('pr-check').click();
+    const said = await waitFor(() => $('rev-status').textContent.includes('try again in 3 minutes'));
+    window.__limited = false;
+    await waitFor(() => !$('pr-check').disabled);
+    return (closed && visible && said) || JSON.stringify([closed, visible]) + ' / ' + $('rev-status').textContent;
   });
   await step('your own pull request shows only Comment and says why', async () => {
     const closed = await closePublish();

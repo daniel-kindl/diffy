@@ -201,10 +201,7 @@ mod tests {
                 }
                 None => r#"[{"userId":9,"status":"APPROVED"}]"#.to_owned(),
             };
-            Ok(Response {
-                status: self.reviews_status.get(),
-                body,
-            })
+            Ok(Response::new(self.reviews_status.get(), body))
         }
 
         fn post_json(&self, url: &str, _token: &str, body: &str) -> Result<Response, String> {
@@ -220,27 +217,15 @@ mod tests {
             match self.post.get() {
                 0 => {
                     set(new);
-                    Ok(Response {
-                        status: 200,
-                        body: String::new(),
-                    })
+                    Ok(Response::new(200, String::new()))
                 }
-                1 => Ok(Response {
-                    status: 406,
-                    body: "Only reviewer can approve".into(),
-                }),
+                1 => Ok(Response::new(406, "Only reviewer can approve")),
                 2 => {
                     set(new);
                     Err("connection reset".into())
                 }
-                3 => Ok(Response {
-                    status: 500,
-                    body: "boom".into(),
-                }),
-                _ => Ok(Response {
-                    status: 401,
-                    body: String::new(),
-                }),
+                3 => Ok(Response::new(500, "boom")),
+                _ => Ok(Response::new(401, String::new())),
             }
         }
     }

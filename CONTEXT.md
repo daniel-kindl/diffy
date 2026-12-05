@@ -66,6 +66,14 @@ _Avoid_: Previous review, old session
 One attempt to send findings of a review session to a pull request on a provider, and the reconciled result of that attempt.
 _Avoid_: Push, sync, upload
 
+**Unknown publication**:
+A publication whose create call got no clear answer: no answer, a server error, or a success with no review. The review can be on the provider. Diffy stores the time, and for a quiet time of 2 minutes after it, a Publish reads the markers and sends nothing that it did not find.
+_Avoid_: Failed publication, timeout
+
+**Rate gate**:
+The block of one GitHub account after GitHub said that it is over a rate limit. While it lasts, Diffy sends no request with that account. It is in memory only.
+_Avoid_: Throttle, backoff
+
 **Provider**:
 A code hosting service with pull requests, where Diffy reads and publishes reviews. v0.1 has GitHub and OneDev. Capabilities differ by provider, server version and permission.
 _Avoid_: Forge, host, remote

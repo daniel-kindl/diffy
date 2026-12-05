@@ -484,14 +484,14 @@ mod tests {
                 "unexpected GitHub GET"
             );
             assert_eq!(token, "gho-1");
-            Ok(Response {
-                status: 200,
-                body: format!(
+            Ok(Response::new(
+                200,
+                format!(
                     r#"{{"number":5,"head":{{"sha":"{}","repo":null}},"base":{{"sha":"{}"}}}}"#,
                     self.head.borrow(),
                     self.target
                 ),
-            })
+            ))
         }
 
         fn get(&self, url: &str, _token: &str) -> Result<Response, String> {
@@ -506,7 +506,7 @@ mod tests {
             } else {
                 panic!("unexpected GET {url}");
             };
-            Ok(Response { status: 200, body })
+            Ok(Response::new(200, body))
         }
     }
 
