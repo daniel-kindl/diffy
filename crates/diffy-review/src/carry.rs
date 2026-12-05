@@ -36,6 +36,34 @@ pub fn carried_key(review: &RepositoryId, id: FindingId) -> String {
     format!("{}#{}", review.0, id.0)
 }
 
+/// The origin of a carried finding, read from its key: the review of two
+/// commits in a folder, and the finding ID in that review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub root: String,
+    pub base: String,
+    pub head: String,
+    pub finding: FindingId,
+}
+
+/// Read the key of a carried finding: `<root>@<base>..<head>#<id>`. It is
+/// read from the right, so a folder with `@`, `..` or `#` in its name is
+/// kept whole: a commit and an ID have none of them. `None` when the key is
+/// not the key of a review of two commits.
+pub fn origin_of(key: &str) -> Option<Origin> {
+    let (review, id) = key.rsplit_once('#')?;
+    let finding = FindingId(id.parse().ok()?);
+    let (rest, head) = review.rsplit_once("..")?;
+    let (root, base) = rest.rsplit_once('@')?;
+    let commit = |c: &str| !c.is_empty() && c.chars().all(|ch| ch.is_ascii_alphanumeric());
+    (!root.is_empty() && commit(base) && commit(head)).then(|| Origin {
+        root: root.to_owned(),
+        base: base.to_owned(),
+        head: head.to_owned(),
+        finding,
+    })
+}
+
 /// The key of the first finding of the chain: a finding that was carried
 /// before keeps the key of its origin.
 fn origin_key(from: &RepositoryId, f: &Finding) -> String {
@@ -417,6 +445,50 @@ mod tests {
             carried_key(&RepositoryId("/r".into()), FindingId(4)),
             "/r#4"
         );
+    }
+
+    #[test]
+    fn a_carried_key_gives_the_origin_review_and_finding() {
+        let o = origin_of("/repo@b1..h1#7").unwrap();
+        assert_eq!(
+            o,
+            Origin {
+                root: "/repo".into(),
+                base: "b1".into(),
+                head: "h1".into(),
+                finding: FindingId(7),
+            }
+        );
+        // The key that a carry writes reads back to its parts.
+        let key = carried_key(&RepositoryId(OLD.into()), FindingId(3));
+        assert_eq!(origin_of(&key).unwrap().finding, FindingId(3));
+    }
+
+    #[test]
+    fn a_root_with_an_at_sign_is_parsed_from_the_right() {
+        let o = origin_of("/home/a@b/x..y#z@r@b1..h1#2").unwrap();
+        assert_eq!(o.root, "/home/a@b/x..y#z@r");
+        assert_eq!((o.base.as_str(), o.head.as_str()), ("b1", "h1"));
+        assert_eq!(o.finding, FindingId(2));
+    }
+
+    #[test]
+    fn a_bad_key_gives_none() {
+        for key in [
+            "",
+            "/repo#1",
+            "/repo@b1..h1",
+            "/repo@b1..h1#x",
+            "/repo@b1..h1#-1",
+            "@b1..h1#1",
+            "/repo@..h1#1",
+            "/repo@b1..#1",
+            "/repo@b 1..h1#1",
+            "/repob1..h1#1",
+            "old#0",
+        ] {
+            assert_eq!(origin_of(key), None, "{key}");
+        }
     }
 
     #[test]

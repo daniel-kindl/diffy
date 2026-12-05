@@ -1,0 +1,6 @@
+{
+  "provenance": "hand-written from https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api, read 2026-12-05; not recorded. The docs say that a request that takes too long ends with a server error; the status and the text are assumptions.",
+  "status": 502,
+  "headers": {},
+  "body": "Server Error"
+}

@@ -93,6 +93,11 @@ import {
   ownNote,
   publishButtonLabel,
   summarizeGithub,
+  offersCheck,
+  reconcileInput,
+  describeReconcile,
+  describeReconcileResult,
+  type ReconcileResult,
   type GithubEvent,
   type GithubPreview,
   type GithubPublishResult,
@@ -2606,6 +2611,8 @@ const publishSkipped = document.getElementById("publish-skipped");
 const publishChoice = document.getElementById("publish-choice");
 const publishStatus = document.getElementById("publish-status");
 const publishSend = document.getElementById("publish-send") as HTMLButtonElement | null;
+// Check GitHub (G-05): shown after a lost answer. It reads and never posts.
+const publishCheck = document.getElementById("publish-check") as HTMLButtonElement | null;
 const publishClose = document.getElementById("publish-close") as HTMLButtonElement | null;
 const publishResults = document.getElementById("publish-results");
 const publishForm = document.getElementById("publish-form") as HTMLFormElement | null;
@@ -2821,6 +2828,10 @@ function disarmGithub(): void {
 
 function resetGithub(): void {
   disarmGithub();
+  if (publishCheck) {
+    publishCheck.hidden = true;
+    publishCheck.disabled = false;
+  }
   reviewShown = undefined;
   githubEvent = null;
   githubResultShown = false;
@@ -2935,6 +2946,7 @@ function sendGithubReview(p: GithubPreview): void {
         }),
       );
       setPublishStatus(summarizeGithub(r));
+      if (publishCheck) publishCheck.hidden = !offersCheck(r);
       githubResultShown = true;
       const again =
         r.signed_out || r.results.some((x) => x.status !== "published" && x.status !== "already");
@@ -2947,11 +2959,46 @@ function sendGithubReview(p: GithubPreview): void {
       setPublishStatus(
         `Nothing was confirmed: ${String(e)}. Publish again and Diffy checks first.`,
       );
+      if (publishCheck) publishCheck.hidden = false;
       githubResultShown = true;
       if (publishSend) publishSend.textContent = "Publish again";
       updatePublishChoice();
     });
 }
+
+// Check GitHub reads the markers of the checked findings and says what is on
+// GitHub. Rust uses a transport that cannot write, so it never posts.
+publishCheck?.addEventListener("click", () => {
+  const p = reviewShown;
+  if (!p || publishRunning || publishCheck.disabled) return;
+  const input = reconcileInput(p, checkedPublishIds());
+  if (input.findings.length === 0) {
+    setPublishStatus("Choose at least one finding to check.");
+    return;
+  }
+  const seq = publishSeq;
+  publishCheck.disabled = true;
+  setPublishStatus("Checking GitHub…");
+  invoke<ReconcileResult>("reconcile_github_review", { input })
+    .then((r) => {
+      if (seq !== publishSeq) return;
+      publishResults?.replaceChildren(
+        ...r.results.map((x) => {
+          const item = document.createElement("li");
+          item.textContent = describeReconcileResult(x);
+          return item;
+        }),
+      );
+      setPublishStatus(describeReconcile(r));
+    })
+    .catch((e) => {
+      if (seq !== publishSeq) return;
+      setPublishStatus(`GitHub was not checked: ${String(e)}. Nothing was sent.`);
+    })
+    .finally(() => {
+      if (seq === publishSeq) publishCheck.disabled = false;
+    });
+});
 
 // Approve and Request changes: the first press arms, the second one sends
 // (confirm.ts). They are shown only to a reviewer of the pull request (Q71).

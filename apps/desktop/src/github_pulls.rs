@@ -8,6 +8,7 @@
 //!
 //! This module logs nothing, as `github.rs`.
 
+use crate::github_limits as limits;
 use crate::remote::{
     ListPullRequests, ParsedPullRequest, PullRequestDto, PullRequestRef, PullRequestRevisions,
     connect, revisions_in_repo,
@@ -15,11 +16,12 @@ use crate::remote::{
 use diffy_providers::RevisionPoints;
 use diffy_providers::credentials::{CredentialKey, CredentialStore};
 use diffy_providers::github_auth::{Endpoints, api_headers};
+use diffy_providers::github_limits::check_answer;
 use diffy_providers::github_pulls::{
-    CallError, ListState, Repository, check_status, fetch_hint, list_url, parse_pull_request_url,
+    CallError, ListState, Repository, fetch_hint, list_url, parse_pull_request_url,
     pull_requests_from_json, pull_url, revision_points,
 };
-use diffy_providers::transport::Transport;
+use diffy_providers::transport::{Response, Transport};
 use diffy_storage::github_accounts::{self, GithubAccount};
 use rusqlite::Connection;
 use std::path::Path;
@@ -103,6 +105,9 @@ pub(crate) fn call_message(e: CallError, account: &GithubAccount, leaks: bool) -
         CallError::RateLimited => {
             "the GitHub rate limit is reached: wait some minutes, then try again".to_owned()
         }
+        CallError::SingleSignOn => format!(
+            "the organization uses single sign-on (SAML), and the token of {login} is not authorized for it (403): authorize the token for the organization on GitHub, or sign in again, then try again"
+        ),
         CallError::Forbidden(Some(m)) if !leaks => {
             format!("GitHub refused the request (403): {m}")
         }
@@ -126,17 +131,40 @@ pub(crate) fn get_ok(
     url: &str,
     transport: &dyn Transport,
 ) -> Result<String, String> {
+    let scope = limits::scope(conn);
+    limits::refuse(&scope, account.user_id, &account.login, limits::now())?;
     let r = transport
         .get_with_headers(url, token, &api_headers())
         .map_err(|why| format!("GitHub could not be reached: {why}"))?;
-    if let Err(e) = check_status(r.status, &r.body) {
+    answer_ok(conn, &scope, account, token, &r)?;
+    Ok(r.body)
+}
+
+/// Read an answer: record a rate limit in the gate, mark the account signed
+/// out on a 401, and give the text of an error. A rate limit says when the
+/// person can try again.
+pub(crate) fn answer_ok(
+    conn: &Connection,
+    scope: &str,
+    account: &GithubAccount,
+    token: &str,
+    r: &Response,
+) -> Result<(), String> {
+    let now = limits::now();
+    limits::record(scope, account.user_id, r, now);
+    if let Err(e) = check_answer(r) {
         if e == CallError::Unauthorized {
             let _ = github_accounts::set_status(conn, account.user_id, &account.login, false);
+        }
+        if e == CallError::RateLimited
+            && let Some(until) = limits::blocked_until(scope, account.user_id, now)
+        {
+            return Err(limits::limited(&account.login, until, now));
         }
         // The whole answer is checked, not the cut message.
         return Err(call_message(e, account, holds_token(&r.body, token)));
     }
-    Ok(r.body)
+    Ok(())
 }
 
 /// List one page of the pull requests of a GitHub repository.
@@ -212,7 +240,6 @@ pub fn revisions_in(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use diffy_providers::transport::Response;
     use diffy_remote::KeyringStore;
     use diffy_storage::github_accounts;
     use std::sync::Mutex;
@@ -227,6 +254,8 @@ pub(crate) mod tests {
     /// It keeps the URL, the token and the headers of each GET.
     pub(crate) struct FakeGithub {
         answers: Vec<(String, u16, String)>,
+        /// The headers of every answer.
+        headers: Vec<(String, String)>,
         pub(crate) gets: Mutex<Vec<Get>>,
     }
 
@@ -237,8 +266,18 @@ pub(crate) mod tests {
                     .iter()
                     .map(|(u, s, b)| ((*u).to_owned(), *s, (*b).to_owned()))
                     .collect(),
+                headers: Vec::new(),
                 gets: Mutex::new(Vec::new()),
             }
+        }
+
+        /// Every answer has these headers too.
+        pub(crate) fn with_headers(mut self, headers: &[(&str, &str)]) -> Self {
+            self.headers = headers
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+                .collect();
+            self
         }
 
         fn urls(&self) -> Vec<String> {
@@ -275,10 +314,12 @@ pub(crate) mod tests {
                 .iter()
                 .find(|(part, _, _)| url.contains(part.as_str()))
                 .ok_or_else(|| format!("no answer for {url}"))?;
-            Ok(Response {
-                status: *status,
-                body: body.clone(),
-            })
+            Ok(self
+                .headers
+                .iter()
+                .fold(Response::new(*status, body.clone()), |r, (n, v)| {
+                    r.with_header(n, v)
+                }))
         }
     }
 
@@ -533,9 +574,7 @@ pub(crate) mod tests {
 
     #[test]
     fn each_other_status_has_a_plain_message() {
-        let (_d, path) = db();
         let s = store();
-        signed_in(&path, &s);
         for (status, body, want) in [
             (
                 403,
@@ -553,6 +592,9 @@ pub(crate) mod tests {
             (500, "", "status 500"),
             (200, "not json", "not a list"),
         ] {
+            // A database for each case: a rate limit blocks the account.
+            let (_d, path) = db();
+            signed_in(&path, &s);
             let fake = FakeGithub::new(&[("/pulls", status, body)]);
             let e = list_in(
                 &path,
@@ -565,12 +607,93 @@ pub(crate) mod tests {
             assert!(e.contains(want), "{status}: {e}");
             assert!(account(&path).signed_in, "{status}");
         }
+        let (_d, path) = db();
+        signed_in(&path, &s);
         let fake = FakeGithub::new(&[("/pulls/7", 200, r#"{"number":7}"#)]);
         let e = points_in(&path, &pr("o/r", 7), &fake, &s, &Endpoints::production()).unwrap_err();
         assert!(e.contains("head and base"), "{e}");
         let fake = FakeGithub::new(&[]);
         let e = points_in(&path, &pr("o/r", 7), &fake, &s, &Endpoints::production()).unwrap_err();
         assert!(e.contains("GitHub could not be reached"), "{e}");
+    }
+
+    #[test]
+    fn a_blocked_account_sends_no_request_and_says_in_how_many_minutes() {
+        let (_d, path) = db();
+        let s = store();
+        signed_in(&path, &s);
+        let reset = (crate::github_limits::now() + 600).to_string();
+        let limited = FakeGithub::new(&[(
+            "/pulls",
+            403,
+            r#"{"message":"API rate limit exceeded for user ID 1."}"#,
+        )])
+        .with_headers(&[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", reset.as_str()),
+        ]);
+        let input = list_input("o/r", true, 0);
+        let e = list_in(&path, &input, &limited, &s, &Endpoints::production()).unwrap_err();
+        assert!(e.contains("try again in 10 minutes"), "{e}");
+        assert!(e.contains("does not try again by itself"), "{e}");
+        assert_eq!(limited.urls().len(), 1);
+        // The next call sends nothing while the block lasts.
+        let fine = FakeGithub::new(&[("/pulls", 200, "[]")]);
+        let e = list_in(&path, &input, &fine, &s, &Endpoints::production()).unwrap_err();
+        assert!(e.contains("try again in"), "{e}");
+        assert!(fine.urls().is_empty(), "no request while blocked");
+        // Check for new commits says the same, and sends nothing.
+        let e = points_in(&path, &pr("o/r", 7), &fine, &s, &Endpoints::production()).unwrap_err();
+        assert!(e.contains("try again in"), "{e}");
+        assert!(fine.urls().is_empty());
+        // Another database (another account scope) is not blocked.
+        let (_d2, other) = db();
+        signed_in(&other, &s);
+        assert!(list_in(&other, &input, &fine, &s, &Endpoints::production()).is_ok());
+    }
+
+    #[test]
+    fn an_sso_403_from_github_asks_for_single_sign_on() {
+        let (_d, path) = db();
+        let s = store();
+        signed_in(&path, &s);
+        let fake = FakeGithub::new(&[(
+            "/pulls",
+            403,
+            r#"{"message":"Resource protected by organization SAML enforcement."}"#,
+        )])
+        .with_headers(&[(
+            "x-github-sso",
+            "required; url=https://github.com/orgs/o/sso?authorization_request=X",
+        )]);
+        let e = list_in(
+            &path,
+            &list_input("o/r", true, 0),
+            &fake,
+            &s,
+            &Endpoints::production(),
+        )
+        .unwrap_err();
+        assert!(e.contains("single sign-on"), "{e}");
+        assert!(
+            !e.contains("authorization_request"),
+            "the URL is not shown: {e}"
+        );
+    }
+
+    #[test]
+    fn single_sign_on_and_a_404_are_said_in_plain_words() {
+        let a = GithubAccount {
+            user_id: USER,
+            login: "octocat".into(),
+            selected: true,
+            signed_in: true,
+        };
+        let sso = call_message(CallError::SingleSignOn, &a, false);
+        assert!(sso.contains("single sign-on"), "{sso}");
+        assert!(sso.contains("authorize"), "{sso}");
+        let missing = call_message(CallError::NotFound, &a, false);
+        assert!(missing.contains("cannot see it"), "{missing}");
     }
 
     #[test]

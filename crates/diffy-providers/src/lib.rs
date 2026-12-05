@@ -5,6 +5,7 @@
 pub mod credentials;
 pub mod github;
 pub mod github_auth;
+pub mod github_limits;
 pub mod github_pulls;
 pub mod github_review;
 pub mod github_threads;

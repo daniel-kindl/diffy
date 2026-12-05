@@ -18,7 +18,8 @@ use diffy_providers::Actions;
 use diffy_providers::credentials::CredentialStore;
 use diffy_providers::github::{GithubThread, threads};
 use diffy_providers::github_auth::{Endpoints, api_headers};
-use diffy_providers::github_pulls::{CallError, Repository, check_status, is_github};
+use diffy_providers::github_limits::check_answer;
+use diffy_providers::github_pulls::{CallError, Repository, is_github};
 use diffy_providers::github_threads::{
     AnswerError, ReadError, ThreadNode, parse_set_resolved, parse_thread_node, read_comments,
     read_threads, reply_body, reply_found, reply_problem, reply_url, set_resolved_request,
@@ -204,18 +205,21 @@ pub(crate) fn post_graphql(
     body: &str,
     transport: &dyn Transport,
 ) -> Result<String, Option<String>> {
+    let scope = crate::github_limits::scope(conn);
+    crate::github_limits::refuse(
+        &scope,
+        account.user_id,
+        &account.login,
+        crate::github_limits::now(),
+    )
+    .map_err(Some)?;
     let r = transport
         .post_json_with_headers(&endpoints.graphql_url(), token, body, &api_headers())
         .map_err(|_| None)?;
     if r.status >= 500 {
         return Err(None);
     }
-    if let Err(e) = check_status(r.status, &r.body) {
-        if e == CallError::Unauthorized {
-            let _ = github_accounts::set_status(conn, account.user_id, &account.login, false);
-        }
-        return Err(Some(call_message(e, account, holds_token(&r.body, token))));
-    }
+    crate::github_pulls::answer_ok(conn, &scope, account, token, &r).map_err(Some)?;
     Ok(r.body)
 }
 
@@ -622,15 +626,25 @@ pub fn reply_in(
     let _running = Running::take(&key).ok_or(BUSY)?;
     let url = reply_url(endpoints, &t.repository, number, t.entry.root_rest_id)
         .ok_or("the number of the pull request is not valid")?;
+    let scope = crate::github_limits::scope(&t.conn);
+    crate::github_limits::refuse(
+        &scope,
+        t.account.user_id,
+        &t.account.login,
+        crate::github_limits::now(),
+    )?;
     let sent =
         transport.post_json_with_headers(&url, &t.token, &reply_body(&input.text), &api_headers());
+    if let Ok(r) = &sent {
+        crate::github_limits::record(&scope, t.account.user_id, r, crate::github_limits::now());
+    }
     match sent {
         Ok(r) if (200..300).contains(&r.status) => Ok(WriteDto {
             outcome: "done",
             message: format!("Replied as {} on {}.", t.account.login, t.text),
         }),
         Ok(r) if r.status < 500 => {
-            let e = check_status(r.status, &r.body)
+            let e = check_answer(&r)
                 .err()
                 .unwrap_or(CallError::Status(r.status));
             if e == CallError::Unauthorized {
@@ -906,6 +920,11 @@ pub(crate) mod tests {
         pub(crate) gets: Vec<(String, Answer)>,
         pub(crate) posts: Mutex<Vec<(String, Answer)>>,
         pub(crate) calls: Mutex<Vec<Call>>,
+        /// The GET answers after the first POST, before `gets`: GitHub as it
+        /// is after a write, for example a push that came after it.
+        pub(crate) later: Vec<(String, Answer)>,
+        /// Headers of the GET answers, by URL part.
+        pub(crate) headers: Vec<(String, String, String)>,
     }
 
     impl Github {
@@ -922,7 +941,16 @@ pub(crate) mod tests {
                         .collect(),
                 ),
                 calls: Mutex::new(Vec::new()),
+                later: Vec::new(),
+                headers: Vec::new(),
             }
+        }
+
+        /// A GET answer for a URL that ends with `part` has this header too.
+        pub(crate) fn with_header(mut self, part: &str, name: &str, value: &str) -> Self {
+            self.headers
+                .push((part.to_owned(), name.to_owned(), value.to_owned()));
+            self
         }
 
         pub(crate) fn calls(&self) -> Vec<Call> {
@@ -951,10 +979,7 @@ pub(crate) mod tests {
 
         fn reply(answer: &Answer) -> Result<Response, String> {
             match answer {
-                Some((status, body)) => Ok(Response {
-                    status: *status,
-                    body: body.clone(),
-                }),
+                Some((status, body)) => Ok(Response::new(*status, body.clone())),
                 None => Err("the connection was reset".into()),
             }
         }
@@ -971,13 +996,19 @@ pub(crate) mod tests {
             token: &str,
             headers: &[(&str, &str)],
         ) -> Result<Response, String> {
+            let posted = self.calls().iter().any(|c| c.method == "POST");
             self.record("GET", url, token, headers, "");
-            let (_, answer) = self
-                .gets
-                .iter()
+            let later = self.later.iter().filter(|_| posted);
+            let (_, answer) = later
+                .chain(self.gets.iter())
                 .find(|(part, _)| url.contains(part.as_str()))
                 .ok_or_else(|| format!("no answer for {url}"))?;
-            Self::reply(answer)
+            let r = Self::reply(answer)?;
+            Ok(self
+                .headers
+                .iter()
+                .filter(|(part, _, _)| url.ends_with(part.as_str()))
+                .fold(r, |r, (_, n, v)| r.with_header(n, v)))
         }
 
         fn post_json_with_headers(
@@ -1361,7 +1392,9 @@ pub(crate) mod tests {
             assert!(e.contains(want), "{want}: {e}");
             assert!(!e.contains(TOKEN) && !e.contains("gho_fake"), "{e}");
         }
-        // A comments page that is not a list.
+        // A comments page that is not a list. The 403 above blocked the
+        // account (the rate gate), so this reads with a new database.
+        let w = world();
         let mut g = github(&w, &[]);
         g.gets[0].1 = Some((200, "{}".into()));
         assert!(
@@ -1596,6 +1629,24 @@ pub(crate) mod tests {
         let e = send_reply(&w, &last, &g, &reply(ROOT, "Done.")).unwrap_err();
         assert!(e.contains("check the pull request on GitHub"), "{e}");
         assert_eq!(posts(&g, REPLIES).len(), 1);
+    }
+
+    #[test]
+    fn a_rate_limited_reply_blocks_the_next_write_and_sends_nothing() {
+        let (w, last, g) = read_then(&[(
+            REPLIES,
+            Some((
+                429,
+                r#"{"message":"You have exceeded a secondary rate limit."}"#.into(),
+            )),
+        )]);
+        let e = send_reply(&w, &last, &g, &reply(ROOT, "x")).unwrap_err();
+        assert!(e.contains("rate limit"), "{e}");
+        // The account is blocked now: the next reply sends nothing.
+        let again = github(&w, &[(REPLIES, Some((201, r#"{"id":99}"#.into())))]);
+        let e = send_reply(&w, &last, &again, &reply(ROOT, "x")).unwrap_err();
+        assert!(e.contains("try again in 1 minute"), "{e}");
+        assert!(again.calls().is_empty(), "no request while blocked");
     }
 
     #[test]

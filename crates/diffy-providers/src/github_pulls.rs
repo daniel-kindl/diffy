@@ -222,6 +222,9 @@ pub enum CallError {
     NotFound,
     /// 403 or 429 about the rate limit.
     RateLimited,
+    /// A 403 with an `X-GitHub-SSO` header: the organization uses single
+    /// sign-on, and the token is not authorized for it.
+    SingleSignOn,
     /// Another 403, with GitHub's message (capped, plain text) if it has one.
     Forbidden(Option<String>),
     /// 301: the repository moved. Diffy does not follow a redirect.
