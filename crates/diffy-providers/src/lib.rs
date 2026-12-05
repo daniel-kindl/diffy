@@ -6,12 +6,18 @@ pub mod credentials;
 pub mod github;
 pub mod github_auth;
 pub mod github_pulls;
+pub mod github_threads;
 pub mod onedev;
 pub mod onedev_publish;
 pub mod onedev_review;
 pub mod transport;
 
 use diffy_review::Finding;
+
+/// The start of the hidden marker of a published finding (ADR 0003):
+/// `<!-- diffy:f=<finding-id> a=<attempt-id> -->`. The OneDev writer makes
+/// it, a GitHub reply must not hold it, and the page hides it.
+pub const MARKER_START: &str = "<!-- diffy:";
 
 /// The capabilities differ by provider, server version and permission.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,12 +80,26 @@ pub struct Discussion {
     pub remote_id: String,
     pub path: String,
     pub revision: Revision,
-    pub lines: std::ops::Range<u32>,
+    /// The lines, 0-based with an exclusive end. `None` for a thread on the
+    /// whole file, and for an outdated thread that has no line.
+    pub lines: Option<std::ops::Range<u32>>,
     pub side: Side,
     pub resolved: bool,
     /// The provider says the lines no longer exist at the current head.
     pub outdated: bool,
+    /// Whether the provider gave the state of the thread (resolved or not, and
+    /// the actions). When it did not, the thread has no action.
+    pub state_known: bool,
+    pub actions: Actions,
     pub comments: Vec<Comment>,
+}
+
+/// What the signed-in account may do with a thread, as the provider says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Actions {
+    pub reply: bool,
+    pub resolve: bool,
+    pub reopen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +208,22 @@ mod tests {
                     .collect(),
             })
         }
+    }
+
+    #[test]
+    fn the_page_hides_the_marker_that_the_writer_makes() {
+        // The page has its own copy of the rule: it must match this format.
+        let page = include_str!("../../../apps/desktop/ui/src/discussions.ts");
+        assert!(page.contains(&format!("const MARKER_START = \"{MARKER_START}\";")));
+        assert!(page.contains(r#"const MARKER_LINE = /^<!-- diffy:[^>]*-->$/;"#));
+        let ui_test = include_str!("../../../apps/desktop/ui/src/discussions.test.ts");
+        let made = onedev::marker("F1", "a1").unwrap();
+        assert_eq!(made, "<!-- diffy:f=F1 a=a1 -->");
+        assert!(made.starts_with(MARKER_START));
+        assert!(
+            ui_test.contains(&made),
+            "the vitest case uses the written marker"
+        );
     }
 
     #[test]

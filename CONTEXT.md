@@ -70,6 +70,10 @@ _Avoid_: Push, sync, upload
 A code hosting service with pull requests, where Diffy reads and publishes reviews. v0.1 has GitHub and OneDev. Capabilities differ by provider, server version and permission.
 _Avoid_: Forge, host, remote
 
+**Discussion**:
+A review thread of a pull request on a provider: its first comment and its replies, on lines of one file, on a whole file, or with no line when it is outdated. Diffy places it on the open comparison or lists it with the reason. It is not a finding: Diffy does not store it.
+_Avoid_: Remote finding, conversation
+
 **Account**:
 One identity that Diffy uses on a provider: a OneDev instance with its token, or a GitHub user that signed in. Its token is only in the credential store of the system. A GitHub account is known by its numeric user ID, and one GitHub account is selected.
 _Avoid_: Login, credential, identity

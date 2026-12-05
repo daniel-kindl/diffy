@@ -451,3 +451,65 @@ fn a_github_list_over_http_sends_the_api_headers_and_reads_the_page() {
     );
     assert!(head.contains("x-github-api-version: 2022-11-28"), "{head}");
 }
+
+#[test]
+fn a_graphql_post_sends_the_token_json_and_github_headers() {
+    use diffy_providers::github_auth::{Endpoints, api_headers};
+    let (url, seen, server) = serve(vec![http("200 OK", "", r#"{"data":{}}"#)]);
+    let endpoints = Endpoints::at(&url, &format!("{url}/api"));
+    let body = r#"{"query":"query { viewer { login } }","variables":{"owner":"o"}}"#;
+    let r = UreqTransport::new()
+        .post_json_with_headers(&endpoints.graphql_url(), "tok-gh", body, &api_headers())
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!((r.status, r.body.as_str()), (200, r#"{"data":{}}"#));
+    let req = seen.lock().unwrap()[0].clone();
+    let lower = req.to_ascii_lowercase();
+    assert!(lower.starts_with("post /api/graphql http/1.1"), "{req}");
+    assert!(lower.contains("authorization: bearer tok-gh"), "{req}");
+    assert!(lower.contains("content-type: application/json"), "{req}");
+    assert!(
+        lower.contains("accept: application/vnd.github+json"),
+        "{req}"
+    );
+    assert!(
+        !lower.contains("accept: application/json"),
+        "one accept: {req}"
+    );
+    assert!(lower.contains("x-github-api-version: 2022-11-28"), "{req}");
+    assert!(req.ends_with(body), "the body is sent as it is: {req}");
+}
+
+#[test]
+fn a_post_redirect_is_not_followed() {
+    let (url, seen, server) = serve(vec![http(
+        "307 Temporary Redirect",
+        "Location: http://127.0.0.1:1/graphql\r\n",
+        "",
+    )]);
+    let r = UreqTransport::new()
+        .post_json_with_headers(&format!("{url}/graphql"), "t", "{}", &[("Accept", "x")])
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(r.status, 307);
+    assert_eq!(seen.lock().unwrap().len(), 1, "the target got nothing");
+    // A failed connection names neither the token nor the body.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let e = UreqTransport::new()
+        .post_json_with_headers(
+            &format!("http://127.0.0.1:{port}/graphql"),
+            "secret-token-xyz",
+            r#"{"query":"secret-body-abc"}"#,
+            &[],
+        )
+        .err()
+        .expect("the connection must fail");
+    assert!(
+        !e.contains("secret-token-xyz") && !e.contains("secret-body-abc"),
+        "{e}"
+    );
+}

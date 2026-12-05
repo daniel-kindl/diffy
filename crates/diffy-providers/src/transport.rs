@@ -31,6 +31,20 @@ pub trait Transport {
         Err("this transport cannot write to a server".into())
     }
 
+    /// A POST of a JSON body with the token and these headers in place of
+    /// `Accept: application/json`. The default cannot send, as
+    /// [`Transport::get_with_headers`]: a write that needs its headers must
+    /// not go out without them, and a transport that only reads cannot write.
+    fn post_json_with_headers(
+        &self,
+        _url: &str,
+        _token: &str,
+        _body: &str,
+        _headers: &[(&str, &str)],
+    ) -> Result<Response, String> {
+        Err("this transport cannot send these headers".into())
+    }
+
     /// An HTTP POST of form fields with no token, that asks for JSON. The
     /// GitHub device flow uses it. An error string must not contain a field
     /// value. The default cannot send.
@@ -66,5 +80,38 @@ mod tests {
         );
         assert!(ReadOnly.post_form("u", &[("a", "b")]).is_err());
         assert!(ReadOnly.post_json("u", "t", "{}").is_err());
+    }
+
+    /// A transport that writes JSON, but has no way to send other headers.
+    struct PlainWriter;
+
+    impl Transport for PlainWriter {
+        fn get(&self, _: &str, _: &str) -> Result<Response, String> {
+            Err("no".into())
+        }
+        fn post_json(&self, _: &str, _: &str, _: &str) -> Result<Response, String> {
+            Ok(Response {
+                status: 200,
+                body: "sent".into(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_post_with_headers_is_refused_by_default_and_a_read_only_fake_cannot_send() {
+        let headers = [("Accept", "application/vnd.github+json")];
+        assert!(
+            ReadOnly
+                .post_json_with_headers("u", "t", "{}", &headers)
+                .is_err()
+        );
+        // A POST that must carry its headers does not go out without them,
+        // also when the transport can write plain JSON.
+        assert!(PlainWriter.post_json("u", "t", "{}").is_ok());
+        assert!(
+            PlainWriter
+                .post_json_with_headers("u", "t", "{}", &headers)
+                .is_err()
+        );
     }
 }

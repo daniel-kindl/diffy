@@ -480,7 +480,7 @@ pub fn revisions_of(
 }
 
 /// A full commit id: 40 hex digits (SHA-1) or 64 (SHA-256).
-fn is_full_commit_id(id: &str) -> bool {
+pub(crate) fn is_full_commit_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

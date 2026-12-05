@@ -24,10 +24,10 @@ use diffy_storage::github_accounts::{self, GithubAccount};
 use rusqlite::Connection;
 use std::path::Path;
 
-const NO_ACCOUNT: &str =
+pub(crate) const NO_ACCOUNT: &str =
     "no GitHub account is selected: sign in to GitHub or select an account in Servers";
 
-const BAD_REPOSITORY: &str =
+pub(crate) const BAD_REPOSITORY: &str =
     "type the GitHub repository as owner/repository, for example octo-org/app";
 
 /// Read a pasted GitHub pull request address. It sends nothing and reads no
@@ -43,7 +43,7 @@ pub fn parse_url(address: &str) -> Option<ParsedPullRequest> {
 /// The selected account and its token. A signed-out account, or one with no
 /// token in the store, gives an error and nothing is sent. An account with
 /// no token is marked signed out, as the check of G-01 does.
-fn session(
+pub(crate) fn session(
     conn: &Connection,
     store: &dyn CredentialStore,
 ) -> Result<(GithubAccount, String), String> {
@@ -80,7 +80,7 @@ fn session(
 
 /// Whether `text` holds the token or a piece of 8 or more of its characters.
 /// A shorter token counts as a whole.
-fn holds_token(text: &str, token: &str) -> bool {
+pub(crate) fn holds_token(text: &str, token: &str) -> bool {
     let (text, token) = (text.as_bytes(), token.as_bytes());
     let n = token.len().min(8);
     n > 0
@@ -91,7 +91,7 @@ fn holds_token(text: &str, token: &str) -> bool {
 
 /// The text for the person. It never holds the token: when the answer of
 /// GitHub holds a piece of it, the message of GitHub is not shown.
-fn call_message(e: CallError, account: &GithubAccount, leaks: bool) -> String {
+pub(crate) fn call_message(e: CallError, account: &GithubAccount, leaks: bool) -> String {
     let login = &account.login;
     match e {
         CallError::Unauthorized => {
@@ -111,13 +111,15 @@ fn call_message(e: CallError, account: &GithubAccount, leaks: bool) -> String {
             "the repository moved on GitHub (301): type its new owner/repository. Diffy does not follow the move"
                 .to_owned()
         }
+        CallError::Query(Some(m)) if !leaks => format!("GitHub refused the query: {m}"),
+        CallError::Query(_) => "GitHub refused the query".to_owned(),
         CallError::Status(status) => format!("GitHub answered with the status {status}"),
     }
 }
 
 /// One GET with the token and the GitHub headers. A 401 marks the account
 /// signed out.
-fn get_ok(
+pub(crate) fn get_ok(
     conn: &Connection,
     account: &GithubAccount,
     token: &str,

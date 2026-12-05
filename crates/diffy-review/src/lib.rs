@@ -7,6 +7,7 @@
 pub mod carry;
 pub mod explorer;
 pub mod overview;
+pub mod placement;
 
 use diffy_comparison::ContentId;
 use std::collections::BTreeMap;

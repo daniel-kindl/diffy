@@ -58,6 +58,11 @@ impl Endpoints {
         format!("{}/user", self.api)
     }
 
+    /// The URL of the GraphQL API.
+    pub fn graphql_url(&self) -> String {
+        format!("{}/graphql", self.api)
+    }
+
     /// The URL of a REST API path, for example `repos/o/r/pulls/1`.
     pub fn api_url(&self, path: &str) -> String {
         format!("{}/{path}", self.api)

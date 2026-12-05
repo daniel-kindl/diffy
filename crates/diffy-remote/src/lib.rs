@@ -91,14 +91,25 @@ impl Transport for UreqTransport {
     }
 
     fn post_json(&self, url: &str, token: &str, body: &str) -> Result<Response, String> {
-        read(
-            self.agent
-                .post(url)
-                .header("Authorization", format!("Bearer {token}"))
-                .header("Accept", "application/json")
-                .content_type("application/json")
-                .send(body),
-        )
+        self.post_json_with_headers(url, token, body, &[("Accept", "application/json")])
+    }
+
+    fn post_json_with_headers(
+        &self,
+        url: &str,
+        token: &str,
+        body: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Response, String> {
+        let mut request = self
+            .agent
+            .post(url)
+            .header("Authorization", format!("Bearer {token}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        // The text of a ureq error names the URL and the cause, not the body.
+        read(request.content_type("application/json").send(body))
     }
 
     fn post_form(&self, url: &str, fields: &[(&str, &str)]) -> Result<Response, String> {

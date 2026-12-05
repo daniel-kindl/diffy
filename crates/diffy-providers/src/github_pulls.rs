@@ -65,6 +65,16 @@ impl Repository {
         })
     }
 
+    /// The owner, in lower case.
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// The repository name, in lower case.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// `owner/repo`, the project of the pull request key.
     pub fn path(&self) -> String {
         format!("{}/{}", self.owner, self.name)
@@ -216,6 +226,9 @@ pub enum CallError {
     Forbidden(Option<String>),
     /// 301: the repository moved. Diffy does not follow a redirect.
     Moved,
+    /// Another GraphQL error, with GitHub's message (capped, plain text) if
+    /// it has one.
+    Query(Option<String>),
     /// Another status.
     Status(u16),
 }

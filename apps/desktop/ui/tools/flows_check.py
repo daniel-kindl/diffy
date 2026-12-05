@@ -7,7 +7,7 @@ checks what the page shows after each step: the context lines and the profile se
 filters and the generated files box, opening a file, Pause live, the view and context toggles, the ignore
 blank lines box, the go to line dialog, marking a file reviewed, adding a finding,
 saving and renaming a session, saving and applying a profile, the Open files button, the paste dialog,
-the GitHub sign-in and accounts, and the revision form. The stub records what the page asked for (window.__calls). It exits with 1 when a
+the GitHub sign-in and accounts, the GitHub discussions, and the revision form. The stub records what the page asked for (window.__calls). It exits with 1 when a
 step fails. The keyboard and the editor selection have their own tools
 (keys_check.py, memory_check.py).
 
@@ -717,6 +717,81 @@ SCENARIO = r"""
       && $('publish-open').hidden && !$('pr-check').hidden;
     return ok || JSON.stringify(o) + ' / publish hidden ' + $('publish-open').hidden + ' / ' + $('rev-status').textContent;
   });
+  await step('Open loads the discussions and shows comment text as text', async () => {
+    const c = lastCall('pull_request_discussions');
+    const items = [...$('discussions-list').querySelectorAll('li.discussion')];
+    const first = items[0] && items[0].querySelector('.discussion-body');
+    const ok = c && c.input.url === 'https://github.com' && c.input.project === 'octo-org/app' && c.input.number === 12
+      && !$('discussions').hidden && items.length === 3
+      && first && first.textContent === 'Why <b>200</b>?' && !first.querySelector('b')
+      && $('discussions-list').textContent.includes('Resolved') && $('discussions-list').textContent.includes('Outdated on GitHub')
+      && $('discussions-list').textContent.includes('On another commit')
+      && $('discussions-status').textContent.includes('3 discussions on github.com/octo-org/app #12, read as octocat');
+    return ok || JSON.stringify(c) + ' / ' + items.length + ' / ' + (first && first.innerHTML) + ' / ' + $('discussions-status').textContent;
+  });
+  await step('Go to lines opens the file and marks the line of the discussion', async () => {
+    const item = $('discussions-list').querySelector('li[data-id="PRRC_a"]');
+    const go = item.querySelector('button[data-goto]');
+    const opens = called('open_repository_file').length;
+    go.click();
+    const marked = () => [...document.querySelectorAll('#right .line-numbers.diffy-discussion')].map((e) => e.textContent.trim());
+    await waitFor(() => called('open_repository_file').length > opens && marked().length > 0);
+    const o = lastCall('open_repository_file');
+    return (o && o.path === 'src/main.rs' && marked().join(',') === '20') || JSON.stringify(o) + ' / marks ' + marked().join(',');
+  });
+  await step('Reply needs two presses, names the target and sends the root id only', async () => {
+    const item = $('discussions-list').querySelector('li[data-id="PRRC_a"]');
+    const text = item.querySelector('textarea');
+    await type(text, 'Fixed, thanks.');
+    const reply = item.querySelector('button[data-action="reply"]');
+    const before = called('reply_to_discussion').length;
+    reply.click();
+    await waitFor(() => reply.textContent === 'Press again to reply');
+    const armed = called('reply_to_discussion').length === before
+      && $('discussions-status').textContent.includes('Reply as octocat on github.com/octo-org/app #12, src/main.rs line 20');
+    // The second press counts only after the confirm delay of 300 ms.
+    await sleep(350);
+    reply.click();
+    await waitFor(() => $('discussions-status').textContent.includes('Replied as octocat'));
+    const c = lastCall('reply_to_discussion');
+    const sent = called('reply_to_discussion').length === before + 1 && c.input.id === 'PRRC_a' && c.input.text === 'Fixed, thanks.'
+      && c.input.pull_request.number === 12 && Object.keys(c.input).sort().join(',') === 'id,pull_request,text'
+      && $('discussions-status').textContent.includes('Replied as octocat');
+    return (armed && sent) || armed + ' / ' + JSON.stringify(c) + ' / ' + $('discussions-status').textContent;
+  });
+  await step('while a write runs, Refresh and Go to lines are off, and its outcome is said', async () => {
+    await waitFor(() => !$('discussions-refresh').disabled && $('discussions-list').querySelector('li[data-id="PRRC_a"]'));
+    const item = $('discussions-list').querySelector('li[data-id="PRRC_a"]');
+    const resolve = item.querySelector('button[data-action="resolve"]');
+    window.__delay = { set_discussion_resolved: 800 };
+    resolve.click();
+    await waitFor(() => resolve.textContent === 'Press again to resolve');
+    await sleep(350);
+    resolve.click();
+    const off = await waitFor(() => $('discussions-refresh').disabled);
+    const goOff = item.querySelector('button[data-goto]').disabled;
+    const reads = called('pull_request_discussions').length;
+    $('discussions-refresh').click();
+    const noRead = called('pull_request_discussions').length === reads;
+    const said = await waitFor(() => $('discussions-status').textContent.includes('Resolved as octocat'));
+    window.__delay = {};
+    const on = await waitFor(() => !$('discussions-refresh').disabled);
+    return (off && goOff && noRead && said && on) || [off, goOff, noRead, said, on, $('discussions-status').textContent].join(' / ');
+  });
+  await step('a disabled Resolve says why and sends nothing', async () => {
+    await waitFor(() => $('discussions-list').querySelector('li[data-id="PRRC_c"]'));
+    const item = $('discussions-list').querySelector('li[data-id="PRRC_c"]');
+    const resolve = item.querySelector('button[data-action="resolve"]');
+    const why = $(resolve.getAttribute('aria-describedby'));
+    const before = called('set_discussion_resolved').length;
+    resolve.click();
+    await waitFor(() => $('discussions-status').textContent.includes('does not let octocat resolve'));
+    resolve.click();
+    const ok = resolve.getAttribute('aria-disabled') === 'true' && why && why.textContent.includes('GitHub does not let octocat resolve')
+      && $('discussions-status').textContent.includes('does not let octocat resolve')
+      && called('set_discussion_resolved').length === before;
+    return ok || resolve.outerHTML + ' / ' + (why && why.textContent);
+  });
   await step('Check for new commits uses pull_request_revisions for a GitHub pull request', async () => {
     const before = called('pull_request_revisions').length;
     $('pr-check').click(); await sleep(600);
@@ -733,6 +808,10 @@ SCENARIO = r"""
     $('prs-list').querySelector('button').click(); await sleep(1500);
     const back = !$('publish-open').hidden && $('rev-status').textContent.includes('Showing pull request #5');
     return (ok && back) || JSON.stringify(c) + ' / ' + $('rev-status').textContent + ' / back ' + back;
+  });
+  await step('changing the pull request clears the discussions', async () => {
+    const ok = $('discussions').hidden && $('discussions-list').children.length === 0 && $('discussions-status').textContent === '';
+    return ok || $('discussions').hidden + ' / ' + $('discussions-list').children.length;
   });
   await step('Check for new commits says that nothing is new when the commits are the same', async () => {
     if ($('pr-check').hidden) return 'the button is hidden';
