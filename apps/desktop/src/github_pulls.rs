@@ -78,9 +78,20 @@ fn session(
     }
 }
 
-/// The text for the person. It never holds the token: a message from GitHub
-/// that holds it is not shown.
-fn call_message(e: CallError, account: &GithubAccount, token: &str) -> String {
+/// Whether `text` holds the token or a piece of 8 or more of its characters.
+/// A shorter token counts as a whole.
+fn holds_token(text: &str, token: &str) -> bool {
+    let (text, token) = (text.as_bytes(), token.as_bytes());
+    let n = token.len().min(8);
+    n > 0
+        && token
+            .windows(n)
+            .any(|piece| text.windows(n).any(|t| t == piece))
+}
+
+/// The text for the person. It never holds the token: when the answer of
+/// GitHub holds a piece of it, the message of GitHub is not shown.
+fn call_message(e: CallError, account: &GithubAccount, leaks: bool) -> String {
     let login = &account.login;
     match e {
         CallError::Unauthorized => {
@@ -92,7 +103,7 @@ fn call_message(e: CallError, account: &GithubAccount, token: &str) -> String {
         CallError::RateLimited => {
             "the GitHub rate limit is reached: wait some minutes, then try again".to_owned()
         }
-        CallError::Forbidden(Some(m)) if !m.contains(token) => {
+        CallError::Forbidden(Some(m)) if !leaks => {
             format!("GitHub refused the request (403): {m}")
         }
         CallError::Forbidden(_) => "GitHub refused the request (403)".to_owned(),
@@ -120,7 +131,8 @@ fn get_ok(
         if e == CallError::Unauthorized {
             let _ = github_accounts::set_status(conn, account.user_id, &account.login, false);
         }
-        return Err(call_message(e, account, token));
+        // The whole answer is checked, not the cut message.
+        return Err(call_message(e, account, holds_token(&r.body, token)));
     }
     Ok(r.body)
 }
@@ -591,6 +603,42 @@ pub(crate) mod tests {
         }
         let raw = std::fs::read(&path).unwrap();
         assert!(!String::from_utf8_lossy(&raw).contains(TOKEN));
+    }
+
+    #[test]
+    fn a_token_near_the_cut_of_a_long_message_is_not_shown() {
+        let (_d, path) = db();
+        let s = store();
+        signed_in(&path, &s);
+        let body = format!(r#"{{"message":"{} {TOKEN} more"}}"#, "a".repeat(190));
+        let fake = FakeGithub::new(&[("/pulls", 403, &body)]);
+        let e = list_in(
+            &path,
+            &list_input("o/r", true, 0),
+            &fake,
+            &s,
+            &Endpoints::production(),
+        )
+        .unwrap_err();
+        let piece = |e: &str| {
+            TOKEN
+                .as_bytes()
+                .windows(8)
+                .any(|w| e.as_bytes().windows(8).any(|x| x == w))
+        };
+        assert!(!piece(&e), "{e}");
+        assert_eq!(e, "GitHub refused the request (403)");
+        // A message that holds no piece of the token is shown.
+        let fake = FakeGithub::new(&[("/pulls", 403, r#"{"message":"Must have admin rights"}"#)]);
+        let e = list_in(
+            &path,
+            &list_input("o/r", true, 0),
+            &fake,
+            &s,
+            &Endpoints::production(),
+        )
+        .unwrap_err();
+        assert!(e.ends_with("Must have admin rights"), "{e}");
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
