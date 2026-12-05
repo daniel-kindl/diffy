@@ -1,0 +1,931 @@
+//! GitHub sign-in with the OAuth device flow, and the GitHub accounts (G-01).
+//!
+//! The page asks Rust to start a sign-in and gets the user code and the
+//! address to type it at. The device code stays in Rust. Rust then polls
+//! GitHub until the person authorizes Diffy, the codes expire or the person
+//! cancels. The token goes only to the OS credential store, under
+//! `github:<user id>`. It never goes to the page, to the database, to a log or
+//! to an error text. The database keeps the user ID, the login, whether the
+//! account is signed in and which account is selected.
+//!
+//! This module logs nothing: the app has no logging framework, and a print
+//! could leak a token.
+
+use crate::sessions::{Db, db_path};
+use diffy_providers::credentials::{CredentialKey, CredentialStore, StoreError};
+use diffy_providers::github_auth::{
+    AuthError, DeviceCode, Endpoints, GithubUser, Poll, Step, api_headers, code_request,
+    parse_device_code, parse_user, token_request,
+};
+use diffy_providers::transport::Transport;
+use diffy_remote::{KeyringStore, UreqTransport};
+use diffy_storage::github_accounts::{self, GithubAccount};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+/// The longest single sleep while the flow waits, so a cancel is seen fast.
+const SLICE: Duration = Duration::from_millis(250);
+
+/// The answer of a cancelled sign-in. The page knows that it cancelled.
+pub const CANCELLED: &str = "the sign-in was cancelled. Nothing was stored";
+
+const STORE_MISSING: &str = "the credential store of this system is not available, so Diffy cannot keep a GitHub token. Nothing was stored";
+
+const STORE_NO_REMOVE: &str = "the credential store of this system is not available, so Diffy cannot remove the GitHub token. The account stays";
+
+/// What the page shows to start a sign-in. It has no device code.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct StartDto {
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+}
+
+/// One GitHub account, as the page shows it. It has no token.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct AccountDto {
+    pub user_id: u64,
+    pub login: String,
+    pub signed_in: bool,
+    pub selected: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountRef {
+    pub user_id: u64,
+}
+
+fn dto(a: GithubAccount) -> AccountDto {
+    AccountDto {
+        user_id: a.user_id,
+        login: a.login,
+        signed_in: a.signed_in,
+        selected: a.selected,
+    }
+}
+
+/// The sign-in that waits for the person. A new start or a cancel adds one to
+/// the generation, and a poll loop of an older generation then stops.
+#[derive(Default)]
+pub struct SignIn {
+    generation: AtomicU64,
+    pending: Mutex<Option<Pending>>,
+}
+
+/// No `Debug`: the device code must not be printed by chance.
+struct Pending {
+    generation: u64,
+    code: DeviceCode,
+    started: Duration,
+}
+
+impl SignIn {
+    fn is_current(&self, mine: u64) -> bool {
+        self.generation.load(Ordering::SeqCst) == mine
+    }
+
+    /// Forget the waiting sign-in if it is still the one of `mine`.
+    fn clear(&self, mine: u64) {
+        if let Ok(mut p) = self.pending.lock()
+            && p.as_ref().is_some_and(|p| p.generation == mine)
+        {
+            *p = None;
+        }
+    }
+}
+
+/// The time, so a test can run the flow without waiting.
+pub trait Clock {
+    /// The time since a fixed start.
+    fn now(&self) -> Duration;
+    fn sleep(&self, d: Duration);
+}
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Duration {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed()
+    }
+
+    fn sleep(&self, d: Duration) {
+        std::thread::sleep(d);
+    }
+}
+
+fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
+    diffy_storage::open(db).map_err(|e| e.to_string())
+}
+
+fn store_message(_: StoreError) -> String {
+    STORE_MISSING.to_owned()
+}
+
+/// The text for the person. It names no token and no device code.
+fn auth_message(e: AuthError) -> String {
+    match e {
+        AuthError::Expired => "the code expired before you authorized Diffy: sign in again".into(),
+        AuthError::Denied => "you did not authorize Diffy on GitHub. Nothing was stored".into(),
+        AuthError::Disabled => "the device flow is off for the Diffy app on GitHub".into(),
+        AuthError::Rejected(code) => format!("GitHub refused the sign-in ({code})"),
+        AuthError::Server(status) => format!("GitHub answered with the status {status}"),
+        AuthError::Unavailable(why) => format!("the answer of GitHub could not be read: {why}"),
+    }
+}
+
+fn unreachable(why: String) -> String {
+    format!("GitHub could not be reached: {why}")
+}
+
+/// Ask GitHub for a user code. An earlier sign-in that still waits stops. The
+/// credential store is checked first: with no store, no request is sent.
+pub fn start_in(
+    state: &SignIn,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+    clock: &dyn Clock,
+    endpoints: &Endpoints,
+) -> Result<StartDto, String> {
+    // User ID 0 is no GitHub account, so this reads an entry that does not
+    // exist. It fails when the store is locked or missing.
+    store
+        .load(&CredentialKey::github(0))
+        .map_err(store_message)?;
+    let mine = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Ok(mut p) = state.pending.lock() {
+        *p = None;
+    }
+    let r = transport
+        .post_form(&endpoints.device_code_url(), &code_request())
+        .map_err(unreachable)?;
+    let code = parse_device_code(r.status, &r.body).map_err(auth_message)?;
+    let out = StartDto {
+        user_code: code.user_code.clone(),
+        verification_uri: code.verification_uri.clone(),
+        expires_in: code.expires_in,
+    };
+    let mut pending = state
+        .pending
+        .lock()
+        .map_err(|_| "the sign-in state is locked".to_owned())?;
+    // A cancel or another start came while GitHub answered.
+    if !state.is_current(mine) {
+        return Err(CANCELLED.to_owned());
+    }
+    *pending = Some(Pending {
+        generation: mine,
+        code,
+        started: clock.now(),
+    });
+    Ok(out)
+}
+
+/// Stop the sign-in that waits. Its poll loop stops within one slice.
+pub fn cancel_in(state: &SignIn) {
+    state.generation.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut p) = state.pending.lock() {
+        *p = None;
+    }
+}
+
+/// Wait until `at`, in slices. `false` when the sign-in was cancelled.
+fn wait_until(state: &SignIn, mine: u64, clock: &dyn Clock, at: Duration) -> bool {
+    loop {
+        if !state.is_current(mine) {
+            return false;
+        }
+        let now = clock.now();
+        if now >= at {
+            return true;
+        }
+        clock.sleep((at - now).min(SLICE));
+    }
+}
+
+/// Poll until the person authorizes Diffy, then keep the token and select the
+/// account. A cancel at any time stores nothing.
+pub fn finish_in(
+    db: &Path,
+    state: &SignIn,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+    clock: &dyn Clock,
+    endpoints: &Endpoints,
+) -> Result<AccountDto, String> {
+    let (mine, code, mut poll) = {
+        let pending = state
+            .pending
+            .lock()
+            .map_err(|_| "the sign-in state is locked".to_owned())?;
+        let p = pending
+            .as_ref()
+            .ok_or("no sign-in is waiting: press Sign in to GitHub again")?;
+        (
+            p.generation,
+            p.code.clone(),
+            Poll::new(p.started, p.code.expires_in, p.code.interval),
+        )
+    };
+    // Each early return below ends the flow, so the state is cleared after.
+    let result = (|| {
+        let token = loop {
+            if !wait_until(state, mine, clock, poll.next_at()) {
+                return Err(CANCELLED.to_owned());
+            }
+            if poll.expired(clock.now()) {
+                return Err(auth_message(AuthError::Expired));
+            }
+            let r = transport
+                .post_form(&endpoints.token_url(), &token_request(code.device_code()))
+                .map_err(unreachable)?;
+            match poll.answer(clock.now(), r.status, &r.body) {
+                Step::Wait => {}
+                Step::Token(t) => break t,
+                Step::Stop(e) => return Err(auth_message(e)),
+            }
+        };
+        let user = who(transport, token.secret(), endpoints)?;
+        // Authorized, but the person cancelled meanwhile: keep nothing.
+        if !state.is_current(mine) {
+            return Err(CANCELLED.to_owned());
+        }
+        keep(db, store, &user, token.secret())
+    })();
+    state.clear(mine);
+    result
+}
+
+/// The user of a token: `GET /user`.
+fn who(
+    transport: &dyn Transport,
+    token: &str,
+    endpoints: &Endpoints,
+) -> Result<Result<GithubUser, u16>, String> {
+    let r = transport
+        .get_with_headers(&endpoints.user_url(), token, &api_headers())
+        .map_err(unreachable)?;
+    if r.status != 200 {
+        return Ok(Err(r.status));
+    }
+    parse_user(&r.body)
+        .map(Ok)
+        .map_err(|_| "the answer of GitHub has no user".to_owned())
+}
+
+/// Keep the token in the store and the account in the database. If the
+/// database fails, the store is put back as it was.
+fn keep(
+    db: &Path,
+    store: &dyn CredentialStore,
+    user: &Result<GithubUser, u16>,
+    token: &str,
+) -> Result<AccountDto, String> {
+    let user = match user {
+        Ok(u) => u,
+        Err(status) => {
+            return Err(format!(
+                "GitHub did not give the user of the new token (status {status}). Nothing was stored"
+            ));
+        }
+    };
+    // Open the database first: a failure here has no side effect.
+    let mut conn = connect(db)?;
+    let key = CredentialKey::github(user.id);
+    let previous = store.load(&key).map_err(store_message)?;
+    store.save(&key, token).map_err(store_message)?;
+    let saved = github_accounts::sign_in(&mut conn, user.id, &user.login)
+        .and_then(|()| github_accounts::get(&conn, user.id));
+    match saved {
+        Ok(Some(row)) => Ok(dto(row)),
+        Ok(None) | Err(_) => {
+            let _ = match &previous {
+                Some(old) => store.save(&key, old),
+                None => store.delete(&key),
+            };
+            Err("the account could not be saved in the database. Nothing was stored".to_owned())
+        }
+    }
+}
+
+pub fn list_in(db: &Path) -> Result<Vec<AccountDto>, String> {
+    Ok(github_accounts::list(&connect(db)?)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(dto)
+        .collect())
+}
+
+const UNKNOWN: &str = "this GitHub account is not signed in: sign in to GitHub first";
+
+/// Select an account. The other accounts stay signed in.
+pub fn select_in(db: &Path, input: &AccountRef) -> Result<Vec<AccountDto>, String> {
+    let mut conn = connect(db)?;
+    if !github_accounts::select(&mut conn, input.user_id).map_err(|e| e.to_string())? {
+        return Err(UNKNOWN.to_owned());
+    }
+    list_in(db)
+}
+
+/// Remove an account and its token.
+pub fn remove_in(
+    db: &Path,
+    input: &AccountRef,
+    store: &dyn CredentialStore,
+) -> Result<Vec<AccountDto>, String> {
+    let conn = connect(db)?;
+    store
+        .delete(&CredentialKey::github(input.user_id))
+        .map_err(|_| STORE_NO_REMOVE.to_owned())?;
+    github_accounts::delete(&conn, input.user_id).map_err(|e| e.to_string())?;
+    list_in(db)
+}
+
+/// Ask GitHub whether the token of an account still works. A 401, or no
+/// token in the store, marks the account as signed out: the person must sign
+/// in again. An answer that works signs it in and keeps the login of today.
+pub fn check_in(
+    db: &Path,
+    input: &AccountRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+    endpoints: &Endpoints,
+) -> Result<AccountDto, String> {
+    let conn = connect(db)?;
+    let account = github_accounts::get(&conn, input.user_id)
+        .map_err(|e| e.to_string())?
+        .ok_or(UNKNOWN)?;
+    let mark = |login: &str, signed_in: bool| -> Result<AccountDto, String> {
+        github_accounts::set_status(&conn, input.user_id, login, signed_in)
+            .and_then(|()| github_accounts::get(&conn, input.user_id))
+            .map_err(|e| e.to_string())?
+            .map(dto)
+            .ok_or_else(|| UNKNOWN.to_owned())
+    };
+    let Some(token) = store
+        .load(&CredentialKey::github(input.user_id))
+        .map_err(store_message)?
+    else {
+        return mark(&account.login, false);
+    };
+    match who(transport, &token, endpoints)? {
+        Ok(user) if user.id == input.user_id => mark(&user.login, true),
+        Ok(_) => Err("the token in the store belongs to another GitHub user: sign in again".into()),
+        Err(401) => mark(&account.login, false),
+        Err(status) => Err(format!("GitHub answered with the status {status}")),
+    }
+}
+
+fn native_store() -> Result<KeyringStore, String> {
+    KeyringStore::native().map_err(store_message)
+}
+
+// A network call and the credential store can block, so each runs on a
+// thread for blocking work, as in remote.rs.
+#[tauri::command]
+pub async fn start_github_sign_in(app: tauri::AppHandle) -> Result<StartDto, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = native_store()?;
+        start_in(
+            &app.state::<SignIn>(),
+            &UreqTransport::new(),
+            &store,
+            &SystemClock,
+            &Endpoints::production(),
+        )
+    })
+    .await
+    .map_err(|_| "the sign-in stopped".to_owned())?
+}
+
+#[tauri::command]
+pub async fn finish_github_sign_in(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+) -> Result<AccountDto, String> {
+    use tauri::Manager;
+    let path = db_path(&db)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = native_store()?;
+        finish_in(
+            &path,
+            &app.state::<SignIn>(),
+            &UreqTransport::new(),
+            &store,
+            &SystemClock,
+            &Endpoints::production(),
+        )
+    })
+    .await
+    .map_err(|_| "the sign-in stopped".to_owned())?
+}
+
+#[tauri::command]
+pub fn cancel_github_sign_in(state: tauri::State<'_, SignIn>) {
+    cancel_in(&state);
+}
+
+#[tauri::command]
+pub fn list_github_accounts(db: tauri::State<'_, Db>) -> Result<Vec<AccountDto>, String> {
+    list_in(&db_path(&db)?)
+}
+
+#[tauri::command]
+pub fn select_github_account(
+    db: tauri::State<'_, Db>,
+    input: AccountRef,
+) -> Result<Vec<AccountDto>, String> {
+    select_in(&db_path(&db)?, &input)
+}
+
+#[tauri::command]
+pub async fn remove_github_account(
+    db: tauri::State<'_, Db>,
+    input: AccountRef,
+) -> Result<Vec<AccountDto>, String> {
+    let path = db_path(&db)?;
+    tauri::async_runtime::spawn_blocking(move || remove_in(&path, &input, &native_store()?))
+        .await
+        .map_err(|_| "the removal stopped".to_owned())?
+}
+
+#[tauri::command]
+pub async fn check_github_account(
+    db: tauri::State<'_, Db>,
+    input: AccountRef,
+) -> Result<AccountDto, String> {
+    let path = db_path(&db)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        check_in(
+            &path,
+            &input,
+            &UreqTransport::new(),
+            &native_store()?,
+            &Endpoints::production(),
+        )
+    })
+    .await
+    .map_err(|_| "the check stopped".to_owned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diffy_providers::transport::Response;
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+
+    const TOKEN: &str = "gho_fake_token_for_tests";
+    const DEVICE: &str = "dc_fake_device_code";
+    const PENDING: &str = r#"{"error":"authorization_pending"}"#;
+
+    fn code_body(user_code: &str) -> String {
+        format!(
+            r#"{{"device_code":"{DEVICE}","user_code":"{user_code}","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}}"#
+        )
+    }
+
+    fn token_body(token: &str) -> String {
+        format!(r#"{{"access_token":"{token}","token_type":"bearer","scope":"repo"}}"#)
+    }
+
+    /// GitHub as a script: the code answer, then one answer per poll (the
+    /// last one repeats), then the user answer.
+    struct Fake {
+        codes: Mutex<VecDeque<String>>,
+        polls: Mutex<VecDeque<(u16, String)>>,
+        user: (u16, String),
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl Fake {
+        fn new(polls: &[(u16, &str)], user: &str) -> Self {
+            Self {
+                codes: Mutex::new(VecDeque::from([code_body("WDJB-MJHT")])),
+                polls: Mutex::new(polls.iter().map(|(s, b)| (*s, b.to_string())).collect()),
+                user: (200, user.to_owned()),
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn signs_in(token: &str, user: &str) -> Self {
+            Self::new(&[(200, PENDING), (200, &token_body(token))], user)
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Transport for Fake {
+        fn get(&self, url: &str, _token: &str) -> Result<Response, String> {
+            self.calls.lock().unwrap().push(format!("GET {url}"));
+            Ok(Response {
+                status: self.user.0,
+                body: self.user.1.clone(),
+            })
+        }
+
+        fn post_form(&self, url: &str, fields: &[(&str, &str)]) -> Result<Response, String> {
+            let names: Vec<&str> = fields.iter().map(|(k, _)| *k).collect();
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("POST {url} {}", names.join(",")));
+            let body = if url.ends_with("/login/device/code") {
+                let mut codes = self.codes.lock().unwrap();
+                if codes.len() > 1 {
+                    codes.pop_front().unwrap()
+                } else {
+                    codes[0].clone()
+                }
+            } else {
+                let mut polls = self.polls.lock().unwrap();
+                let (status, body) = if polls.len() > 1 {
+                    polls.pop_front().unwrap()
+                } else {
+                    polls[0].clone()
+                };
+                return Ok(Response { status, body });
+            };
+            Ok(Response { status: 200, body })
+        }
+    }
+
+    /// A clock that moves only when the code sleeps.
+    #[derive(Default)]
+    struct FakeClock(Mutex<Duration>);
+
+    impl Clock for FakeClock {
+        fn now(&self) -> Duration {
+            *self.0.lock().unwrap()
+        }
+        fn sleep(&self, d: Duration) {
+            assert!(d <= SLICE, "one sleep is at most one slice: {d:?}");
+            *self.0.lock().unwrap() += d;
+        }
+    }
+
+    fn user(id: u64, login: &str) -> String {
+        format!(r#"{{"id":{id},"login":"{login}"}}"#)
+    }
+
+    fn store() -> (KeyringStore, Arc<keyring_core::api::CredentialStore>) {
+        let backing: Arc<keyring_core::api::CredentialStore> =
+            keyring_core::mock::Store::new().unwrap();
+        (KeyringStore::with_store(backing.clone()), backing)
+    }
+
+    /// A store that refuses each call, as a locked or missing Secret Service does.
+    struct Broken;
+
+    impl CredentialStore for Broken {
+        fn save(&self, _: &CredentialKey, _: &str) -> Result<(), StoreError> {
+            Err(StoreError::Unavailable("no store".into()))
+        }
+        fn load(&self, _: &CredentialKey) -> Result<Option<String>, StoreError> {
+            Err(StoreError::Unavailable("no store".into()))
+        }
+        fn delete(&self, _: &CredentialKey) -> Result<(), StoreError> {
+            Err(StoreError::Unavailable("no store".into()))
+        }
+    }
+
+    /// A store that reads but refuses to save.
+    struct ReadOnlyStore;
+
+    impl CredentialStore for ReadOnlyStore {
+        fn save(&self, _: &CredentialKey, _: &str) -> Result<(), StoreError> {
+            Err(StoreError::Unavailable("locked".into()))
+        }
+        fn load(&self, _: &CredentialKey) -> Result<Option<String>, StoreError> {
+            Ok(None)
+        }
+        fn delete(&self, _: &CredentialKey) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    fn db() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diffy.db");
+        (dir, path)
+    }
+
+    fn endpoints() -> Endpoints {
+        Endpoints::at("https://login.test", "https://api.test")
+    }
+
+    fn sign_in(
+        path: &Path,
+        fake: &Fake,
+        store: &dyn CredentialStore,
+    ) -> Result<AccountDto, String> {
+        let state = SignIn::default();
+        let clock = FakeClock::default();
+        start_in(&state, fake, store, &clock, &endpoints())?;
+        finish_in(path, &state, fake, store, &clock, &endpoints())
+    }
+
+    #[test]
+    fn sign_in_stores_the_token_only_in_the_store_and_selects_the_account() {
+        let (_d, path) = db();
+        let (s, backing) = store();
+        let fake = Fake::signs_in(TOKEN, &user(583231, "octocat"));
+        let state = SignIn::default();
+        let clock = FakeClock::default();
+        let started = start_in(&state, &fake, &s, &clock, &endpoints()).unwrap();
+        assert_eq!(
+            started,
+            StartDto {
+                user_code: "WDJB-MJHT".into(),
+                verification_uri: "https://github.com/login/device".into(),
+                expires_in: 900,
+            }
+        );
+        let account = finish_in(&path, &state, &fake, &s, &clock, &endpoints()).unwrap();
+        assert_eq!(
+            account,
+            AccountDto {
+                user_id: 583231,
+                login: "octocat".into(),
+                signed_in: true,
+                selected: true,
+            }
+        );
+        assert_eq!(list_in(&path).unwrap(), vec![account]);
+        // Two polls, 5 s apart, then the user call.
+        assert_eq!(clock.now(), Duration::from_secs(10));
+        assert_eq!(
+            fake.calls(),
+            [
+                "POST https://login.test/login/device/code client_id,scope",
+                "POST https://login.test/login/oauth/access_token client_id,device_code,grant_type",
+                "POST https://login.test/login/oauth/access_token client_id,device_code,grant_type",
+                "GET https://api.test/user",
+            ]
+        );
+        let entry =
+            keyring_core::Entry::new_in_store(&backing, diffy_remote::SERVICE, "github:583231")
+                .unwrap();
+        assert_eq!(entry.get_password().unwrap(), TOKEN);
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains(TOKEN));
+        assert!(state.pending.lock().unwrap().is_none(), "the flow is done");
+    }
+
+    #[test]
+    fn an_unavailable_store_refuses_before_any_request() {
+        let state = SignIn::default();
+        let fake = Fake::signs_in(TOKEN, &user(1, "a"));
+        let e = start_in(&state, &fake, &Broken, &FakeClock::default(), &endpoints()).unwrap_err();
+        assert!(e.contains("credential store"), "{e}");
+        assert!(fake.calls().is_empty(), "no request to GitHub");
+        assert!(state.pending.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_store_failure_after_authorization_adds_nothing() {
+        let (_d, path) = db();
+        let fake = Fake::signs_in(TOKEN, &user(7, "ada"));
+        let e = sign_in(&path, &fake, &ReadOnlyStore).unwrap_err();
+        assert!(e.contains("Nothing was stored"), "{e}");
+        assert!(!e.contains(TOKEN), "{e}");
+        assert!(list_in(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_db_failure_puts_the_old_token_back() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        sign_in(&path, &Fake::signs_in("gho_old", &user(7, "ada")), &s).unwrap();
+        // A database that cannot be written: the new token must not stay.
+        let conn = diffy_storage::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER no_write BEFORE UPDATE ON github_accounts BEGIN SELECT RAISE(FAIL, 'read only'); END;",
+        )
+        .unwrap();
+        let e = sign_in(&path, &Fake::signs_in("gho_new", &user(7, "ada")), &s).unwrap_err();
+        assert!(!e.contains("gho_new"), "{e}");
+        assert_eq!(
+            s.load(&CredentialKey::github(7)).unwrap().as_deref(),
+            Some("gho_old")
+        );
+        // A first sign-in that cannot be saved leaves no token.
+        conn.execute_batch(
+            "CREATE TRIGGER no_insert BEFORE INSERT ON github_accounts BEGIN SELECT RAISE(FAIL, 'read only'); END;",
+        )
+        .unwrap();
+        sign_in(&path, &Fake::signs_in("gho_x", &user(8, "bob")), &s).unwrap_err();
+        assert_eq!(s.load(&CredentialKey::github(8)).unwrap(), None);
+    }
+
+    #[test]
+    fn cancel_stops_polling_and_stores_nothing() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        let state = Arc::new(SignIn::default());
+        let fake = Arc::new(Fake::new(&[(200, PENDING)], &user(1, "a")));
+        start_in(&state, &*fake, &s, &SystemClock, &endpoints()).unwrap();
+        let (st, f, p) = (Arc::clone(&state), Arc::clone(&fake), path.clone());
+        let waiter = std::thread::spawn(move || {
+            let (s, _) = store();
+            finish_in(&p, &st, &*f, &s, &SystemClock, &endpoints())
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let cancelled_at = std::time::Instant::now();
+        cancel_in(&state);
+        let result = waiter.join().unwrap();
+        assert!(
+            cancelled_at.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            cancelled_at.elapsed()
+        );
+        assert_eq!(result.unwrap_err(), CANCELLED);
+        assert!(list_in(&path).unwrap().is_empty());
+        assert!(state.pending.lock().unwrap().is_none());
+        // Within the first 5 s no poll was sent.
+        assert_eq!(fake.calls().len(), 1);
+        // A finish with nothing waiting says so.
+        let e = finish_in(&path, &state, &*fake, &s, &SystemClock, &endpoints()).unwrap_err();
+        assert!(e.contains("no sign-in is waiting"), "{e}");
+    }
+
+    #[test]
+    fn a_second_start_cancels_the_first() {
+        let (_d, path) = db();
+        let state = Arc::new(SignIn::default());
+        let fake = Arc::new(Fake::new(&[(200, PENDING)], &user(1, "a")));
+        *fake.codes.lock().unwrap() =
+            VecDeque::from([code_body("FIRST-CODE"), code_body("SECOND-CODE")]);
+        let (s, _) = store();
+        start_in(&state, &*fake, &s, &SystemClock, &endpoints()).unwrap();
+        let (st, f, p) = (Arc::clone(&state), Arc::clone(&fake), path.clone());
+        let waiter = std::thread::spawn(move || {
+            let (s, _) = store();
+            finish_in(&p, &st, &*f, &s, &SystemClock, &endpoints())
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let second = start_in(&state, &*fake, &s, &SystemClock, &endpoints()).unwrap();
+        assert_eq!(second.user_code, "SECOND-CODE");
+        assert_eq!(waiter.join().unwrap().unwrap_err(), CANCELLED);
+        let pending = state.pending.lock().unwrap();
+        assert_eq!(pending.as_ref().unwrap().code.user_code, "SECOND-CODE");
+    }
+
+    #[test]
+    fn the_flow_stops_on_expiry_and_on_a_refusal() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        let fake = Fake::new(&[(200, PENDING)], &user(1, "a"));
+        let e = sign_in(&path, &fake, &s).unwrap_err();
+        assert!(e.contains("expired"), "{e}");
+        // 900 s at one poll each 5 s: the flow stops at the expiry.
+        assert!(fake.calls().len() <= 900 / 5 + 1, "{}", fake.calls().len());
+        for (body, words) in [
+            (r#"{"error":"access_denied"}"#, "did not authorize"),
+            (r#"{"error":"device_flow_disabled"}"#, "device flow is off"),
+            (
+                r#"{"error":"incorrect_device_code"}"#,
+                "incorrect_device_code",
+            ),
+        ] {
+            let fake = Fake::new(&[(200, body)], &user(1, "a"));
+            let e = sign_in(&path, &fake, &s).unwrap_err();
+            assert!(e.contains(words), "{body}: {e}");
+        }
+        let fake = Fake::signs_in(TOKEN, &user(1, "a"));
+        *fake.codes.lock().unwrap() =
+            VecDeque::from([r#"{"error":"device_flow_disabled"}"#.to_owned()]);
+        let e = sign_in(&path, &fake, &s).unwrap_err();
+        assert!(e.contains("device flow is off"), "{e}");
+        assert!(list_in(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_user_answer_that_fails_stores_nothing() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        let mut fake = Fake::signs_in(TOKEN, "{}");
+        fake.user = (401, "{}".into());
+        let e = sign_in(&path, &fake, &s).unwrap_err();
+        assert!(e.contains("401"), "{e}");
+        fake.user = (200, "not json".into());
+        let e = sign_in(&path, &fake, &s).unwrap_err();
+        assert!(e.contains("user"), "{e}");
+        assert!(list_in(&path).unwrap().is_empty());
+        assert_eq!(s.load(&CredentialKey::github(1)).unwrap(), None);
+    }
+
+    #[test]
+    fn the_same_user_again_replaces_the_token() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        sign_in(&path, &Fake::signs_in("gho_one", &user(5, "ada")), &s).unwrap();
+        sign_in(&path, &Fake::signs_in("gho_two", &user(6, "bob")), &s).unwrap();
+        let again = sign_in(&path, &Fake::signs_in("gho_three", &user(5, "ada2")), &s).unwrap();
+        assert!(again.selected);
+        let all = list_in(&path).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            s.load(&CredentialKey::github(5)).unwrap().as_deref(),
+            Some("gho_three")
+        );
+        assert_eq!(all.iter().filter(|a| a.selected).count(), 1);
+    }
+
+    #[test]
+    fn select_changes_the_selected_account() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        sign_in(&path, &Fake::signs_in("gho_1", &user(5, "ada")), &s).unwrap();
+        sign_in(&path, &Fake::signs_in("gho_2", &user(6, "bob")), &s).unwrap();
+        let all = select_in(&path, &AccountRef { user_id: 5 }).unwrap();
+        let chosen: Vec<u64> = all
+            .iter()
+            .filter(|a| a.selected)
+            .map(|a| a.user_id)
+            .collect();
+        assert_eq!(chosen, [5]);
+        let e = select_in(&path, &AccountRef { user_id: 9 }).unwrap_err();
+        assert!(e.contains("sign in"), "{e}");
+    }
+
+    #[test]
+    fn a_401_marks_the_account_signed_out() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        sign_in(&path, &Fake::signs_in(TOKEN, &user(5, "ada")), &s).unwrap();
+        let mut fake = Fake::signs_in(TOKEN, "");
+        fake.user = (401, r#"{"message":"Bad credentials"}"#.into());
+        let a = check_in(&path, &AccountRef { user_id: 5 }, &fake, &s, &endpoints()).unwrap();
+        assert!(!a.signed_in);
+        assert!(!list_in(&path).unwrap()[0].signed_in);
+        assert_eq!(fake.calls(), ["GET https://api.test/user"]);
+        // A check that works signs it in again and keeps the new login.
+        fake.user = (200, user(5, "ada-new"));
+        let a = check_in(&path, &AccountRef { user_id: 5 }, &fake, &s, &endpoints()).unwrap();
+        assert!(a.signed_in && a.login == "ada-new");
+        // Another status is an error, and the status stays.
+        fake.user = (500, String::new());
+        let e = check_in(&path, &AccountRef { user_id: 5 }, &fake, &s, &endpoints()).unwrap_err();
+        assert!(e.contains("500"), "{e}");
+        // A token of another user is not taken as this account.
+        fake.user = (200, user(6, "bob"));
+        assert!(check_in(&path, &AccountRef { user_id: 5 }, &fake, &s, &endpoints()).is_err());
+        // An account with no token in the store is signed out.
+        s.delete(&CredentialKey::github(5)).unwrap();
+        let a = check_in(&path, &AccountRef { user_id: 5 }, &fake, &s, &endpoints()).unwrap();
+        assert!(!a.signed_in);
+        let e = check_in(&path, &AccountRef { user_id: 9 }, &fake, &s, &endpoints()).unwrap_err();
+        assert!(e.contains("sign in"), "{e}");
+    }
+
+    #[test]
+    fn remove_deletes_the_token_and_the_row() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        sign_in(&path, &Fake::signs_in(TOKEN, &user(5, "ada")), &s).unwrap();
+        let left = remove_in(&path, &AccountRef { user_id: 5 }, &s).unwrap();
+        assert!(left.is_empty());
+        assert_eq!(s.load(&CredentialKey::github(5)).unwrap(), None);
+        let e = remove_in(&path, &AccountRef { user_id: 5 }, &Broken).unwrap_err();
+        assert!(e.contains("credential store"), "{e}");
+    }
+
+    #[test]
+    fn no_dto_serializes_a_token() {
+        let (_d, path) = db();
+        let (s, _) = store();
+        let fake = Fake::signs_in(TOKEN, &user(5, "ada"));
+        let state = SignIn::default();
+        let clock = FakeClock::default();
+        let started = start_in(&state, &fake, &s, &clock, &endpoints()).unwrap();
+        let account = finish_in(&path, &state, &fake, &s, &clock, &endpoints()).unwrap();
+        let text = [
+            serde_json::to_string(&started).unwrap(),
+            serde_json::to_string(&account).unwrap(),
+            serde_json::to_string(&list_in(&path).unwrap()).unwrap(),
+        ]
+        .join("\n");
+        assert!(!text.contains(TOKEN) && !text.contains(DEVICE), "{text}");
+        assert!(text.contains("WDJB-MJHT"));
+    }
+
+    #[test]
+    fn the_capability_grants_no_new_permission() {
+        // The sign-in adds no opener, shell, HTTP or file system permission:
+        // the window can still only listen to events.
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        assert_eq!(
+            capability["permissions"],
+            serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"])
+        );
+    }
+}
