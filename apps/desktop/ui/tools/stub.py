@@ -56,9 +56,13 @@ def make_stub(theme=""):
       findings: [
         { id: 7, path: 'src/main.rs', start_line: 20, end_line: 20, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', place: 'inline', place_text: 'inline comment on the head side, line 20', carried: false, outdated: false },
         { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', place: 'body', place_text: 'in the review body: its lines are not in the diff that GitHub shows', carried: false, outdated: false }] },
-    publish_github_review: { sent: true, signed_out: false, results: [
+    publish_github_review: { sent: true, signed_out: false, wait: null, note: null, results: [
       { id: 7, status: 'published', review_id: '80', reason: null },
       { id: 8, status: 'unknown', review_id: null, reason: 'the result is unknown: GitHub gave no clear answer (no answer came)' }] },
+    // Check GitHub (G-05): it reads the markers and never posts.
+    reconcile_github_review: { unknown: true, wait: 'in 2 minutes', results: [
+      { id: 7, status: 'already', review_id: '80', reason: null },
+      { id: 8, status: 'missing', review_id: null, reason: null }] },
     // The discussions of a GitHub pull request (G-03). No answer has a token, a REST ID or a thread ID.
     pull_request_discussions: { account: 'octocat', target: 'github.com/octo-org/app #12', comments_capped: false, threads_capped: false, discussions: [
       { id: 'PRRC_a', path: 'src/main.rs', placement: 'lines', side: 'head', start_line: 20, end_line: 20, reason: null, moved: false,
@@ -116,6 +120,11 @@ def make_stub(theme=""):
       if (cmd === 'pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
       if (cmd === 'preview_onedev_publication' && window.__notReviewer) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.review = { can_review: false, status: 'none', reason: 'you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer' }; return p; }
       if (cmd === 'review_onedev_pull_request' && window.__reviewResult) return window.__reviewResult;
+      // window.__quiet: a Publish in the quiet time after a lost answer sends nothing (G-05).
+      if (cmd === 'publish_github_review' && window.__quiet) return { sent: false, signed_out: false, wait: 'in 2 minutes', note: null, results: [
+        { id: 7, status: 'waiting', review_id: null, reason: 'the last Publish got no clear answer from GitHub, and the review can still show on GitHub: it was not sent. Publish again in 2 minutes, or Check GitHub' }] };
+      // window.__limited: the GitHub account is rate-limited (G-05).
+      if (window.__limited && (cmd === 'reconcile_github_review' || cmd === 'pull_request_revisions')) throw new Error('the GitHub rate limit of octocat is reached: try again in 3 minutes. Diffy does not try again by itself');
       // window.__ownPr: the signed-in account wrote the GitHub pull request: only Comment.
       // window.__refused: Rust would refuse finding 8 of the GitHub preview.
       if (cmd === 'preview_github_review' && window.__refused) { const p = JSON.parse(JSON.stringify(data.preview_github_review)); p.findings[1].place = 'unsupported'; p.findings[1].place_text = 'not published: the note holds a Diffy marker (<!-- diffy:), which is kept for published findings: remove it'; return p; }

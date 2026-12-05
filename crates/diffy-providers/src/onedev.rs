@@ -742,15 +742,9 @@ mod tests {
         fn get(&self, url: &str, token: &str) -> Result<Response, String> {
             self.calls.borrow_mut().push(format!("{url} {token}"));
             if url.ends_with("/server/version") {
-                Ok(Response {
-                    status: self.version_status,
-                    body: "\"11.0.0\"\n".into(),
-                })
+                Ok(Response::new(self.version_status, "\"11.0.0\"\n"))
             } else {
-                Ok(Response {
-                    status: self.me_status,
-                    body: r#"{"id":1,"name":"ada"}"#.into(),
-                })
+                Ok(Response::new(self.me_status, r#"{"id":1,"name":"ada"}"#))
             }
         }
     }
@@ -842,10 +836,7 @@ mod tests {
         struct Html;
         impl Transport for Html {
             fn get(&self, _: &str, _: &str) -> Result<Response, String> {
-                Ok(Response {
-                    status: 200,
-                    body: "<html>login</html>".into(),
-                })
+                Ok(Response::new(200, "<html>login</html>"))
             }
         }
         let mut accounts = Accounts::default();
@@ -1201,10 +1192,7 @@ mod tests {
         struct ReadOnly;
         impl Transport for ReadOnly {
             fn get(&self, _: &str, _: &str) -> Result<Response, String> {
-                Ok(Response {
-                    status: 200,
-                    body: String::new(),
-                })
+                Ok(Response::new(200, String::new()))
             }
         }
         let e = ReadOnly

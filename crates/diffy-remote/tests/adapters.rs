@@ -564,3 +564,49 @@ fn a_review_post_sends_the_token_and_github_headers_and_follows_no_redirect() {
     );
     assert!(seen[0].ends_with(body), "{}", seen[0]);
 }
+
+#[test]
+fn only_the_allowed_headers_are_kept() {
+    let extra = "Link: <https://api.github.com/x?page=2>; rel=\"next\"\r\n\
+                 ETag: \"abc\"\r\n\
+                 Retry-After: 30\r\n\
+                 X-RateLimit-Limit: 5000\r\n\
+                 X-RateLimit-Remaining: 0\r\n\
+                 X-RateLimit-Reset: 1700000000\r\n\
+                 X-RateLimit-Resource: core\r\n\
+                 X-RateLimit-Used: 5000\r\n\
+                 X-GitHub-SSO: required; url=https://github.com/orgs/o/sso?authorization_request=1\r\n\
+                 Set-Cookie: session=secret\r\n\
+                 X-OAuth-Scopes: repo\r\n";
+    let (url, _, server) = serve(vec![http("403 Forbidden", extra, "{}")]);
+    let r = UreqTransport::new().get(&format!("{url}/x"), "t").unwrap();
+    server.join().unwrap();
+    let mut names: Vec<String> = r.headers.iter().map(|(n, _)| n.clone()).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "link",
+            "retry-after",
+            "x-github-sso",
+            "x-ratelimit-limit",
+            "x-ratelimit-remaining",
+            "x-ratelimit-reset",
+            "x-ratelimit-resource",
+            "x-ratelimit-used",
+        ]
+    );
+    assert_eq!(r.header("retry-after"), Some("30"));
+    assert_eq!(r.header("set-cookie"), None, "a cookie is never kept");
+    // Diffy does not use ETag (no cache on the safety path), so it is not kept.
+    assert_eq!(r.header("etag"), None);
+}
+
+#[test]
+fn a_header_name_matches_without_regard_to_case() {
+    let (url, _, server) = serve(vec![http("200 OK", "x-RateLimit-REMAINING: 7\r\n", "[]")]);
+    let r = UreqTransport::new().get(&format!("{url}/x"), "t").unwrap();
+    server.join().unwrap();
+    assert_eq!(r.header("X-RATELIMIT-remaining"), Some("7"));
+    assert_eq!(r.header("x-ratelimit-remaining"), Some("7"));
+}

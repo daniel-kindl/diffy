@@ -1,0 +1,15 @@
+{
+  "provenance": "hand-written from https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api, read 2026-12-05; not recorded. The message text is an assumption.",
+  "status": 403,
+  "headers": {
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-used": "10",
+    "x-ratelimit-reset": "1767225600",
+    "x-ratelimit-resource": "core"
+  },
+  "body": {
+    "message": "Resource not accessible by personal access token",
+    "documentation_url": "https://docs.github.com/rest/pulls/reviews#create-a-review-for-a-pull-request"
+  }
+}

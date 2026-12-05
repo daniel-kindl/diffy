@@ -10,7 +10,7 @@
 //!   error message.
 
 use diffy_providers::credentials::{CredentialKey, CredentialStore, StoreError};
-use diffy_providers::transport::{Response, Transport};
+use diffy_providers::transport::{KEPT_HEADERS, Response, Transport};
 use keyring_core::api::CredentialStore as KeyringApi;
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,17 +56,29 @@ impl Default for UreqTransport {
     }
 }
 
-/// The status and the text of an answer. A redirect is an answer too.
+/// The status, the text and the kept headers of an answer. A redirect is an
+/// answer too. Only the headers of [`KEPT_HEADERS`] are kept, and a value that
+/// is not plain text is dropped: a cookie or another header never leaves here.
 fn read(
     response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 ) -> Result<Response, String> {
     let mut response = response.map_err(|e| e.to_string())?;
     let status = response.status().as_u16();
+    let mut kept = Vec::new();
+    for (name, value) in response.headers() {
+        if let (true, Ok(value)) = (KEPT_HEADERS.contains(&name.as_str()), value.to_str()) {
+            kept.push((name.as_str().to_owned(), value.to_owned()));
+        }
+    }
     let body = response
         .body_mut()
         .read_to_string()
         .map_err(|e| e.to_string())?;
-    Ok(Response { status, body })
+    let mut answer = Response::new(status, body);
+    for (name, value) in kept {
+        answer = answer.with_header(&name, &value);
+    }
+    Ok(answer)
 }
 
 impl Transport for UreqTransport {

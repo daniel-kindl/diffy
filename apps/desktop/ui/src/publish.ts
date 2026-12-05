@@ -260,7 +260,8 @@ export interface GithubPreview {
 
 export interface GithubResultItem {
   id: number;
-  status: "published" | "already" | "unsupported" | "failed" | "unknown" | string;
+  status:
+    "published" | "already" | "unsupported" | "failed" | "unknown" | "waiting" | "missing" | string;
   review_id: string | null;
   reason: string | null;
 }
@@ -269,6 +270,29 @@ export interface GithubPublishResult {
   results: GithubResultItem[];
   sent: boolean;
   signed_out: boolean;
+  /** In the quiet time after a lost answer: when Publish can send, in words. */
+  wait: string | null;
+  /** A note from Rust, for example that the head moved after the send. */
+  note: string | null;
+}
+
+/** What Check GitHub sends: the publish input with no event. It never posts. */
+export interface ReconcileInput {
+  url: string;
+  project: string;
+  number: number;
+  head: string;
+  account: string;
+  findings: { id: number; digest: string }[];
+}
+
+/** What Check GitHub found. */
+export interface ReconcileResult {
+  results: GithubResultItem[];
+  /** A create call got no clear answer, and it is not cleared yet. */
+  unknown: boolean;
+  /** In the quiet time, with a finding not on GitHub: when to try again. */
+  wait: string | null;
 }
 
 export interface GithubPublishInput {
@@ -372,6 +396,8 @@ export function describeGithubResult(r: GithubResultItem): string {
       return `Finding ${r.id}: on GitHub already. It was not sent again.`;
     case "unknown":
       return `Finding ${r.id}: unknown, ${r.reason ?? "GitHub gave no clear answer"}.`;
+    case "waiting":
+      return `Finding ${r.id}: not sent yet, ${r.reason ?? "try again later"}.`;
     default:
       return `Finding ${r.id}: not published, ${r.reason ?? "unknown reason"}.`;
   }
@@ -385,7 +411,57 @@ export function summarizeGithub(r: GithubPublishResult): string {
   if (unknown > 0) {
     text += ` The result of ${unknown} is unknown: publish again and Diffy checks first.`;
   }
+  if (r.wait !== null) {
+    text += ` Nothing was sent: the last Publish got no clear answer. Publish again ${r.wait}, or Check GitHub.`;
+  }
+  if (r.note !== null) text += ` ${r.note}`;
   return r.signed_out
     ? `GitHub did not accept the token: sign in to GitHub again in Servers. ${text}`
     : text;
+}
+
+/** Whether the dialog offers Check GitHub: an answer was lost, or a finding
+ * waits for the quiet time after a lost answer. */
+export function offersCheck(r: GithubPublishResult): boolean {
+  return r.results.some((x) => x.status === "unknown" || x.status === "waiting");
+}
+
+/** The input of Check GitHub for the checked findings. It has no event. */
+export function reconcileInput(p: GithubPreview, checked: ReadonlySet<number>): ReconcileInput {
+  return {
+    url: p.url,
+    project: p.project,
+    number: p.number,
+    head: p.head,
+    account: p.account,
+    findings: p.findings
+      .filter((f) => checked.has(f.id))
+      .map((f) => ({ id: f.id, digest: f.digest })),
+  };
+}
+
+/** One line for each finding that Check GitHub looked for. */
+export function describeReconcileResult(r: GithubResultItem): string {
+  switch (r.status) {
+    case "already":
+      return `Finding ${r.id}: on GitHub.`;
+    case "missing":
+      return `Finding ${r.id}: not on GitHub.`;
+    case "waiting":
+      return `Finding ${r.id}: not on GitHub yet, ${r.reason ?? "check again later"}.`;
+    default:
+      return `Finding ${r.id}: ${r.reason ?? "a person must look"}.`;
+  }
+}
+
+/** The summary of Check GitHub. It always says that nothing was sent. */
+export function describeReconcile(r: ReconcileResult): string {
+  const on = r.results.filter((x) => x.status === "already").length;
+  let text = `Checked GitHub: ${on} of ${r.results.length} are on GitHub. Nothing was sent.`;
+  if (r.wait !== null) {
+    text += ` GitHub can still show the last review: check again or publish again ${r.wait}.`;
+  } else if (r.results.some((x) => x.status === "missing")) {
+    text += " Publish again to send what is not on GitHub.";
+  }
+  return text;
 }

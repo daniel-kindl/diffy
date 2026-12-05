@@ -1,0 +1,16 @@
+{
+  "provenance": "hand-written from https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api, read 2026-12-05; not recorded. The message text is an assumption: the docs say only that it names a secondary rate limit.",
+  "status": 429,
+  "headers": {
+    "retry-after": "30",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-used": "10",
+    "x-ratelimit-reset": "1767225600",
+    "x-ratelimit-resource": "core"
+  },
+  "body": {
+    "message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+    "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits"
+  }
+}
