@@ -1,4 +1,5 @@
 mod cli;
+mod discussions;
 mod files;
 mod github;
 mod github_pulls;
@@ -245,6 +246,7 @@ fn run_app(launch: cli::Launch) {
         .manage(sessions::Db::default())
         .manage(live::Live::default())
         .manage(github::SignIn::default())
+        .manage(discussions::Discussions::default())
         .setup(move |app| {
             use tauri::Manager;
             // Read the inputs into snapshots now (Q74). A bad input is an error.
@@ -299,6 +301,7 @@ fn run_app(launch: cli::Launch) {
             remote::list_pull_requests,
             remote::parse_pull_request_url,
             remote::pull_request_revisions,
+            discussions::pull_request_discussions,
             publish::preview_onedev_publication,
             publish::publish_to_onedev,
             publish::review_onedev_pull_request,
