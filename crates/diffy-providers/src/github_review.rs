@@ -205,19 +205,41 @@ const SECTION_BREAK: &str = "\n\n---\n\n";
 
 /// Why the note of a finding cannot go, if it cannot.
 fn note_problem(f: &Finding) -> Option<String> {
-    if holds_marker(&f.notes) {
-        return Some(
-            "the note holds a Diffy marker (<!-- diffy:), which is kept for published findings: remove it"
-                .into(),
-        );
-    }
-    if leaves_fence_open(&f.notes) {
-        return Some(
-            "the note opens a code block (```) and does not close it: close it, then publish again"
-                .into(),
-        );
-    }
-    None
+    holds_marker(&f.notes).then(|| {
+        "the note holds a Diffy marker (<!-- diffy:), which is kept for published findings: remove it"
+            .into()
+    })
+}
+
+/// Why the text that goes out cannot go: it leaves a code block open, so
+/// the marker after it would show and the count would not find it.
+fn text_problem(text: &str) -> Option<String> {
+    leaves_fence_open(text).then(|| {
+        "the text leaves a code block (``` or ~~~) open before the marker: start the code block on its own line after a line of text, and close it".into()
+    })
+}
+
+const NOT_FOUND_ONCE: &str =
+    "Diffy does not find its marker exactly once in the text to send, so it does not send it";
+
+/// The findings of `sent` whose marker the request does not hold exactly
+/// once: as the last line of a comment, or as a line of the body outside a
+/// code block. The marker check of a later Publish counts the same way.
+pub fn unmarked(request: &Value, sent: &[u64], attempt: &str) -> Vec<u64> {
+    let body = request["body"].as_str().unwrap_or_default();
+    let comments: Vec<&str> = request["comments"]
+        .as_array()
+        .map(|list| list.iter().filter_map(|c| c["body"].as_str()).collect())
+        .unwrap_or_default();
+    sent.iter()
+        .copied()
+        .filter(|id| {
+            let fid = id.to_string();
+            let n = count_marked_lines([body], &fid, attempt).unwrap_or(0)
+                + count_marked(comments.iter().copied(), &fid, attempt).unwrap_or(0);
+            n != 1
+        })
+        .collect()
 }
 
 /// Build the request of one Publish: `commit_id`, `event`, `body` and
@@ -225,14 +247,33 @@ fn note_problem(f: &Finding) -> Option<String> {
 /// on its last line. Each finding in the body has its own section: its text,
 /// its path, its lines, its revision and its quoted lines, with the marker
 /// on the last line. A comment that is too long, a section that does not fit
-/// in the body, and a note with a marker or an open code block are
-/// unsupported, and the rest go.
+/// in the body, a note with a marker, and a text that leaves a code block
+/// open are unsupported, and the rest go.
+///
+/// Last, the request is checked with the counting code of the marker check:
+/// a finding whose marker is not there exactly once is unsupported, and the
+/// request is built again without it.
 pub fn review_request(
     commit_id: &str,
     event: Event,
     chosen: &[Chosen<'_>],
     attempt: &str,
 ) -> Built {
+    let mut left: Vec<&Chosen<'_>> = chosen.iter().collect();
+    let mut dropped: Vec<(u64, String)> = Vec::new();
+    loop {
+        let mut built = assemble(commit_id, event, &left, attempt);
+        let bad = unmarked(&built.request, &built.sent, attempt);
+        if bad.is_empty() {
+            built.unsupported.extend(dropped);
+            return built;
+        }
+        left.retain(|c| !bad.contains(&c.finding.id.0));
+        dropped.extend(bad.into_iter().map(|id| (id, NOT_FOUND_ONCE.to_owned())));
+    }
+}
+
+fn assemble(commit_id: &str, event: Event, chosen: &[&Chosen<'_>], attempt: &str) -> Built {
     let mut comments = Vec::new();
     let mut sections: Vec<String> = Vec::new();
     let mut sent = Vec::new();
@@ -250,6 +291,10 @@ pub fn review_request(
             Place::Inline { .. } => finding_text(f),
             Place::Body(_) => located_text(f),
         };
+        if let Some(problem) = text_problem(&text) {
+            unsupported.push((id, problem));
+            continue;
+        }
         let Some(text) = with_marker(&text, &id.to_string(), attempt) else {
             unsupported.push((id, "its attempt ID is not safe for a marker".into()));
             continue;
@@ -915,7 +960,7 @@ mod tests {
         let mut marked = finding(4, HEAD, 19..20);
         marked.notes = "see <!-- diffy:f=9 a=x -->".into();
         let mut fence = finding(5, HEAD, 2..3);
-        fence.notes = "```\nopen".into();
+        fence.notes = "text\n```\nopen".into();
         let built = review_request(
             HEAD,
             Event::Comment,
@@ -928,6 +973,79 @@ mod tests {
         // A bad attempt ID sends nothing.
         let built = review_request(HEAD, Event::Comment, &[chosen(&short)], "bad id");
         assert!(built.sent.is_empty());
+    }
+
+    #[test]
+    fn a_note_that_starts_with_a_fence_is_unsupported_in_a_section_and_a_comment() {
+        // The prefix "**major** correctness: " makes the first fence plain
+        // text, so the last fence of the note opens a block that would hide
+        // the marker.
+        for (id, lines) in [(7, 2..3), (8, 19..20)] {
+            let mut f = finding(id, HEAD, lines);
+            f.notes = "```suggestion\nlet x = 1;\n```".into();
+            let built = review_request(HEAD, Event::Comment, &[chosen(&f)], ATTEMPT);
+            assert!(built.sent.is_empty(), "{id}: {:?}", built.request);
+            assert!(
+                built.unsupported[0].1.contains("code block"),
+                "{:?}",
+                built.unsupported
+            );
+        }
+        // A fence after a first line of text is fine.
+        let mut f = finding(9, HEAD, 2..3);
+        f.notes = "Use this:\n```rust\nlet x = 1;\n```".into();
+        let built = review_request(HEAD, Event::Comment, &[chosen(&f)], ATTEMPT);
+        assert_eq!(built.sent, [9]);
+    }
+
+    #[test]
+    fn every_sent_marker_is_found_once_in_the_request() {
+        let notes = [
+            "```suggestion\nx\n```",
+            "~~~\nx\n~~~",
+            "  ```\nx",
+            "text\n```\nx\n```",
+            "text\n~~~\nx",
+            "<!-- open html comment",
+            "> quote\n```",
+            "    ```\nindented",
+            "a `` ` `` span",
+            "plain",
+        ];
+        let mut findings = Vec::new();
+        for (i, note) in notes.iter().enumerate() {
+            for lines in [2..3, 19..20] {
+                let id = (i * 2 + usize::from(lines.start == 19)) as u64 + 1;
+                let mut f = finding(id, HEAD, lines);
+                f.notes = (*note).into();
+                findings.push(f);
+            }
+        }
+        let list: Vec<Chosen> = findings.iter().map(chosen).collect();
+        let built = review_request(HEAD, Event::Comment, &list, ATTEMPT);
+        assert!(!built.sent.is_empty());
+        assert!(unmarked(&built.request, &built.sent, ATTEMPT).is_empty());
+        for id in &built.sent {
+            let fid = id.to_string();
+            let body = built.request["body"].as_str().unwrap();
+            let comments: Vec<&str> = built.request["comments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["body"].as_str().unwrap())
+                .collect();
+            let n = count_marked_lines([body], &fid, ATTEMPT).unwrap()
+                + count_marked(comments.iter().copied(), &fid, ATTEMPT).unwrap();
+            assert_eq!(n, 1, "finding {id}: {body}");
+        }
+        // The check finds a marker that is missing or there twice.
+        let m1 = marker("1", ATTEMPT).unwrap();
+        let request = json!({
+            "body": format!("Review from Diffy: 2 findings.\n\n~~~\n{m1}\n~~~"),
+            "comments": [{"body": format!("x\n\n{}", marker("2", ATTEMPT).unwrap())},
+                         {"body": format!("y\n\n{}", marker("2", ATTEMPT).unwrap())}]
+        });
+        assert_eq!(unmarked(&request, &[1, 2], ATTEMPT), [1, 2]);
     }
 
     #[test]

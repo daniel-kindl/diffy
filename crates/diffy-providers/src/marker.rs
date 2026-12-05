@@ -111,8 +111,8 @@ fn fence_step(open: Option<Fence>, line: &str) -> (Option<Fence>, bool) {
 }
 
 /// Whether a text opens a fenced code block and does not close it. Such a
-/// note is not published in a review body: the marker after it would be
-/// inside the block, and the count would not find it.
+/// text is not published: the marker after it would be inside the block, so
+/// it would show, and the count would not find it.
 pub fn leaves_fence_open(text: &str) -> bool {
     text.lines()
         .fold(None, |open, line| fence_step(open, line.trim_end()).0)
