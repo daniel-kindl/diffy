@@ -43,6 +43,14 @@ SCENARIO = r"""
     catch (e) { results.push({ name, ok: false, detail: 'threw ' + e }); }
   };
   // Poll until cond() is true or the time is up; true when it became true.
+  // Close the Publish dialog and wait for its close event: the page resets
+  // the dialog in that event, after close() returns.
+  const closePublish = () => new Promise((resolve) => {
+    if (!$('publish').open) { resolve(true); return; }
+    const t = setTimeout(() => resolve(false), 5000);
+    $('publish').addEventListener('close', () => { clearTimeout(t); setTimeout(() => resolve(true), 0); }, { once: true });
+    $('publish-close').click();
+  });
   const waitFor = async (cond, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(50); } return cond(); };
   const replied = (cmd) => (window.__replied || []).filter((c) => c === cmd).length;
   const called = (cmd) => (window.__calls || []).filter((c) => c[0] === cmd).map((c) => c[1]);
@@ -816,16 +824,17 @@ SCENARIO = r"""
   });
   await step('Request changes needs two presses, and the request has the event, the head and the account', async () => {
     const radio = $('publish-events').querySelector('input[value=request_changes]');
-    radio.click(); await sleep(100);
-    const enabled = !$('publish-send').disabled
-      && $('publish-target').textContent.includes(': Request changes with 2 findings.');
+    radio.click();
+    const enabled = await waitFor(() => !$('publish-send').disabled
+      && $('publish-target').textContent.includes(': Request changes with 2 findings.'));
     const before = called('publish_github_review').length;
-    $('publish-send').click(); await sleep(50);
-    const armed = $('publish-send').textContent === 'Press again to request changes'
-      && $('publish-status').textContent.includes('Nothing is sent until then') && called('publish_github_review').length === before;
-    $('publish-send').click(); await sleep(100); // too fast: ignored
-    const fast = called('publish_github_review').length === before;
-    await sleep(300);
+    $('publish-send').click();
+    const armed = await waitFor(() => $('publish-send').textContent === 'Press again to request changes'
+      && $('publish-status').textContent.includes('Nothing is sent until then')) && called('publish_github_review').length === before;
+    $('publish-send').click(); // too fast (under 300 ms): ignored
+    const fast = called('publish_github_review').length === before && $('publish-send').textContent === 'Press again to request changes';
+    // The second press counts only after the confirm delay of 300 ms.
+    await sleep(350);
     $('publish-send').click();
     await waitFor(() => $('publish-results').children.length === 2);
     const calls = called('publish_github_review');
@@ -833,31 +842,46 @@ SCENARIO = r"""
     const sent = calls.length === before + 1 && a.event === 'request_changes' && a.head === 'b'.repeat(40) && a.account === 'octocat'
       && a.number === 12 && a.findings.map((f) => f.id + ':' + f.digest).join(',') === '7:d7,8:d8'
       && Object.keys(a).sort().join(',') === 'account,event,findings,head,number,project,url';
-    const said = $('publish-results').textContent.includes('Finding 7: published.')
+    const said = await waitFor(() => $('publish-results').textContent.includes('Finding 7: published.')
       && $('publish-results').textContent.includes('Finding 8: unknown')
       && $('publish-status').textContent.includes('publish again and Diffy checks first')
-      && $('publish-send').textContent === 'Publish again';
+      && $('publish-send').textContent === 'Publish again');
     return (enabled && armed && fast && sent && said) || JSON.stringify([enabled, armed, fast, sent, said, a]) + ' / ' + $('publish-status').textContent;
   });
   await step('Comment sends with one press', async () => {
-    $('publish-events').querySelector('input[value=comment]').click(); await sleep(100);
+    $('publish-events').querySelector('input[value=comment]').click();
+    await waitFor(() => $('publish-target').textContent.includes(': Comment with'));
     const before = called('publish_github_review').length;
     $('publish-send').click();
-    await waitFor(() => called('publish_github_review').length === before + 1);
+    const once = await waitFor(() => called('publish_github_review').length === before + 1);
     const a = lastCall('publish_github_review').input;
-    return (a.event === 'comment') || JSON.stringify(a);
+    // The dialog cannot close while a review is sent: wait for the answer.
+    const done = await waitFor(() => !$('publish-status').textContent.includes('Publishing') && $('publish-send').textContent === 'Publish again');
+    return (once && done && a.event === 'comment') || JSON.stringify([once, done, a]);
   });
   await step('your own pull request shows only Comment and says why', async () => {
-    $('publish-close').click(); await sleep(200);
+    const closed = await closePublish();
     window.__ownPr = true;
     $('publish-open').click();
-    await waitFor(() => $('publish-list').children.length === 2);
+    const opened = await waitFor(() => $('publish-list').children.length === 2 && $('publish-events').children.length === 1);
     window.__ownPr = false;
     const radios = [...$('publish-events').querySelectorAll('input[type=radio]')];
     const ok = radios.length === 1 && radios[0].value === 'comment' && !radios[0].checked
       && $('publish-event-note').textContent.includes('your own pull request') && $('publish-send').disabled;
-    $('publish-close').click(); await sleep(200);
-    return ok || radios.map((r) => r.value).join(',') + ' / ' + $('publish-event-note').textContent;
+    await closePublish();
+    return ok || JSON.stringify([closed, opened, radios.map((r) => r.value)]) + ' / ' + $('publish-event-note').textContent;
+  });
+  await step('a finding that Rust would refuse is unchecked and says why', async () => {
+    window.__refused = true;
+    $('publish-open').click();
+    await waitFor(() => $('publish-list').textContent.includes('not published:'));
+    window.__refused = false;
+    const boxes = [...$('publish-list').querySelectorAll('input[type=checkbox]')];
+    const ok = boxes.length === 2 && boxes[0].checked && !boxes[1].checked
+      && $('publish-list').textContent.includes('not published: the note holds a Diffy marker')
+      && $('publish-choice').textContent === '1 finding will be sent.';
+    await closePublish();
+    return ok || boxes.map((b) => b.checked).join(',') + ' / ' + $('publish-list').textContent;
   });
   await step('no token in the page text after a GitHub review', async () => {
     const page = document.body.innerHTML + document.body.innerText;

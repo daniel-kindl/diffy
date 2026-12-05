@@ -297,8 +297,9 @@ fn resolve_checked(
     Ok(resolved)
 }
 
-/// These OneDev commands do not take a GitHub pull request: a GitHub review goes
-/// through `github_publish.rs`. It is refused before anything is read, stored or sent.
+/// Refuse a GitHub pull request in these OneDev commands. A GitHub review goes
+/// through `github_publish.rs`. This check runs before anything is read, stored
+/// or sent.
 fn refuse_github(url: &str) -> Result<(), String> {
     if diffy_providers::github_pulls::is_github(url) {
         return Err(

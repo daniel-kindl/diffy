@@ -248,29 +248,38 @@ def held_enter_github_step(next_step):
     calls = "(window.__calls || []).filter((c) => c[0] === 'publish_github_review').length"
     wait = lambda ms, f: GLib.timeout_add(ms, lambda: f() or False)
 
+    def poll(cond, then, left=100):
+        """Run `then` when the JavaScript `cond` is true; give up after 100 tries of 50 ms."""
+        def got(r):
+            if r == "true" or left <= 0:
+                then()
+            else:
+                wait(50, lambda: poll(cond, then, left - 1))
+        js("String(Boolean(" + cond + "))", got)
+
     def open_pr():
         js("document.getElementById('publish').close(); window.__parsedGithub = true; document.getElementById('prs-open').click()")
-        wait(800, paste)
+        poll("document.getElementById('prs').open", paste)
 
     def paste():
         js("document.getElementById('prs-address').value = 'https://github.com/octo-org/app/pull/12'; document.getElementById('prs-url-form').requestSubmit()")
-        wait(1800, open_dialog)
+        poll("!document.getElementById('prs').open && !document.getElementById('publish-open').hidden && document.getElementById('rev-status').textContent.includes('#12')", open_dialog)
 
     def open_dialog():
         js("document.getElementById('publish-open').click()")
-        wait(900, choose)
+        poll("document.querySelector('#publish-events input[value=approve]')", choose)
 
     def choose():
-        js("document.querySelector('#publish-events input[value=approve]').click(); document.getElementById('publish-send').focus(); document.activeElement.id")
-        wait(200, hold)
+        js("document.querySelector('#publish-events input[value=approve]').click(); document.getElementById('publish-send').focus()")
+        poll("!document.getElementById('publish-send').disabled && document.activeElement.id === 'publish-send'", hold)
 
     def hold():
-        key_event(Gdk.EventType.KEY_PRESS, Gdk.KEY_Return)
-        wait(500, lambda: repeat(0))
+        key_event(Gdk.EventType.KEY_PRESS, Gdk.KEY_Return)          # the first press arms
+        wait(500, lambda: repeat(0))                                 # the repeats start after a delay
 
     def repeat(n):
         if n < 15:
-            key_event(Gdk.EventType.KEY_PRESS, Gdk.KEY_Return)
+            key_event(Gdk.EventType.KEY_PRESS, Gdk.KEY_Return)       # no release: a held key
             wait(33, lambda: repeat(n + 1))
         else:
             key_event(Gdk.EventType.KEY_RELEASE, Gdk.KEY_Return)
@@ -288,7 +297,6 @@ def held_enter_github_step(next_step):
         next_step()
 
     open_pr()
-
 
 steps = [
     check("F3 goes to the first change and the live region names it", Gdk.KEY_F3, 0, lambda s: s["line"] == "20" and not s["find"] and s["caret"] == "Head, line 20, modified"),

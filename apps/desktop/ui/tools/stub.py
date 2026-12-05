@@ -117,6 +117,8 @@ def make_stub(theme=""):
       if (cmd === 'preview_onedev_publication' && window.__notReviewer) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.review = { can_review: false, status: 'none', reason: 'you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer' }; return p; }
       if (cmd === 'review_onedev_pull_request' && window.__reviewResult) return window.__reviewResult;
       // window.__ownPr: the signed-in account wrote the GitHub pull request: only Comment.
+      // window.__refused: Rust would refuse finding 8 of the GitHub preview.
+      if (cmd === 'preview_github_review' && window.__refused) { const p = JSON.parse(JSON.stringify(data.preview_github_review)); p.findings[1].place = 'unsupported'; p.findings[1].place_text = 'not published: the note holds a Diffy marker (<!-- diffy:), which is kept for published findings: remove it'; return p; }
       if (cmd === 'preview_github_review' && window.__ownPr) return { ...data.preview_github_review, own_pull_request: true, events: ['comment'] };
       // window.__carried: finding 8 of the preview was carried from earlier commits (O-05) and is outdated.
       if (cmd === 'preview_onedev_publication' && window.__carried) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.findings[1].carried = true; p.findings[1].outdated = true; return p; }
