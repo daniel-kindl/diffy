@@ -103,6 +103,8 @@ def make_stub(theme=""):
       if (cmd === 'select_github_account') return data.list_github_accounts.map((a) => ({ ...a, selected: a.user_id === args.input.user_id }));
       if (cmd === 'check_github_account') { const a = data.list_github_accounts.find((x) => x.user_id === args.input.user_id); return { ...a, selected: true, signed_in: false }; }
       // window.__cancelLate: the sign-in had finished before the cancel.
+      // window.__cancelFailed: the save failed and the store kept the token (#438).
+      if (cmd === 'cancel_github_sign_in' && window.__cancelFailed) return { outcome: 'failed', error: 'the account could not be saved in the database, and the credential store did not take back the new token. The entry github:3 can hold it: sign in again, or delete the entry in the credential store' };
       if (cmd === 'cancel_github_sign_in') return { outcome: window.__cancelLate ? 'signed_in' : 'stopped' };
       if (cmd === 'remove_github_account') return data.list_github_accounts.filter((a) => a.user_id !== args.input.user_id);
       if (cmd === 'parse_onedev_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };

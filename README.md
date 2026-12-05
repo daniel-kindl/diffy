@@ -107,7 +107,7 @@ The **GitHub** part of **Servers** signs you in to GitHub with the device flow. 
 
 1. Press **Sign in to GitHub**. Diffy shows a code and the address `https://github.com/login/device`. The address is text, not a link: open it in your browser. **Copy code** copies the code.
 2. Type the code on GitHub and authorize Diffy. Diffy asks for the scope `repo`.
-3. Diffy waits for GitHub and then shows the account as selected. **Cancel sign-in**, or closing the dialog, stops the wait. Then nothing is stored.
+3. Diffy waits for GitHub and then shows the account as selected. **Cancel sign-in**, or closing the dialog, stops the wait. Then nothing is stored. If the sign-in had already finished, Diffy says that the account is signed in. If the sign-in had already stopped with an error, Diffy shows that error. For example, the error can name an entry `github:<user ID>` that still holds the token: then sign in again, or delete that entry in the credential store.
 
 Rules:
 

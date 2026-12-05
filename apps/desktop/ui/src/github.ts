@@ -60,14 +60,22 @@ export function signInMessage(error: unknown, cancelled: boolean): string {
 /** What a cancel did (from Rust). It speaks only about the sign-in that the
  * page named by its number. */
 export interface CancelOutcome {
-  outcome: "stopped" | "signed_in" | "unknown";
+  outcome: "stopped" | "signed_in" | "failed" | "unknown";
+  /** Only for `failed`: the error of the finish. It can name the entry
+   * `github:<id>` that still holds the token. */
+  error?: string;
 }
 
-/** The line after a cancel. `unknown` makes no claim about a save. */
-export function cancelMessage(outcome: CancelOutcome["outcome"]): string {
+/** The line after a cancel. `unknown` makes no claim about a save. `failed`
+ * shows the finish error, because the page drops the finish answer after a
+ * cancel. */
+export function cancelMessage(outcome: CancelOutcome["outcome"], error?: string): string {
   if (outcome === "signed_in") {
     return "The sign-in had already finished before the cancel: the account is signed in and selected.";
   }
-  if (outcome === "unknown") return "Sign-in cancelled.";
+  if (outcome === "failed" && error) {
+    return `The sign-in had already stopped before the cancel: ${error.replace(/\.$/, "")}.`;
+  }
+  if (outcome === "unknown" || outcome === "failed") return "Sign-in cancelled.";
   return signInMessage(null, true);
 }
