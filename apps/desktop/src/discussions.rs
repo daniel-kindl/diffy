@@ -125,9 +125,52 @@ pub struct LastRead {
     pub(crate) entries: HashMap<String, Entry>,
 }
 
-/// The last read, kept for the writes.
+/// The number of the newest read that started, and the read kept for the
+/// writes.
 #[derive(Default)]
-pub struct Discussions(pub Mutex<Option<LastRead>>);
+struct Kept {
+    started: u64,
+    last: Option<LastRead>,
+}
+
+/// The last read, kept for the writes. Reads can overlap, because Refresh
+/// stays on while a read runs. Each read gets a number when it starts, and
+/// only the answer of the newest read that started is kept. So an older read
+/// that finishes last cannot replace a newer read.
+#[derive(Default)]
+pub struct Discussions(Mutex<Kept>);
+
+impl Discussions {
+    /// Start a read and return its number. The kept read is dropped: a write
+    /// while this read runs, or after it fails, has no read to check against
+    /// and is refused.
+    pub(crate) fn start(&self) -> u64 {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        kept.started += 1;
+        kept.last = None;
+        kept.started
+    }
+
+    /// Keep the answer of read `number` if no newer read started. Returns
+    /// `true` when the answer is kept.
+    pub(crate) fn finish(&self, number: u64, last: LastRead) -> bool {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.started != number {
+            return false;
+        }
+        kept.last = Some(last);
+        true
+    }
+
+    /// The kept read that the writes check against.
+    pub(crate) fn last(&self) -> Option<LastRead> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last
+            .clone()
+    }
+}
 
 /// The text of an answer that Diffy cannot use. It never holds the token.
 pub(crate) fn answer_message(e: AnswerError, account: &GithubAccount, token: &str) -> String {
@@ -413,11 +456,9 @@ pub async fn pull_request_discussions(
 ) -> Result<DiscussionsDto, String> {
     use tauri::Manager;
     let path = db_path(&db)?;
-    // The last read is dropped first: a write while this read runs, or after
-    // it fails, has no read to check against and is refused.
-    if let Ok(mut kept) = app.state::<Discussions>().0.lock() {
-        *kept = None;
-    }
+    // The kept read is dropped first. Only the answer of the newest read is
+    // kept, also when an older read finishes last.
+    let number = app.state::<Discussions>().start();
     tauri::async_runtime::spawn_blocking(move || {
         let open = open_comparison(&app)?;
         let store = native_store()?;
@@ -429,9 +470,7 @@ pub async fn pull_request_discussions(
             &store,
             &Endpoints::production(),
         )?;
-        if let Ok(mut kept) = app.state::<Discussions>().0.lock() {
-            *kept = Some(last);
-        }
+        app.state::<Discussions>().finish(number, last);
         Ok(dto)
     })
     .await
@@ -782,11 +821,7 @@ pub fn set_resolved_in(
 /// The last read that the writes check against.
 fn kept(app: &tauri::AppHandle) -> Option<LastRead> {
     use tauri::Manager;
-    app.state::<Discussions>()
-        .0
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
+    app.state::<Discussions>().last()
 }
 
 fn native_store() -> Result<diffy_remote::KeyringStore, String> {
@@ -1876,6 +1911,63 @@ pub(crate) mod tests {
                 .outcome,
             "done"
         );
+    }
+
+    #[test]
+    fn only_the_newest_of_two_overlapping_reads_is_kept() {
+        let (w, last, g) = read_then(&[(REPLIES, Some((201, "{}".into())))]);
+        // The older read is of the comparison before a new commit.
+        let mut stale = last.clone();
+        stale.head = w.old.clone();
+        let kept = Discussions::default();
+        // A first read finishes and is kept.
+        let first = kept.start();
+        assert!(kept.finish(first, last.clone()));
+        assert_eq!(kept.last(), Some(last.clone()));
+        let older = kept.start();
+        let newer = kept.start();
+        // A read that starts drops the kept read, so a write while it runs
+        // is refused.
+        assert_eq!(kept.last(), None);
+        let e = reply_in(
+            &w.db,
+            kept.last().as_ref(),
+            &w.open,
+            &reply(ROOT, "x"),
+            &g,
+            &w.store,
+            &Endpoints::production(),
+        )
+        .unwrap_err();
+        assert!(e.contains("refresh the discussions"), "{e}");
+        // The newer read finishes first, and the older read finishes last.
+        assert!(kept.finish(newer, last.clone()));
+        assert!(!kept.finish(older, stale));
+        assert_eq!(kept.last(), Some(last));
+        // A write still works against the newer read.
+        let r = reply_in(
+            &w.db,
+            kept.last().as_ref(),
+            &w.open,
+            &reply(ROOT, "x"),
+            &g,
+            &w.store,
+            &Endpoints::production(),
+        )
+        .unwrap();
+        assert_eq!(r.outcome, "done");
+        assert_eq!(posts(&g, REPLIES).len(), 1);
+    }
+
+    #[test]
+    fn an_older_read_is_not_kept_after_a_newer_read_failed() {
+        let (_, last, _) = read_then(&[]);
+        let kept = Discussions::default();
+        let older = kept.start();
+        // The newer read starts and fails, so it keeps nothing.
+        let _newer = kept.start();
+        assert!(!kept.finish(older, last));
+        assert_eq!(kept.last(), None);
     }
 
     #[test]
