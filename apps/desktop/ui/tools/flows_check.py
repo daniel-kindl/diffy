@@ -729,13 +729,15 @@ SCENARIO = r"""
       && $('discussions-status').textContent.includes('3 discussions on github.com/octo-org/app #12, read as octocat');
     return ok || JSON.stringify(c) + ' / ' + items.length + ' / ' + (first && first.innerHTML) + ' / ' + $('discussions-status').textContent;
   });
-  await step('Go to lines opens the file and reveals the line', async () => {
+  await step('Go to lines opens the file and marks the line of the discussion', async () => {
     const item = $('discussions-list').querySelector('li[data-id="PRRC_a"]');
-    const go = [...item.querySelectorAll('button')].find((b) => b.textContent === 'Go to lines');
-    go.click(); await sleep(1500);
+    const go = item.querySelector('button[data-goto]');
+    const opens = called('open_repository_file').length;
+    go.click();
+    const marked = () => [...document.querySelectorAll('#right .line-numbers.diffy-discussion')].map((e) => e.textContent.trim());
+    await waitFor(() => called('open_repository_file').length > opens && marked().length > 0);
     const o = lastCall('open_repository_file');
-    const marked = document.querySelectorAll('#right .line-numbers.diffy-discussion').length;
-    return (o && o.path === 'src/main.rs' && marked >= 1) || JSON.stringify(o) + ' / marks ' + marked;
+    return (o && o.path === 'src/main.rs' && marked().join(',') === '20') || JSON.stringify(o) + ' / marks ' + marked().join(',');
   });
   await step('Reply needs two presses, names the target and sends the root id only', async () => {
     const item = $('discussions-list').querySelector('li[data-id="PRRC_a"]');
@@ -743,23 +745,50 @@ SCENARIO = r"""
     await type(text, 'Fixed, thanks.');
     const reply = item.querySelector('button[data-action="reply"]');
     const before = called('reply_to_discussion').length;
-    reply.click(); await sleep(400);
-    const armed = called('reply_to_discussion').length === before && reply.textContent === 'Press again to reply'
+    reply.click();
+    await waitFor(() => reply.textContent === 'Press again to reply');
+    const armed = called('reply_to_discussion').length === before
       && $('discussions-status').textContent.includes('Reply as octocat on github.com/octo-org/app #12, src/main.rs line 20');
-    reply.click(); await sleep(800);
+    // The second press counts only after the confirm delay of 300 ms.
+    await sleep(350);
+    reply.click();
+    await waitFor(() => $('discussions-status').textContent.includes('Replied as octocat'));
     const c = lastCall('reply_to_discussion');
     const sent = called('reply_to_discussion').length === before + 1 && c.input.id === 'PRRC_a' && c.input.text === 'Fixed, thanks.'
       && c.input.pull_request.number === 12 && Object.keys(c.input).sort().join(',') === 'id,pull_request,text'
       && $('discussions-status').textContent.includes('Replied as octocat');
     return (armed && sent) || armed + ' / ' + JSON.stringify(c) + ' / ' + $('discussions-status').textContent;
   });
+  await step('while a write runs, Refresh and Go to lines are off, and its outcome is said', async () => {
+    await waitFor(() => !$('discussions-refresh').disabled && $('discussions-list').querySelector('li[data-id="PRRC_a"]'));
+    const item = $('discussions-list').querySelector('li[data-id="PRRC_a"]');
+    const resolve = item.querySelector('button[data-action="resolve"]');
+    window.__delay = { set_discussion_resolved: 800 };
+    resolve.click();
+    await waitFor(() => resolve.textContent === 'Press again to resolve');
+    await sleep(350);
+    resolve.click();
+    const off = await waitFor(() => $('discussions-refresh').disabled);
+    const goOff = item.querySelector('button[data-goto]').disabled;
+    const reads = called('pull_request_discussions').length;
+    $('discussions-refresh').click();
+    const noRead = called('pull_request_discussions').length === reads;
+    const said = await waitFor(() => $('discussions-status').textContent.includes('Resolved as octocat'));
+    window.__delay = {};
+    const on = await waitFor(() => !$('discussions-refresh').disabled);
+    return (off && goOff && noRead && said && on) || [off, goOff, noRead, said, on, $('discussions-status').textContent].join(' / ');
+  });
   await step('a disabled Resolve says why and sends nothing', async () => {
+    await waitFor(() => $('discussions-list').querySelector('li[data-id="PRRC_c"]'));
     const item = $('discussions-list').querySelector('li[data-id="PRRC_c"]');
     const resolve = item.querySelector('button[data-action="resolve"]');
     const why = $(resolve.getAttribute('aria-describedby'));
     const before = called('set_discussion_resolved').length;
-    resolve.click(); await sleep(400); resolve.click(); await sleep(400);
+    resolve.click();
+    await waitFor(() => $('discussions-status').textContent.includes('does not let octocat resolve'));
+    resolve.click();
     const ok = resolve.getAttribute('aria-disabled') === 'true' && why && why.textContent.includes('GitHub does not let octocat resolve')
+      && $('discussions-status').textContent.includes('does not let octocat resolve')
       && called('set_discussion_resolved').length === before;
     return ok || resolve.outerHTML + ' / ' + (why && why.textContent);
   });

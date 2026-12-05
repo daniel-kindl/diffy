@@ -3059,7 +3059,9 @@ function loadDiscussions(note = ""): void {
     });
 }
 
-discussionsRefresh?.addEventListener("click", () => loadDiscussions());
+discussionsRefresh?.addEventListener("click", () => {
+  if (!discussionWriting) loadDiscussions();
+});
 
 function discussionButton(text: string, onClick: () => void): HTMLButtonElement {
   const b = document.createElement("button");
@@ -3071,7 +3073,7 @@ function discussionButton(text: string, onClick: () => void): HTMLButtonElement 
 
 /** Go to the lines of a discussion: open its file first when another is shown. */
 function goToDiscussion(d: Discussion): void {
-  if (d.start_line === null || d.side === null) return;
+  if (d.start_line === null || d.side === null || discussionWriting) return;
   const line = d.start_line;
   const side = d.side === "base" ? "left" : "right";
   if (unifiedMode && side === "left") {
@@ -3170,7 +3172,10 @@ function discussionItem(reply: DiscussionsReply, d: Discussion, index: number): 
   const actions = document.createElement("div");
   actions.className = "discussion-actions";
   if (d.placement === "lines") {
-    actions.append(discussionButton("Go to lines", () => goToDiscussion(d)));
+    const go = discussionButton("Go to lines", () => goToDiscussion(d));
+    go.dataset["goto"] = "";
+    go.disabled = discussionWriting;
+    actions.append(go);
   }
   const reasonId = `discussion-reason-${index}`;
   const reasons: string[] = [];
@@ -3255,7 +3260,7 @@ function pressDiscussion(
     sayDiscussions(`${target}: press again to send it to GitHub.`);
     return;
   }
-  discussionWriting = true;
+  setDiscussionWriting(true);
   sayDiscussions(`${target}: sending…`);
   const seq = discussionsSeq;
   const call =
@@ -3266,19 +3271,28 @@ function pressDiscussion(
       : invoke<WriteResult>("set_discussion_resolved", {
           input: { pull_request: pr, id: d.id, resolved: action === "resolve" },
         });
+  // The outcome of a write is always said: a write may have changed GitHub,
+  // so a newer read or another pull request must not hide it.
   call
     .then((r) => {
-      if (seq !== discussionsSeq) return;
-      if (action === "reply") text.value = "";
-      sayDiscussions(describeWriteResult(r));
-      loadDiscussions(describeWriteResult(r));
+      if (action === "reply" && text.value === typed) text.value = "";
+      const said = describeWriteResult(r);
+      sayDiscussions(said);
+      if (seq === discussionsSeq && openedPr === pr) loadDiscussions(said);
     })
     .catch((e: unknown) => {
-      if (seq !== discussionsSeq) return;
       button.textContent = discussionActionLabel(action, false);
       sayDiscussions(String(e));
     })
-    .finally(() => {
-      discussionWriting = false;
-    });
+    .finally(() => setDiscussionWriting(false));
+}
+
+/** While a write runs, Refresh and Go to lines are off: a read or a file
+ * change would replace the list that the write belongs to. */
+function setDiscussionWriting(writing: boolean): void {
+  discussionWriting = writing;
+  if (discussionsRefresh) discussionsRefresh.disabled = writing;
+  for (const b of discussionsList?.querySelectorAll<HTMLButtonElement>("button[data-goto]") ?? []) {
+    b.disabled = writing;
+  }
 }
