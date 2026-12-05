@@ -32,6 +32,13 @@ def make_stub(theme=""):
       { url: 'http://lab.example:6610', provider: 'onedev', version: '17.2.4', user: 'bob', signed_in: false, plain_http: true }],
     add_onedev_instance: { url: 'https://new.example', provider: 'onedev', version: '17.2.4', user: 'eve', signed_in: true, plain_http: false },
     remove_instance: null,
+    // The GitHub accounts (G-01). No answer has a token or a device code.
+    list_github_accounts: [
+      { user_id: 1, login: 'octocat', signed_in: true, selected: true },
+      { user_id: 2, login: 'hubot', signed_in: true, selected: false }],
+    start_github_sign_in: { user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device', expires_in: 900 },
+    finish_github_sign_in: { user_id: 3, login: 'mona', signed_in: true, selected: true },
+    cancel_github_sign_in: null,
     parse_onedev_pull_request_url: { url: 'https://onedev.example', project: 'team/app', number: 5 },
     onedev_pull_request_revisions: { base: 'a'.repeat(40), head: 'b'.repeat(40) },
     list_onedev_pull_requests: [
@@ -93,11 +100,15 @@ def make_stub(theme=""):
       if (cmd === 'review_findings' && window.__carriedFindings) return { review_key: 1, findings: [{ id: 0, path: 'src/main.rs', start_line: 3, end_line: 3, severity: 'major', category: 'correctness', notes: 'carried', resolved: false, carried: true, outdated: true }] };
       // window.__carryOffer: the offer to carry the findings of the last review (Q94).
       if (cmd === 'pull_request_carry_offer' && window.__carryOffer) return window.__carryOffer;
+      // Select marks the account selected; the check then says that it is signed out.
+      if (cmd === 'select_github_account') return data.list_github_accounts.map((a) => ({ ...a, selected: a.user_id === args.input.user_id }));
+      if (cmd === 'check_github_account') { const a = data.list_github_accounts.find((x) => x.user_id === args.input.user_id); return { ...a, selected: true, signed_in: false }; }
+      if (cmd === 'remove_github_account') return data.list_github_accounts.filter((a) => a.user_id !== args.input.user_id);
       if (cmd === 'parse_onedev_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };
-        if (cmd === 'list_sessions' || cmd === 'list_profiles' || cmd === 'list_instances' || cmd === 'list_onedev_pull_requests') return [];
+        if (cmd === 'list_sessions' || cmd === 'list_profiles' || cmd === 'list_instances' || cmd === 'list_github_accounts' || cmd === 'list_onedev_pull_requests') return [];
         if (cmd === 'review_overview') return { files_total: 0, files_reviewed: 0, findings_total: 0, findings_unresolved: 0, blockers_unresolved: 0, outdated: 0, progress_percent: 0 };
       }
       if (window.__big && cmd === 'current_comparison') {

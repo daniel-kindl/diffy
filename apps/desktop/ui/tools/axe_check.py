@@ -40,6 +40,7 @@ STATES = [
     ("paste dialog", "document.getElementById('paste').showModal();"),
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
     ("servers dialog", "document.getElementById('servers-open').click();"),
+    ("github sign-in code shown", "window.__delay = { finish_github_sign_in: 600000 }; document.getElementById('servers-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('github-sign-in').click(); await new Promise((r) => setTimeout(r, 800));"),
     ("pull requests dialog", "document.getElementById('prs-open').click();"),
     ("pull requests listed", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800));"),
     ("publish dialog", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-list').querySelector('button').click(); await new Promise((r) => setTimeout(r, 1500)); document.getElementById('publish-open').click(); await new Promise((r) => setTimeout(r, 800));"),

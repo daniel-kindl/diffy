@@ -6,8 +6,8 @@ events: the controls here are plain buttons, inputs and selects, not Monaco) and
 checks what the page shows after each step: the context lines and the profile settings, the tabs, a live refresh (selected file, ticked finding, scroll), the file list with its folders, search,
 filters and the generated files box, opening a file, Pause live, the view and context toggles, the ignore
 blank lines box, the go to line dialog, marking a file reviewed, adding a finding,
-saving and renaming a session, saving and applying a profile, the Open files button, the paste dialog and
-the revision form. The stub records what the page asked for (window.__calls). It exits with 1 when a
+saving and renaming a session, saving and applying a profile, the Open files button, the paste dialog,
+the GitHub sign-in and accounts, and the revision form. The stub records what the page asked for (window.__calls). It exits with 1 when a
 step fails. The keyboard and the editor selection have their own tools
 (keys_check.py, memory_check.py).
 
@@ -320,6 +320,68 @@ SCENARIO = r"""
     await type($('servers-token'), 'tok-typed');
     $('servers-close').click(); await sleep(400);
     return (!$('servers').open && $('servers-token').value === '') || 'open: ' + $('servers').open + ' token: ' + $('servers-token').value;
+  });
+  await step('the servers dialog lists the GitHub accounts', async () => {
+    $('servers-open').click(); await sleep(800);
+    const text = $('github-list').textContent;
+    return (text.includes('octocat: selected, signed in') && text.includes('hubot: signed in')) || text;
+  });
+  await step('sign-in shows the code and URL', async () => {
+    window.__delay = { finish_github_sign_in: 1500 };
+    $('github-sign-in').click(); await sleep(600);
+    const code = $('github-user-code');
+    const ok = !$('github-code').hidden && code.textContent === 'WDJB-MJHT'
+      && $('github-url').textContent === 'https://github.com/login/device'
+      && document.activeElement === code && called('finish_github_sign_in').length === 1
+      && $('github-status').textContent.includes('Waiting');
+    return ok || [$('github-code').hidden, code.textContent, $('github-url').textContent, document.activeElement && document.activeElement.id, $('github-status').textContent].join(' / ');
+  });
+  await step('cancel calls cancel and clears the code', async () => {
+    $('github-cancel').click();
+    // The finish answer comes after the cancel and must change nothing.
+    await sleep(2000);
+    window.__delay = {};
+    const ok = called('cancel_github_sign_in').length === 1 && $('github-code').hidden
+      && $('github-user-code').textContent === '' && $('github-status').textContent.includes('cancelled')
+      && document.activeElement === $('github-sign-in') && !$('github-list').textContent.includes('mona');
+    return ok || [called('cancel_github_sign_in').length, $('github-code').hidden, $('github-status').textContent, document.activeElement && document.activeElement.id].join(' / ');
+  });
+  await step('a sign-in that works shows the account', async () => {
+    const lists = called('list_github_accounts').length;
+    $('github-sign-in').click(); await sleep(1000);
+    const ok = $('github-code').hidden && $('github-status').textContent.includes('Signed in as mona')
+      && called('list_github_accounts').length > lists;
+    return ok || [$('github-code').hidden, $('github-status').textContent].join(' / ');
+  });
+  await step('select sends the user id', async () => {
+    const b = [...$('github-list').querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === 'Select hubot');
+    if (!b) return 'no Select button for hubot';
+    b.click(); await sleep(1000);
+    const s = lastCall('select_github_account'); const c = lastCall('check_github_account');
+    const ok = s && s.input.user_id === 2 && c && c.input.user_id === 2
+      && $('github-status').textContent.includes('hubot is signed out: sign in again')
+      && $('github-list').textContent.includes('hubot: selected, signed out');
+    return ok || JSON.stringify([s, c]) + ' / ' + $('github-status').textContent + ' / ' + $('github-list').textContent;
+  });
+  await step('Remove of an account needs a second click', async () => {
+    const button = () => [...$('github-list').querySelectorAll('button')].find((x) => /^(Remove|Click again to remove) octocat$/.test(x.getAttribute('aria-label') || ''));
+    button().click(); await sleep(500);
+    const early = called('remove_github_account').length;
+    button().click(); await sleep(800);
+    const c = lastCall('remove_github_account');
+    return (early === 0 && c && c.input.user_id === 1 && $('github-status').textContent.includes('Removed octocat')) || early + ' ' + JSON.stringify(c) + ' ' + $('github-status').textContent;
+  });
+  await step('closing the dialog cancels a sign-in that waits', async () => {
+    window.__delay = { finish_github_sign_in: 1500 };
+    const before = called('cancel_github_sign_in').length;
+    $('github-sign-in').click(); await sleep(500);
+    $('servers-close').click(); await sleep(2000);
+    window.__delay = {};
+    return (called('cancel_github_sign_in').length === before + 1 && !$('servers').open && $('github-code').hidden) || called('cancel_github_sign_in').length + ' ' + $('servers').open;
+  });
+  await step('the page text has no token', async () => {
+    const page = document.body.innerHTML + document.body.innerText;
+    return (!page.includes('gho_') && !page.includes('device_code') && !page.includes('dc_')) || 'a token or a device code is in the page';
   });
   await step('the pull requests dialog lists the servers and asks for the project first', async () => {
     $('prs-open').click(); await sleep(800);

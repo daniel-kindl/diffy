@@ -26,6 +26,16 @@ import { renameText, type RenameOutcome } from "./revisionText";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import {
+  describeAccount,
+  expiryText,
+  formatUserCode,
+  GITHUB_DEVICE_URL,
+  signInMessage,
+  verificationUrlIsGithub,
+  type GithubAccount,
+  type SignInStart,
+} from "./github";
+import {
   addProblem,
   addressProblem,
   describeCarried,
@@ -1684,12 +1694,16 @@ serversOpen?.addEventListener("click", () => {
   serversDialog?.showModal();
   serversUrl?.focus();
   void refreshServers();
+  void refreshGithub();
 });
 serversClose?.addEventListener("click", () => serversDialog?.close());
 serversDialog?.addEventListener("close", () => {
   if (serversToken) serversToken.value = "";
   if (serversHttp) serversHttp.checked = false;
   serverRemoveConfirm.disarm();
+  githubRemoveConfirm.disarm();
+  // A sign-in must not go on where the person cannot see it.
+  if (githubWaiting) cancelGithubSignIn(false);
   serversOpen?.focus();
 });
 document.getElementById("servers-form")?.addEventListener("submit", (event) => {
@@ -1722,6 +1736,212 @@ document.getElementById("servers-form")?.addEventListener("submit", (event) => {
       setServersBusy(false);
       serversToken?.focus();
     });
+});
+
+// The GitHub accounts and the sign-in with the device flow (G-01). Rust keeps
+// the token and the device code. The page shows the user code and the address
+// as text. The address is not a link: a link would open in this window, and
+// the window has no permission to open the browser.
+const githubList = document.getElementById("github-list");
+const githubEmpty = document.getElementById("github-empty");
+const githubSignIn = document.getElementById("github-sign-in") as HTMLButtonElement | null;
+const githubCode = document.getElementById("github-code");
+const githubUrl = document.getElementById("github-url");
+const githubExpiry = document.getElementById("github-expiry");
+const githubUserCode = document.getElementById("github-user-code");
+const githubCopy = document.getElementById("github-copy") as HTMLButtonElement | null;
+const githubCancel = document.getElementById("github-cancel") as HTMLButtonElement | null;
+const githubStatus = document.getElementById("github-status");
+const githubRemoveConfirm = new Confirm();
+let githubShown: GithubAccount[] = [];
+let githubListSeq = 0;
+// Each sign-in has a number. A cancel adds one, so a late answer of an
+// earlier sign-in changes nothing.
+let githubSignInSeq = 0;
+// A sign-in started and did not end yet.
+let githubWaiting = false;
+let githubBusy = false;
+
+function sayGithub(text: string): void {
+  if (githubStatus) githubStatus.textContent = text;
+}
+
+function hideGithubCode(): void {
+  if (githubCode) githubCode.hidden = true;
+  if (githubUserCode) githubUserCode.textContent = "";
+  if (githubUrl) githubUrl.textContent = "";
+  if (githubExpiry) githubExpiry.textContent = "";
+  if (githubSignIn) githubSignIn.disabled = false;
+  githubWaiting = false;
+}
+
+function accountButton(text: string, label: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.setAttribute("aria-label", label);
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/** Draw the accounts. `focusRemove` gives the focus to the Remove button of
+ * that account again: the list is built anew, and the focus would be lost. */
+function drawGithub(focusRemove?: number): void {
+  if (!githubList) return;
+  githubList.replaceChildren();
+  githubEmpty?.toggleAttribute("hidden", githubShown.length > 0);
+  githubShown.forEach((account, index) => {
+    const item = document.createElement("li");
+    const name = document.createElement("strong");
+    name.textContent = account.login;
+    item.append(name);
+    if (!account.selected) {
+      item.append(
+        " ",
+        accountButton("Select", `Select ${account.login}`, () => selectGithub(index)),
+      );
+    }
+    const removeText = githubRemoveConfirm.armedId === index ? "Click again to remove" : "Remove";
+    const remove = accountButton(removeText, `${removeText} ${account.login}`, () =>
+      removeGithub(index),
+    );
+    remove.dataset.remove = String(index);
+    item.append(" ", remove);
+    const about = document.createElement("span");
+    about.className = "server-note";
+    about.textContent = describeAccount(account);
+    item.append(about);
+    githubList.append(item);
+  });
+  if (focusRemove !== undefined) {
+    githubList.querySelector<HTMLButtonElement>(`button[data-remove="${focusRemove}"]`)?.focus();
+  }
+}
+
+function refreshGithub(): Promise<void> {
+  const seq = ++githubListSeq;
+  return invoke<GithubAccount[]>("list_github_accounts")
+    .then((list) => {
+      if (seq !== githubListSeq) return;
+      githubShown = list;
+      githubRemoveConfirm.disarm();
+      drawGithub();
+    })
+    .catch((e) => sayGithub(String(e)));
+}
+
+/** Select an account, then ask GitHub whether its token still works. */
+function selectGithub(index: number): void {
+  const account = githubShown[index];
+  if (!account || githubBusy) return;
+  githubBusy = true;
+  const userId = account.user_id;
+  githubListSeq++;
+  invoke<GithubAccount[]>("select_github_account", { input: { user_id: userId } })
+    .then((list) => {
+      githubShown = list;
+      githubRemoveConfirm.disarm();
+      drawGithub(list.findIndex((a) => a.user_id === userId));
+      sayGithub(`Selected ${account.login}. Checking the account on GitHub…`);
+      return invoke<GithubAccount>("check_github_account", { input: { user_id: userId } }).then(
+        (checked) => {
+          githubShown = githubShown.map((a) => (a.user_id === userId ? checked : a));
+          drawGithub(githubShown.findIndex((a) => a.user_id === userId));
+          sayGithub(
+            checked.signed_in
+              ? `Selected ${checked.login}.`
+              : `${checked.login} is signed out: sign in again.`,
+          );
+        },
+        (e) => sayGithub(`Selected ${account.login}. The check did not work: ${String(e)}`),
+      );
+    })
+    .catch((e) => sayGithub(String(e)))
+    .finally(() => {
+      githubBusy = false;
+    });
+}
+
+function removeGithub(index: number): void {
+  const account = githubShown[index];
+  if (!account || githubBusy) return;
+  const press = githubRemoveConfirm.press(index, performance.now());
+  if (press !== "confirm") {
+    drawGithub(index);
+    if (press === "arm") {
+      sayGithub(`Click Remove again to remove ${account.login} and its token.`);
+    }
+    return;
+  }
+  githubBusy = true;
+  githubListSeq++;
+  invoke<GithubAccount[]>("remove_github_account", { input: { user_id: account.user_id } })
+    .then((list) => {
+      githubShown = list;
+      githubRemoveConfirm.disarm();
+      drawGithub(list.length > 0 ? 0 : undefined);
+      if (list.length === 0) githubSignIn?.focus();
+      sayGithub(`Removed ${account.login} and its token.`);
+    })
+    .catch((e) => sayGithub(String(e)))
+    .finally(() => {
+      githubBusy = false;
+    });
+}
+
+function cancelGithubSignIn(focus: boolean): void {
+  githubSignInSeq++;
+  invoke("cancel_github_sign_in").catch(() => undefined);
+  hideGithubCode();
+  sayGithub(signInMessage(null, true));
+  if (focus) githubSignIn?.focus();
+}
+
+githubSignIn?.addEventListener("click", () => {
+  if (githubWaiting) return;
+  const seq = ++githubSignInSeq;
+  const current = () => seq === githubSignInSeq;
+  githubWaiting = true;
+  githubSignIn.disabled = true;
+  sayGithub("Asking GitHub for a code…");
+  invoke<SignInStart>("start_github_sign_in")
+    .then((start) => {
+      if (!current()) return;
+      if (githubUserCode) githubUserCode.textContent = formatUserCode(start.user_code);
+      if (githubUrl) {
+        githubUrl.textContent = verificationUrlIsGithub(start.verification_uri)
+          ? start.verification_uri
+          : GITHUB_DEVICE_URL;
+      }
+      if (githubExpiry) githubExpiry.textContent = expiryText(start.expires_in);
+      if (githubCode) githubCode.hidden = false;
+      githubUserCode?.focus();
+      sayGithub("Waiting for you to authorize Diffy on GitHub…");
+      return invoke<GithubAccount>("finish_github_sign_in").then((account) => {
+        if (!current()) return;
+        hideGithubCode();
+        sayGithub(`Signed in as ${account.login}. The account is selected.`);
+        githubSignIn.focus();
+        return refreshGithub();
+      });
+    })
+    .catch((e) => {
+      if (!current()) return;
+      hideGithubCode();
+      sayGithub(signInMessage(e, false));
+      githubSignIn.focus();
+    });
+});
+githubCancel?.addEventListener("click", () => cancelGithubSignIn(true));
+githubCopy?.addEventListener("click", () => {
+  const code = githubUserCode?.textContent ?? "";
+  const write = navigator.clipboard
+    ? navigator.clipboard.writeText(code)
+    : Promise.reject(new Error("no clipboard"));
+  write.then(
+    () => sayGithub("Copied the code. Waiting for you to authorize Diffy on GitHub…"),
+    () => sayGithub("The code could not be copied: select it and copy it."),
+  );
 });
 
 // The pull requests of a project on a server that was added (O-02). Rust

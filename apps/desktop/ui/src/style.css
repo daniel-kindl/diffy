@@ -326,6 +326,26 @@ dialog textarea {
 #servers-list .server-note {
   display: block;
 }
+/* The GitHub accounts, as the servers list. The user code is large and in a
+   fixed-width font, so the person can read it and type it on GitHub. */
+#github-list {
+  padding-left: 1.2rem;
+}
+#github-list li {
+  margin: 8px 0;
+}
+#github-list .server-note {
+  display: block;
+}
+#github-user-code {
+  font-size: 1.4em;
+  letter-spacing: 0.1em;
+  padding: 2px 6px;
+  border: 1px solid var(--s-border);
+}
+#github-url {
+  overflow-wrap: anywhere;
+}
 #prs-list {
   padding-left: 1.2rem;
 }
