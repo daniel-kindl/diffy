@@ -158,10 +158,17 @@ pub fn start_in(
     store
         .load(&CredentialKey::github(0))
         .map_err(store_message)?;
-    let mine = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
-    if let Ok(mut p) = state.pending.lock() {
+    // The new number is taken inside the lock. A save that holds the lock
+    // then ends before this start counts, so a cancel that was sent for the
+    // saved sign-in still finds it (see cancel_in).
+    let mine = {
+        let mut p = state
+            .pending
+            .lock()
+            .map_err(|_| "the sign-in state is locked".to_owned())?;
         *p = None;
-    }
+        state.generation.fetch_add(1, Ordering::SeqCst) + 1
+    };
     let r = transport
         .post_form(&endpoints.device_code_url(), &code_request())
         .map_err(unreachable)?;
@@ -191,11 +198,21 @@ pub fn start_in(
 /// It waits while a token is being saved. Then it says whether that sign-in
 /// had already finished, so the page tells the truth.
 pub fn cancel_in(state: &SignIn) -> CancelDto {
+    // The sign-in to cancel is the one that is current now, before the wait.
+    // A start that comes during the wait does not change it.
+    let target = state.generation.load(Ordering::SeqCst);
     let mut pending = state.pending.lock().unwrap_or_else(|e| e.into_inner());
-    let current = state.generation.fetch_add(1, Ordering::SeqCst);
-    *pending = None;
+    // Stop the target only. A newer start already made it stale, and the
+    // newer sign-in goes on.
+    let _ =
+        state
+            .generation
+            .compare_exchange(target, target + 1, Ordering::SeqCst, Ordering::SeqCst);
+    if pending.as_ref().is_some_and(|p| p.generation == target) {
+        *pending = None;
+    }
     CancelDto {
-        already_signed_in: current != 0 && state.saved.load(Ordering::SeqCst) == current,
+        already_signed_in: target != 0 && state.saved.load(Ordering::SeqCst) == target,
     }
 }
 
@@ -1070,6 +1087,48 @@ mod tests {
         assert_eq!(stored, listed);
         assert!(said.already_signed_in, "the save that started finishes");
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn a_new_start_during_the_save_does_not_hide_the_save_from_the_cancel() {
+        // The save holds the lock. Then a new start and the cancel of the
+        // first sign-in both come. The cancel must still say that the first
+        // sign-in was saved, and the new start must go on.
+        let (_d, path) = db();
+        let s = Hooked::new();
+        let state = Arc::new(SignIn::default());
+        let fake = Arc::new(Fake::signs_in(TOKEN, &user(5, "ada")));
+        *fake.codes.lock().unwrap() =
+            VecDeque::from([code_body("FIRST-CODE"), code_body("SECOND-CODE")]);
+        type Started = std::thread::JoinHandle<Result<StartDto, String>>;
+        type Cancelled = std::thread::JoinHandle<CancelDto>;
+        let threads: Arc<Mutex<Option<(Started, Cancelled)>>> = Arc::new(Mutex::new(None));
+        let (st, f, slot) = (Arc::clone(&state), Arc::clone(&fake), Arc::clone(&threads));
+        *s.on_save.lock().unwrap() = Some(Box::new(move || {
+            if slot.lock().unwrap().is_some() {
+                return;
+            }
+            let (st1, f1) = (Arc::clone(&st), Arc::clone(&f));
+            let start = std::thread::spawn(move || {
+                let (store, _) = store();
+                start_in(&st1, &*f1, &store, &FakeClock::default(), &endpoints())
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            let st2 = Arc::clone(&st);
+            let cancel = std::thread::spawn(move || cancel_in(&st2));
+            std::thread::sleep(Duration::from_millis(100));
+            *slot.lock().unwrap() = Some((start, cancel));
+        }));
+        let clock = FakeClock::default();
+        start_in(&state, &*fake, &s, &clock, &endpoints()).unwrap();
+        let result = finish_in(&path, &state, &*fake, &s, &clock, &endpoints());
+        let (start, cancel) = threads.lock().unwrap().take().unwrap();
+        let said = cancel.join().unwrap();
+        let second = start.join().unwrap();
+        let stored = s.load(&CredentialKey::github(5)).unwrap().is_some();
+        assert!(result.is_ok() && stored, "{result:?}");
+        assert!(said.already_signed_in, "the cancel must report the save");
+        assert_eq!(second.map(|d| d.user_code), Ok("SECOND-CODE".to_owned()));
     }
 
     #[test]
