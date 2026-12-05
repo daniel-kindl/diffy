@@ -36,6 +36,14 @@ pub fn carried_key(review: &RepositoryId, id: FindingId) -> String {
     format!("{}#{}", review.0, id.0)
 }
 
+/// The key of the first finding of the chain: a finding that was carried
+/// before keeps the key of its origin.
+fn origin_key(from: &RepositoryId, f: &Finding) -> String {
+    f.carried_from
+        .clone()
+        .unwrap_or_else(|| carried_key(from, f.id))
+}
+
 /// The new lines of an anchor at the new head, or `None` (outdated).
 fn mapped(anchor: &Anchor, source: &CarrySource) -> Option<(String, std::ops::Range<u32>)> {
     let old = source.old.as_deref()?;
@@ -67,6 +75,17 @@ impl ReviewSession {
                 .is_ok_and(|id| findings.iter().any(|x| x.id == FindingId(id)))
     }
 
+    /// The number of findings of `old` (from the review `from`) that
+    /// `carry_findings` would add to this review. Findings with the same origin
+    /// count one time. This review does not change.
+    pub fn carry_candidates(&self, from: &RepositoryId, old: &[Finding]) -> usize {
+        let mut keys = std::collections::BTreeSet::new();
+        old.iter()
+            .map(|f| origin_key(from, f))
+            .filter(|key| !self.has_copy_of(key) && keys.insert(key.clone()))
+            .count()
+    }
+
     /// Carry the findings `old` of the review `from` into this review, whose head
     /// is `new_head`. `source` reads the files of one finding. A carried finding
     /// keeps the key of its origin. A finding is skipped when this review already
@@ -83,12 +102,7 @@ impl ReviewSession {
     ) -> CarryCounts {
         let mut counts = CarryCounts::default();
         for f in old {
-            // The key of the first finding of the chain: a finding that was
-            // carried before keeps the key of its origin.
-            let key = f
-                .carried_from
-                .clone()
-                .unwrap_or_else(|| carried_key(from, f.id));
+            let key = origin_key(from, f);
             if self.has_copy_of(&key) {
                 counts.skipped += 1;
                 continue;
@@ -402,6 +416,57 @@ mod tests {
         assert_eq!(
             carried_key(&RepositoryId("/r".into()), FindingId(4)),
             "/r#4"
+        );
+    }
+
+    #[test]
+    fn carry_candidates_counts_only_findings_without_a_copy() {
+        let a = RepositoryId(OLD.into());
+        let mut old = old_review(Some("b\nc"));
+        old.add_finding(
+            Anchor {
+                path: "g.txt".into(),
+                revision: "h1".into(),
+                lines: 0..1,
+                text: None,
+            },
+            Severity::Nit,
+            Category::Style,
+            "second".into(),
+        );
+        let mut new = session("h2");
+        assert_eq!(new.carry_candidates(&a, old.findings()), 2);
+        assert_eq!(new.carry_candidates(&a, &[]), 0);
+        // Carry only the first finding: one is left.
+        let same = src(b"a\nb\nc\n", Some("f.txt"), Some(b"a\nb\nc\n"));
+        new.carry_findings(&a, &old.findings()[..1], "h2", |_| same.clone());
+        let before = new.clone();
+        assert_eq!(new.carry_candidates(&a, old.findings()), 1);
+        // Counting does not change the review.
+        assert_eq!(new, before);
+    }
+
+    #[test]
+    fn carry_candidates_is_zero_after_a_carry_and_when_the_head_goes_back() {
+        let a = RepositoryId(OLD.into());
+        let old = old_review(Some("b\nc"));
+        let same = src(b"a\nb\nc\n", Some("f.txt"), Some(b"a\nb\nc\n"));
+        let mut b = session("h2");
+        b.carry_findings(&a, old.findings(), "h2", |_| same.clone());
+        assert_eq!(b.carry_candidates(&a, old.findings()), 0);
+        // B back to A: A is the origin of the finding of B.
+        let back = ReviewSession::from_parts(crate::SessionParts {
+            repository: a.clone(),
+            ..old.to_parts()
+        });
+        assert_eq!(back.carry_candidates(b.repository(), b.findings()), 0);
+        // Two findings of one review with the same origin count one time.
+        let mut twice = b.to_parts();
+        twice.findings.push(twice.findings[0].clone());
+        let twice = ReviewSession::from_parts(twice);
+        assert_eq!(
+            session("h3").carry_candidates(twice.repository(), twice.findings()),
+            1
         );
     }
 }
