@@ -1704,8 +1704,9 @@ serversDialog?.addEventListener("close", () => {
   if (serversHttp) serversHttp.checked = false;
   serverRemoveConfirm.disarm();
   githubRemoveConfirm.disarm();
-  // A sign-in must not go on where the person cannot see it.
-  if (githubWaiting) cancelGithubSignIn(false);
+  // A sign-in must not go on where the person cannot see it. The close event
+  // comes one task late, so a dialog that is open again is left alone.
+  if (githubWaiting && !serversDialog?.open) cancelGithubSignIn(false);
   serversOpen?.focus();
 });
 document.getElementById("servers-form")?.addEventListener("submit", (event) => {
@@ -1894,38 +1895,72 @@ function removeGithub(index: number): void {
     });
 }
 
+// The number of the sign-in that the page shows, from the start answer.
+// `null` while the start still runs.
+let githubSignInId: number | null = null;
+// The start of a sign-in was sent and has not answered yet.
+let githubStarting = false;
+
+function endGithubCancel(): void {
+  githubCancelling = false;
+  githubSignIn?.removeAttribute("aria-disabled");
+}
+
 function cancelGithubSignIn(focus: boolean): void {
+  const id = githubSignInId;
   githubSignInSeq++;
   hideGithubCode();
-  // The button keeps the focus but does nothing until the answer comes.
+  githubSignInId = null;
+  // The button keeps the focus but does nothing until the cancel is done.
   githubCancelling = true;
   githubSignIn?.setAttribute("aria-disabled", "true");
   if (focus) githubSignIn?.focus();
+  if (id === null && !githubStarting) {
+    // Nothing runs: there is nothing to stop and nothing to say.
+    endGithubCancel();
+    return;
+  }
+  if (id === null) {
+    // The start still runs, so no code exists and nothing can be stored. The
+    // start answer cancels that sign-in by its number (see the click handler).
+    sayGithub(cancelMessage("stopped"));
+    return;
+  }
   sayGithub("Cancelling the sign-in…");
-  // Rust waits while a token is being saved, then says whether the sign-in
-  // had already finished.
-  invoke<CancelOutcome>("cancel_github_sign_in")
-    .then((outcome) => {
-      sayGithub(cancelMessage(outcome.already_signed_in));
-      if (outcome.already_signed_in) return refreshGithub();
+  // Rust waits while a token is being saved, then says what happened to
+  // this sign-in only.
+  invoke<CancelOutcome>("cancel_github_sign_in", { input: { sign_in: id } })
+    .then((answer) => {
+      sayGithub(cancelMessage(answer.outcome));
+      if (answer.outcome === "signed_in") return refreshGithub();
     })
     .catch((e) => sayGithub(`The cancel did not work: ${String(e)}`))
-    .finally(() => {
-      githubCancelling = false;
-      githubSignIn?.removeAttribute("aria-disabled");
-    });
+    .finally(endGithubCancel);
 }
 
 githubSignIn?.addEventListener("click", () => {
   if (githubWaiting || githubCancelling) return;
   const seq = ++githubSignInSeq;
   const current = () => seq === githubSignInSeq;
+  // The start answered for this click: from then on its cancel ends the wait.
+  let answered = false;
   githubWaiting = true;
+  githubStarting = true;
+  githubSignInId = null;
   githubSignIn.disabled = true;
   sayGithub("Asking GitHub for a code…");
   invoke<SignInStart>("start_github_sign_in")
     .then((start) => {
-      if (!current()) return;
+      answered = true;
+      githubStarting = false;
+      if (!current()) {
+        // Cancelled while the start ran: stop this sign-in by its number. Its
+        // answer says nothing new, so the line stays as the cancel set it.
+        return invoke("cancel_github_sign_in", { input: { sign_in: start.sign_in } })
+          .catch(() => undefined)
+          .finally(endGithubCancel);
+      }
+      githubSignInId = start.sign_in;
       if (githubUserCode) githubUserCode.textContent = formatUserCode(start.user_code);
       if (githubUrl) {
         githubUrl.textContent = verificationUrlIsGithub(start.verification_uri)
@@ -1936,17 +1971,27 @@ githubSignIn?.addEventListener("click", () => {
       if (githubCode) githubCode.hidden = false;
       githubUserCode?.focus();
       sayGithub("Waiting for you to authorize Diffy on GitHub…");
-      return invoke<GithubAccount>("finish_github_sign_in").then((account) => {
+      return invoke<GithubAccount>("finish_github_sign_in", {
+        input: { sign_in: start.sign_in },
+      }).then((account) => {
         if (!current()) return;
         hideGithubCode();
+        githubSignInId = null;
         sayGithub(`Signed in as ${account.login}. The account is selected.`);
         githubSignIn.focus();
         return refreshGithub();
       });
     })
     .catch((e) => {
-      if (!current()) return;
+      if (!answered) githubStarting = false;
+      if (!current()) {
+        // A start that failed after a cancel has nothing to stop. After a
+        // start answer, the cancel itself ends the wait.
+        if (!answered) endGithubCancel();
+        return;
+      }
       hideGithubCode();
+      githubSignInId = null;
       sayGithub(signInMessage(e, false));
       githubSignIn.focus();
     });

@@ -62,10 +62,11 @@ describe("GitHub accounts text", () => {
     );
   });
 
-  it("says what a cancel did", () => {
-    expect(cancelMessage(false)).toBe("Sign-in cancelled. Nothing was stored.");
-    expect(cancelMessage(true)).toBe(
+  it("says what a cancel did, and claims nothing for an unknown sign-in", () => {
+    expect(cancelMessage("stopped")).toBe("Sign-in cancelled. Nothing was stored.");
+    expect(cancelMessage("signed_in")).toBe(
       "The sign-in had already finished before the cancel: the account is signed in and selected.",
     );
+    expect(cancelMessage("unknown")).toBe("Sign-in cancelled.");
   });
 });

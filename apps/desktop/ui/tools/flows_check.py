@@ -429,6 +429,36 @@ SCENARIO = r"""
     $('servers-close').click();
     return (offDuring && noStart && answered && onAfter) || [offDuring, noStart, answered, onAfter].join(' ');
   });
+  await step('finish and cancel name the sign-in by its number', async () => {
+    const f = lastCall('finish_github_sign_in'); const c = lastCall('cancel_github_sign_in');
+    return (f && f.input.sign_in === 7 && c && c.input.sign_in === 7) || JSON.stringify([f, c]);
+  });
+  await step('closing the dialog while the start runs cancels that sign-in when it answers', async () => {
+    window.__delay = { start_github_sign_in: 800 }; window.__cancelLate = true;
+    $('servers-open').click();
+    await waitFor(() => $('servers').open);
+    const cancels = called('cancel_github_sign_in').length;
+    const finishes = called('finish_github_sign_in').length;
+    const starts = replied('start_github_sign_in');
+    $('github-sign-in').click();
+    await sleep(0);
+    $('servers-close').click();
+    const startDone = await waitFor(() => replied('start_github_sign_in') > starts);
+    const cancelled = await waitFor(() => called('cancel_github_sign_in').length > cancels);
+    await sleep(100);
+    const c = lastCall('cancel_github_sign_in');
+    const noFinish = called('finish_github_sign_in').length === finishes;
+    const text = $('github-status').textContent;
+    window.__delay = {}; window.__cancelLate = false;
+    $('servers-open').click();
+    await waitFor(() => $('servers').open);
+    const again = $('github-status').textContent;
+    const free = await waitFor(() => $('github-sign-in').getAttribute('aria-disabled') !== 'true');
+    $('servers-close').click();
+    const ok = startDone && cancelled && c && c.input.sign_in === 7 && noFinish
+      && !text.includes('already') && !again.includes('already') && free && $('github-code').hidden;
+    return ok || JSON.stringify({ startDone, cancelled, c, noFinish, text, again, free });
+  });
   await step('the page text has no token', async () => {
     const page = document.body.innerHTML + document.body.innerText;
     return (!page.includes('gho_') && !page.includes('device_code') && !page.includes('dc_')) || 'a token or a device code is in the page';

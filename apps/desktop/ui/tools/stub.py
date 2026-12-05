@@ -36,7 +36,7 @@ def make_stub(theme=""):
     list_github_accounts: [
       { user_id: 1, login: 'octocat', signed_in: true, selected: true },
       { user_id: 2, login: 'hubot', signed_in: true, selected: false }],
-    start_github_sign_in: { user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device', expires_in: 900 },
+    start_github_sign_in: { sign_in: 7, user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device', expires_in: 900 },
     finish_github_sign_in: { user_id: 3, login: 'mona', signed_in: true, selected: true },
     parse_onedev_pull_request_url: { url: 'https://onedev.example', project: 'team/app', number: 5 },
     onedev_pull_request_revisions: { base: 'a'.repeat(40), head: 'b'.repeat(40) },
@@ -103,7 +103,7 @@ def make_stub(theme=""):
       if (cmd === 'select_github_account') return data.list_github_accounts.map((a) => ({ ...a, selected: a.user_id === args.input.user_id }));
       if (cmd === 'check_github_account') { const a = data.list_github_accounts.find((x) => x.user_id === args.input.user_id); return { ...a, selected: true, signed_in: false }; }
       // window.__cancelLate: the sign-in had finished before the cancel.
-      if (cmd === 'cancel_github_sign_in') return { already_signed_in: !!window.__cancelLate };
+      if (cmd === 'cancel_github_sign_in') return { outcome: window.__cancelLate ? 'signed_in' : 'stopped' };
       if (cmd === 'remove_github_account') return data.list_github_accounts.filter((a) => a.user_id !== args.input.user_id);
       if (cmd === 'parse_onedev_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };
       if (window.__empty) {

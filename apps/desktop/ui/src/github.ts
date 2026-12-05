@@ -12,6 +12,8 @@ export interface GithubAccount {
 
 /** What Rust gives to start a sign-in. */
 export interface SignInStart {
+  /** The number of this sign-in. Finish and cancel give it back. */
+  sign_in: number;
   user_code: string;
   verification_uri: string;
   expires_in: number;
@@ -55,16 +57,17 @@ export function signInMessage(error: unknown, cancelled: boolean): string {
   return `Sign-in stopped: ${text.replace(/\.$/, "")}.`;
 }
 
-/** What a cancel did (from Rust). */
+/** What a cancel did (from Rust). It speaks only about the sign-in that the
+ * page named by its number. */
 export interface CancelOutcome {
-  /** The sign-in had already finished: the account is saved and selected. */
-  already_signed_in: boolean;
+  outcome: "stopped" | "signed_in" | "unknown";
 }
 
-/** The line after a cancel. Rust says whether the sign-in had already
- * finished, so the line is true in both cases. */
-export function cancelMessage(alreadySignedIn: boolean): string {
-  return alreadySignedIn
-    ? "The sign-in had already finished before the cancel: the account is signed in and selected."
-    : signInMessage(null, true);
+/** The line after a cancel. `unknown` makes no claim about a save. */
+export function cancelMessage(outcome: CancelOutcome["outcome"]): string {
+  if (outcome === "signed_in") {
+    return "The sign-in had already finished before the cancel: the account is signed in and selected.";
+  }
+  if (outcome === "unknown") return "Sign-in cancelled.";
+  return signInMessage(null, true);
 }
