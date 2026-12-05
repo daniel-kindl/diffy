@@ -302,6 +302,8 @@ fn run_app(launch: cli::Launch) {
             remote::parse_pull_request_url,
             remote::pull_request_revisions,
             discussions::pull_request_discussions,
+            discussions::reply_to_discussion,
+            discussions::set_discussion_resolved,
             publish::preview_onedev_publication,
             publish::publish_to_onedev,
             publish::review_onedev_pull_request,

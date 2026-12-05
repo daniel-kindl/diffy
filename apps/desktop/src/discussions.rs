@@ -19,17 +19,21 @@ use diffy_providers::credentials::CredentialStore;
 use diffy_providers::github::{GithubThread, threads};
 use diffy_providers::github_auth::{Endpoints, api_headers};
 use diffy_providers::github_pulls::{CallError, Repository, check_status, is_github};
-use diffy_providers::github_threads::{AnswerError, ReadError, read_comments, read_threads};
+use diffy_providers::github_threads::{
+    AnswerError, ReadError, ThreadNode, parse_set_resolved, parse_thread_node, read_comments,
+    read_threads, reply_body, reply_found, reply_problem, reply_url, set_resolved_request,
+    thread_request,
+};
 use diffy_providers::transport::Transport;
 use diffy_review::placement::{
     NoCommit, OpenPair, Placement, Position, ThreadSide, Unplaced, place,
 };
 use diffy_storage::github_accounts::{self, GithubAccount};
 use rusqlite::Connection;
-use serde::Serialize;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 const ONLY_GITHUB: &str = "Diffy reads discussions only from GitHub pull requests for now";
 
@@ -386,10 +390,7 @@ pub async fn pull_request_discussions(
     let path = db_path(&db)?;
     tauri::async_runtime::spawn_blocking(move || {
         let open = open_comparison(&app)?;
-        let store = diffy_remote::KeyringStore::native().map_err(|_| {
-            "the credential store of this system is not available, so Diffy cannot read the GitHub token"
-                .to_owned()
-        })?;
+        let store = native_store()?;
         let (dto, last) = load_in(
             &path,
             &open,
@@ -405,6 +406,395 @@ pub async fn pull_request_discussions(
     })
     .await
     .map_err(|_| "the read of the discussions stopped".to_owned())?
+}
+
+/// A reply to a discussion of the last read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyInput {
+    pub pull_request: PullRequestRef,
+    /// The `node_id` of the first comment, as the last read gave it.
+    pub id: String,
+    pub text: String,
+}
+
+/// Resolve (`true`) or reopen (`false`) a discussion of the last read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveInput {
+    pub pull_request: PullRequestRef,
+    pub id: String,
+    pub resolved: bool,
+}
+
+/// What a write did.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct WriteDto {
+    /// `done`, `already` (nothing was sent) or `confirmed` (the answer was
+    /// lost, and a read shows the change).
+    pub outcome: &'static str,
+    pub message: String,
+}
+
+/// The actions that are running, by thread. A second action on the same
+/// thread, such as a double click, is refused while the first runs: both
+/// would read before either wrote. The guard is released when the action
+/// ends, also by an error.
+static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct Running(String);
+
+/// The key of a thread in [`RUNNING`]: the database, the pull request and the
+/// thread. The database is in the key so that two tests do not share a key.
+fn running_key(db: &Path, project: &str, number: u64, id: &str) -> String {
+    format!("{}|{project}|{number}|{id}", db.display())
+}
+
+impl Running {
+    fn take(id: &str) -> Option<Running> {
+        let mut set = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        // Lazy, as in `publish.rs`: the value must not drop while `set` is locked.
+        set.insert(id.to_owned()).then(|| Running(id.to_owned()))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+const STALE: &str =
+    "this discussion is not in the last read of this pull request: refresh the discussions first";
+
+const BUSY: &str = "an action on this discussion is running: wait for it to end";
+
+/// What a write checked before it sends: the account, its token, the
+/// repository and the thread of the last read.
+struct Target {
+    conn: Connection,
+    account: GithubAccount,
+    token: String,
+    repository: Repository,
+    entry: Entry,
+    /// For example `github.com/octo-org/app #5, src/a.rs line 12`.
+    text: String,
+}
+
+/// Check a write against the last read. It sends nothing.
+fn target(
+    db: &Path,
+    last: Option<&LastRead>,
+    pull_request: &PullRequestRef,
+    id: &str,
+    store: &dyn CredentialStore,
+) -> Result<Target, String> {
+    if !is_github(&pull_request.url) {
+        return Err(ONLY_GITHUB.to_owned());
+    }
+    let repository = Repository::parse(&pull_request.project).ok_or(BAD_REPOSITORY)?;
+    let conn = connect(db)?;
+    let (account, token) = session(&conn, store)?;
+    let entry = last
+        .filter(|l| {
+            l.project == repository.path()
+                && l.number == pull_request.number
+                && l.user_id == account.user_id
+        })
+        .and_then(|l| l.entries.get(id))
+        .cloned()
+        .ok_or(STALE)?;
+    let text = format!(
+        "github.com/{} #{}, {}",
+        repository.path(),
+        pull_request.number,
+        entry.where_text
+    );
+    Ok(Target {
+        conn,
+        account,
+        token,
+        repository,
+        entry,
+        text,
+    })
+}
+
+fn not_allowed(account: &GithubAccount, action: &str) -> String {
+    format!(
+        "GitHub does not let {} {action} this discussion. Nothing was sent",
+        account.login
+    )
+}
+
+/// Reply to the first comment of a thread of the last read. It posts once. A
+/// lost answer is checked with a read of the comments, and the reply is never
+/// sent again by itself.
+pub fn reply_in(
+    db: &Path,
+    last: Option<&LastRead>,
+    input: &ReplyInput,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+    endpoints: &Endpoints,
+) -> Result<WriteDto, String> {
+    let t = target(db, last, &input.pull_request, &input.id, store)?;
+    if let Some(problem) = reply_problem(&input.text) {
+        return Err(problem);
+    }
+    if !t.entry.actions.reply {
+        return Err(not_allowed(&t.account, "reply to"));
+    }
+    let number = input.pull_request.number;
+    let key = running_key(db, &t.repository.path(), number, &input.id);
+    let _running = Running::take(&key).ok_or(BUSY)?;
+    let url = reply_url(endpoints, &t.repository, number, t.entry.root_rest_id)
+        .ok_or("the number of the pull request is not valid")?;
+    let sent =
+        transport.post_json_with_headers(&url, &t.token, &reply_body(&input.text), &api_headers());
+    match sent {
+        Ok(r) if r.status == 200 || r.status == 201 => Ok(WriteDto {
+            outcome: "done",
+            message: format!("Replied as {} on {}.", t.account.login, t.text),
+        }),
+        Ok(r) if r.status < 500 => {
+            let e = check_status(r.status, &r.body)
+                .err()
+                .unwrap_or(CallError::Status(r.status));
+            if e == CallError::Unauthorized {
+                let _ = github_accounts::set_status(
+                    &t.conn,
+                    t.account.user_id,
+                    &t.account.login,
+                    false,
+                );
+            }
+            Err(call_message(e, &t.account, holds_token(&r.body, &t.token)))
+        }
+        // No answer, or a server error: the reply may be on GitHub. A read
+        // decides, and nothing is sent again.
+        _ => {
+            let read = read_comments(endpoints, &t.repository, number, |url| {
+                get_ok(&t.conn, &t.account, &t.token, url, transport)
+            });
+            match read {
+                Ok(c)
+                    if reply_found(
+                        &c.items,
+                        t.entry.root_rest_id,
+                        &t.account.login,
+                        &input.text,
+                    ) =>
+                {
+                    Ok(WriteDto {
+                        outcome: "confirmed",
+                        message: format!(
+                            "GitHub gave no answer, but a read shows the reply as {} on {}.",
+                            t.account.login, t.text
+                        ),
+                    })
+                }
+                Ok(_) => Err(format!(
+                    "GitHub gave no answer, and a read does not show the reply on {}. Diffy did not send it again: refresh the discussions, then send it again if it is not there",
+                    t.text
+                )),
+                Err(e) => Err(format!(
+                    "GitHub gave no answer, and the read that checks it failed: {}. Diffy did not send the reply again: check the pull request on GitHub",
+                    read_message(e, &t.account, &t.token)
+                )),
+            }
+        }
+    }
+}
+
+/// Read one thread with GraphQL. `Err(None)`: no answer came.
+fn read_node(
+    t: &Target,
+    thread_id: &str,
+    endpoints: &Endpoints,
+    transport: &dyn Transport,
+) -> Result<ThreadNode, Option<String>> {
+    let body = post_graphql(
+        &t.conn,
+        &t.account,
+        &t.token,
+        endpoints,
+        &thread_request(thread_id),
+        transport,
+    )?;
+    parse_thread_node(&body).map_err(|e| Some(answer_message(e, &t.account, &t.token)))
+}
+
+/// Resolve or reopen a thread of the last read. It reads the thread first: a
+/// thread of another pull request is refused, and a thread that is already in
+/// the wanted state sends nothing. A lost answer is checked with the same
+/// read, and the change is never sent again by itself.
+pub fn set_resolved_in(
+    db: &Path,
+    last: Option<&LastRead>,
+    input: &ResolveInput,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+    endpoints: &Endpoints,
+) -> Result<WriteDto, String> {
+    let t = target(db, last, &input.pull_request, &input.id, store)?;
+    let want = input.resolved;
+    let (verb, done, state) = if want {
+        ("resolve", "Resolved", "resolved")
+    } else {
+        ("reopen", "Reopened", "open")
+    };
+    let allowed = if want {
+        t.entry.actions.resolve
+    } else {
+        t.entry.actions.reopen
+    };
+    let thread_id = match (&t.entry.thread_id, allowed) {
+        (Some(id), true) => id.clone(),
+        _ => return Err(not_allowed(&t.account, verb)),
+    };
+    let key = running_key(
+        db,
+        &t.repository.path(),
+        input.pull_request.number,
+        &input.id,
+    );
+    let _running = Running::take(&key).ok_or(BUSY)?;
+    let before = read_node(&t, &thread_id, endpoints, transport).map_err(no_answer)?;
+    if before.thread_id != thread_id
+        || before.repository != t.repository.path()
+        || before.number != input.pull_request.number
+    {
+        return Err(format!(
+            "GitHub says that this thread is not in pull request #{}. Nothing was sent",
+            input.pull_request.number
+        ));
+    }
+    if before.resolved == want {
+        return Ok(WriteDto {
+            outcome: "already",
+            message: format!(
+                "The discussion is already {state} on GitHub ({}). Nothing was sent.",
+                t.text
+            ),
+        });
+    }
+    if !(if want {
+        before.can_resolve
+    } else {
+        before.can_unresolve
+    }) {
+        return Err(not_allowed(&t.account, verb));
+    }
+    let sent = post_graphql(
+        &t.conn,
+        &t.account,
+        &t.token,
+        endpoints,
+        &set_resolved_request(&thread_id, want),
+        transport,
+    );
+    let done = || {
+        Ok(WriteDto {
+            outcome: "done",
+            message: format!("{done} as {} on {}.", t.account.login, t.text),
+        })
+    };
+    match sent {
+        Ok(body) => match parse_set_resolved(&body) {
+            Ok(now) if now == want => done(),
+            Ok(_) => Err(format!(
+                "GitHub answered, but the discussion is not {state} on {}",
+                t.text
+            )),
+            Err(e) => Err(answer_message(e, &t.account, &t.token)),
+        },
+        Err(Some(why)) => Err(why),
+        Err(None) => match read_node(&t, &thread_id, endpoints, transport) {
+            Ok(now) if now.resolved == want => Ok(WriteDto {
+                outcome: "confirmed",
+                message: format!(
+                    "GitHub gave no answer, but a read shows the discussion {state} on {}.",
+                    t.text
+                ),
+            }),
+            Ok(_) => Err(format!(
+                "GitHub gave no answer, and a read shows that the discussion is not {state} on {}. Diffy did not send it again: try again if you still want to {verb} it",
+                t.text
+            )),
+            Err(why) => Err(format!(
+                "GitHub gave no answer, and the read that checks it failed: {}. Diffy did not send it again: check the pull request on GitHub",
+                no_answer(why)
+            )),
+        },
+    }
+}
+
+/// The last read that the writes check against.
+fn kept(app: &tauri::AppHandle) -> Option<LastRead> {
+    use tauri::Manager;
+    app.state::<Discussions>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+}
+
+fn native_store() -> Result<diffy_remote::KeyringStore, String> {
+    diffy_remote::KeyringStore::native().map_err(|_| {
+        "the credential store of this system is not available, so Diffy cannot read the GitHub token"
+            .to_owned()
+    })
+}
+
+// A write to GitHub runs on a blocking thread, as the read does.
+#[tauri::command]
+pub async fn reply_to_discussion(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    input: ReplyInput,
+) -> Result<WriteDto, String> {
+    let path = db_path(&db)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let last = kept(&app);
+        reply_in(
+            &path,
+            last.as_ref(),
+            &input,
+            &diffy_remote::UreqTransport::new(),
+            &native_store()?,
+            &Endpoints::production(),
+        )
+    })
+    .await
+    .map_err(|_| {
+        "the reply stopped: refresh the discussions to see if it is on GitHub".to_owned()
+    })?
+}
+
+#[tauri::command]
+pub async fn set_discussion_resolved(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    input: ResolveInput,
+) -> Result<WriteDto, String> {
+    let path = db_path(&db)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let last = kept(&app);
+        set_resolved_in(
+            &path,
+            last.as_ref(),
+            &input,
+            &diffy_remote::UreqTransport::new(),
+            &native_store()?,
+            &Endpoints::production(),
+        )
+    })
+    .await
+    .map_err(|_| "the action stopped: refresh the discussions to see its state".to_owned())?
 }
 
 #[cfg(test)]
@@ -916,5 +1306,444 @@ pub(crate) mod tests {
         let g = github(&w, &[]);
         assert!(load(&w, &g).unwrap_err().contains("no token"));
         assert!(g.calls().is_empty(), "{:?}", g.calls());
+    }
+
+    fn reply(id: &str, text: &str) -> ReplyInput {
+        ReplyInput {
+            pull_request: pr(),
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+
+    fn resolve(id: &str, resolved: bool) -> ResolveInput {
+        ResolveInput {
+            pull_request: pr(),
+            id: id.into(),
+            resolved,
+        }
+    }
+
+    const ROOT: &str = "PRRC_kwDOAroot10";
+    const REPLIES: &str = "/pulls/5/comments/10/replies";
+
+    fn node(id: &str, resolved: bool, repo: &str, number: u64) -> String {
+        format!(
+            r#"{{"data":{{"node":{{"id":"{id}","isResolved":{resolved},"viewerCanResolve":{},"viewerCanUnresolve":{resolved},"pullRequest":{{"number":{number},"repository":{{"nameWithOwner":"{repo}"}}}}}}}}}}"#,
+            !resolved
+        )
+    }
+
+    fn mutation(resolved: bool) -> String {
+        let name = if resolved {
+            "resolveReviewThread"
+        } else {
+            "unresolveReviewThread"
+        };
+        format!(
+            r#"{{"data":{{"{name}":{{"thread":{{"id":"PRRT_kwDOAthread10","isResolved":{resolved}}}}}}}}}"#
+        )
+    }
+
+    /// A world, its last read, and a GitHub that answers `posts` first.
+    fn read_then(posts: &[(&str, Answer)]) -> (World, LastRead, Github) {
+        let w = world();
+        let (_, last) = load(&w, &github(&w, &[])).unwrap();
+        let g = github(&w, posts);
+        (w, last, g)
+    }
+
+    fn posts(g: &Github, part: &str) -> Vec<Call> {
+        g.calls()
+            .into_iter()
+            .filter(|c| c.method == "POST" && (c.url.contains(part) || c.body.contains(part)))
+            .collect()
+    }
+
+    fn send_reply(
+        w: &World,
+        last: &LastRead,
+        g: &Github,
+        input: &ReplyInput,
+    ) -> Result<WriteDto, String> {
+        reply_in(
+            &w.db,
+            Some(last),
+            input,
+            g,
+            &w.store,
+            &Endpoints::production(),
+        )
+    }
+
+    fn send_resolve(
+        w: &World,
+        last: &LastRead,
+        g: &Github,
+        input: &ResolveInput,
+    ) -> Result<WriteDto, String> {
+        set_resolved_in(
+            &w.db,
+            Some(last),
+            input,
+            g,
+            &w.store,
+            &Endpoints::production(),
+        )
+    }
+
+    #[test]
+    fn a_reply_posts_once_to_the_first_comments_replies_endpoint() {
+        let (w, last, g) = read_then(&[(REPLIES, Some((201, r#"{"id":99}"#.into())))]);
+        let done = send_reply(&w, &last, &g, &reply(ROOT, "Fixed in the next commit.")).unwrap();
+        assert_eq!(done.outcome, "done");
+        assert_eq!(
+            done.message,
+            "Replied as octocat on github.com/octo-org/app #5, src/a.rs lines 10 to 12."
+        );
+        let sent = posts(&g, REPLIES);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].url,
+            "https://api.github.com/repos/octo-org/app/pulls/5/comments/10/replies"
+        );
+        assert_eq!(sent[0].token, TOKEN);
+        let body: serde_json::Value = serde_json::from_str(&sent[0].body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"body": "Fixed in the next commit."})
+        );
+        assert!(
+            sent[0]
+                .headers
+                .contains(&("Accept".into(), "application/vnd.github+json".into()))
+        );
+        // Nothing else was read or sent.
+        assert_eq!(g.calls().len(), 1);
+    }
+
+    #[test]
+    fn an_unknown_thread_id_sends_nothing() {
+        let (w, last, g) = read_then(&[(REPLIES, Some((201, "{}".into())))]);
+        for id in ["PRRC_other", "PRRT_kwDOAthread10", "10", ""] {
+            let e = send_reply(&w, &last, &g, &reply(id, "hi")).unwrap_err();
+            assert!(e.contains("refresh the discussions"), "{e}");
+            let e = send_resolve(&w, &last, &g, &resolve(id, true)).unwrap_err();
+            assert!(e.contains("refresh the discussions"), "{e}");
+        }
+        // No last read, a last read of another pull request or another account.
+        let e = reply_in(
+            &w.db,
+            None,
+            &reply(ROOT, "hi"),
+            &g,
+            &w.store,
+            &Endpoints::production(),
+        )
+        .unwrap_err();
+        assert!(e.contains("refresh the discussions"), "{e}");
+        let mut other = last.clone();
+        other.number = 6;
+        assert!(send_reply(&w, &other, &g, &reply(ROOT, "hi")).is_err());
+        let mut other = last.clone();
+        other.user_id = 2;
+        assert!(send_reply(&w, &other, &g, &reply(ROOT, "hi")).is_err());
+        let mut input = reply(ROOT, "hi");
+        input.pull_request.url = "https://onedev.example".into();
+        assert!(send_reply(&w, &last, &g, &input).is_err());
+        assert!(g.calls().is_empty(), "{:?}", g.calls());
+    }
+
+    #[test]
+    fn no_viewer_can_reply_sends_nothing() {
+        let (w, last, g) = read_then(&[]);
+        let e = send_reply(&w, &last, &g, &reply("PRRC_kwDOAfile30", "hi")).unwrap_err();
+        assert!(e.contains("GitHub does not let octocat reply"), "{e}");
+        // A thread that GraphQL did not list has no action.
+        let e = send_reply(&w, &last, &g, &reply("PRRC_kwDOAnew60", "hi")).unwrap_err();
+        assert!(e.contains("does not let octocat reply"), "{e}");
+        let e = send_resolve(&w, &last, &g, &resolve("PRRC_kwDOAnew60", true)).unwrap_err();
+        assert!(e.contains("does not let octocat resolve"), "{e}");
+        let e = send_resolve(&w, &last, &g, &resolve(ROOT, false)).unwrap_err();
+        assert!(e.contains("does not let octocat reopen"), "{e}");
+        assert!(g.calls().is_empty());
+    }
+
+    #[test]
+    fn an_empty_or_too_long_reply_sends_nothing() {
+        let (w, last, g) = read_then(&[]);
+        for text in [
+            " ".to_owned(),
+            "x".repeat(65_537),
+            "a <!-- diffy:f=1 a=r1 -->".to_owned(),
+        ] {
+            assert!(send_reply(&w, &last, &g, &reply(ROOT, &text)).is_err());
+        }
+        assert!(g.calls().is_empty());
+    }
+
+    #[test]
+    fn a_lost_reply_is_confirmed_by_a_read_and_never_resent() {
+        // The answer is lost, and the read shows the reply: confirmed.
+        let w = world();
+        let (_, last) = load(&w, &github(&w, &[])).unwrap();
+        let posted = comments(&w).replacen(
+            "[",
+            r#"[{"id": 99, "node_id": "PRRC_new", "path": "src/a.rs", "commit_id": "h", "line": 12, "in_reply_to_id": 10, "user": {"login": "octocat"}, "body": "Done."},"#,
+            1,
+        );
+        let mut g = github(&w, &[(REPLIES, None)]);
+        g.gets[0].1 = Some((200, posted));
+        let r = send_reply(&w, &last, &g, &reply(ROOT, "Done.")).unwrap();
+        assert_eq!(r.outcome, "confirmed");
+        assert!(
+            r.message.contains("a read shows the reply"),
+            "{}",
+            r.message
+        );
+        assert_eq!(posts(&g, REPLIES).len(), 1, "sent once");
+        // The answer is lost, and the read does not show it: an error, and
+        // nothing is sent again.
+        for lost in [None, Some((502, String::new()))] {
+            let g = github(&w, &[(REPLIES, lost)]);
+            let e = send_reply(&w, &last, &g, &reply(ROOT, "Done.")).unwrap_err();
+            assert!(e.contains("did not send it again"), "{e}");
+            assert_eq!(posts(&g, REPLIES).len(), 1);
+            assert!(
+                g.calls()
+                    .iter()
+                    .any(|c| c.method == "GET" && c.url.contains("/comments?"))
+            );
+        }
+        // The check read fails too.
+        let mut g = github(&w, &[(REPLIES, None)]);
+        g.gets[0].1 = Some((500, String::new()));
+        let e = send_reply(&w, &last, &g, &reply(ROOT, "Done.")).unwrap_err();
+        assert!(e.contains("check the pull request on GitHub"), "{e}");
+        assert_eq!(posts(&g, REPLIES).len(), 1);
+    }
+
+    #[test]
+    fn a_refused_reply_says_why_and_a_401_signs_out() {
+        let (w, last, g) = read_then(&[(
+            REPLIES,
+            Some((422, r#"{"message":"Validation Failed"}"#.into())),
+        )]);
+        let e = send_reply(&w, &last, &g, &reply(ROOT, "x")).unwrap_err();
+        assert!(e.contains("422"), "{e}");
+        let g = github(&w, &[(REPLIES, Some((401, "{}".into())))]);
+        let e = send_reply(&w, &last, &g, &reply(ROOT, "x")).unwrap_err();
+        assert!(e.contains("401"), "{e}");
+        let a = github_accounts::get(&diffy_storage::open(&w.db).unwrap(), 583231)
+            .unwrap()
+            .unwrap();
+        assert!(!a.signed_in);
+        assert_eq!(posts(&g, REPLIES).len(), 1);
+    }
+
+    #[test]
+    fn resolve_reads_first_and_an_already_resolved_thread_sends_nothing() {
+        let (w, last, g) = read_then(&[
+            (
+                "node(id",
+                Some((200, node("PRRT_kwDOAthread10", false, "Octo-Org/App", 5))),
+            ),
+            ("resolveReviewThread", Some((200, mutation(true)))),
+        ]);
+        let r = send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap();
+        assert_eq!(r.outcome, "done");
+        assert_eq!(
+            r.message,
+            "Resolved as octocat on github.com/octo-org/app #5, src/a.rs lines 10 to 12."
+        );
+        let sent = posts(&g, "graphql");
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].body.contains("node(id"), "the read comes first");
+        assert!(sent[1].body.contains("resolveReviewThread"));
+        // Already resolved on GitHub: nothing is sent.
+        let g = github(
+            &w,
+            &[
+                (
+                    "node(id",
+                    Some((200, node("PRRT_kwDOAthread10", true, "octo-org/app", 5))),
+                ),
+                ("resolveReviewThread", Some((200, mutation(true)))),
+            ],
+        );
+        let r = send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap();
+        assert_eq!(r.outcome, "already");
+        assert!(r.message.contains("already resolved"), "{}", r.message);
+        assert_eq!(posts(&g, "ReviewThread(input").len(), 0);
+        // Reopen a resolved thread.
+        let g = github(
+            &w,
+            &[
+                (
+                    "node(id",
+                    Some((200, node("PRRT_kwDOAthread20", true, "octo-org/app", 5))),
+                ),
+                ("unresolveReviewThread", Some((200, mutation(false)))),
+            ],
+        );
+        let r = send_resolve(&w, &last, &g, &resolve("PRRC_kwDOAleft20", false)).unwrap();
+        assert_eq!(r.outcome, "done");
+        assert!(
+            r.message.starts_with("Reopened as octocat"),
+            "{}",
+            r.message
+        );
+    }
+
+    #[test]
+    fn a_thread_of_another_pull_request_is_refused() {
+        for answer in [
+            node("PRRT_kwDOAthread10", false, "octo-org/app", 6),
+            node("PRRT_kwDOAthread10", false, "octo-org/other", 5),
+            node("PRRT_other", false, "octo-org/app", 5),
+        ] {
+            let (w, last, g) = read_then(&[
+                ("node(id", Some((200, answer))),
+                ("resolveReviewThread", Some((200, mutation(true)))),
+            ]);
+            let e = send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap_err();
+            assert!(e.contains("not in pull request #5"), "{e}");
+            assert_eq!(posts(&g, "ReviewThread(input").len(), 0);
+        }
+    }
+
+    #[test]
+    fn the_mutation_takes_the_thread_id_as_a_variable() {
+        let (w, last, g) = read_then(&[
+            (
+                "node(id",
+                Some((200, node("PRRT_kwDOAthread10", false, "octo-org/app", 5))),
+            ),
+            ("resolveReviewThread", Some((200, mutation(true)))),
+        ]);
+        send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap();
+        for c in posts(&g, "graphql") {
+            let v: serde_json::Value = serde_json::from_str(&c.body).unwrap();
+            assert_eq!(v["variables"]["id"], "PRRT_kwDOAthread10");
+            assert!(!v["query"].as_str().unwrap().contains("PRRT_"));
+        }
+    }
+
+    #[test]
+    fn a_lost_mutation_is_confirmed_by_a_node_read() {
+        // The answer is lost, and a second read shows the thread resolved.
+        let (w, last, g) = read_then(&[
+            (
+                "node(id",
+                Some((200, node("PRRT_kwDOAthread10", false, "octo-org/app", 5))),
+            ),
+            (
+                "node(id",
+                Some((200, node("PRRT_kwDOAthread10", true, "octo-org/app", 5))),
+            ),
+            ("resolveReviewThread", None),
+        ]);
+        let r = send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap();
+        assert_eq!(r.outcome, "confirmed");
+        assert_eq!(posts(&g, "resolveReviewThread").len(), 1);
+        assert_eq!(posts(&g, "node(id").len(), 2);
+        // The read shows no change: an error, and nothing is sent again.
+        let g = github(
+            &w,
+            &[
+                (
+                    "node(id",
+                    Some((200, node("PRRT_kwDOAthread10", false, "octo-org/app", 5))),
+                ),
+                ("resolveReviewThread", Some((503, String::new()))),
+            ],
+        );
+        let e = send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap_err();
+        assert!(e.contains("did not send it again"), "{e}");
+        assert_eq!(posts(&g, "resolveReviewThread").len(), 1);
+        // The second read fails too.
+        let g = github(
+            &w,
+            &[
+                (
+                    "node(id",
+                    Some((200, node("PRRT_kwDOAthread10", false, "octo-org/app", 5))),
+                ),
+                ("node(id", None),
+                ("resolveReviewThread", None),
+            ],
+        );
+        let e = send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap_err();
+        assert!(e.contains("check the pull request on GitHub"), "{e}");
+        assert_eq!(posts(&g, "resolveReviewThread").len(), 1);
+        // A GraphQL error on the mutation is an answer: it changed nothing.
+        let g = github(
+            &w,
+            &[
+                (
+                    "node(id",
+                    Some((200, node("PRRT_kwDOAthread10", false, "octo-org/app", 5))),
+                ),
+                (
+                    "resolveReviewThread",
+                    Some((
+                        200,
+                        r#"{"errors":[{"type":"FORBIDDEN","message":"No"}]}"#.into(),
+                    )),
+                ),
+            ],
+        );
+        let e = send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap_err();
+        assert!(e.contains("403") || e.contains("refused"), "{e}");
+        // A failed first read sends no mutation.
+        let g = github(
+            &w,
+            &[
+                ("node(id", None),
+                ("resolveReviewThread", Some((200, mutation(true)))),
+            ],
+        );
+        assert!(send_resolve(&w, &last, &g, &resolve(ROOT, true)).is_err());
+        assert_eq!(posts(&g, "resolveReviewThread").len(), 0);
+    }
+
+    #[test]
+    fn a_second_action_on_a_thread_waits() {
+        let (w, last, g) = read_then(&[
+            (REPLIES, Some((201, "{}".into()))),
+            (
+                "node(id",
+                Some((200, node("PRRT_kwDOAthread10", false, "octo-org/app", 5))),
+            ),
+            ("resolveReviewThread", Some((200, mutation(true)))),
+        ]);
+        let key = |id: &str| running_key(&w.db, "octo-org/app", 5, id);
+        let running = Running::take(&key(ROOT)).unwrap();
+        let e = send_reply(&w, &last, &g, &reply(ROOT, "x")).unwrap_err();
+        assert!(e.contains("wait"), "{e}");
+        let e = send_resolve(&w, &last, &g, &resolve(ROOT, true)).unwrap_err();
+        assert!(e.contains("wait"), "{e}");
+        assert!(g.calls().is_empty());
+        // Another thread is not held.
+        assert!(Running::take(&key("PRRC_kwDOAleft20")).is_some());
+        drop(running);
+        assert_eq!(
+            send_reply(&w, &last, &g, &reply(ROOT, "x"))
+                .unwrap()
+                .outcome,
+            "done"
+        );
+        // The guard is free again after the action.
+        assert!(Running::take(&key(ROOT)).is_some());
+    }
+
+    #[test]
+    fn the_capability_file_grants_no_new_permission() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        assert_eq!(
+            capability["permissions"],
+            serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"])
+        );
     }
 }
