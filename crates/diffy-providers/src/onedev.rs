@@ -391,7 +391,8 @@ pub fn marker(finding: &str, attempt: &str) -> Option<String> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     };
-    (ok(finding) && ok(attempt)).then(|| format!("<!-- diffy:f={finding} a={attempt} -->"))
+    (ok(finding) && ok(attempt))
+        .then(|| format!("{}f={finding} a={attempt} -->", crate::MARKER_START))
 }
 
 /// A comment body with its marker on a line of its own at the end.

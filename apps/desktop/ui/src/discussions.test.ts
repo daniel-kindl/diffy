@@ -114,6 +114,12 @@ describe("visibleBody", () => {
     expect(visibleBody("A note.\r\n<!-- diffy:f=3 a=r0123 -->\n")).toBe("A note.");
   });
 
+  it("hides the exact marker that the Rust writer makes", () => {
+    // The Rust test the_page_hides_the_marker_that_the_writer_makes checks
+    // that this string is what onedev::marker writes.
+    expect(visibleBody("Fix it.\n\n<!-- diffy:f=F1 a=a1 -->")).toBe("Fix it.");
+  });
+
   it("keeps a marker that is not the whole last line, and other text", () => {
     expect(visibleBody("> <!-- diffy:f=3 a=r1 -->")).toBe("> <!-- diffy:f=3 a=r1 -->");
     expect(visibleBody("<!-- diffy:f=3 a=r1 --> more")).toBe("<!-- diffy:f=3 a=r1 --> more");

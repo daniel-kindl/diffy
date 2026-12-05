@@ -11,10 +11,10 @@
 //! The query text is fixed. The owner, the name, the number, the cursor and
 //! the thread ID go only in `variables`, never in the query text.
 
-use crate::Actions;
 use crate::github::{RestComment, ThreadState, parse_review_comments};
 use crate::github_auth::Endpoints;
 use crate::github_pulls::{CallError, JS_SAFE_NUMBER, MESSAGE_CAP, Repository};
+use crate::{Actions, MARKER_START};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -24,9 +24,6 @@ pub const PAGE_SIZE: u32 = 100;
 pub const PAGE_CAP: u32 = 30;
 /// The longest reply that Diffy sends, in characters.
 pub const MAX_REPLY_CHARS: usize = 65_536;
-/// The start of a Diffy marker (ADR 0003). A reply with one would look like a
-/// published finding to a later publication.
-const MARKER_START: &str = "<!-- diffy:";
 
 /// What a read gave, and whether it stopped at [`PAGE_CAP`].
 #[derive(Debug, PartialEq, Eq)]
