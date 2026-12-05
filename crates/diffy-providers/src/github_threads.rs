@@ -25,7 +25,7 @@ pub const PAGE_CAP: u32 = 30;
 /// The longest reply that Diffy sends, in characters.
 pub const MAX_REPLY_CHARS: usize = 65_536;
 
-/// What a read gave, and whether it stopped at [`PAGE_CAP`].
+/// What a read gave. `capped`: it stopped at [`PAGE_CAP`] and more exist.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Paged<T> {
     pub items: Vec<T>,
@@ -65,7 +65,8 @@ pub fn comments_url(
 }
 
 /// Read every review comment, page by page, until a page has fewer than
-/// [`PAGE_SIZE`] comments or [`PAGE_CAP`] pages were read. `get` sends one GET
+/// [`PAGE_SIZE`] comments or [`PAGE_CAP`] pages were read. After a full last
+/// page it asks for one more page, only to know whether more exist. `get` sends one GET
 /// and gives the body of an answer with the status 200.
 pub fn read_comments<E>(
     endpoints: &Endpoints,
@@ -88,9 +89,14 @@ pub fn read_comments<E>(
             });
         }
     }
+    // Only to know whether more exist: the comments of this page are not kept.
+    let url = comments_url(endpoints, repository, number, PAGE_CAP + 1)
+        .ok_or(ReadError::Answer(AnswerError::Bad))?;
+    let body = get(&url).map_err(ReadError::Call)?;
+    let more = parse_review_comments(&body).map_err(|_| ReadError::Answer(AnswerError::Bad))?;
     Ok(Paged {
         items,
-        capped: true,
+        capped: !more.is_empty(),
     })
 }
 
@@ -505,8 +511,21 @@ mod tests {
             Ok::<_, String>(page_of(100, n * 100))
         })
         .unwrap();
-        assert_eq!(n, PAGE_CAP as usize);
+        // One more page is asked for, only to know whether more exist.
+        assert_eq!(n, PAGE_CAP as usize + 1);
         assert_eq!((read.items.len(), read.capped), (3000, true));
+        // Exactly 3,000 comments: the next page is empty, so nothing is capped.
+        let mut n = 0;
+        let read = read_comments(&Endpoints::production(), &repo(), 5, |_| {
+            n += 1;
+            Ok::<_, String>(if n <= PAGE_CAP as usize {
+                page_of(100, n * 100)
+            } else {
+                "[]".to_owned()
+            })
+        })
+        .unwrap();
+        assert_eq!((read.items.len(), read.capped), (3000, false));
     }
 
     #[test]

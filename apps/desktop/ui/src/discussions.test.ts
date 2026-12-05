@@ -4,6 +4,7 @@ import {
   byPath,
   describeDiscussion,
   describeWriteResult,
+  cappedText,
   describeWriteTarget,
   disabledReason,
   labels,
@@ -203,6 +204,21 @@ describe("describeWriteResult", () => {
   it("gives the message of Rust", () => {
     expect(describeWriteResult({ outcome: "done", message: "Replied as a on x." })).toBe(
       "Replied as a on x.",
+    );
+  });
+});
+
+describe("cappedText", () => {
+  it("names what was cut, only when more exist", () => {
+    expect(cappedText({ comments_capped: false, threads_capped: false })).toBe("");
+    expect(cappedText({ comments_capped: true, threads_capped: false })).toBe(
+      " GitHub has more review comments: only the first 3,000 are shown.",
+    );
+    expect(cappedText({ comments_capped: false, threads_capped: true })).toBe(
+      " GitHub has more review threads: the state of the threads after the first 3,000 is not known.",
+    );
+    expect(cappedText({ comments_capped: true, threads_capped: true })).toBe(
+      " GitHub has more review comments: only the first 3,000 are shown. GitHub has more review threads: the state of the threads after the first 3,000 is not known.",
     );
   });
 });

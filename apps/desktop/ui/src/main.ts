@@ -95,6 +95,7 @@ import { describeRestore, sessionName, type Restore } from "./sessionText";
 import {
   actionLabel as discussionActionLabel,
   byPath,
+  cappedText,
   describeWriteResult,
   describeWriteTarget,
   disabledReason,
@@ -3045,7 +3046,7 @@ function loadDiscussions(note = ""): void {
       discussionsShown = reply;
       renderDiscussions();
       const n = reply.discussions.length;
-      const capped = reply.capped ? " Only the first 3,000 comments are shown." : "";
+      const capped = cappedText(reply);
       const before = note ? `${note} ` : "";
       sayDiscussions(
         `${before}${n} ${n === 1 ? "discussion" : "discussions"} on ${reply.target}, read as ${reply.account}.${capped}`,

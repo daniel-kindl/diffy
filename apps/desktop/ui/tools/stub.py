@@ -51,7 +51,7 @@ def make_stub(theme=""):
         { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false, carried: false, outdated: false }] },
     pull_request_carry_offer: null,
     // The discussions of a GitHub pull request (G-03). No answer has a token, a REST ID or a thread ID.
-    pull_request_discussions: { account: 'octocat', target: 'github.com/octo-org/app #12', capped: false, discussions: [
+    pull_request_discussions: { account: 'octocat', target: 'github.com/octo-org/app #12', comments_capped: false, threads_capped: false, discussions: [
       { id: 'PRRC_a', path: 'src/main.rs', placement: 'lines', side: 'head', start_line: 20, end_line: 20, reason: null, moved: false,
         resolved: false, outdated: false, state_known: true, can_reply: true, can_resolve: true, can_reopen: false,
         comments: [{ author: 'alice', body: 'Why <b>200</b>?\\n\\n<!-- diffy:f=3 a=r0123 -->' }, { author: 'bob', body: 'Because.' }] },

@@ -34,7 +34,10 @@ export interface Discussion {
 export interface DiscussionsReply {
   account: string;
   target: string;
-  capped: boolean;
+  /** GitHub has more review comments than the 3,000 that were read. */
+  comments_capped: boolean;
+  /** GitHub has more review threads than the 3,000 that were read. */
+  threads_capped: boolean;
   discussions: Discussion[];
 }
 
@@ -181,4 +184,19 @@ export function linesToMark(list: readonly Discussion[], path: string | undefine
 /** The line after a write: the message of Rust names the target. */
 export function describeWriteResult(r: WriteResult): string {
   return r.message;
+}
+
+/** What a read did not get, with a space before it, or "" when it got all. */
+export function cappedText(
+  r: Pick<DiscussionsReply, "comments_capped" | "threads_capped">,
+): string {
+  let out = "";
+  if (r.comments_capped) {
+    out += " GitHub has more review comments: only the first 3,000 are shown.";
+  }
+  if (r.threads_capped) {
+    out +=
+      " GitHub has more review threads: the state of the threads after the first 3,000 is not known.";
+  }
+  return out;
 }

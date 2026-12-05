@@ -90,8 +90,10 @@ pub struct DiscussionsDto {
     pub account: String,
     /// The pull request, for example `github.com/octo-org/app #5`.
     pub target: String,
-    /// Only the first 3,000 comments or threads were read.
-    pub capped: bool,
+    /// GitHub has more than the 3,000 review comments that were read.
+    pub comments_capped: bool,
+    /// GitHub has more than the 3,000 review threads that were read.
+    pub threads_capped: bool,
     pub discussions: Vec<DiscussionDto>,
 }
 
@@ -358,7 +360,8 @@ pub fn load_in(
         DiscussionsDto {
             account: account.login.clone(),
             target: format!("github.com/{} #{}", repository.path(), input.number),
-            capped: comments.capped || states.capped,
+            comments_capped: comments.capped,
+            threads_capped: states.capped,
             discussions,
         },
         LastRead {
@@ -1094,7 +1097,7 @@ pub(crate) mod tests {
         let (d, last) = load(&w, &g).unwrap();
         assert_eq!(d.account, "octocat");
         assert_eq!(d.target, "github.com/octo-org/app #5");
-        assert!(!d.capped);
+        assert!(!d.comments_capped && !d.threads_capped);
         assert_eq!(d.discussions.len(), 6, "seven comments, one is a reply");
         let calls = g.calls();
         let methods: Vec<(&str, &str)> = calls.iter().map(|c| (c.method, c.url.as_str())).collect();
