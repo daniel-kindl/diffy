@@ -514,10 +514,13 @@ pub fn discussion_from_json(
             base: c.compare_context.old_commit_hash,
             head: c.compare_context.new_commit_hash,
         },
-        lines,
+        lines: Some(lines),
         side,
         resolved: c.resolved,
         outdated: false,
+        state_known: true,
+        // Diffy has no OneDev discussion action yet (O-03).
+        actions: crate::Actions::default(),
         comments,
     })
 }
@@ -1137,7 +1140,7 @@ mod tests {
             "replies by ID, not API order"
         );
         assert_eq!((d.remote_id.as_str(), d.path.as_str()), ("8", "src/lib.rs"));
-        assert_eq!(d.lines, 9..12, "0-based rows 9 to 11, half open");
+        assert_eq!(d.lines, Some(9..12), "0-based rows 9 to 11, half open");
         assert_eq!(d.side, crate::Side::Head);
         assert!(d.resolved && !d.outdated);
         assert_eq!(
@@ -1159,7 +1162,7 @@ mod tests {
         let max = comment.replace(r#""toRow":11"#, r#""toRow":4294967295"#);
         assert!(discussion_from_json(&max, "[]").is_err());
         let one = comment.replace(r#""toRow":11"#, r#""toRow":9"#);
-        assert_eq!(discussion_from_json(&one, "[]").unwrap().lines, 9..10);
+        assert_eq!(discussion_from_json(&one, "[]").unwrap().lines, Some(9..10));
         assert!(discussion_from_json("{}", "[]").is_err());
         assert!(discussion_from_json(comment, "{}").is_err());
     }

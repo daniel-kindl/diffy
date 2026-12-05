@@ -111,6 +111,8 @@ fn call_message(e: CallError, account: &GithubAccount, leaks: bool) -> String {
             "the repository moved on GitHub (301): type its new owner/repository. Diffy does not follow the move"
                 .to_owned()
         }
+        CallError::Query(Some(m)) if !leaks => format!("GitHub refused the query: {m}"),
+        CallError::Query(_) => "GitHub refused the query".to_owned(),
         CallError::Status(status) => format!("GitHub answered with the status {status}"),
     }
 }

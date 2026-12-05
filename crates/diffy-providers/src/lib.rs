@@ -6,6 +6,7 @@ pub mod credentials;
 pub mod github;
 pub mod github_auth;
 pub mod github_pulls;
+pub mod github_threads;
 pub mod onedev;
 pub mod onedev_publish;
 pub mod onedev_review;
@@ -74,12 +75,26 @@ pub struct Discussion {
     pub remote_id: String,
     pub path: String,
     pub revision: Revision,
-    pub lines: std::ops::Range<u32>,
+    /// The lines, 0-based with an exclusive end. `None` for a thread on the
+    /// whole file, and for an outdated thread that has no line.
+    pub lines: Option<std::ops::Range<u32>>,
     pub side: Side,
     pub resolved: bool,
     /// The provider says the lines no longer exist at the current head.
     pub outdated: bool,
+    /// Whether the provider gave the state of the thread (resolved or not, and
+    /// the actions). When it did not, the thread has no action.
+    pub state_known: bool,
+    pub actions: Actions,
     pub comments: Vec<Comment>,
+}
+
+/// What the signed-in account may do with a thread, as the provider says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Actions {
+    pub reply: bool,
+    pub resolve: bool,
+    pub reopen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
