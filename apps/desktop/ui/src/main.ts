@@ -1762,6 +1762,9 @@ let githubListSeq = 0;
 let githubSignInSeq = 0;
 // A sign-in started and did not end yet.
 let githubWaiting = false;
+// A cancel was sent and its answer has not come yet. Sign in to GitHub stays
+// off, so a new sign-in cannot start while Rust still waits for a save.
+let githubCancelling = false;
 let githubBusy = false;
 
 function sayGithub(text: string): void {
@@ -1894,6 +1897,9 @@ function removeGithub(index: number): void {
 function cancelGithubSignIn(focus: boolean): void {
   githubSignInSeq++;
   hideGithubCode();
+  // The button keeps the focus but does nothing until the answer comes.
+  githubCancelling = true;
+  githubSignIn?.setAttribute("aria-disabled", "true");
   if (focus) githubSignIn?.focus();
   sayGithub("Cancelling the sign-in…");
   // Rust waits while a token is being saved, then says whether the sign-in
@@ -1903,11 +1909,15 @@ function cancelGithubSignIn(focus: boolean): void {
       sayGithub(cancelMessage(outcome.already_signed_in));
       if (outcome.already_signed_in) return refreshGithub();
     })
-    .catch((e) => sayGithub(`The cancel did not work: ${String(e)}`));
+    .catch((e) => sayGithub(`The cancel did not work: ${String(e)}`))
+    .finally(() => {
+      githubCancelling = false;
+      githubSignIn?.removeAttribute("aria-disabled");
+    });
 }
 
 githubSignIn?.addEventListener("click", () => {
-  if (githubWaiting) return;
+  if (githubWaiting || githubCancelling) return;
   const seq = ++githubSignInSeq;
   const current = () => seq === githubSignInSeq;
   githubWaiting = true;

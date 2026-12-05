@@ -407,6 +407,28 @@ SCENARIO = r"""
     $('servers-close').click();
     return (said && listed) || $('github-status').textContent;
   });
+  await step('Sign in to GitHub stays off until the cancel answers', async () => {
+    window.__delay = { finish_github_sign_in: 1500, cancel_github_sign_in: 800 };
+    $('servers-open').click();
+    await waitFor(() => $('servers').open);
+    $('github-sign-in').click();
+    await waitFor(() => !$('github-code').hidden);
+    const starts = called('start_github_sign_in').length;
+    const late = replied('finish_github_sign_in');
+    $('github-cancel').click();
+    await sleep(0);
+    const offDuring = $('github-sign-in').getAttribute('aria-disabled') === 'true';
+    $('github-sign-in').click();
+    await sleep(0);
+    const noStart = called('start_github_sign_in').length === starts;
+    const answered = await waitFor(() => replied('cancel_github_sign_in') > 0 && $('github-status').textContent.includes('cancelled'));
+    await sleep(0);
+    const onAfter = $('github-sign-in').getAttribute('aria-disabled') !== 'true';
+    await waitFor(() => replied('finish_github_sign_in') > late);
+    window.__delay = {};
+    $('servers-close').click();
+    return (offDuring && noStart && answered && onAfter) || [offDuring, noStart, answered, onAfter].join(' ');
+  });
   await step('the page text has no token', async () => {
     const page = document.body.innerHTML + document.body.innerText;
     return (!page.includes('gho_') && !page.includes('device_code') && !page.includes('dc_')) || 'a token or a device code is in the page';

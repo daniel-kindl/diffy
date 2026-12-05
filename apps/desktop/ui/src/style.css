@@ -360,13 +360,15 @@ dialog button {
 }
 
 .bar button:disabled,
-dialog button:disabled {
+dialog button:disabled,
+dialog button[aria-disabled="true"] {
   cursor: default;
   color: var(--s-text-muted);
 }
 @media (forced-colors: active) {
   .bar button:disabled,
-  dialog button:disabled {
+  dialog button:disabled,
+  dialog button[aria-disabled="true"] {
     color: GrayText;
   }
 }
