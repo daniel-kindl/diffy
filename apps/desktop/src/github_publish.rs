@@ -39,9 +39,8 @@ use diffy_providers::github_review::{
 use diffy_providers::github_threads::{ReadError, read_comments};
 use diffy_providers::transport::{Response, Transport};
 use diffy_review::Finding;
-use diffy_review::carry::origin_of;
 use diffy_storage::github_accounts::{self, GithubAccount};
-use diffy_storage::{publications, review_store};
+use diffy_storage::publications;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -539,7 +538,7 @@ fn read_markers(
 }
 
 /// The time left of a quiet time that started at `at`, or `None` after it.
-fn quiet_until(at: Option<u64>, now: u64) -> Option<u64> {
+pub(crate) fn quiet_until(at: Option<u64>, now: u64) -> Option<u64> {
     at.map(|t| t.saturating_add(QUIET_SECS))
         .filter(|&u| u > now)
 }
@@ -615,37 +614,19 @@ fn on_github(look: &Lookup<'_>, f: &Finding, attempt: Option<&str>) -> Option<Re
     if let Some(r) = attempt.and_then(|a| found(id, a, false)) {
         return Some(r);
     }
-    let key = f.carried_from.as_deref()?;
-    let origin = origin_of(key)?;
-    // The origin itself, and each copy of it in a review of the database.
-    let mut copies: Vec<(String, String, u64)> =
-        vec![(origin.base.clone(), origin.head.clone(), origin.finding.0)];
-    for (review, fid) in review_store::carried_copies(&c.conn, key).unwrap_or_default() {
-        if let Some(o) = origin_of(&format!("{review}#{fid}"))
-            && o.root == origin.root
-        {
-            copies.push((o.base, o.head, fid));
-        }
-    }
+    let current = crate::publish::OpenComparison {
+        root: open.root.clone(),
+        base: open.base.clone(),
+        head: open.head.clone(),
+    };
     let mut waiting: Option<u64> = None;
-    for (base, head, fid) in copies {
-        if base == open.base && head == open.head {
-            continue; // this review: its own attempt was looked at above
-        }
-        let earlier = OpenComparison {
-            root: origin.root.clone().into(),
-            base,
-            head,
-            renamed_from: HashMap::new(),
-        };
-        let pkey = key_of(&earlier, project, number);
-        let Some(attempt) = publications::get(&c.conn, &pkey).ok().flatten() else {
-            continue; // that review never published
-        };
-        if let Some(r) = found(fid, &attempt, true) {
+    for e in crate::publish::earlier_copies(&c.conn, f, &current, |r| {
+        crate::publish::publication_key(r, GITHUB_URL, project, number)
+    }) {
+        if let Some(r) = found(e.finding, &e.attempt, true) {
             return Some(r);
         }
-        let since = publications::unknown_since(&c.conn, &pkey).ok().flatten();
+        let since = publications::unknown_since(&c.conn, &e.key).ok().flatten();
         if let Some(until) = quiet_until(since, now) {
             waiting = Some(waiting.map_or(until, |w| w.max(until)));
         }
