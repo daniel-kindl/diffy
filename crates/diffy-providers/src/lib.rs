@@ -5,6 +5,7 @@
 pub mod credentials;
 pub mod github;
 pub mod github_auth;
+pub mod github_pulls;
 pub mod onedev;
 pub mod onedev_publish;
 pub mod onedev_review;
@@ -41,6 +42,23 @@ pub struct PullRequest {
 pub struct Revision {
     pub base: String,
     pub head: String,
+}
+
+/// The two commits that a provider gives for the current revision of a pull
+/// request: the head and the head of the target branch. The base to compare
+/// is the merge base of the two, which the caller computes with Git
+/// (`diffy-git`).
+///
+/// - OneDev: the head and the target head of the latest update. Its own diff
+///   uses the merge base of the two (`getComparisonBase`, v17.2.4). The
+///   `baseCommitHash` of the pull request is set once and gets stale.
+/// - GitHub: `head.sha` and `base.sha` of the pull request. The "Files
+///   changed" view of GitHub is a three-dot diff: from the merge base of the
+///   two to the head.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevisionPoints {
+    pub head: String,
+    pub target_head: String,
 }
 
 /// A remote comment thread, anchored to a file and a line range of a revision.

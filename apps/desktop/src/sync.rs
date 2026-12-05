@@ -10,7 +10,7 @@
 //! only when the person accepts.
 
 use crate::ipc::{Open, RepoState};
-use crate::remote::{PullRequestRef, pull_request_points_in, revisions_in_repo};
+use crate::remote::{PullRequestRef, revisions_of};
 use diffy_providers::onedev::{CredentialStore, Transport};
 use diffy_storage::pull_request_links::{self as links, Pair, PullRequestKey};
 use serde::Serialize;
@@ -90,8 +90,7 @@ fn prepare(
     let Some(shown) = old.revisions.clone() else {
         return Err("open the pull request first".into());
     };
-    let points = pull_request_points_in(db, input, transport, store)?;
-    let now = revisions_in_repo(&old.root, &points.head, &points.target_head)?;
+    let now = revisions_of(db, &old.root, input, transport, store)?;
     if now.base == shown.base && now.head == shown.head {
         return Err(format!(
             "pull request #{} has no new commits: nothing was changed",
@@ -170,10 +169,22 @@ pub struct CarryOfferDto {
 }
 
 /// The key of the link of the pull request `input` in the folder of `state`.
+/// A GitHub pull request has one key for each spelling: the URL
+/// `https://github.com` and the names in lower case, as GitHub ignores their
+/// case. Each action reads the server before it writes a link, so a name that
+/// GitHub refuses never gets here.
 fn link_key(state: &RepoState, input: &PullRequestRef) -> PullRequestKey {
+    use diffy_providers::github_pulls::{GITHUB_URL, Repository, is_github};
+    let (url, project) = if is_github(&input.url) {
+        let project =
+            Repository::parse(&input.project).map_or_else(|| input.project.clone(), |r| r.path());
+        (GITHUB_URL.to_owned(), project)
+    } else {
+        (input.url.clone(), input.project.clone())
+    };
     PullRequestKey {
-        url: input.url.clone(),
-        project: input.project.clone(),
+        url,
+        project,
         number: input.number,
         root: crate::review::root_key(state),
     }
@@ -213,7 +224,8 @@ fn record_pairs(db: &Path, key: &PullRequestKey, pairs: &[&Pair]) -> Result<(), 
     Ok(())
 }
 
-/// The pair of the pull request now, as the server and the repository say.
+/// The pair of the pull request now, as the server (GitHub or OneDev) and the
+/// repository say.
 fn server_pair(
     db: &Path,
     input: &PullRequestRef,
@@ -221,8 +233,7 @@ fn server_pair(
     transport: &dyn Transport,
     store: &dyn CredentialStore,
 ) -> Result<Pair, String> {
-    let points = pull_request_points_in(db, input, transport, store)?;
-    let now = revisions_in_repo(&state.root, &points.head, &points.target_head)?;
+    let now = revisions_of(db, &state.root, input, transport, store)?;
     Ok(Pair {
         base: now.base,
         head: now.head,
@@ -461,6 +472,28 @@ mod tests {
     }
 
     impl Transport for Server {
+        /// GitHub: pull request #5 of octo-org/app, with the same commits.
+        fn get_with_headers(
+            &self,
+            url: &str,
+            token: &str,
+            _: &[(&str, &str)],
+        ) -> Result<Response, String> {
+            assert_eq!(
+                url, "https://api.github.com/repos/octo-org/app/pulls/5",
+                "unexpected GitHub GET"
+            );
+            assert_eq!(token, "gho-1");
+            Ok(Response {
+                status: 200,
+                body: format!(
+                    r#"{{"number":5,"head":{{"sha":"{}","repo":null}},"base":{{"sha":"{}"}}}}"#,
+                    self.head.borrow(),
+                    self.target
+                ),
+            })
+        }
+
         fn get(&self, url: &str, _token: &str) -> Result<Response, String> {
             let body = if url.ends_with("/pulls/74/updates") {
                 format!(
@@ -552,6 +585,15 @@ mod tests {
             },
         )
         .unwrap();
+        // A signed-in, selected GitHub account.
+        diffy_storage::github_accounts::sign_in(&mut diffy_storage::open(&db).unwrap(), 9, "ada")
+            .unwrap();
+        store
+            .save(
+                &diffy_providers::credentials::CredentialKey::github(9),
+                "gho-1",
+            )
+            .unwrap();
         let mut worktree = RepoState::open(p).unwrap();
         worktree.db = Some(db.clone());
         let state = worktree.compare_revisions(&base, &old_head).unwrap();
@@ -1118,5 +1160,117 @@ mod tests {
         );
         // The findings came with the new commits: nothing is left to offer.
         assert_eq!(offer(&w).unwrap(), None);
+    }
+
+    fn github_pull() -> PullRequestRef {
+        PullRequestRef {
+            url: "https://github.com".into(),
+            project: "octo-org/app".into(),
+            number: 5,
+        }
+    }
+
+    fn github_link(w: &World) -> Option<diffy_storage::pull_request_links::Link> {
+        let key = diffy_storage::pull_request_links::PullRequestKey {
+            url: "https://github.com".into(),
+            project: "octo-org/app".into(),
+            number: 5,
+            root: w.root.canonicalize().unwrap().display().to_string(),
+        };
+        diffy_storage::pull_request_links::get(&diffy_storage::open(&w.db).unwrap(), &key).unwrap()
+    }
+
+    #[test]
+    fn opening_a_github_pull_request_records_the_link_and_offers_the_last_review() {
+        let w = world();
+        let gh = github_pull();
+        let offer = || carry_offer_in(&w.repository, &w.db, &gh, &w.server, &w.store);
+        open_at(&w, &w.old_head);
+        assert_eq!(offer().unwrap(), None);
+        open_at(&w, &w.new_head);
+        assert_eq!(
+            offer().unwrap(),
+            Some(CarryOfferDto {
+                from_head: w.old_head.clone(),
+                findings: 4,
+            })
+        );
+        let l = github_link(&w).unwrap();
+        assert_eq!(
+            (l.opened.head.as_str(), l.reviewed.map(|p| p.head)),
+            (w.new_head.as_str(), Some(w.old_head.clone()))
+        );
+        assert_eq!(link(&w), None, "the OneDev key is a different pull request");
+        let out = carry_last_review_in(&w.repository, &w.db, &gh, &w.server, &w.store).unwrap();
+        assert_eq!((out.moved, out.outdated, out.skipped), (2, 2, 0));
+        assert_eq!(offer().unwrap(), None);
+    }
+
+    #[test]
+    fn open_new_commits_of_a_github_pull_request_carries_the_findings() {
+        let w = world();
+        let out = open_new_commits_in(
+            &w.repository,
+            &w.open,
+            &w.db,
+            &github_pull(),
+            &w.server,
+            &w.store,
+            || {},
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            NewCommitsDto {
+                base: w.base.clone(),
+                head: w.new_head.clone(),
+                moved: 2,
+                outdated: 2,
+                skipped: 0,
+            }
+        );
+        assert_eq!(pair(&w), (w.base.clone(), w.new_head.clone()));
+        assert!(github_link(&w).is_some());
+        // A head that is not fetched names the pull ref of GitHub.
+        *w.server.head.borrow_mut() = "e".repeat(40);
+        let e = open_new_commits_in(
+            &w.repository,
+            &w.open,
+            &w.db,
+            &github_pull(),
+            &w.server,
+            &w.store,
+            || panic!("no switch"),
+        )
+        .unwrap_err();
+        assert!(e.contains("git fetch <github remote> pull/5/head"), "{e}");
+    }
+
+    #[test]
+    fn a_github_link_has_one_key_for_any_spelling_of_the_url_and_the_names() {
+        let w = world();
+        let typed = PullRequestRef {
+            url: "https://GitHub.com/".into(),
+            project: "Octo-Org/App".into(),
+            number: 5,
+        };
+        open_at(&w, &w.old_head);
+        assert_eq!(
+            carry_offer_in(&w.repository, &w.db, &typed, &w.server, &w.store).unwrap(),
+            None
+        );
+        let l = github_link(&w).expect("the link is under https://github.com and octo-org/app");
+        assert_eq!(l.opened.head, w.old_head);
+        // A pasted address of the same pull request, at a newer head.
+        open_at(&w, &w.new_head);
+        assert_eq!(
+            carry_offer_in(&w.repository, &w.db, &github_pull(), &w.server, &w.store).unwrap(),
+            Some(CarryOfferDto {
+                from_head: w.old_head.clone(),
+                findings: 4,
+            })
+        );
+        let out = carry_last_review_in(&w.repository, &w.db, &typed, &w.server, &w.store).unwrap();
+        assert_eq!((out.moved, out.outdated), (2, 2));
     }
 }

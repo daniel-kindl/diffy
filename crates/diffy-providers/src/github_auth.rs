@@ -57,6 +57,11 @@ impl Endpoints {
     pub fn user_url(&self) -> String {
         format!("{}/user", self.api)
     }
+
+    /// The URL of a REST API path, for example `repos/o/r/pulls/1`.
+    pub fn api_url(&self, path: &str) -> String {
+        format!("{}/{path}", self.api)
+    }
 }
 
 /// The fields of the request for a device code and a user code.

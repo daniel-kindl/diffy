@@ -9,7 +9,8 @@ These are the draft notes for the first pre-release. Nothing is released yet. Th
 - Compares two revisions of a repository and finds renamed files that also have edits.
 - Keeps a review: reviewed files, findings with anchors, a progress overview, and a Markdown copy of the findings for an agent.
 - Opens the new commits of a OneDev pull request as a new review and carries the findings onto them. A finding whose lines changed stays on the old commits and is marked outdated. When you open a newer head with Open in Pull requests, also after a restart, Diffy offers to carry the findings of the last review, and **Carry findings** carries them. The Publish dialog leaves a carried finding unchecked, because it can already be on the pull request.
-- Signs in to GitHub with the device flow, keeps more than one account and selects one. The token stays in the credential store of the system. Listing and reviewing GitHub pull requests is not built yet.
+- Signs in to GitHub with the device flow, keeps more than one account and selects one. The token stays in the credential store of the system.
+- Lists the pull requests of a GitHub repository with the selected account. You open one from the list, or paste its address, as a comparison in the open repository. The comparison goes from the merge base of the base commit and the head to the head. The Files changed view of GitHub shows the same changes. Check for new commits, Open new commits and Carry findings work for GitHub too. Publishing to GitHub is not built yet.
 - Watches the repository and refreshes. You can pause it.
 - Saves and restores sessions (of two files, and of a changed file of a repository) and named view profiles.
 - Reads only. It does not change a file or a repository.
@@ -23,6 +24,7 @@ These are known and accepted for v0.1.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry. This applies once the updater exists, and it does not exist yet.
 - **Carried findings (Q88).** When Diffy cannot map the lines of a finding onto the new commits without doubt, the finding is marked outdated, also when a person would see where it went. Examples are a line that now occurs two times, and lines that were edited. The check against a real OneDev push is still open (issue 152).
 - **Carry findings has no decline (Q94).** To refuse the offer, do not press Carry findings. The offer comes back at each Open and each Check for new commits of that pull request, until nothing is left to carry. If you add findings to the new review, that review becomes the last review for the next head.
+- **GitHub pull requests are not checked against GitHub yet (Q15).** The tests use answers that are written from the GitHub REST docs, not recorded. The owner's live smoke test is still open. Diffy does not fetch: for a pull request from a fork, fetch `pull/<number>/head` first.
 - The Linux AppImage is not signed and has no updater.
 - Two folders are not compared yet: the command line accepts them and the window opens empty.
 - Nobody has run the app on Windows, and nobody has checked it with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.

@@ -1,0 +1,1 @@
+These files are written by hand. Their shape follows the response examples of the GitHub REST API docs (https://docs.github.com/en/rest/pulls/pulls, API version 2022-11-28), trimmed to the fields that Diffy reads and a few that it ignores. They are not recorded from api.github.com. The owner's live smoke test (map decision Q15) confirms them.

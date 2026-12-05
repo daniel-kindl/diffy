@@ -5,10 +5,12 @@
 //! log or to an error text.
 
 use crate::sessions::{Db, db_path};
+use diffy_providers::github_auth::Endpoints;
+use diffy_providers::github_pulls::is_github;
 use diffy_providers::onedev::{
     Accounts, AddError, CredentialStore, InstanceUrl, ListState, MAX_PAGE_SIZE, Transport,
-    UrlError, list_url, number_lookup_url, parse_pull_request_url, pull_request_id,
-    pull_request_target, pull_requests_from_json, revision_points, updates_url, user_id,
+    UrlError, list_url, number_lookup_url, pull_request_id, pull_request_target,
+    pull_requests_from_json, revision_points, updates_url, user_id,
 };
 use diffy_remote::{KeyringStore, UreqTransport};
 use diffy_storage::instances::{self, Instance};
@@ -279,7 +281,7 @@ pub fn parse_url_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, St
         .filter_map(|i| InstanceUrl::parse(&i.url).ok())
         .collect();
     let refs: Vec<&InstanceUrl> = known.iter().collect();
-    parse_pull_request_url(&input.address, &refs)
+    diffy_providers::onedev::parse_pull_request_url(&input.address, &refs)
         // The same checks as the lookup that follows, so an address that the lookup
         // would refuse is refused here with this message, and a number that a
         // JavaScript number cannot hold exactly is not opened as another one.
@@ -295,16 +297,40 @@ pub fn parse_url_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, St
             number: p.number,
         })
         .ok_or_else(|| {
-            "this is not the address of a pull request on a server that you added. It looks like https://server/team/app/~pulls/5. Add the server in Servers first".to_owned()
+            "this is not the address of a pull request that Diffy can open. A GitHub address looks like https://github.com/owner/repository/pull/5. A OneDev address looks like https://server/team/app/~pulls/5, and the server must be added in Servers first".to_owned()
         })
 }
 
+/// List one page of the pull requests of a GitHub repository or of a project
+/// on a OneDev server that was added. The URL decides which.
+pub fn list_any_in(
+    db: &Path,
+    input: &ListPullRequests,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<Vec<PullRequestDto>, String> {
+    if is_github(&input.url) {
+        crate::github_pulls::list_in(db, input, transport, store, &Endpoints::production())
+    } else {
+        list_pull_requests_in(db, input, transport, store)
+    }
+}
+
+/// Read a pasted pull request address of GitHub or of a OneDev server that
+/// was added. It sends nothing and reads no token.
+pub fn parse_any_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, String> {
+    match crate::github_pulls::parse_url(&input.address) {
+        Some(p) => Ok(p),
+        None => parse_url_in(db, input),
+    }
+}
+
 #[tauri::command]
-pub fn parse_onedev_pull_request_url(
+pub fn parse_pull_request_url(
     db: tauri::State<'_, Db>,
     input: UrlInput,
 ) -> Result<ParsedPullRequest, String> {
-    parse_url_in(&db_path(&db)?, &input)
+    parse_any_in(&db_path(&db)?, &input)
 }
 
 #[derive(Deserialize)]
@@ -336,7 +362,7 @@ pub struct Resolved {
     pub project_id: Option<u64>,
     /// The ID of the signed-in user, only when asked for (`with_user`).
     pub user_id: Option<u64>,
-    pub points: diffy_providers::onedev::RevisionPoints,
+    pub points: diffy_providers::RevisionPoints,
 }
 
 /// Ask the server about a pull request: its ID (OneDev's calls take the
@@ -425,8 +451,32 @@ pub fn pull_request_points_in(
     input: &PullRequestRef,
     transport: &dyn Transport,
     store: &dyn CredentialStore,
-) -> Result<diffy_providers::onedev::RevisionPoints, String> {
+) -> Result<diffy_providers::RevisionPoints, String> {
     resolve_in(db, input, false, transport, store).map(|r| r.points)
+}
+
+/// The comparison of a pull request in the open repository, from GitHub or
+/// from a OneDev server that was added. The URL decides which.
+pub fn revisions_of(
+    db: &Path,
+    root: &Path,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<PullRequestRevisions, String> {
+    if is_github(&input.url) {
+        crate::github_pulls::revisions_in(
+            db,
+            root,
+            input,
+            transport,
+            store,
+            &Endpoints::production(),
+        )
+    } else {
+        let points = pull_request_points_in(db, input, transport, store)?;
+        revisions_in_repo(root, &points.head, &points.target_head, "target", None)
+    }
 }
 
 /// A full commit id: 40 hex digits (SHA-1) or 64 (SHA-256).
@@ -438,6 +488,9 @@ fn is_full_commit_id(id: &str) -> bool {
 /// repository: the merge base of the target head and the head, and the head.
 /// A commit that the repository does not have is said in words, with what to
 /// do: Diffy never writes to a repository, so the person fetches it.
+/// `target_name` is the word of the provider for the target head: `target`
+/// for OneDev, `base` for GitHub. `fetch_hint` is a command that the text
+/// names, for example the one that fetches the head of a GitHub pull request.
 ///
 /// OneDev compares against its own comparison base (`getComparisonBase`). It
 /// is the same commit as this merge base for a plain pull request, for one
@@ -448,6 +501,8 @@ pub fn revisions_in_repo(
     root: &Path,
     head: &str,
     target_head: &str,
+    target_name: &str,
+    fetch_hint: Option<&str>,
 ) -> Result<PullRequestRevisions, String> {
     // `resolve_commit` reads any revision: a name, `HEAD`, a short id. The
     // server must give full commit ids, or a bad value could name another commit.
@@ -460,9 +515,10 @@ pub fn revisions_in_repo(
         }
     }
     let repo = diffy_git::Repo::discover(root).map_err(|e| e.to_string())?;
+    let how = fetch_hint.map_or_else(String::new, |h| format!(", for example with `{h}`"));
     let missing = |what: &str, id: &str| {
         format!(
-            "the {what} commit {id} of the pull request is not in the open repository: fetch it first (Diffy never writes to a repository)"
+            "the {what} commit {id} of the pull request is not in the open repository: fetch it first{how} (Diffy never writes to a repository)"
         )
     };
     let head_id = repo
@@ -470,7 +526,7 @@ pub fn revisions_in_repo(
         .map_err(|_| missing("head", head))?;
     let target_id = repo
         .resolve_commit(target_head)
-        .map_err(|_| missing("target", target_head))?;
+        .map_err(|_| missing(target_name, target_head))?;
     let base = repo
         .merge_base(&head_id, &target_id)
         .map_err(|e| e.to_string())?;
@@ -514,14 +570,14 @@ pub async fn remove_instance(db: tauri::State<'_, Db>, url: String) -> Result<()
 
 // A network call and the credential store can block (see add_onedev_instance).
 #[tauri::command]
-pub async fn list_onedev_pull_requests(
+pub async fn list_pull_requests(
     db: tauri::State<'_, Db>,
     input: ListPullRequests,
 ) -> Result<Vec<PullRequestDto>, String> {
     let path = db_path(&db)?;
     tauri::async_runtime::spawn_blocking(move || {
         let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
-        list_pull_requests_in(&path, &input, &UreqTransport::new(), &store)
+        list_any_in(&path, &input, &UreqTransport::new(), &store)
     })
     .await
     .map_err(|_| "the list stopped".to_owned())?
@@ -529,7 +585,7 @@ pub async fn list_onedev_pull_requests(
 
 // The server and the repository are both read on a blocking thread.
 #[tauri::command]
-pub async fn onedev_pull_request_revisions(
+pub async fn pull_request_revisions(
     app: tauri::AppHandle,
     db: tauri::State<'_, Db>,
     input: PullRequestRef,
@@ -543,8 +599,7 @@ pub async fn onedev_pull_request_revisions(
         })?;
     tauri::async_runtime::spawn_blocking(move || {
         let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
-        let points = pull_request_points_in(&path, &input, &UreqTransport::new(), &store)?;
-        revisions_in_repo(&root, &points.head, &points.target_head)
+        revisions_of(&path, &root, &input, &UreqTransport::new(), &store)
     })
     .await
     .map_err(|_| "the lookup stopped".to_owned())?
@@ -657,7 +712,8 @@ mod tests {
         ] {
             let e = p(bad).unwrap_err();
             assert!(
-                e.contains("not the address of a pull request on a server that you added"),
+                e.starts_with("this is not the address of a pull request that Diffy can open.")
+                    && e.contains("added in Servers first"),
                 "{bad}: {e}"
             );
         }
@@ -1140,7 +1196,7 @@ mod tests {
         git(d.path(), &["add", "."]);
         git(d.path(), &["commit", "-q", "-m", "main"]);
         let target = git(d.path(), &["rev-parse", "HEAD"]);
-        let r = revisions_in_repo(d.path(), &head, &target).unwrap();
+        let r = revisions_in_repo(d.path(), &head, &target, "target", None).unwrap();
         assert_eq!(
             r,
             PullRequestRevisions {
@@ -1150,14 +1206,128 @@ mod tests {
         );
         // A commit that the repository does not have says what to do.
         let gone = "0123456789abcdef0123456789abcdef01234567";
-        let e = revisions_in_repo(d.path(), gone, &target).unwrap_err();
+        let e = revisions_in_repo(d.path(), gone, &target, "target", None).unwrap_err();
         assert!(
             e.contains("head commit") && e.contains("fetch it first"),
             "{e}"
         );
-        let e = revisions_in_repo(d.path(), &head, gone).unwrap_err();
+        let e = revisions_in_repo(d.path(), &head, gone, "target", None).unwrap_err();
         assert!(
             e.contains("target commit") && e.contains("fetch it first"),
+            "{e}"
+        );
+    }
+
+    /// OneDev on `get` and GitHub on `get_with_headers`. It records which one
+    /// each request used.
+    struct Both {
+        seen: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Transport for Both {
+        fn get(&self, url: &str, _: &str) -> Result<Response, String> {
+            self.seen.lock().unwrap().push(format!("onedev {url}"));
+            Ok(Response {
+                status: 200,
+                body: LIST.into(),
+            })
+        }
+
+        fn get_with_headers(
+            &self,
+            url: &str,
+            _: &str,
+            _: &[(&str, &str)],
+        ) -> Result<Response, String> {
+            self.seen.lock().unwrap().push(format!("github {url}"));
+            Ok(Response {
+                status: 200,
+                body: r#"[{"number":3,"title":"G","state":"open"}]"#.into(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_github_url_goes_to_github_and_an_instance_url_to_onedev() {
+        let (_d, path) = db();
+        let s = store();
+        added(&path, &s);
+        crate::github_pulls::tests::signed_in(&path, &s);
+        let t = Both {
+            seen: Default::default(),
+        };
+        let github = ListPullRequests {
+            url: "https://github.com".into(),
+            project: "o/r".into(),
+            open_only: false,
+            offset: 0,
+        };
+        let numbers = |l: Vec<PullRequestDto>| l.iter().map(|p| p.number).collect::<Vec<_>>();
+        assert_eq!(numbers(list_any_in(&path, &github, &t, &s).unwrap()), [3]);
+        assert_eq!(
+            numbers(list_any_in(&path, &list_input("team/app"), &t, &s).unwrap()),
+            [5, 4]
+        );
+        let seen = t.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2);
+        assert!(
+            seen[0].starts_with("github https://api.github.com/repos/o/r/pulls?"),
+            "{seen:?}"
+        );
+        assert!(
+            seen[1].starts_with("onedev https://h.example/~api/"),
+            "{seen:?}"
+        );
+        // A pasted address: GitHub with no server added, OneDev for a server
+        // that was added. It sends nothing.
+        let p = |a: &str| parse_any_in(&path, &UrlInput { address: a.into() });
+        assert_eq!(
+            p("https://github.com/O/R/pull/8/files").unwrap(),
+            ParsedPullRequest {
+                url: "https://github.com".into(),
+                project: "o/r".into(),
+                number: 8
+            }
+        );
+        assert_eq!(
+            p("https://h.example/team/app/~pulls/12").unwrap().url,
+            "https://h.example"
+        );
+        for bad in [
+            "https://github.com/o/r/pull/0",
+            "https://evil.example/o/r/pull/1",
+        ] {
+            let e = p(bad).unwrap_err();
+            assert!(
+                e.contains("https://github.com/owner/repository/pull/5")
+                    && e.contains("https://server/team/app/~pulls/5"),
+                "{e}"
+            );
+        }
+        assert_eq!(t.seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_missing_commit_names_the_given_fetch_hint() {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "root"]);
+        let full = git(d.path(), &["rev-parse", "HEAD"]);
+        let gone = "0123456789abcdef0123456789abcdef01234567";
+        let hint = "git fetch <github remote> pull/7/head";
+        let e = revisions_in_repo(d.path(), gone, &full, "target", Some(hint)).unwrap_err();
+        assert!(
+            e.contains("head commit") && e.contains(hint) && e.contains("never writes"),
+            "{e}"
+        );
+        let e = revisions_in_repo(d.path(), &full, gone, "target", Some(hint)).unwrap_err();
+        assert!(e.contains("target commit") && e.contains(hint), "{e}");
+        // With no hint, the text names no command.
+        let e = revisions_in_repo(d.path(), gone, &full, "target", None).unwrap_err();
+        assert!(
+            !e.contains("git fetch") && e.contains("fetch it first"),
             "{e}"
         );
     }
@@ -1180,12 +1350,12 @@ mod tests {
             &format!("{full}x"),
             ":/root",
         ] {
-            let e = revisions_in_repo(d.path(), bad, &full).unwrap_err();
+            let e = revisions_in_repo(d.path(), bad, &full, "target", None).unwrap_err();
             assert!(e.contains("cannot read"), "{bad:?}: {e}");
-            let e = revisions_in_repo(d.path(), &full, bad).unwrap_err();
+            let e = revisions_in_repo(d.path(), &full, bad, "target", None).unwrap_err();
             assert!(e.contains("cannot read"), "{bad:?}: {e}");
         }
-        assert!(revisions_in_repo(d.path(), &full, &full).is_ok());
+        assert!(revisions_in_repo(d.path(), &full, &full, "target", None).is_ok());
         // The upper case of a full id is still a full id.
         assert!(is_full_commit_id(&full.to_uppercase()));
         assert!(is_full_commit_id(&"a".repeat(64)) && !is_full_commit_id(&"a".repeat(41)));

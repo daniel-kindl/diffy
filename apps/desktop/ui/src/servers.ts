@@ -11,7 +11,34 @@ export interface ServerInstance {
 }
 
 export function providerName(provider: string): string {
-  return provider === "onedev" ? "OneDev" : provider;
+  if (provider === "onedev") return "OneDev";
+  if (provider === "github") return "GitHub";
+  return provider;
+}
+
+/** The server value of GitHub in the pull requests dialog. Rust sends a
+ * GitHub call for this value only. */
+export const GITHUB_SERVER = "https://github.com";
+
+export function isGithub(url: string): boolean {
+  return url === GITHUB_SERVER;
+}
+
+/** The text of the GitHub entry in the server list: which account the calls
+ * use. The login comes from GitHub, so the option shows it as text only. */
+export function githubServerLabel(
+  accounts: { login: string; signed_in: boolean; selected: boolean }[],
+): string {
+  const selected = accounts.find((a) => a.selected);
+  if (!selected) return "GitHub (no account is selected)";
+  return selected.signed_in
+    ? `GitHub (signed in as ${selected.login})`
+    : `GitHub (${selected.login} is signed out)`;
+}
+
+/** The example in the project field for this server. */
+export function projectPlaceholder(server: string): string {
+  return isGithub(server) ? "owner/repository" : "team/app";
 }
 
 /** One line about a server: its kind, its version and who is signed in. */
@@ -49,7 +76,11 @@ export function describePullRequest(p: PullRequestInfo): string {
 /** What is missing before the list is asked for, or null. Rust checks the rest. */
 export function listProblem(server: string, project: string): string | null {
   if (server === "") return "Choose a server. Add one in Servers first.";
-  if (project.trim() === "") return "Type the path of the project, for example team/app.";
+  if (project.trim() === "") {
+    return isGithub(server)
+      ? "Type the GitHub repository as owner/repository, for example octo-org/app."
+      : "Type the path of the project, for example team/app.";
+  }
   return null;
 }
 
@@ -80,7 +111,7 @@ export interface PullRequestRevisions {
 /** What to say when the address field is empty. */
 export function addressProblem(text: string): string | null {
   return text.trim() === ""
-    ? "Paste the address of a pull request, for example https://server/team/app/~pulls/5."
+    ? "Paste the address of a pull request. Examples: https://github.com/owner/repository/pull/5 and https://server/team/app/~pulls/5."
     : null;
 }
 
