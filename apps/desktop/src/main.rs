@@ -2,6 +2,7 @@ mod cli;
 mod discussions;
 mod files;
 mod github;
+mod github_publish;
 mod github_pulls;
 mod intraline;
 mod ipc;
@@ -304,6 +305,7 @@ fn run_app(launch: cli::Launch) {
             discussions::pull_request_discussions,
             discussions::reply_to_discussion,
             discussions::set_discussion_resolved,
+            github_publish::preview_github_review,
             publish::preview_onedev_publication,
             publish::publish_to_onedev,
             publish::review_onedev_pull_request,
