@@ -3,10 +3,16 @@
 //! pull request again, opens the new pair of commits as a new review, carries
 //! each finding of the old review into it, and switches the open comparison.
 //! The old review stays in the database unchanged.
+//!
+//! Diffy also stores a link from each pull request to its last review (Q94).
+//! When the person opens a newer head with Pull requests -> Open, or after a
+//! restart, Diffy offers to carry the findings of that review. It carries them
+//! only when the person accepts.
 
 use crate::ipc::{Open, RepoState};
 use crate::remote::{PullRequestRef, pull_request_points_in, revisions_in_repo};
 use diffy_providers::onedev::{CredentialStore, Transport};
+use diffy_storage::pull_request_links::{self as links, Pair, PullRequestKey};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Mutex;
@@ -66,6 +72,8 @@ pub fn open_new_commits_in(
 /// What `prepare` read with no lock held.
 struct Prepared {
     old_key: u64,
+    link: PullRequestKey,
+    old_pair: Pair,
     new: RepoState,
     carry: crate::review::PreparedCarry,
 }
@@ -94,6 +102,8 @@ fn prepare(
     let carry = crate::review::prepare_carry(&old, &new)?;
     Ok(Prepared {
         old_key: old.review_key,
+        link: link_key(&old, input),
+        old_pair: open_pair(&old)?,
         new,
         carry,
     })
@@ -118,7 +128,13 @@ fn finish(
         if guard.as_ref().map(|r| r.review_key) != Some(key) {
             return Err(changed());
         }
-        crate::review::apply_carry(&prepared.new, prepared.carry)?
+        let counts = crate::review::apply_carry(&prepared.new, prepared.carry)?;
+        // The link of the pull request: the old pair was open, and the new pair
+        // is open now. A link from before Q94 gets the old pair first.
+        let db = review_db(&prepared.new)?;
+        record(db, &prepared.link, &prepared.old_pair)?;
+        record(db, &prepared.link, &open_pair(&prepared.new)?)?;
+        counts
     };
     let Some(revisions) = prepared.new.revisions.clone() else {
         return Err(changed());
@@ -137,6 +153,221 @@ fn finish(
         outdated: counts.outdated,
         skipped: counts.skipped,
     })
+}
+
+/// What Diffy offers to carry into the open comparison (Q94).
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct CarryOfferDto {
+    /// The head of the last review.
+    pub from_head: String,
+    /// The findings of that review that the open review does not have yet.
+    pub findings: usize,
+}
+
+/// The key of the link of the pull request `input` in the folder of `state`.
+fn link_key(state: &RepoState, input: &PullRequestRef) -> PullRequestKey {
+    PullRequestKey {
+        url: input.url.clone(),
+        project: input.project.clone(),
+        number: input.number,
+        root: crate::review::root_key(state),
+    }
+}
+
+/// The two commits of the open comparison.
+fn open_pair(state: &RepoState) -> Result<Pair, String> {
+    let v = state
+        .revisions
+        .as_ref()
+        .ok_or("open the pull request first: it opens as a comparison of two commits")?;
+    Ok(Pair {
+        base: v.base.clone(),
+        head: v.head.clone(),
+    })
+}
+
+fn review_db(state: &RepoState) -> Result<&Path, String> {
+    state
+        .db
+        .as_deref()
+        .ok_or_else(|| "the review database is not set".to_owned())
+}
+
+/// Record that `pair` of the pull request is open (see `links::record_opened`).
+fn record(db: &Path, key: &PullRequestKey, pair: &Pair) -> Result<links::Link, String> {
+    let mut conn = diffy_storage::open(db).map_err(|e| e.to_string())?;
+    links::record_opened(&mut conn, key, pair).map_err(|e| e.to_string())
+}
+
+/// The pair of the pull request now, as the server and the repository say.
+fn server_pair(
+    db: &Path,
+    input: &PullRequestRef,
+    state: &RepoState,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<Pair, String> {
+    let points = pull_request_points_in(db, input, transport, store)?;
+    let now = revisions_in_repo(&state.root, &points.head, &points.target_head)?;
+    Ok(Pair {
+        base: now.base,
+        head: now.head,
+    })
+}
+
+/// Record that the open comparison is the pull request `input`, and return the
+/// offer to carry the findings of its last review, if any. When the server is
+/// at other commits, it records nothing and offers nothing. It reads the reviews
+/// and writes only the link.
+pub fn carry_offer_in(
+    repository: &Mutex<Option<RepoState>>,
+    db: &Path,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<Option<CarryOfferDto>, String> {
+    let open = snapshot(repository)?;
+    let shown = open_pair(&open)?;
+    if server_pair(db, input, &open, transport, store)? != shown {
+        return Ok(None);
+    }
+    let link = record(review_db(&open)?, &link_key(&open, input), &shown)?;
+    let Some(source) = link.source(&shown) else {
+        return Ok(None);
+    };
+    let findings =
+        crate::review::carry_candidates(&crate::review::pair_state(&open, source), &open)?;
+    Ok((findings > 0).then(|| CarryOfferDto {
+        from_head: source.head.clone(),
+        findings,
+    }))
+}
+
+/// Carry the findings of the last review of the pull request `input` into the
+/// open review. The open comparison does not change, and the last review is
+/// not changed.
+pub fn carry_last_review_in(
+    repository: &Mutex<Option<RepoState>>,
+    db: &Path,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<NewCommitsDto, String> {
+    let prepared = prepare_last(repository, db, input, transport, store)?;
+    finish_last(repository, prepared)
+}
+
+/// What `prepare_last` read with no lock held.
+struct PreparedLast {
+    key: u64,
+    link: PullRequestKey,
+    source: Pair,
+    open: RepoState,
+    carry: crate::review::PreparedCarry,
+}
+
+/// Read the server, the link, Git and the last review with no lock held. It
+/// writes only the link.
+fn prepare_last(
+    repository: &Mutex<Option<RepoState>>,
+    db: &Path,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<PreparedLast, String> {
+    let open = snapshot(repository)?;
+    let shown = open_pair(&open)?;
+    if server_pair(db, input, &open, transport, store)? != shown {
+        return Err(
+            "the open comparison is not the comparison of this pull request: open the pull request with Open first"
+                .to_owned(),
+        );
+    }
+    let link = link_key(&open, input);
+    let source = record(review_db(&open)?, &link, &shown)?
+        .source(&shown)
+        .cloned()
+        .ok_or("there are no findings of an earlier review to carry")?;
+    let carry = crate::review::prepare_carry(&crate::review::pair_state(&open, &source), &open)?;
+    Ok(PreparedLast {
+        key: open.review_key,
+        link,
+        source,
+        open,
+        carry,
+    })
+}
+
+/// Carry under the repository lock, when the comparison and the link are the
+/// ones that were read.
+fn finish_last(
+    repository: &Mutex<Option<RepoState>>,
+    p: PreparedLast,
+) -> Result<NewCommitsDto, String> {
+    let guard = repository
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    if guard.as_ref().map(|r| r.review_key) != Some(p.key) {
+        return Err("the comparison changed while the findings were read".to_owned());
+    }
+    let shown = open_pair(&p.open)?;
+    let conn = diffy_storage::open(review_db(&p.open)?).map_err(|e| e.to_string())?;
+    let now = links::get(&conn, &p.link).map_err(|e| e.to_string())?;
+    if now.as_ref().and_then(|l| l.source(&shown)) != Some(&p.source) {
+        return Err("the last review changed while the findings were read: try again".to_owned());
+    }
+    let counts = crate::review::apply_carry(&p.open, p.carry)?;
+    Ok(NewCommitsDto {
+        base: shown.base,
+        head: shown.head,
+        moved: counts.moved,
+        outdated: counts.outdated,
+        skipped: counts.skipped,
+    })
+}
+
+// The server, the repository and the review database are read on a blocking
+// thread (see `revisions::switch`). The comparison does not change.
+#[tauri::command]
+pub async fn pull_request_carry_offer(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, crate::sessions::Db>,
+    input: PullRequestRef,
+) -> Result<Option<CarryOfferDto>, String> {
+    let path = crate::sessions::db_path(&db)?;
+    crate::revisions::switch(app, move |repository, _, _, _| {
+        let store = diffy_remote::KeyringStore::native()
+            .map_err(|e| format!("the credential store is not available: {e:?}"))?;
+        carry_offer_in(
+            repository,
+            &path,
+            &input,
+            &diffy_remote::UreqTransport::new(),
+            &store,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn carry_last_review(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, crate::sessions::Db>,
+    input: PullRequestRef,
+) -> Result<NewCommitsDto, String> {
+    let path = crate::sessions::db_path(&db)?;
+    crate::revisions::switch(app, move |repository, _, _, _| {
+        let store = diffy_remote::KeyringStore::native()
+            .map_err(|e| format!("the credential store is not available: {e:?}"))?;
+        carry_last_review_in(
+            repository,
+            &path,
+            &input,
+            &diffy_remote::UreqTransport::new(),
+            &store,
+        )
+    })
+    .await
 }
 
 // The server, the repository and the review database are read on a blocking
@@ -616,5 +847,221 @@ mod tests {
             ..w
         };
         assert!(run(&none, || {}).unwrap_err().contains("no repository"));
+    }
+
+    fn offer(w: &World) -> Result<Option<CarryOfferDto>, String> {
+        carry_offer_in(&w.repository, &w.db, &pull(), &w.server, &w.store)
+    }
+
+    fn carry_last(w: &World) -> Result<NewCommitsDto, String> {
+        carry_last_review_in(&w.repository, &w.db, &pull(), &w.server, &w.store)
+    }
+
+    /// Pull requests -> Open of a head: the comparison of the base and `head`,
+    /// and the server is at `head`.
+    fn open_at(w: &World, head: &str) {
+        *w.server.head.borrow_mut() = head.to_owned();
+        crate::revisions::compare_in(&w.repository, &w.open, &w.base, head, || {}).unwrap();
+    }
+
+    fn link(w: &World) -> Option<diffy_storage::pull_request_links::Link> {
+        let key = diffy_storage::pull_request_links::PullRequestKey {
+            url: "https://h.example".into(),
+            project: "team/app".into(),
+            number: 5,
+            root: w.root.canonicalize().unwrap().display().to_string(),
+        };
+        diffy_storage::pull_request_links::get(&diffy_storage::open(&w.db).unwrap(), &key).unwrap()
+    }
+
+    #[test]
+    fn opening_the_new_head_offers_the_findings_of_the_last_review() {
+        let w = world();
+        // The old head is opened: there is no earlier review.
+        open_at(&w, &w.old_head);
+        assert_eq!(offer(&w).unwrap(), None);
+        let count = sessions(&w);
+        // The new head is opened: the findings of the old head are offered, and
+        // nothing is carried yet.
+        open_at(&w, &w.new_head);
+        assert_eq!(
+            offer(&w).unwrap(),
+            Some(CarryOfferDto {
+                from_head: w.old_head.clone(),
+                findings: 4,
+            })
+        );
+        assert_eq!(sessions(&w), count, "no review is written");
+        // The server is at another head than the open comparison: no offer, and
+        // the link does not change.
+        let before = link(&w);
+        *w.server.head.borrow_mut() = w.old_head.clone();
+        assert_eq!(offer(&w).unwrap(), None);
+        assert_eq!(link(&w), before);
+        let e = carry_last(&w).unwrap_err();
+        assert!(e.contains("not the comparison of this pull request"), "{e}");
+    }
+
+    #[test]
+    fn the_offer_comes_back_after_a_restart_until_the_findings_are_carried() {
+        let w = world();
+        open_at(&w, &w.old_head);
+        offer(&w).unwrap();
+        open_at(&w, &w.new_head);
+        let first = offer(&w).unwrap();
+        assert!(first.is_some());
+        // A restart: a new state of the same folder, at the same comparison.
+        let mut fresh = RepoState::open(&w.root).unwrap();
+        fresh.db = Some(w.db.clone());
+        let fresh = fresh.compare_revisions(&w.base, &w.new_head).unwrap();
+        *w.repository.lock().unwrap() = Some(fresh);
+        assert_eq!(offer(&w).unwrap(), first, "the ignored offer comes back");
+        carry_last(&w).unwrap();
+        assert_eq!(offer(&w).unwrap(), None, "nothing is left to carry");
+    }
+
+    #[test]
+    fn carrying_the_offer_moves_the_findings_and_the_old_review_is_byte_for_byte_the_same() {
+        let w = world();
+        let a = review_id(&w, &w.old_head);
+        let before = rows(&w, &a);
+        open_at(&w, &w.old_head);
+        offer(&w).unwrap();
+        open_at(&w, &w.new_head);
+        offer(&w).unwrap();
+        let out = carry_last(&w).unwrap();
+        assert_eq!(
+            out,
+            NewCommitsDto {
+                base: w.base.clone(),
+                head: w.new_head.clone(),
+                moved: 2,
+                outdated: 2,
+                skipped: 0,
+            }
+        );
+        assert_eq!(rows(&w, &a), before);
+        assert_eq!(pair(&w), (w.base.clone(), w.new_head.clone()));
+        let guard = w.repository.lock().unwrap();
+        let listed = crate::review::findings(guard.as_ref().unwrap()).unwrap();
+        assert_eq!(listed.len(), 4);
+        assert!(listed.iter().all(|f| f.carried));
+    }
+
+    #[test]
+    fn a_second_carry_offers_and_adds_nothing() {
+        let w = world();
+        open_at(&w, &w.old_head);
+        offer(&w).unwrap();
+        open_at(&w, &w.new_head);
+        carry_last(&w).unwrap();
+        let b = review_id(&w, &w.new_head);
+        let after = rows(&w, &b);
+        assert_eq!(offer(&w).unwrap(), None);
+        let out = carry_last(&w).unwrap();
+        assert_eq!((out.moved, out.outdated, out.skipped), (0, 0, 4));
+        assert_eq!(rows(&w, &b), after);
+    }
+
+    #[test]
+    fn a_head_that_goes_back_offers_only_findings_of_the_later_review() {
+        let w = world();
+        open_at(&w, &w.old_head);
+        offer(&w).unwrap();
+        open_at(&w, &w.new_head);
+        carry_last(&w).unwrap();
+        // One finding of B's own.
+        {
+            let guard = w.repository.lock().unwrap();
+            let state = guard.as_ref().unwrap();
+            let (mut conn, mut session) = crate::review::load(state).unwrap();
+            session.add_finding(
+                Anchor {
+                    path: "move.txt".into(),
+                    revision: w.new_head.clone(),
+                    lines: 0..1,
+                    text: None,
+                },
+                Severity::Nit,
+                Category::Docs,
+                "on B".into(),
+            );
+            diffy_storage::review_store::save(&mut conn, &session).unwrap();
+        }
+        // The head goes back to A: only the finding of B is offered.
+        open_at(&w, &w.old_head);
+        assert_eq!(
+            offer(&w).unwrap(),
+            Some(CarryOfferDto {
+                from_head: w.new_head.clone(),
+                findings: 1,
+            })
+        );
+        let a = review_id(&w, &w.old_head);
+        let out = carry_last(&w).unwrap();
+        assert_eq!((out.moved + out.outdated, out.skipped), (1, 4));
+        assert_eq!(rows(&w, &a).len(), 6, "one session row and five findings");
+    }
+
+    #[test]
+    fn a_review_in_another_folder_is_not_offered() {
+        let w = world();
+        open_at(&w, &w.old_head);
+        offer(&w).unwrap();
+        // A clone of the repository in another folder opens the new head.
+        let other = w._dir.path().join("other");
+        git(
+            w._dir.path(),
+            &["clone", "-q", w.root.to_str().unwrap(), "other"],
+        );
+        let mut state = RepoState::open(&other).unwrap();
+        state.db = Some(w.db.clone());
+        let state = state.compare_revisions(&w.base, &w.new_head).unwrap();
+        *w.server.head.borrow_mut() = w.new_head.clone();
+        let there = World {
+            repository: Mutex::new(Some(state)),
+            ..w
+        };
+        assert_eq!(offer(&there).unwrap(), None);
+        assert!(carry_last(&there).unwrap_err().contains("no findings"));
+    }
+
+    #[test]
+    fn a_comparison_or_link_that_changed_during_the_carry_is_refused() {
+        let w = world();
+        open_at(&w, &w.old_head);
+        offer(&w).unwrap();
+        open_at(&w, &w.new_head);
+        let count = sessions(&w);
+        // The comparison is replaced while the files are read.
+        let p = prepare_last(&w.repository, &w.db, &pull(), &w.server, &w.store).unwrap();
+        w.repository.lock().unwrap().as_mut().unwrap().review_key += 1;
+        let e = finish_last(&w.repository, p).unwrap_err();
+        assert!(e.contains("changed"), "{e}");
+        assert_eq!(sessions(&w), count, "nothing is written");
+        // The link moves to another review while the files are read.
+        let p = prepare_last(&w.repository, &w.db, &pull(), &w.server, &w.store).unwrap();
+        diffy_storage::open(&w.db)
+            .unwrap()
+            .execute("UPDATE pull_request_reviews SET reviewed_head = 'x'", [])
+            .unwrap();
+        let e = finish_last(&w.repository, p).unwrap_err();
+        assert!(e.contains("changed"), "{e}");
+        assert_eq!(sessions(&w), count, "nothing is written");
+    }
+
+    #[test]
+    fn open_new_commits_records_the_new_pair() {
+        let w = world();
+        // The pull request was opened before Diffy stored links: no link yet.
+        assert_eq!(link(&w), None);
+        run(&w, || {}).unwrap();
+        let l = link(&w).unwrap();
+        assert_eq!(
+            (l.opened.head.as_str(), l.reviewed.map(|p| p.head)),
+            (w.new_head.as_str(), Some(w.old_head.clone()))
+        );
+        // The findings came with the new commits: nothing is left to offer.
+        assert_eq!(offer(&w).unwrap(), None);
     }
 }

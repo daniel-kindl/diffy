@@ -293,6 +293,8 @@ fn run_app(launch: cli::Launch) {
             publish::publish_to_onedev,
             publish::review_onedev_pull_request,
             sync::open_new_commits,
+            sync::pull_request_carry_offer,
+            sync::carry_last_review,
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,
