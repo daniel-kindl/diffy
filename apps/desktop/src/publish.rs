@@ -296,6 +296,18 @@ fn resolve_checked(
     Ok(resolved)
 }
 
+/// Publish findings, Approve and Request changes work for OneDev only. A
+/// GitHub pull request is refused before anything is read, stored or sent.
+fn refuse_github(url: &str) -> Result<(), String> {
+    if diffy_providers::github_pulls::is_github(url) {
+        return Err(
+            "Publish findings works for OneDev only: Diffy cannot publish to a GitHub pull request yet"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 /// Read the pull request and list what would be sent. It sends nothing.
 pub fn preview_in(
     db: &Path,
@@ -305,6 +317,7 @@ pub fn preview_in(
     transport: &dyn Transport,
     store: &dyn CredentialStore,
 ) -> Result<PreviewDto, String> {
+    refuse_github(&input.url)?;
     let resolved = resolve_checked(db, input, current, transport, store)?;
     let project_id = resolved
         .project_id
@@ -429,6 +442,7 @@ pub fn review_in(
     transport: &dyn Transport,
     store: &dyn CredentialStore,
 ) -> Result<ReviewResultDto, String> {
+    refuse_github(&input.url)?;
     let action = match input.action.as_str() {
         "approve" => ReviewAction::Approve,
         "request_changes" => ReviewAction::RequestChanges,
@@ -491,6 +505,7 @@ pub fn publish_in(
     transport: &dyn Transport,
     store: &dyn CredentialStore,
 ) -> Result<PublishResultDto, String> {
+    refuse_github(&input.url)?;
     if input.findings.is_empty() {
         return Err("choose at least one finding to publish".to_owned());
     }
@@ -1216,6 +1231,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(w.server.posts.borrow().len(), 1);
+    }
+
+    #[test]
+    fn publish_refuses_a_github_pull_request() {
+        let w = world();
+        let meta_rows = |w: &World| -> i64 {
+            diffy_storage::open(&w.db)
+                .unwrap()
+                .query_row("SELECT count(*) FROM app_meta", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = meta_rows(&w);
+        let findings = [finding(7, &w.head, false)];
+        let github = |url: &str| PullRequestRef {
+            url: url.into(),
+            project: "octo-org/app".into(),
+            number: 5,
+        };
+        let mut publish = input(&[7], &findings);
+        publish.url = "https://github.com".into();
+        let mut review = review_input("approve");
+        review.url = "https://GitHub.com/".into();
+        let errors = [
+            preview_in(
+                &w.db,
+                &github("https://github.com"),
+                &findings,
+                &w.current,
+                &w.server,
+                &w.store,
+            )
+            .unwrap_err(),
+            publish_in(&w.db, &publish, &findings, &w.current, &w.server, &w.store).unwrap_err(),
+            review_in(&w.db, &review, &w.current, &w.server, &w.store).unwrap_err(),
+        ];
+        for e in errors {
+            assert!(e.contains("GitHub") && e.contains("OneDev only"), "{e}");
+        }
+        assert!(w.server.gets.borrow().is_empty());
+        assert!(w.server.posts.borrow().is_empty());
+        // No publication ID is stored for GitHub.
+        assert_eq!(meta_rows(&w), before);
     }
 
     #[test]
