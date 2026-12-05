@@ -3,6 +3,7 @@ import {
   addProblem,
   addressProblem,
   describeCarried,
+  describeCarryOffer,
   describeNewCommits,
   hasNewCommits,
   describeOpened,
@@ -140,6 +141,24 @@ describe("open new commits", () => {
     );
     expect(describeCarried(5, { ...now, moved: 0, outdated: 0, skipped: 3 })).toBe(
       "Showing pull request #5 at cccccccccccc. 3 findings were already in this review.",
+    );
+  });
+});
+
+describe("carry offer text", () => {
+  it("describeCarryOffer names the earlier head and the count", () => {
+    expect(describeCarryOffer({ from_head: "b".repeat(40), findings: 3 })).toBe(
+      "The review of bbbbbbbbbbbb has 3 findings that this review does not have. Press Carry findings to add them.",
+    );
+    expect(describeCarryOffer({ from_head: "b".repeat(40), findings: 1 })).toBe(
+      "The review of bbbbbbbbbbbb has 1 finding that this review does not have. Press Carry findings to add it.",
+    );
+  });
+
+  it("describeCarried is reused for the result", () => {
+    const shown = { base: "a".repeat(40), head: "c".repeat(40) };
+    expect(describeCarried(5, { ...shown, moved: 1, outdated: 0, skipped: 4 })).toBe(
+      "Showing pull request #5 at cccccccccccc. 1 finding moved to the new commits. 4 findings were already in this review.",
     );
   });
 });
