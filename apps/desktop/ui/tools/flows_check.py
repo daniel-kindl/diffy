@@ -625,6 +625,38 @@ SCENARIO = r"""
       && $('pr-carry').hidden && !$('pr-check').hidden && !$('publish-open').hidden && findings.includes('carried');
     return ok || 'sent ' + JSON.stringify(args) + ' / ' + text + ' / ' + findings + ' / hidden ' + $('pr-carry').hidden;
   });
+  await step('an Open whose offer fails still opens the pull request, with no Carry findings', async () => {
+    window.__carryOffer = { from_head: 'f'.repeat(40), findings: 3 };
+    window.__fail = ['pull_request_carry_offer'];
+    $('prs-open').click(); await sleep(600);
+    $('prs-list-button').click(); await sleep(800);
+    $('prs-list').querySelector('button').click(); await sleep(1500);
+    if ($('prs').open) $('prs-close').click();
+    await sleep(300);
+    window.__fail = [];
+    window.__carryOffer = null;
+    const text = $('rev-status').textContent;
+    const ok = text.startsWith('Showing pull request #5') && text.includes('The findings of an earlier review were not checked')
+      && $('pr-carry').hidden && !$('pr-check').hidden && !$('publish-open').hidden;
+    return ok || text + ' / hidden ' + $('pr-carry').hidden;
+  });
+  await step('a live refresh during a carry is read after the carry', async () => {
+    window.__carryOffer = { from_head: 'f'.repeat(40), findings: 1 };
+    $('pr-check').click(); await sleep(800);
+    window.__carryOffer = null;
+    if ($('pr-carry').hidden) return 'not offered after a check';
+    const loads = () => called('current_comparison').length;
+    const lists = () => called('repository_files').length;
+    const before = [loads(), lists()];
+    window.__delay = { carry_last_review: 1200 };
+    $('pr-carry').click(); await sleep(200);
+    window.__fireEvent('diffy-live-refreshed'); await sleep(300);
+    const waited = loads() === before[0];
+    await sleep(2500);
+    window.__delay = {};
+    const after = [loads(), lists()];
+    return (waited && after[0] > before[0] && after[1] > before[1]) || JSON.stringify({ waited, before, after });
+  });
   await step('a failed carry keeps the review', async () => {
     // A check that finds no new commits offers the carry again.
     window.__carryOffer = { from_head: 'f'.repeat(40), findings: 1 };

@@ -533,19 +533,25 @@ function changeComparison<T>(
     .then(accept)
     .catch(reject)
     .finally(() => {
-      comparisonChangePending = false;
-      if (refreshAfterChange) {
-        refreshAfterChange = false;
-        selectFile(undefined);
-        refreshComparison();
-      } else if (liveRefreshAfterChange) {
-        liveRefreshAfterChange = false;
-        refreshComparison();
-        refreshListing();
-      }
-      updateComparisonControls();
+      endComparisonChange();
       complete();
     });
+}
+
+/** End a change that set `comparisonChangePending`. A new input or a live
+ * refresh that came meanwhile waited for this: read it now. */
+function endComparisonChange(): void {
+  comparisonChangePending = false;
+  if (refreshAfterChange) {
+    refreshAfterChange = false;
+    selectFile(undefined);
+    refreshComparison();
+  } else if (liveRefreshAfterChange) {
+    liveRefreshAfterChange = false;
+    refreshComparison();
+    refreshListing();
+  }
+  updateComparisonControls();
 }
 
 function showIfPresent(c: Comparison | null): void {
@@ -2368,8 +2374,7 @@ prCarry?.addEventListener("click", () => {
     })
     .catch((e: unknown) => sayRevisions(`The findings were not carried: ${String(e)}`))
     .finally(() => {
-      comparisonChangePending = false;
-      updateComparisonControls();
+      endComparisonChange();
       prCarry.disabled = false;
       if (prCheck) prCheck.disabled = false;
     });
