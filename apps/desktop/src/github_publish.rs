@@ -511,6 +511,14 @@ pub fn publish_in(
                 Some(review_id),
                 Some("it is on GitHub already: it was not sent again".into()),
             )),
+            Found::OtherAccount(n) => results.push(item(
+                id,
+                "failed",
+                None,
+                Some(format!(
+                    "{n} comments or reviews by another GitHub account have the marker of this finding, maybe from an earlier Publish with that account: a person must look. It was not sent"
+                )),
+            )),
             Found::Many(n) => results.push(item(
                 id,
                 "failed",
@@ -1116,6 +1124,61 @@ pub(crate) mod tests {
         let d = publish(&w, &g, &f, &input(&w, "approve", &f, &[1])).unwrap();
         assert_eq!(statuses(&d), [(1, "already")]);
         assert!(!d.sent && posts(&g).is_empty());
+    }
+
+    #[test]
+    fn a_marker_of_another_account_is_not_sent_again() {
+        let w = world();
+        let f = findings(&w);
+        // Account octocat publishes, and the answer is lost.
+        let g = github_for(&w, "[]", "[]", None);
+        publish(&w, &g, &f, &input(&w, "comment", &f, &[1, 2])).unwrap();
+        let sent: serde_json::Value = serde_json::from_str(&posts(&g)[0].body).unwrap();
+        let comment = sent["comments"][0]["body"].as_str().unwrap().to_owned();
+        let review = sent["body"].as_str().unwrap().to_owned();
+        // The person selects another account and publishes again.
+        {
+            let mut conn = diffy_storage::open(&w.db).unwrap();
+            github_accounts::sign_in(&mut conn, 2, "hubot").unwrap();
+            w.store
+                .save(
+                    &diffy_providers::credentials::CredentialKey::github(2),
+                    "gho_other_fake",
+                )
+                .unwrap();
+        }
+        let comments = serde_json::json!([{
+            "id": 900, "node_id": "n900", "path": "src/a.rs", "commit_id": w.open.head,
+            "line": 3, "pull_request_review_id": 81, "body": comment,
+            "user": {"login": "octocat", "id": 583231}
+        }])
+        .to_string();
+        let reviews = serde_json::json!([{
+            "id": 81, "body": review, "user": {"login": "octocat", "id": 583231}
+        }])
+        .to_string();
+        let g2 = github_for(&w, &comments, &reviews, Some((200, CREATED.into())));
+        let mut i = input(&w, "comment", &f, &[1, 2, 3]);
+        i.account = "hubot".into();
+        let d = publish(&w, &g2, &f, &i).unwrap();
+        assert_eq!(
+            statuses(&d),
+            [(1, "failed"), (2, "failed"), (3, "published")]
+        );
+        assert!(
+            d.results[0]
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("a person must look")
+        );
+        let p = posts(&g2);
+        assert_eq!(p.len(), 1);
+        assert!(
+            !p[0].body.contains("f=1 ") && !p[0].body.contains("f=2 "),
+            "{}",
+            p[0].body
+        );
     }
 
     #[test]

@@ -445,12 +445,17 @@ pub enum Found {
     },
     /// It is on GitHub more than once: a person must look.
     Many(usize),
+    /// Only another account has this marker. The attempt ID has no account,
+    /// so it can be a copy that this person sent with another account: a
+    /// person must look, and it is not sent.
+    OtherAccount(usize),
 }
 
 /// Look for the marker of a finding in the review comments (as the last line)
 /// and in the review bodies (as a whole line outside a code block). Only what
-/// the account `user_id` wrote counts: a copy of a marker by another account
-/// does not make a finding published.
+/// the account `user_id` wrote makes a finding published: a copy of a marker
+/// by another account does not. When only another account has it, the
+/// finding is [`Found::OtherAccount`].
 pub fn find_marker(
     comments: &[RestComment],
     reviews: &[RestReview],
@@ -460,17 +465,27 @@ pub fn find_marker(
 ) -> Found {
     let fid = finding.to_string();
     let mut places: Vec<String> = Vec::new();
-    for c in comments.iter().filter(|c| c.author_id() == Some(user_id)) {
+    let mut others = 0;
+    for c in comments {
         let n = count_marked([c.body.as_str()], &fid, attempt).unwrap_or(0);
-        let id = c.pull_request_review_id.unwrap_or(c.id).to_string();
-        places.extend(std::iter::repeat_n(id, n));
+        if c.author_id() == Some(user_id) {
+            let id = c.pull_request_review_id.unwrap_or(c.id).to_string();
+            places.extend(std::iter::repeat_n(id, n));
+        } else {
+            others += n;
+        }
     }
-    for r in reviews.iter().filter(|r| r.author_id() == Some(user_id)) {
+    for r in reviews {
         let body = r.body.as_deref().unwrap_or_default();
         let n = count_marked_lines([body], &fid, attempt).unwrap_or(0);
-        places.extend(std::iter::repeat_n(r.id.to_string(), n));
+        if r.author_id() == Some(user_id) {
+            places.extend(std::iter::repeat_n(r.id.to_string(), n));
+        } else {
+            others += n;
+        }
     }
     match places.len() {
+        0 if others > 0 => Found::OtherAccount(others),
         0 => Found::Missing,
         1 => Found::Once {
             review_id: places.remove(0),
@@ -1070,10 +1085,21 @@ mod tests {
             find_marker(&comments, &reviews, ME, 12, "r0000000000000000000000b2"),
             Found::Missing
         );
-        // A marker that another account wrote is not taken for ours.
+        // A marker that another account wrote is not taken for ours, and it
+        // is not sent again either: a person must look (the attempt ID has no
+        // account, so another account of this person can have sent it).
         assert_eq!(
             find_marker(&comments, &reviews, ME, 13, "r0000000000000000000000a1"),
-            Found::Missing
+            Found::OtherAccount(1)
+        );
+        // Ours and a copy by another account: it is ours, and on GitHub.
+        let copy = MARKED.replace("Copied: ", "x").replace("f=13", "f=11");
+        let both = parse_review_comments(&copy).unwrap();
+        assert_eq!(
+            find_marker(&both, &[], ME, 11, "r0000000000000000000000a1"),
+            Found::Once {
+                review_id: "71".into()
+            }
         );
         assert!(parse_reviews("{}").is_none());
     }
