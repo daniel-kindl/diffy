@@ -336,7 +336,7 @@ pub struct Resolved {
     pub project_id: Option<u64>,
     /// The ID of the signed-in user, only when asked for (`with_user`).
     pub user_id: Option<u64>,
-    pub points: diffy_providers::onedev::RevisionPoints,
+    pub points: diffy_providers::RevisionPoints,
 }
 
 /// Ask the server about a pull request: its ID (OneDev's calls take the
@@ -425,7 +425,7 @@ pub fn pull_request_points_in(
     input: &PullRequestRef,
     transport: &dyn Transport,
     store: &dyn CredentialStore,
-) -> Result<diffy_providers::onedev::RevisionPoints, String> {
+) -> Result<diffy_providers::RevisionPoints, String> {
     resolve_in(db, input, false, transport, store).map(|r| r.points)
 }
 
@@ -438,6 +438,8 @@ fn is_full_commit_id(id: &str) -> bool {
 /// repository: the merge base of the target head and the head, and the head.
 /// A commit that the repository does not have is said in words, with what to
 /// do: Diffy never writes to a repository, so the person fetches it.
+/// `fetch_hint` is a command that the text names, for example the one that
+/// fetches the head of a GitHub pull request.
 ///
 /// OneDev compares against its own comparison base (`getComparisonBase`). It
 /// is the same commit as this merge base for a plain pull request, for one
@@ -448,6 +450,7 @@ pub fn revisions_in_repo(
     root: &Path,
     head: &str,
     target_head: &str,
+    fetch_hint: Option<&str>,
 ) -> Result<PullRequestRevisions, String> {
     // `resolve_commit` reads any revision: a name, `HEAD`, a short id. The
     // server must give full commit ids, or a bad value could name another commit.
@@ -460,9 +463,10 @@ pub fn revisions_in_repo(
         }
     }
     let repo = diffy_git::Repo::discover(root).map_err(|e| e.to_string())?;
+    let how = fetch_hint.map_or_else(String::new, |h| format!(", for example with `{h}`"));
     let missing = |what: &str, id: &str| {
         format!(
-            "the {what} commit {id} of the pull request is not in the open repository: fetch it first (Diffy never writes to a repository)"
+            "the {what} commit {id} of the pull request is not in the open repository: fetch it first{how} (Diffy never writes to a repository)"
         )
     };
     let head_id = repo
@@ -544,7 +548,7 @@ pub async fn onedev_pull_request_revisions(
     tauri::async_runtime::spawn_blocking(move || {
         let store = KeyringStore::native().map_err(|e| add_message(&AddError::Store(e)))?;
         let points = pull_request_points_in(&path, &input, &UreqTransport::new(), &store)?;
-        revisions_in_repo(&root, &points.head, &points.target_head)
+        revisions_in_repo(&root, &points.head, &points.target_head, None)
     })
     .await
     .map_err(|_| "the lookup stopped".to_owned())?
@@ -1140,7 +1144,7 @@ mod tests {
         git(d.path(), &["add", "."]);
         git(d.path(), &["commit", "-q", "-m", "main"]);
         let target = git(d.path(), &["rev-parse", "HEAD"]);
-        let r = revisions_in_repo(d.path(), &head, &target).unwrap();
+        let r = revisions_in_repo(d.path(), &head, &target, None).unwrap();
         assert_eq!(
             r,
             PullRequestRevisions {
@@ -1150,14 +1154,39 @@ mod tests {
         );
         // A commit that the repository does not have says what to do.
         let gone = "0123456789abcdef0123456789abcdef01234567";
-        let e = revisions_in_repo(d.path(), gone, &target).unwrap_err();
+        let e = revisions_in_repo(d.path(), gone, &target, None).unwrap_err();
         assert!(
             e.contains("head commit") && e.contains("fetch it first"),
             "{e}"
         );
-        let e = revisions_in_repo(d.path(), &head, gone).unwrap_err();
+        let e = revisions_in_repo(d.path(), &head, gone, None).unwrap_err();
         assert!(
             e.contains("target commit") && e.contains("fetch it first"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_missing_commit_names_the_given_fetch_hint() {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "root"]);
+        let full = git(d.path(), &["rev-parse", "HEAD"]);
+        let gone = "0123456789abcdef0123456789abcdef01234567";
+        let hint = "git fetch <github remote> pull/7/head";
+        let e = revisions_in_repo(d.path(), gone, &full, Some(hint)).unwrap_err();
+        assert!(
+            e.contains("head commit") && e.contains(hint) && e.contains("never writes"),
+            "{e}"
+        );
+        let e = revisions_in_repo(d.path(), &full, gone, Some(hint)).unwrap_err();
+        assert!(e.contains("target commit") && e.contains(hint), "{e}");
+        // With no hint, the text names no command.
+        let e = revisions_in_repo(d.path(), gone, &full, None).unwrap_err();
+        assert!(
+            !e.contains("git fetch") && e.contains("fetch it first"),
             "{e}"
         );
     }
@@ -1180,12 +1209,12 @@ mod tests {
             &format!("{full}x"),
             ":/root",
         ] {
-            let e = revisions_in_repo(d.path(), bad, &full).unwrap_err();
+            let e = revisions_in_repo(d.path(), bad, &full, None).unwrap_err();
             assert!(e.contains("cannot read"), "{bad:?}: {e}");
-            let e = revisions_in_repo(d.path(), &full, bad).unwrap_err();
+            let e = revisions_in_repo(d.path(), &full, bad, None).unwrap_err();
             assert!(e.contains("cannot read"), "{bad:?}: {e}");
         }
-        assert!(revisions_in_repo(d.path(), &full, &full).is_ok());
+        assert!(revisions_in_repo(d.path(), &full, &full, None).is_ok());
         // The upper case of a full id is still a full id.
         assert!(is_full_commit_id(&full.to_uppercase()));
         assert!(is_full_commit_id(&"a".repeat(64)) && !is_full_commit_id(&"a".repeat(41)));

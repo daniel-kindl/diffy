@@ -285,6 +285,7 @@ fn resolve_checked(
         &current.root,
         &resolved.points.head,
         &resolved.points.target_head,
+        None,
     )?;
     if theirs.base != current.base || theirs.head != current.head {
         return Err(

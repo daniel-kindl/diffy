@@ -91,7 +91,7 @@ fn prepare(
         return Err("open the pull request first".into());
     };
     let points = pull_request_points_in(db, input, transport, store)?;
-    let now = revisions_in_repo(&old.root, &points.head, &points.target_head)?;
+    let now = revisions_in_repo(&old.root, &points.head, &points.target_head, None)?;
     if now.base == shown.base && now.head == shown.head {
         return Err(format!(
             "pull request #{} has no new commits: nothing was changed",
@@ -222,7 +222,7 @@ fn server_pair(
     store: &dyn CredentialStore,
 ) -> Result<Pair, String> {
     let points = pull_request_points_in(db, input, transport, store)?;
-    let now = revisions_in_repo(&state.root, &points.head, &points.target_head)?;
+    let now = revisions_in_repo(&state.root, &points.head, &points.target_head, None)?;
     Ok(Pair {
         base: now.base,
         head: now.head,

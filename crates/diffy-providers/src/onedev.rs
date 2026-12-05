@@ -732,18 +732,7 @@ struct UpdateJson {
     target_head_commit_hash: String,
 }
 
-/// The two commits that define the current revision of a pull request.
-/// The base to compare is the merge base of these two, which the caller
-/// computes with Git (`diffy-git`): `baseCommitHash` of the pull request
-/// object is set once, when the pull request opens, so it is stale after the
-/// target branch moves. OneDev's own diff uses the merge base of the target
-/// head and the head (`DefaultPullRequestService.getComparisonBase`,
-/// v17.2.4), so inline comments fall in OneDev's hunks only with that base.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RevisionPoints {
-    pub head: String,
-    pub target_head: String,
-}
+pub use crate::RevisionPoints;
 
 /// Read `GET /~api/pulls/{id}/updates` (O-02) and give the points of the
 /// latest update. The updates are sorted by entity ID, oldest first
