@@ -23,7 +23,6 @@ use diffy_storage::github_accounts::{self, GithubAccount};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// The longest single sleep while the flow waits, so a cancel is seen fast.
@@ -39,6 +38,8 @@ const STORE_NO_REMOVE: &str = "the credential store of this system is not availa
 /// What the page shows to start a sign-in. It has no device code.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct StartDto {
+    /// The number of this sign-in. Finish and cancel take it back.
+    pub sign_in: u64,
     pub user_code: String,
     pub verification_uri: String,
     pub expires_in: u64,
@@ -68,37 +69,59 @@ fn dto(a: GithubAccount) -> AccountDto {
     }
 }
 
-/// The sign-in that waits for the person. A new start or a cancel adds one to
-/// the generation, and a poll loop of an older generation then stops.
+/// The sign-ins of this app. Each start gets its own number. The page gets
+/// it with the user code and gives it back to finish or cancel that sign-in,
+/// so an answer is always about one sign-in and never about another one.
 #[derive(Default)]
 pub struct SignIn {
-    generation: AtomicU64,
     /// The lock also makes a cancel and the save of a token wait for each
-    /// other, so a cancel never says "nothing was stored" after a save.
-    pending: Mutex<Option<Pending>>,
-    /// The generation whose token and account were saved.
-    saved: AtomicU64,
+    /// other: a cancel comes before the last check, and nothing is kept, or
+    /// after the save, and it says so.
+    inner: Mutex<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// The last number that was given.
+    last: u64,
+    /// The sign-in that is running. A new start replaces it, and its poll
+    /// loop then stops.
+    live: Option<Flow>,
+    /// The number of the last sign-in whose token and account were saved.
+    saved: Option<u64>,
 }
 
 /// No `Debug`: the device code must not be printed by chance.
-struct Pending {
-    generation: u64,
-    code: DeviceCode,
+struct Flow {
+    id: u64,
+    /// `None` until GitHub gives the codes.
+    code: Option<DeviceCode>,
     started: Duration,
 }
 
 impl SignIn {
-    fn is_current(&self, mine: u64) -> bool {
-        self.generation.load(Ordering::SeqCst) == mine
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Forget the waiting sign-in if it is still the one of `mine`.
-    fn clear(&self, mine: u64) {
-        if let Ok(mut p) = self.pending.lock()
-            && p.as_ref().is_some_and(|p| p.generation == mine)
-        {
-            *p = None;
+    fn is_live(&self, id: u64) -> bool {
+        self.lock().live.as_ref().is_some_and(|f| f.id == id)
+    }
+
+    /// Forget the sign-in `id` if it is still the one that runs.
+    fn clear(&self, id: u64) {
+        let mut inner = self.lock();
+        if inner.live.as_ref().is_some_and(|f| f.id == id) {
+            inner.live = None;
         }
+    }
+
+    #[cfg(test)]
+    fn live_user_code(&self) -> Option<String> {
+        self.lock()
+            .live
+            .as_ref()
+            .and_then(|f| f.code.as_ref().map(|c| c.user_code.clone()))
     }
 }
 
@@ -144,7 +167,7 @@ fn unreachable(why: String) -> String {
     format!("GitHub could not be reached: {why}")
 }
 
-/// Ask GitHub for a user code. An earlier sign-in that still waits stops. The
+/// Ask GitHub for a user code. A sign-in that still runs stops. The
 /// credential store is checked first: with no store, no request is sent.
 pub fn start_in(
     state: &SignIn,
@@ -158,75 +181,95 @@ pub fn start_in(
     store
         .load(&CredentialKey::github(0))
         .map_err(store_message)?;
-    // The new number is taken inside the lock. A save that holds the lock
-    // then ends before this start counts, so a cancel that was sent for the
-    // saved sign-in still finds it (see cancel_in).
-    let mine = {
-        let mut p = state
-            .pending
-            .lock()
-            .map_err(|_| "the sign-in state is locked".to_owned())?;
-        *p = None;
-        state.generation.fetch_add(1, Ordering::SeqCst) + 1
+    let id = {
+        let mut inner = state.lock();
+        inner.last += 1;
+        let id = inner.last;
+        inner.live = Some(Flow {
+            id,
+            code: None,
+            started: clock.now(),
+        });
+        id
     };
-    let r = transport
+    let answer = transport
         .post_form(&endpoints.device_code_url(), &code_request())
-        .map_err(unreachable)?;
-    let code = parse_device_code(r.status, &r.body).map_err(auth_message)?;
+        .map_err(unreachable)
+        .and_then(|r| parse_device_code(r.status, &r.body).map_err(auth_message));
+    let code = match answer {
+        Ok(code) => code,
+        Err(e) => {
+            state.clear(id);
+            return Err(e);
+        }
+    };
     let out = StartDto {
+        sign_in: id,
         user_code: code.user_code.clone(),
         verification_uri: code.verification_uri.clone(),
         expires_in: code.expires_in,
     };
-    let mut pending = state
-        .pending
-        .lock()
-        .map_err(|_| "the sign-in state is locked".to_owned())?;
-    // A cancel or another start came while GitHub answered.
-    if !state.is_current(mine) {
-        return Err(CANCELLED.to_owned());
-    }
-    *pending = Some(Pending {
-        generation: mine,
-        code,
-        started: clock.now(),
-    });
-    Ok(out)
-}
-
-/// Stop the sign-in that waits. Its poll loop stops within one slice.
-/// It waits while a token is being saved. Then it says whether that sign-in
-/// had already finished, so the page tells the truth.
-pub fn cancel_in(state: &SignIn) -> CancelDto {
-    // The sign-in to cancel is the one that is current now, before the wait.
-    // A start that comes during the wait does not change it.
-    let target = state.generation.load(Ordering::SeqCst);
-    let mut pending = state.pending.lock().unwrap_or_else(|e| e.into_inner());
-    // Stop the target only. A newer start already made it stale, and the
-    // newer sign-in goes on.
-    let _ =
-        state
-            .generation
-            .compare_exchange(target, target + 1, Ordering::SeqCst, Ordering::SeqCst);
-    if pending.as_ref().is_some_and(|p| p.generation == target) {
-        *pending = None;
-    }
-    CancelDto {
-        already_signed_in: target != 0 && state.saved.load(Ordering::SeqCst) == target,
+    let mut inner = state.lock();
+    match inner.live.as_mut() {
+        Some(flow) if flow.id == id => {
+            flow.code = Some(code);
+            flow.started = clock.now();
+            Ok(out)
+        }
+        // A cancel or another start came while GitHub answered.
+        _ => Err(CANCELLED.to_owned()),
     }
 }
 
-/// What a cancel did.
+/// What a cancel did. It speaks only about the sign-in that the page named.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct CancelDto {
-    /// The sign-in had already finished: the account is saved and selected.
-    pub already_signed_in: bool,
+    /// `stopped`: the sign-in stopped before a save, and nothing was stored.
+    /// `signed_in`: the sign-in had already finished, so the account is
+    /// saved and selected. `unknown`: no sign-in has this number now, so the
+    /// cancel says nothing.
+    pub outcome: &'static str,
+}
+
+impl CancelDto {
+    pub fn stopped() -> Self {
+        Self { outcome: "stopped" }
+    }
+    pub fn signed_in() -> Self {
+        Self {
+            outcome: "signed_in",
+        }
+    }
+    pub fn unknown() -> Self {
+        Self { outcome: "unknown" }
+    }
+}
+
+/// The number of one sign-in, from the page.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInRef {
+    pub sign_in: u64,
+}
+
+/// Stop the sign-in `id`. Its poll loop stops within one slice. It waits
+/// while a token is being saved, then says what happened to this sign-in.
+pub fn cancel_in(state: &SignIn, id: u64) -> CancelDto {
+    let mut inner = state.lock();
+    if inner.live.as_ref().is_some_and(|f| f.id == id) {
+        inner.live = None;
+        CancelDto::stopped()
+    } else if inner.saved == Some(id) {
+        CancelDto::signed_in()
+    } else {
+        CancelDto::unknown()
+    }
 }
 
 /// Wait until `at`, in slices. `false` when the sign-in was cancelled.
-fn wait_until(state: &SignIn, mine: u64, clock: &dyn Clock, at: Duration) -> bool {
+fn wait_until(state: &SignIn, id: u64, clock: &dyn Clock, at: Duration) -> bool {
     loop {
-        if !state.is_current(mine) {
+        if !state.is_live(id) {
             return false;
         }
         let now = clock.now();
@@ -238,33 +281,31 @@ fn wait_until(state: &SignIn, mine: u64, clock: &dyn Clock, at: Duration) -> boo
 }
 
 /// Poll until the person authorizes Diffy, then keep the token and select the
-/// account. A cancel at any time stores nothing.
+/// account. A cancel at any time before the save stores nothing.
 pub fn finish_in(
     db: &Path,
     state: &SignIn,
+    id: u64,
     transport: &dyn Transport,
     store: &dyn CredentialStore,
     clock: &dyn Clock,
     endpoints: &Endpoints,
 ) -> Result<AccountDto, String> {
-    let (mine, code, mut poll) = {
-        let pending = state
-            .pending
-            .lock()
-            .map_err(|_| "the sign-in state is locked".to_owned())?;
-        let p = pending
+    let (code, mut poll) = {
+        let inner = state.lock();
+        let (code, started) = inner
+            .live
             .as_ref()
+            .filter(|f| f.id == id)
+            .and_then(|f| f.code.clone().map(|c| (c, f.started)))
             .ok_or("no sign-in is waiting: press Sign in to GitHub again")?;
-        (
-            p.generation,
-            p.code.clone(),
-            Poll::new(p.started, p.code.expires_in, p.code.interval),
-        )
+        let poll = Poll::new(started, code.expires_in, code.interval);
+        (code, poll)
     };
     // Each early return below ends the flow, so the state is cleared after.
     let result = (|| {
         let token = loop {
-            if !wait_until(state, mine, clock, poll.next_at()) {
+            if !wait_until(state, id, clock, poll.next_at()) {
                 return Err(CANCELLED.to_owned());
             }
             if poll.expired(clock.now()) {
@@ -282,22 +323,19 @@ pub fn finish_in(
         let user = who(transport, token.secret(), endpoints)?;
         // Hold the lock from the check to the end of the save: a cancel then
         // comes before the check (nothing is kept) or after the save.
-        let pending = state
-            .pending
-            .lock()
-            .map_err(|_| "the sign-in state is locked".to_owned())?;
+        let mut inner = state.lock();
         // Authorized, but the person cancelled meanwhile: keep nothing.
-        if !state.is_current(mine) {
+        if !inner.live.as_ref().is_some_and(|f| f.id == id) {
             return Err(CANCELLED.to_owned());
         }
         let kept = keep(db, store, &user, token.secret());
         if kept.is_ok() {
-            state.saved.store(mine, Ordering::SeqCst);
+            inner.saved = Some(id);
         }
-        drop(pending);
+        inner.live = None;
         kept
     })();
-    state.clear(mine);
+    state.clear(id);
     result
 }
 
@@ -456,6 +494,7 @@ pub async fn start_github_sign_in(app: tauri::AppHandle) -> Result<StartDto, Str
 pub async fn finish_github_sign_in(
     app: tauri::AppHandle,
     db: tauri::State<'_, Db>,
+    input: SignInRef,
 ) -> Result<AccountDto, String> {
     use tauri::Manager;
     let path = db_path(&db)?;
@@ -464,6 +503,7 @@ pub async fn finish_github_sign_in(
         finish_in(
             &path,
             &app.state::<SignIn>(),
+            input.sign_in,
             &UreqTransport::new(),
             &store,
             &SystemClock,
@@ -476,9 +516,12 @@ pub async fn finish_github_sign_in(
 
 // A cancel waits while a token is being saved, so it runs on a blocking thread.
 #[tauri::command]
-pub async fn cancel_github_sign_in(app: tauri::AppHandle) -> Result<CancelDto, String> {
+pub async fn cancel_github_sign_in(
+    app: tauri::AppHandle,
+    input: SignInRef,
+) -> Result<CancelDto, String> {
     use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || cancel_in(&app.state::<SignIn>()))
+    tauri::async_runtime::spawn_blocking(move || cancel_in(&app.state::<SignIn>(), input.sign_in))
         .await
         .map_err(|_| "the cancel stopped".to_owned())
 }
@@ -707,8 +750,8 @@ mod tests {
     ) -> Result<AccountDto, String> {
         let state = SignIn::default();
         let clock = FakeClock::default();
-        start_in(&state, fake, store, &clock, &endpoints())?;
-        finish_in(path, &state, fake, store, &clock, &endpoints())
+        let id = start_in(&state, fake, store, &clock, &endpoints())?.sign_in;
+        finish_in(path, &state, id, fake, store, &clock, &endpoints())
     }
 
     #[test]
@@ -722,12 +765,22 @@ mod tests {
         assert_eq!(
             started,
             StartDto {
+                sign_in: 1,
                 user_code: "WDJB-MJHT".into(),
                 verification_uri: "https://github.com/login/device".into(),
                 expires_in: 900,
             }
         );
-        let account = finish_in(&path, &state, &fake, &s, &clock, &endpoints()).unwrap();
+        let account = finish_in(
+            &path,
+            &state,
+            started.sign_in,
+            &fake,
+            &s,
+            &clock,
+            &endpoints(),
+        )
+        .unwrap();
         assert_eq!(
             account,
             AccountDto {
@@ -761,7 +814,7 @@ mod tests {
         assert_eq!(entry.get_password().unwrap(), TOKEN);
         let raw = std::fs::read(&path).unwrap();
         assert!(!String::from_utf8_lossy(&raw).contains(TOKEN));
-        assert!(state.pending.lock().unwrap().is_none(), "the flow is done");
+        assert_eq!(state.live_user_code(), None, "the flow is done");
     }
 
     #[test]
@@ -771,7 +824,7 @@ mod tests {
         let e = start_in(&state, &fake, &Broken, &FakeClock::default(), &endpoints()).unwrap_err();
         assert!(e.contains("credential store"), "{e}");
         assert!(fake.calls().is_empty(), "no request to GitHub");
-        assert!(state.pending.lock().unwrap().is_none());
+        assert_eq!(state.live_user_code(), None);
     }
 
     #[test]
@@ -816,15 +869,17 @@ mod tests {
         let (s, _) = store();
         let state = Arc::new(SignIn::default());
         let fake = Arc::new(Fake::new(&[(200, PENDING)], &user(1, "a")));
-        start_in(&state, &*fake, &s, &SystemClock, &endpoints()).unwrap();
+        let id = start_in(&state, &*fake, &s, &SystemClock, &endpoints())
+            .unwrap()
+            .sign_in;
         let (st, f, p) = (Arc::clone(&state), Arc::clone(&fake), path.clone());
         let waiter = std::thread::spawn(move || {
             let (s, _) = store();
-            finish_in(&p, &st, &*f, &s, &SystemClock, &endpoints())
+            finish_in(&p, &st, id, &*f, &s, &SystemClock, &endpoints())
         });
         std::thread::sleep(Duration::from_millis(100));
         let cancelled_at = std::time::Instant::now();
-        cancel_in(&state);
+        assert_eq!(cancel_in(&state, id), CancelDto::stopped());
         let result = waiter.join().unwrap();
         assert!(
             cancelled_at.elapsed() < Duration::from_secs(1),
@@ -833,11 +888,11 @@ mod tests {
         );
         assert_eq!(result.unwrap_err(), CANCELLED);
         assert!(list_in(&path).unwrap().is_empty());
-        assert!(state.pending.lock().unwrap().is_none());
+        assert_eq!(state.live_user_code(), None);
         // Within the first 5 s no poll was sent.
         assert_eq!(fake.calls().len(), 1);
         // A finish with nothing waiting says so.
-        let e = finish_in(&path, &state, &*fake, &s, &SystemClock, &endpoints()).unwrap_err();
+        let e = finish_in(&path, &state, id, &*fake, &s, &SystemClock, &endpoints()).unwrap_err();
         assert!(e.contains("no sign-in is waiting"), "{e}");
     }
 
@@ -849,18 +904,24 @@ mod tests {
         *fake.codes.lock().unwrap() =
             VecDeque::from([code_body("FIRST-CODE"), code_body("SECOND-CODE")]);
         let (s, _) = store();
-        start_in(&state, &*fake, &s, &SystemClock, &endpoints()).unwrap();
+        let first = start_in(&state, &*fake, &s, &SystemClock, &endpoints())
+            .unwrap()
+            .sign_in;
         let (st, f, p) = (Arc::clone(&state), Arc::clone(&fake), path.clone());
         let waiter = std::thread::spawn(move || {
             let (s, _) = store();
-            finish_in(&p, &st, &*f, &s, &SystemClock, &endpoints())
+            finish_in(&p, &st, first, &*f, &s, &SystemClock, &endpoints())
         });
         std::thread::sleep(Duration::from_millis(100));
         let second = start_in(&state, &*fake, &s, &SystemClock, &endpoints()).unwrap();
         assert_eq!(second.user_code, "SECOND-CODE");
+        assert_ne!(second.sign_in, first);
         assert_eq!(waiter.join().unwrap().unwrap_err(), CANCELLED);
-        let pending = state.pending.lock().unwrap();
-        assert_eq!(pending.as_ref().unwrap().code.user_code, "SECOND-CODE");
+        assert_eq!(state.live_user_code().as_deref(), Some("SECOND-CODE"));
+        // The first sign-in is gone: a cancel of it makes no claim and
+        // leaves the second one alone.
+        assert_eq!(cancel_in(&state, first), CancelDto::unknown());
+        assert_eq!(state.live_user_code().as_deref(), Some("SECOND-CODE"));
     }
 
     #[test]
@@ -991,7 +1052,16 @@ mod tests {
         let state = SignIn::default();
         let clock = FakeClock::default();
         let started = start_in(&state, &fake, &s, &clock, &endpoints()).unwrap();
-        let account = finish_in(&path, &state, &fake, &s, &clock, &endpoints()).unwrap();
+        let account = finish_in(
+            &path,
+            &state,
+            started.sign_in,
+            &fake,
+            &s,
+            &clock,
+            &endpoints(),
+        )
+        .unwrap();
         let text = [
             serde_json::to_string(&started).unwrap(),
             serde_json::to_string(&account).unwrap(),
@@ -1006,6 +1076,8 @@ mod tests {
     struct Hooked {
         inner: KeyringStore,
         on_save: Mutex<Option<Box<dyn FnMut() + Send>>>,
+        /// Runs inside each read, as a slow unlock prompt would.
+        on_load: Mutex<Option<Box<dyn FnMut() + Send>>>,
         broken_delete: bool,
     }
 
@@ -1014,6 +1086,7 @@ mod tests {
             Self {
                 inner: store().0,
                 on_save: Mutex::new(None),
+                on_load: Mutex::new(None),
                 broken_delete: false,
             }
         }
@@ -1027,6 +1100,9 @@ mod tests {
             self.inner.save(k, t)
         }
         fn load(&self, k: &CredentialKey) -> Result<Option<String>, StoreError> {
+            if let Some(hook) = self.on_load.lock().unwrap().as_mut() {
+                hook();
+            }
             self.inner.load(k)
         }
         fn delete(&self, k: &CredentialKey) -> Result<(), StoreError> {
@@ -1046,18 +1122,16 @@ mod tests {
         let outcome = Arc::new(Mutex::new(None));
         let (st, out) = (Arc::clone(&state), Arc::clone(&outcome));
         *fake.on_get.lock().unwrap() = Some(Box::new(move || {
-            *out.lock().unwrap() = Some(cancel_in(&st));
+            *out.lock().unwrap() = Some(cancel_in(&st, 1));
         }));
         let clock = FakeClock::default();
-        start_in(&state, &fake, &s, &clock, &endpoints()).unwrap();
-        let e = finish_in(&path, &state, &fake, &s, &clock, &endpoints()).unwrap_err();
+        let id = start_in(&state, &fake, &s, &clock, &endpoints())
+            .unwrap()
+            .sign_in;
+        assert_eq!(id, 1);
+        let e = finish_in(&path, &state, id, &fake, &s, &clock, &endpoints()).unwrap_err();
         assert_eq!(e, CANCELLED);
-        assert_eq!(
-            *outcome.lock().unwrap(),
-            Some(CancelDto {
-                already_signed_in: false
-            })
-        );
+        assert_eq!(*outcome.lock().unwrap(), Some(CancelDto::stopped()));
         assert!(list_in(&path).unwrap().is_empty());
         assert_eq!(s.load(&CredentialKey::github(5)).unwrap(), None);
     }
@@ -1073,19 +1147,26 @@ mod tests {
         *s.on_save.lock().unwrap() = Some(Box::new(move || {
             // The person presses Cancel while the token is being saved.
             let st = Arc::clone(&st);
-            *slot.lock().unwrap() = Some(std::thread::spawn(move || cancel_in(&st)));
+            *slot.lock().unwrap() = Some(std::thread::spawn(move || cancel_in(&st, 1)));
             std::thread::sleep(Duration::from_millis(200));
         }));
         let clock = FakeClock::default();
-        start_in(&state, &fake, &s, &clock, &endpoints()).unwrap();
-        let result = finish_in(&path, &state, &fake, &s, &clock, &endpoints());
+        let id = start_in(&state, &fake, &s, &clock, &endpoints())
+            .unwrap()
+            .sign_in;
+        assert_eq!(id, 1);
+        let result = finish_in(&path, &state, id, &fake, &s, &clock, &endpoints());
         let said = canceller.lock().unwrap().take().unwrap().join().unwrap();
         let stored = s.load(&CredentialKey::github(5)).unwrap().is_some();
         let listed = !list_in(&path).unwrap().is_empty();
         // What the cancel says must be what happened.
-        assert_eq!(said.already_signed_in, stored, "{result:?}");
+        assert_eq!(said == CancelDto::signed_in(), stored, "{result:?}");
         assert_eq!(stored, listed);
-        assert!(said.already_signed_in, "the save that started finishes");
+        assert_eq!(
+            said,
+            CancelDto::signed_in(),
+            "the save that started finishes"
+        );
         assert!(result.is_ok());
     }
 
@@ -1115,20 +1196,80 @@ mod tests {
             });
             std::thread::sleep(Duration::from_millis(100));
             let st2 = Arc::clone(&st);
-            let cancel = std::thread::spawn(move || cancel_in(&st2));
+            let cancel = std::thread::spawn(move || cancel_in(&st2, 1));
             std::thread::sleep(Duration::from_millis(100));
             *slot.lock().unwrap() = Some((start, cancel));
         }));
         let clock = FakeClock::default();
-        start_in(&state, &*fake, &s, &clock, &endpoints()).unwrap();
-        let result = finish_in(&path, &state, &*fake, &s, &clock, &endpoints());
+        let id = start_in(&state, &*fake, &s, &clock, &endpoints())
+            .unwrap()
+            .sign_in;
+        assert_eq!(id, 1);
+        let result = finish_in(&path, &state, id, &*fake, &s, &clock, &endpoints());
         let (start, cancel) = threads.lock().unwrap().take().unwrap();
         let said = cancel.join().unwrap();
         let second = start.join().unwrap();
         let stored = s.load(&CredentialKey::github(5)).unwrap().is_some();
         assert!(result.is_ok() && stored, "{result:?}");
-        assert!(said.already_signed_in, "the cancel must report the save");
+        assert_eq!(
+            said,
+            CancelDto::signed_in(),
+            "the cancel must report the save"
+        );
         assert_eq!(second.map(|d| d.user_code), Ok("SECOND-CODE".to_owned()));
+    }
+
+    #[test]
+    fn a_cancel_during_the_store_read_of_a_new_start_claims_nothing_old() {
+        // An earlier sign-in was saved. A new start then waits for the store
+        // (an unlock prompt), and the person closes the dialog. The page has
+        // no number for the new sign-in yet, so it cancels it by its number
+        // when the start answers. Nothing about the earlier sign-in is said.
+        let (_d, path) = db();
+        let s = Hooked::new();
+        let state = Arc::new(SignIn::default());
+        let fake = Fake::signs_in(TOKEN, &user(5, "ada"));
+        *fake.codes.lock().unwrap() =
+            VecDeque::from([code_body("FIRST-CODE"), code_body("SECOND-CODE")]);
+        let clock = FakeClock::default();
+        let first = start_in(&state, &fake, &s, &clock, &endpoints())
+            .unwrap()
+            .sign_in;
+        finish_in(&path, &state, first, &fake, &s, &clock, &endpoints()).unwrap();
+        // A stale cancel of the earlier sign-in during the store read of the
+        // new start: it names only the earlier sign-in.
+        let said_old = Arc::new(Mutex::new(None));
+        let (st, out) = (Arc::clone(&state), Arc::clone(&said_old));
+        *s.on_load.lock().unwrap() = Some(Box::new(move || {
+            *out.lock().unwrap() = Some(cancel_in(&st, first));
+        }));
+        let second = start_in(&state, &fake, &s, &clock, &endpoints()).unwrap();
+        *s.on_load.lock().unwrap() = None;
+        assert_eq!(second.user_code, "SECOND-CODE");
+        assert_ne!(second.sign_in, first);
+        assert_eq!(
+            *said_old.lock().unwrap(),
+            Some(CancelDto::signed_in()),
+            "true for the earlier sign-in only"
+        );
+        // The stale cancel did not touch the new sign-in.
+        assert_eq!(state.live_user_code().as_deref(), Some("SECOND-CODE"));
+        // The page now cancels the new sign-in by its number.
+        assert_eq!(cancel_in(&state, second.sign_in), CancelDto::stopped());
+        assert_eq!(state.live_user_code(), None, "no device code is left");
+        let e = finish_in(
+            &path,
+            &state,
+            second.sign_in,
+            &fake,
+            &s,
+            &clock,
+            &endpoints(),
+        )
+        .unwrap_err();
+        assert!(e.contains("no sign-in is waiting"), "{e}");
+        // A number that was never given makes no claim.
+        assert_eq!(cancel_in(&state, 99), CancelDto::unknown());
     }
 
     #[test]
