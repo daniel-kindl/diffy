@@ -23,7 +23,7 @@ use diffy_providers::onedev::{
     CredentialStore, InstanceUrl, ReviewStatus, Transport, reviewer_status,
 };
 use diffy_providers::onedev_publish::{
-    CompareTarget, Publication, code_comment_body, publish_findings, refusal,
+    CompareTarget, Earlier, Publication, code_comment_body, publish_findings_with, refusal,
 };
 use diffy_providers::onedev_review::{ReviewAction, ReviewOutcome, send_review};
 use diffy_remote::{KeyringStore, UreqTransport};
@@ -126,6 +126,70 @@ pub(crate) fn publication_id(
     .map_err(|e| e.to_string())
 }
 
+/// An earlier review of the same pull request that has a copy of a carried
+/// finding and that published: the finding ID in that review, the key of its
+/// publication ID ([`publication_key`]) and that ID.
+pub(crate) struct EarlierCopy {
+    pub finding: u64,
+    pub key: String,
+    pub attempt: String,
+}
+
+/// The earlier reviews that can have published the carried finding `f` (D6):
+/// its origin, and each other review in the same folder that has a copy of
+/// it, from the app database, which also holds the review sessions. Each
+/// review has its own finding ID and its own publication ID. The open review
+/// is left out, and so is a review with no publication ID: it never
+/// published. A publication ID is only read, never made. `key_of` gives the
+/// key of the publication ID of a review. Empty for a finding that was not
+/// carried.
+pub(crate) fn earlier_copies(
+    conn: &rusqlite::Connection,
+    f: &Finding,
+    current: &OpenComparison,
+    key_of: impl Fn(&OpenComparison) -> String,
+) -> Vec<EarlierCopy> {
+    use diffy_review::carry::origin_of;
+    let Some(key) = f.carried_from.as_deref() else {
+        return Vec::new();
+    };
+    let Some(origin) = origin_of(key) else {
+        return Vec::new();
+    };
+    // The origin itself, and each copy of it in a review of the database.
+    let mut copies: Vec<(String, String, u64)> =
+        vec![(origin.base.clone(), origin.head.clone(), origin.finding.0)];
+    for (review, fid) in diffy_storage::review_store::carried_copies(conn, key).unwrap_or_default()
+    {
+        if let Some(o) = origin_of(&format!("{review}#{fid}"))
+            && o.root == origin.root
+        {
+            copies.push((o.base, o.head, fid));
+        }
+    }
+    let mut out = Vec::new();
+    for (base, head, finding) in copies {
+        if base == current.base && head == current.head {
+            continue; // the open review: its own attempt is looked at first
+        }
+        let earlier = OpenComparison {
+            root: origin.root.clone().into(),
+            base,
+            head,
+        };
+        let key = key_of(&earlier);
+        let Ok(Some(attempt)) = diffy_storage::publications::get(conn, &key) else {
+            continue; // that review never published
+        };
+        out.push(EarlierCopy {
+            finding,
+            key,
+            attempt,
+        });
+    }
+    out
+}
+
 /// The publications that are running, by server, project and pull request. A
 /// second call for the same pull request, such as a double click, is refused
 /// while the first runs: both would read the comments before either wrote, and
@@ -191,9 +255,10 @@ pub struct PreviewFinding {
     /// leaves the finding unchosen.
     pub refused: Option<String>,
     /// The finding was carried from the review of earlier commits (O-05). It has
-    /// a new ID and the new review has a new publication ID, so the marker check
-    /// does not find a copy that the earlier review published. The page leaves it
-    /// unchosen, so it is not posted twice by accident.
+    /// a new ID and the new review has a new publication ID. Publish also looks
+    /// for the copy of each earlier review of the pull request in this database
+    /// ([`earlier_copies`]), but a copy published from another database is not
+    /// found. The page leaves it unchosen, so it is not posted twice by accident.
     pub carried: bool,
     /// A carried finding that stayed on the earlier commits: its lines changed or
     /// its file is gone. The same rule as the findings list.
@@ -506,8 +571,55 @@ pub fn review_in(
     })
 }
 
+const ALREADY_EARLIER: &str = "it is on OneDev already by a review of earlier commits of this pull request: it was not sent again";
+
+/// The copies of each chosen carried finding in the earlier reviews of the
+/// pull request ([`earlier_copies`]), with a reason to wait when one of
+/// those reviews got no clear answer less than the quiet time
+/// ([`crate::github_publish::QUIET_SECS`]) before `now`.
+fn earlier_of(
+    conn: &rusqlite::Connection,
+    chosen: &[Finding],
+    current: &OpenComparison,
+    key_of: &dyn Fn(&OpenComparison) -> String,
+    now: u64,
+) -> Vec<Earlier> {
+    use crate::github_publish::quiet_until;
+    use diffy_storage::publications::unknown_since;
+    chosen
+        .iter()
+        .filter(|f| f.carried_from.is_some())
+        .map(|f| {
+            let copies = earlier_copies(conn, f, current, key_of);
+            let until = copies
+                .iter()
+                .filter_map(|e| quiet_until(unknown_since(conn, &e.key).ok().flatten(), now))
+                .max();
+            Earlier {
+                finding: f.id.0,
+                copies: copies.into_iter().map(|e| (e.finding, e.attempt)).collect(),
+                wait: until.map(|u| {
+                    format!(
+                        "a review of earlier commits of this pull request got no clear answer from OneDev, and it can still show this finding: it was not sent. Publish again {}",
+                        diffy_providers::github_limits::wait_words(u, now)
+                    )
+                }),
+            }
+        })
+        .collect()
+}
+
 /// Send the findings that the person chose. Everything that can be checked
 /// without the server is checked first, so a wrong request sends nothing.
+///
+/// A carried finding (D6) is also looked for under each earlier review of
+/// the pull request that has a copy of it ([`earlier_copies`]). Found means
+/// that it is not sent: it is `published`, with a reason that says so. When
+/// such a review got no clear answer and is in its quiet time, the finding
+/// is `failed` with a reason to publish again later, and it is not sent. A
+/// create call with no clear answer stores its time for this. The stored
+/// time ends with its quiet time; a later Publish of the same review does
+/// not wait for it and does not clear it.
 pub fn publish_in(
     db: &Path,
     input: &PublishInput,
@@ -550,6 +662,16 @@ pub fn publish_in(
         .ok_or("another action on this pull request is running: wait for it to end")?;
     // The stored ID, made now when there is none, before any request.
     let attempt = publication_id(db, current, server.as_str(), &input.project, input.number)?;
+    let key_of =
+        |r: &OpenComparison| publication_key(r, server.as_str(), &input.project, input.number);
+    let conn = diffy_storage::open(db).map_err(|e| e.to_string())?;
+    let earlier = earlier_of(
+        &conn,
+        &chosen,
+        current,
+        &key_of,
+        crate::github_limits::now(),
+    );
     let pull = PullRequestRef {
         url: input.url.clone(),
         project: input.project.clone(),
@@ -574,7 +696,16 @@ pub fn publish_in(
         user_id,
         attempt: &attempt,
     };
-    let done = publish_findings(&publication, &chosen, transport)?;
+    let done = publish_findings_with(&publication, &chosen, &earlier, transport)?;
+    if done.unknown {
+        // If this cannot be stored, a later review reads the markers first
+        // and does not wait.
+        let _ = diffy_storage::publications::set_unknown(
+            &conn,
+            &key_of(current),
+            crate::github_limits::now(),
+        );
+    }
     let results = done
         .results
         .into_iter()
@@ -583,7 +714,10 @@ pub fn publish_in(
                 id,
                 status: "published",
                 remote_id: Some(remote_id),
-                reason: None,
+                reason: done
+                    .earlier
+                    .contains(&id)
+                    .then(|| ALREADY_EARLIER.to_owned()),
             },
             Outcome::Unsupported { reason } => ResultDto {
                 id,
@@ -1893,5 +2027,227 @@ mod tests {
         )
         .unwrap();
         assert_eq!(w.server.posts.borrow().len(), 2, "posted again, not lost");
+    }
+
+    const H1: &str = "1111111111111111111111111111111111111111";
+    const H2: &str = "2222222222222222222222222222222222222222";
+
+    /// The review ID of `base..head` in the folder of the world.
+    fn review_of(w: &World, head: &str) -> String {
+        let root = w.current.root.canonicalize().unwrap();
+        format!("{}@{}..{head}", root.display(), w.current.base)
+    }
+
+    /// The key of the publication ID of the review of `base..head`.
+    fn pkey(w: &World, head: &str) -> String {
+        let review = OpenComparison {
+            root: w.current.root.clone(),
+            base: w.current.base.clone(),
+            head: head.to_owned(),
+        };
+        publication_key(&review, "https://h.example", "team/app", 5)
+    }
+
+    /// The publication ID of the review of `base..head`, made now.
+    fn attempt_at(w: &World, head: &str, id: &str) -> String {
+        let conn = diffy_storage::open(&w.db).unwrap();
+        diffy_storage::publications::get_or_create(&conn, &pkey(w, head), || id.to_owned()).unwrap()
+    }
+
+    /// Store the review of `base..head` with these findings, as the app does.
+    fn save_review(w: &World, head: &str, findings: Vec<Finding>) {
+        let mut conn = diffy_storage::open(&w.db).unwrap();
+        let next = findings.iter().map(|f| f.id.0).max().unwrap_or(0) + 1;
+        let s = diffy_review::ReviewSession::from_parts(diffy_review::SessionParts {
+            repository: diffy_review::RepositoryId(review_of(w, head)),
+            baseline: diffy_review::Baseline::Head,
+            source: diffy_review::SourceState {
+                head_revision: head.to_owned(),
+            },
+            files: Default::default(),
+            findings,
+            next_finding_id: next,
+            checkpoints: Vec::new(),
+        });
+        diffy_storage::review_store::save(&mut conn, &s).unwrap();
+    }
+
+    /// Finding `id` of a review, carried from finding 1 of the review of `base..H1`.
+    fn from_h1(w: &World, id: u64) -> Finding {
+        let mut f = finding(id, &w.head, false);
+        f.carried_from = Some(format!("{}#1", review_of(w, H1)));
+        f
+    }
+
+    /// Three heads: finding 1 on H1, carried to H2 as finding 2, and to the
+    /// open head as finding 3.
+    fn three_heads(w: &World) -> Vec<Finding> {
+        save_review(w, H1, vec![finding(1, H1, false)]);
+        save_review(w, H2, vec![from_h1(w, 2)]);
+        vec![from_h1(w, 3)]
+    }
+
+    /// An inline comment on the server with the marker of `finding` and `attempt`.
+    fn on_server(w: &World, id: u64, finding: u64, attempt: &str) {
+        let m = marker(&finding.to_string(), attempt).unwrap();
+        w.server
+            .code
+            .borrow_mut()
+            .push((id, format!("**major** security: x\n\n{m}")));
+    }
+
+    fn publish_ids(w: &World, ids: &[u64], findings: &[Finding]) -> PublishResultDto {
+        publish_in(
+            &w.db,
+            &input(ids, findings),
+            findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap()
+    }
+
+    const A1: &str = "r111111111111111111111111";
+    const A2: &str = "r222222222222222222222222";
+
+    #[test]
+    fn a_finding_published_on_a_middle_head_is_not_sent_on_onedev() {
+        let w = world();
+        let f = three_heads(&w);
+        // H1 never published. H2 published finding 2.
+        attempt_at(&w, H2, A2);
+        on_server(&w, 900, 2, A2);
+        let r = publish_ids(&w, &[3], &f);
+        assert_eq!(r.results.len(), 1);
+        let one = &r.results[0];
+        assert_eq!(
+            (one.id, one.status, one.remote_id.as_deref()),
+            (3, "published", Some("900"))
+        );
+        let why = one.reason.as_deref().unwrap_or_default();
+        assert!(why.contains("earlier commits"), "{why}");
+        assert!(w.server.posts.borrow().is_empty(), "nothing is sent");
+        let conn = diffy_storage::open(&w.db).unwrap();
+        assert_eq!(
+            diffy_storage::publications::get(&conn, &pkey(&w, H1)).unwrap(),
+            None,
+            "an earlier ID is read, never made"
+        );
+    }
+
+    #[test]
+    fn a_carried_finding_published_by_its_origin_is_not_sent_on_onedev() {
+        let w = world();
+        // Only the origin review is in the database: no copy in between.
+        save_review(&w, H1, vec![finding(1, H1, false)]);
+        let f = vec![from_h1(&w, 3), finding(4, &w.head, false)];
+        attempt_at(&w, H1, A1);
+        on_server(&w, 900, 1, A1);
+        let r = publish_ids(&w, &[3, 4], &f);
+        let st: Vec<(u64, &str)> = r.results.iter().map(|r| (r.id, r.status)).collect();
+        assert_eq!(st, [(3, "published"), (4, "published")]);
+        let posts = w.server.posts.borrow();
+        assert_eq!(posts.len(), 1, "only the fresh finding is sent");
+        assert!(attempt_of(posts[0].1["content"].as_str().unwrap()) != A1);
+        assert!(posts[0].1["content"].as_str().unwrap().contains("f=4 "));
+    }
+
+    #[test]
+    fn an_earlier_attempt_without_the_finding_does_not_hide_it_on_onedev() {
+        let w = world();
+        let f = three_heads(&w);
+        // H1 and H2 have attempts, but neither published this finding: H1 has
+        // the marker of another finding, and the marker of finding 3 is under
+        // another attempt.
+        attempt_at(&w, H1, A1);
+        attempt_at(&w, H2, A2);
+        on_server(&w, 899, 7, A1);
+        on_server(&w, 898, 3, A1);
+        let r = publish_ids(&w, &[3], &f);
+        assert_eq!(r.results[0].status, "published");
+        assert_eq!(r.results[0].reason, None);
+        assert_eq!(w.server.posts.borrow().len(), 1, "it is sent");
+    }
+
+    #[test]
+    fn a_middle_head_in_its_quiet_time_makes_the_finding_wait_on_onedev() {
+        let w = world();
+        let f = three_heads(&w);
+        attempt_at(&w, H2, A2);
+        let conn = diffy_storage::open(&w.db).unwrap();
+        let now = crate::github_limits::now();
+        diffy_storage::publications::set_unknown(&conn, &pkey(&w, H2), now).unwrap();
+        let r = publish_ids(&w, &[3], &f);
+        assert_eq!(r.results[0].status, "failed");
+        let why = r.results[0].reason.as_deref().unwrap_or_default();
+        assert!(
+            why.contains("earlier commits") && why.contains("not sent"),
+            "{why}"
+        );
+        assert!(w.server.posts.borrow().is_empty(), "nothing is sent");
+        // After the quiet time, a missing marker means send.
+        let past = now - crate::github_publish::QUIET_SECS - 1;
+        diffy_storage::publications::set_unknown(&conn, &pkey(&w, H2), past).unwrap();
+        let r = publish_ids(&w, &[3], &f);
+        assert_eq!(r.results[0].status, "published");
+        assert_eq!(w.server.posts.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_open_review_does_not_wait_for_its_own_lost_answer_on_onedev() {
+        let w = world();
+        // The open review is in the database with a carried finding, so it is
+        // one of the copies of that finding.
+        save_review(&w, H1, vec![finding(1, H1, false)]);
+        let f = vec![from_h1(&w, 3)];
+        save_review(&w, &w.head, f.clone());
+        // The first Publish gets no clear answer: its time is stored.
+        w.server.dead.set(true);
+        assert_eq!(publish_ids(&w, &[3], &f).results[0].status, "failed");
+        let conn = diffy_storage::open(&w.db).unwrap();
+        let since = diffy_storage::publications::unknown_since(&conn, &pkey(&w, &w.head));
+        assert!(since.unwrap().is_some(), "the lost answer is stored");
+        // Publish again at once: the open review does not wait for itself.
+        w.server.dead.set(false);
+        let r = publish_ids(&w, &[3], &f);
+        assert_eq!(
+            (r.results[0].status, r.results[0].reason.as_deref()),
+            ("published", None)
+        );
+        assert_eq!(
+            w.server.posts.borrow().len(),
+            2,
+            "the lost try and this one"
+        );
+        // A third Publish finds its own marker and sends nothing.
+        let r = publish_ids(&w, &[3], &f);
+        assert_eq!(
+            (r.results[0].status, r.results[0].reason.as_deref()),
+            ("published", None)
+        );
+        assert_eq!(w.server.posts.borrow().len(), 2, "nothing is sent twice");
+    }
+
+    #[test]
+    fn a_lost_answer_on_onedev_stores_its_time() {
+        let w = world();
+        let findings = [finding(7, &w.head, false)];
+        let conn = diffy_storage::open(&w.db).unwrap();
+        let key = pkey(&w, &w.head);
+        let before = crate::github_limits::now();
+        w.server.dead.set(true);
+        publish_ids(&w, &[7], &findings);
+        let at = diffy_storage::publications::unknown_since(&conn, &key)
+            .unwrap()
+            .expect("the time of the lost answer is stored");
+        assert!(at >= before);
+        // A later clear answer does not remove it: it ends with its quiet time.
+        w.server.dead.set(false);
+        publish_ids(&w, &[7], &findings);
+        assert_eq!(
+            diffy_storage::publications::unknown_since(&conn, &key).unwrap(),
+            Some(at)
+        );
     }
 }

@@ -300,6 +300,25 @@ fn read_comments(
 pub struct Published {
     pub results: Vec<(u64, Outcome)>,
     pub token_refused: bool,
+    /// The findings that are `Published` because the marker of an earlier
+    /// review was found ([`Earlier`]): nothing was sent for them.
+    pub earlier: Vec<u64>,
+    /// A create call got no clear answer: the comment may exist.
+    pub unknown: bool,
+}
+
+/// A carried finding of this publication, and its copies in the earlier
+/// reviews of the same pull request that published (D6). Each copy is the
+/// finding ID in that review and the attempt ID of that review. The caller
+/// only reads the attempt IDs: it never makes one for an earlier review.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Earlier {
+    /// The ID of the finding in this publication.
+    pub finding: u64,
+    pub copies: Vec<(u64, String)>,
+    /// Why the finding waits, when an earlier review got no clear answer and
+    /// is in its quiet time. It applies only when no copy is found.
+    pub wait: Option<String>,
 }
 
 /// The answer of one create call.
@@ -389,6 +408,23 @@ pub fn publish_findings(
     findings: &[Finding],
     transport: &dyn Transport,
 ) -> Result<Published, String> {
+    publish_findings_with(p, findings, &[], transport)
+}
+
+/// [`publish_findings`], with the copies of the carried findings in earlier
+/// reviews. After its own marker, a carried finding is looked for under each
+/// copy in `earlier`, in the comments that were read. A copy that is there
+/// once means that an earlier review published the finding: it is
+/// `Published` with the ID of that comment, it is in [`Published::earlier`],
+/// and nothing is sent. A copy that is there more than once is `Failed`, for
+/// a person to look at. With no copy found, a finding with a `wait` is
+/// `Failed` with that reason, and nothing is sent for it.
+pub fn publish_findings_with(
+    p: &Publication<'_>,
+    findings: &[Finding],
+    earlier: &[Earlier],
+    transport: &dyn Transport,
+) -> Result<Published, String> {
     let id = p.target.pull_request_id;
     let mut remote = read_comments(
         transport,
@@ -409,6 +445,15 @@ pub fn publish_findings(
     let mut token_refused = false;
     let mut stopped: Option<&str> = None;
     let mut seen = std::collections::HashSet::new();
+    let mut found_earlier = Vec::new();
+    let mut unknown_answer = false;
+    let marked_by = |fid: u64, attempt: &str| -> Vec<u64> {
+        remote
+            .iter()
+            .filter(|c| count_marked([c.content.as_str()], &fid.to_string(), attempt) == Some(1))
+            .map(|c| c.id)
+            .collect()
+    };
     for f in findings {
         let fid = f.id.0;
         if let Some(why) = stopped {
@@ -421,14 +466,11 @@ pub fn publish_findings(
             results.push((fid, Outcome::Failed { reason }));
             continue;
         }
-        let marked: Vec<&Remote> = remote
-            .iter()
-            .filter(|c| count_marked([c.content.as_str()], &fid.to_string(), p.attempt) == Some(1))
-            .collect();
+        let marked = marked_by(fid, p.attempt);
         match marked.len() {
             0 => {}
             1 => {
-                let remote_id = marked[0].id.to_string();
+                let remote_id = marked[0].to_string();
                 results.push((fid, Outcome::Published { remote_id }));
                 continue;
             }
@@ -436,6 +478,35 @@ pub fn publish_findings(
                 let reason =
                     format!("{n} comments have the marker of this finding: a person must look");
                 results.push((fid, Outcome::Failed { reason }));
+                continue;
+            }
+        }
+        // A carried finding: the copies of the earlier reviews.
+        if let Some(e) = earlier.iter().find(|e| e.finding == fid) {
+            let outcome = e
+                .copies
+                .iter()
+                .map(|(cfid, attempt)| marked_by(*cfid, attempt))
+                .find(|m| !m.is_empty())
+                .map(|m| match m.as_slice() {
+                    [one] => {
+                        found_earlier.push(fid);
+                        Outcome::Published {
+                            remote_id: one.to_string(),
+                        }
+                    }
+                    many => Outcome::Failed {
+                        reason: format!(
+                            "{} comments have the marker of this finding by a review of earlier commits of this pull request: a person must look",
+                            many.len()
+                        ),
+                    },
+                })
+                .or_else(|| {
+                    e.wait.clone().map(|reason| Outcome::Failed { reason })
+                });
+            if let Some(o) = outcome {
+                results.push((fid, o));
                 continue;
             }
         }
@@ -454,6 +525,7 @@ pub fn publish_findings(
                 }
                 Sent::Unknown(why) => {
                     results.push((fid, unknown(&why)));
+                    unknown_answer = true;
                     stopped = Some("an earlier request did not get a clear answer");
                     continue;
                 }
@@ -487,6 +559,7 @@ pub fn publish_findings(
             Sent::Created(remote_id) => results.push((fid, Outcome::Published { remote_id })),
             Sent::Unknown(why) => {
                 results.push((fid, unknown(&why)));
+                unknown_answer = true;
                 stopped = Some("an earlier request did not get a clear answer");
             }
             Sent::TokenRefused => {
@@ -509,6 +582,8 @@ pub fn publish_findings(
     Ok(Published {
         results,
         token_refused,
+        earlier: found_earlier,
+        unknown: unknown_answer,
     })
 }
 
@@ -1257,5 +1332,140 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(fake.sent.borrow().len(), 1);
+    }
+
+    fn earlier(finding: u64, copies: &[(u64, &str)], wait: Option<&str>) -> Earlier {
+        Earlier {
+            finding,
+            copies: copies.iter().map(|(f, a)| (*f, (*a).to_owned())).collect(),
+            wait: wait.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_carried_finding_found_under_an_earlier_review_is_not_sent() {
+        let mut fake = Fake::new().code(vec![ok("102")]);
+        // An earlier review (attempt e1) has finding 1 under another attempt
+        // and finding 2 under its own: only the second is its copy.
+        fake.code_list = (
+            200,
+            r#"[{"id":55,"content":"x\n\n<!-- diffy:f=2 a=e0 -->"},{"id":56,"content":"x\n\n<!-- diffy:f=2 a=e1 -->"}]"#.into(),
+        );
+        let i = instance();
+        let e = [earlier(7, &[(1, "e0"), (2, "e1")], Some("wait"))];
+        let done = publish_findings_with(
+            &publication(&i, "a1"),
+            &[with_id(7, "a.rs"), with_id(8, "b.rs")],
+            &e,
+            &fake,
+        )
+        .unwrap();
+        assert_eq!(
+            done.results,
+            vec![
+                (
+                    7,
+                    Outcome::Published {
+                        remote_id: "56".into()
+                    }
+                ),
+                (
+                    8,
+                    Outcome::Published {
+                        remote_id: "102".into()
+                    }
+                ),
+            ]
+        );
+        assert_eq!(done.earlier, vec![7]);
+        assert!(!done.unknown);
+        assert_eq!(fake.urls().len(), 1, "only finding 8 is sent");
+    }
+
+    #[test]
+    fn a_carried_finding_with_no_copy_found_waits_or_is_sent() {
+        let i = instance();
+        // Nothing is on the server. With a wait, it is not sent.
+        let fake = Fake::new();
+        let e = [earlier(7, &[(2, "e1")], Some("an earlier review waits"))];
+        let done = publish_findings_with(&publication(&i, "a1"), &[with_id(7, "a.rs")], &e, &fake)
+            .unwrap();
+        assert_eq!(
+            done.results,
+            vec![(
+                7,
+                Outcome::Failed {
+                    reason: "an earlier review waits".into()
+                }
+            )]
+        );
+        assert!(fake.urls().is_empty() && done.earlier.is_empty());
+        // With no wait, it is sent.
+        let fake = Fake::new().code(vec![ok("101")]);
+        let e = [earlier(7, &[(2, "e1")], None)];
+        let done = publish_findings_with(&publication(&i, "a1"), &[with_id(7, "a.rs")], &e, &fake)
+            .unwrap();
+        assert!(matches!(done.results[0].1, Outcome::Published { .. }));
+        assert_eq!(fake.urls().len(), 1);
+    }
+
+    #[test]
+    fn two_copies_of_an_earlier_marker_are_for_a_person_and_its_own_marker_comes_first() {
+        let mut fake = Fake::new();
+        fake.code_list = (
+            200,
+            r#"[{"id":55,"content":"x\n\n<!-- diffy:f=2 a=e1 -->"},{"id":56,"content":"y\n\n<!-- diffy:f=2 a=e1 -->"},{"id":57,"content":"z\n\n<!-- diffy:f=8 a=a1 -->"}]"#.into(),
+        );
+        let i = instance();
+        let e = [
+            earlier(7, &[(2, "e1")], None),
+            earlier(8, &[(2, "e1")], None),
+        ];
+        let done = publish_findings_with(
+            &publication(&i, "a1"),
+            &[with_id(7, "a.rs"), with_id(8, "b.rs")],
+            &e,
+            &fake,
+        )
+        .unwrap();
+        match &done.results[0] {
+            (7, Outcome::Failed { reason }) => {
+                assert!(reason.starts_with("2 comments") && reason.contains("earlier"))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            done.results[1],
+            (
+                8,
+                Outcome::Published {
+                    remote_id: "57".into()
+                }
+            )
+        );
+        assert!(
+            done.earlier.is_empty(),
+            "finding 8 was found by its own marker"
+        );
+        assert!(fake.urls().is_empty());
+    }
+
+    #[test]
+    fn a_lost_answer_is_reported_as_unknown() {
+        let i = instance();
+        let fake = Fake::new().code(vec![Err("reset".into())]);
+        let done = publish_findings(&publication(&i, "a1"), &[with_id(7, "a.rs")], &fake).unwrap();
+        assert!(done.unknown);
+        let fake = Fake::new()
+            .code(vec![Ok((
+                406,
+                "Comment range must be within a diff hunk".into(),
+            ))])
+            .pr(vec![Err("reset".into())]);
+        let done = publish_findings(&publication(&i, "a1"), &[with_id(7, "a.rs")], &fake).unwrap();
+        assert!(done.unknown, "also for a pull request comment");
+        let fake = Fake::new().code(vec![ok("1")]);
+        let done = publish_findings(&publication(&i, "a1"), &[with_id(7, "a.rs")], &fake).unwrap();
+        assert!(!done.unknown);
     }
 }
