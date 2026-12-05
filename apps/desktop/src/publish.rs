@@ -2195,6 +2195,41 @@ mod tests {
     }
 
     #[test]
+    fn the_open_review_does_not_wait_for_its_own_lost_answer_on_onedev() {
+        let w = world();
+        // The open review is in the database with a carried finding, so it is
+        // one of the copies of that finding.
+        save_review(&w, H1, vec![finding(1, H1, false)]);
+        let f = vec![from_h1(&w, 3)];
+        save_review(&w, &w.head, f.clone());
+        // The first Publish gets no clear answer: its time is stored.
+        w.server.dead.set(true);
+        assert_eq!(publish_ids(&w, &[3], &f).results[0].status, "failed");
+        let conn = diffy_storage::open(&w.db).unwrap();
+        let since = diffy_storage::publications::unknown_since(&conn, &pkey(&w, &w.head));
+        assert!(since.unwrap().is_some(), "the lost answer is stored");
+        // Publish again at once: the open review does not wait for itself.
+        w.server.dead.set(false);
+        let r = publish_ids(&w, &[3], &f);
+        assert_eq!(
+            (r.results[0].status, r.results[0].reason.as_deref()),
+            ("published", None)
+        );
+        assert_eq!(
+            w.server.posts.borrow().len(),
+            2,
+            "the lost try and this one"
+        );
+        // A third Publish finds its own marker and sends nothing.
+        let r = publish_ids(&w, &[3], &f);
+        assert_eq!(
+            (r.results[0].status, r.results[0].reason.as_deref()),
+            ("published", None)
+        );
+        assert_eq!(w.server.posts.borrow().len(), 2, "nothing is sent twice");
+    }
+
+    #[test]
     fn a_lost_answer_on_onedev_stores_its_time() {
         let w = world();
         let findings = [finding(7, &w.head, false)];
