@@ -1014,6 +1014,29 @@ mod tests {
     }
 
     #[test]
+    fn a_closing_fence_with_other_white_space_after_it_leaves_the_block_open() {
+        // CommonMark takes only spaces and tabs after a closing fence. After
+        // U+00A0 the line is code, so GitHub keeps the block open and would
+        // show the marker. The note is refused, as a comment and as a section.
+        for (id, lines) in [(7, 2..3), (8, 19..20)] {
+            let mut f = finding(id, HEAD, lines);
+            f.notes = "Use this:\n```\nlet x = 1;\n```\u{a0}\nmore".into();
+            let built = review_request(HEAD, Event::Comment, &[chosen(&f)], ATTEMPT);
+            assert!(built.sent.is_empty(), "{id}: {:?}", built.request);
+            assert!(
+                built.unsupported[0].1.contains("code block"),
+                "{:?}",
+                built.unsupported
+            );
+        }
+        // Spaces and a tab after the closing fence close the block.
+        let mut f = finding(9, HEAD, 2..3);
+        f.notes = "Use this:\n```\nlet x = 1;\n``` \t\nmore".into();
+        let built = review_request(HEAD, Event::Comment, &[chosen(&f)], ATTEMPT);
+        assert_eq!(built.sent, [9], "{:?}", built.unsupported);
+    }
+
+    #[test]
     fn a_lone_carriage_return_in_a_note_is_a_line_end_in_a_comment_and_a_section() {
         // CommonMark ends a line at a lone CR, and Rust `lines()` does not.
         // So this note opens a code block after its first line.

@@ -71,10 +71,9 @@ pub fn count_marked_lines<'a>(
 fn outside_fences(text: &str) -> impl Iterator<Item = &str> {
     let mut open = None;
     text.lines().filter_map(move |line| {
-        let line = line.trim_end();
         let (next, inside) = fence_step(open, line);
         open = next;
-        (!inside).then_some(line)
+        (!inside).then_some(line.trim_end())
     })
 }
 
@@ -95,13 +94,20 @@ fn fence_of(line: &str) -> Option<(Fence, &str)> {
     (n >= 3 && !(c == '`' && rest.contains('`'))).then_some(((c, n), rest))
 }
 
+/// Whether a text is only spaces and tabs (or empty). CommonMark lets only
+/// these follow a closing fence. Other Unicode white space, such as U+00A0,
+/// makes the line text inside the block.
+fn spaces_and_tabs(text: &str) -> bool {
+    text.chars().all(|c| c == ' ' || c == '\t')
+}
+
 /// One line of a fence walk. A fence opens a block. A fence of the same
-/// character, at least as long, with nothing after it, closes the block.
-/// It gives the new open fence, and whether the line is inside a block (a
-/// fence line is).
+/// character, at least as long, with only spaces and tabs after it, closes
+/// the block. It gives the new open fence, and whether the line is inside a
+/// block (a fence line is).
 fn fence_step(open: Option<Fence>, line: &str) -> (Option<Fence>, bool) {
     match (open, fence_of(line)) {
-        (Some((c, n)), Some(((d, m), rest))) if c == d && m >= n && rest.trim().is_empty() => {
+        (Some((c, n)), Some(((d, m), rest))) if c == d && m >= n && spaces_and_tabs(rest) => {
             (None, true)
         }
         (Some(f), _) => (Some(f), true),
@@ -115,7 +121,7 @@ fn fence_step(open: Option<Fence>, line: &str) -> (Option<Fence>, bool) {
 /// it would show, and the count would not find it.
 pub fn leaves_fence_open(text: &str) -> bool {
     text.lines()
-        .fold(None, |open, line| fence_step(open, line.trim_end()).0)
+        .fold(None, |open, line| fence_step(open, line).0)
         .is_some()
 }
 
@@ -230,6 +236,28 @@ mod tests {
         assert!(leaves_fence_open("see\n```rust\nlet x = 1;"));
         assert!(!leaves_fence_open("see\n```rust\nlet x = 1;\n```\nok"));
         assert!(!leaves_fence_open("inline ``` is not a fence"));
+    }
+
+    #[test]
+    fn only_spaces_and_tabs_may_follow_a_closing_fence() {
+        // CommonMark: a closing fence can have spaces and tabs after it, and
+        // nothing else. Other Unicode white space, such as U+00A0, makes the
+        // line text inside the block, so the block stays open.
+        assert!(!leaves_fence_open("a\n```\ncode\n``` \t \nok"));
+        assert!(!leaves_fence_open("a\n~~~\ncode\n~~~\t\nok"));
+        for ws in ['\u{a0}', '\u{2003}', '\u{3000}', '\u{b}', '\u{c}'] {
+            for close in [format!("```{ws}"), format!("``` {ws}"), format!("~~~{ws}")] {
+                let open = if close.starts_with('`') { "```" } else { "~~~" };
+                let text = format!("a\n{open}\ncode\n{close}\nmore");
+                assert!(leaves_fence_open(&text), "{text:?}");
+            }
+        }
+        // So a marker after such a line is inside the block, and not counted.
+        let m = marker("7", "r1").unwrap();
+        let text = format!("a\n```\ncode\n```\u{a0}\n\n{m}");
+        assert_eq!(count_marked_lines([text.as_str()], "7", "r1"), Some(0));
+        let text = format!("a\n```\ncode\n```\t\n\n{m}");
+        assert_eq!(count_marked_lines([text.as_str()], "7", "r1"), Some(1));
     }
 
     #[test]

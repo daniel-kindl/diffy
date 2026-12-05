@@ -65,7 +65,7 @@ import {
 import {
   canRetry as canRetryPublish,
   carriedNote,
-  checkedAtFirst,
+  onedevCheckedAtFirst,
   describeArmed as describeReviewArmed,
   describeReviewResult,
   describeReviewState,
@@ -3155,7 +3155,7 @@ function renderPublishPreview(p: PublishPreview): void {
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = String(f.id);
-      box.checked = checkedAtFirst(f);
+      box.checked = onedevCheckedAtFirst(f);
       box.addEventListener("change", updatePublishChoice);
       label.append(box, ` ${describePublishFinding(f)}`);
       const note = carriedNote(f);

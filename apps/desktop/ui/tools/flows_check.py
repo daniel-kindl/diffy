@@ -1262,6 +1262,18 @@ SCENARIO = r"""
     $('publish-open').click(); await sleep(700);
     return ($('publish-list').children.length === 2 && !$('publish-send').disabled) || 'list ' + $('publish-list').children.length;
   });
+  await step('a OneDev finding that Rust would refuse is named and left unchosen', async () => {
+    $('publish-close').click(); await sleep(300);
+    window.__onedevRefused = true;
+    $('publish-open').click(); await sleep(700);
+    window.__onedevRefused = false;
+    const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
+    const items = Array.from($('publish-list').children).map((li) => li.textContent);
+    const ok = boxes.length === 2 && boxes[0].checked && !boxes[1].checked
+      && items[0].endsWith(': inline comment') && items[1].includes('not published: the text leaves a code block')
+      && $('publish-choice').textContent === '1 finding will be sent.';
+    return ok || items.join(' | ') + ' / ' + $('publish-choice').textContent;
+  });
   await step('a finding carried from earlier commits is not chosen at first and says why', async () => {
     $('publish-close').click(); await sleep(300);
     window.__carried = true;

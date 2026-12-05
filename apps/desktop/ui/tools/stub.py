@@ -47,8 +47,8 @@ def make_stub(theme=""):
       server: 'https://onedev.example', project: 'team/app', number: 5, base: 'a'.repeat(40), head: 'b'.repeat(40), resolved_skipped: 1,
       review: { can_review: true, status: 'pending', reason: null },
       findings: [
-        { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true, carried: false, outdated: false },
-        { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false, carried: false, outdated: false }] },
+        { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true, refused: null, carried: false, outdated: false },
+        { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false, refused: null, carried: false, outdated: false }] },
     pull_request_carry_offer: null,
     // The preview and the result of a GitHub review (G-04). No answer has a token.
     preview_github_review: { account: 'octocat', target: 'github.com/octo-org/app #12', url: 'https://github.com', project: 'octo-org/app', number: 12,
@@ -130,6 +130,8 @@ def make_stub(theme=""):
       if (cmd === 'preview_github_review' && window.__refused) { const p = JSON.parse(JSON.stringify(data.preview_github_review)); p.findings[1].place = 'unsupported'; p.findings[1].place_text = 'not published: the note holds a Diffy marker (<!-- diffy:), which is kept for published findings: remove it'; return p; }
       if (cmd === 'preview_github_review' && window.__ownPr) return { ...data.preview_github_review, own_pull_request: true, events: ['comment'] };
       // window.__carried: finding 8 of the preview was carried from earlier commits (O-05) and is outdated.
+      // window.__onedevRefused: Rust would refuse finding 8 of the OneDev preview.
+      if (cmd === 'preview_onedev_publication' && window.__onedevRefused) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.findings[1].refused = 'the text leaves a code block (``` or ~~~) open before the marker: start the code block on its own line after a line of text, and close it'; return p; }
       if (cmd === 'preview_onedev_publication' && window.__carried) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.findings[1].carried = true; p.findings[1].outdated = true; return p; }
       // window.__carriedFindings: the review has a carried finding that is outdated.
       if (cmd === 'review_findings' && window.__carriedFindings) return { review_key: 1, findings: [{ id: 0, path: 'src/main.rs', start_line: 3, end_line: 3, severity: 'major', category: 'correctness', notes: 'carried', resolved: false, carried: true, outdated: true }] };
