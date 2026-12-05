@@ -617,15 +617,9 @@ mod tests {
     impl Transport for Server {
         fn get(&self, url: &str, _token: &str) -> Result<Response, String> {
             if url.ends_with("/server/version") {
-                Ok(Response {
-                    status: 200,
-                    body: "\"17.2.4\"".into(),
-                })
+                Ok(Response::new(200, "\"17.2.4\""))
             } else {
-                Ok(Response {
-                    status: self.me_status,
-                    body: r#"{"id":1,"name":"ada"}"#.into(),
-                })
+                Ok(Response::new(self.me_status, r#"{"id":1,"name":"ada"}"#))
             }
         }
     }
@@ -894,10 +888,7 @@ mod tests {
     impl Transport for Recording {
         fn get(&self, url: &str, token: &str) -> Result<Response, String> {
             self.seen.lock().unwrap().push((url.into(), token.into()));
-            Ok(Response {
-                status: self.status,
-                body: self.body.clone(),
-            })
+            Ok(Response::new(self.status, self.body.clone()))
         }
     }
 
@@ -1082,7 +1073,7 @@ mod tests {
             } else {
                 self.lookup.clone()
             };
-            Ok(Response { status, body })
+            Ok(Response::new(status, body))
         }
     }
 
@@ -1227,10 +1218,7 @@ mod tests {
     impl Transport for Both {
         fn get(&self, url: &str, _: &str) -> Result<Response, String> {
             self.seen.lock().unwrap().push(format!("onedev {url}"));
-            Ok(Response {
-                status: 200,
-                body: LIST.into(),
-            })
+            Ok(Response::new(200, LIST))
         }
 
         fn get_with_headers(
@@ -1240,10 +1228,10 @@ mod tests {
             _: &[(&str, &str)],
         ) -> Result<Response, String> {
             self.seen.lock().unwrap().push(format!("github {url}"));
-            Ok(Response {
-                status: 200,
-                body: r#"[{"number":3,"title":"G","state":"open"}]"#.into(),
-            })
+            Ok(Response::new(
+                200,
+                r#"[{"number":3,"title":"G","state":"open"}]"#,
+            ))
         }
     }
 

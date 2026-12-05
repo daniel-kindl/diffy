@@ -689,7 +689,7 @@ mod tests {
             } else {
                 panic!("unexpected GET {url}");
             };
-            Ok(Response { status, body })
+            Ok(Response::new(status, body))
         }
         fn post_json(&self, url: &str, token: &str, body: &str) -> Result<Response, String> {
             self.sent
@@ -701,7 +701,7 @@ mod tests {
                 &self.pr_posts
             };
             match queue.borrow_mut().pop_front().expect("an unexpected POST") {
-                Ok((status, body)) => Ok(Response { status, body }),
+                Ok((status, body)) => Ok(Response::new(status, body)),
                 Err(why) => Err(why),
             }
         }
@@ -1061,10 +1061,7 @@ mod tests {
         struct ReadOnly;
         impl Transport for ReadOnly {
             fn get(&self, _: &str, _: &str) -> Result<Response, String> {
-                Ok(Response {
-                    status: 200,
-                    body: "[]".into(),
-                })
+                Ok(Response::new(200, "[]"))
             }
         }
         let got = publish(&publication(&i, "a1"), &[with_id(7, "a")], &ReadOnly).unwrap();

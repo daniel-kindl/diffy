@@ -275,10 +275,7 @@ pub(crate) mod tests {
                 .iter()
                 .find(|(part, _, _)| url.contains(part.as_str()))
                 .ok_or_else(|| format!("no answer for {url}"))?;
-            Ok(Response {
-                status: *status,
-                body: body.clone(),
-            })
+            Ok(Response::new(*status, body.clone()))
         }
     }
 

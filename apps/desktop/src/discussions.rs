@@ -916,10 +916,7 @@ pub(crate) mod tests {
 
         fn reply(answer: &Answer) -> Result<Response, String> {
             match answer {
-                Some((status, body)) => Ok(Response {
-                    status: *status,
-                    body: body.clone(),
-                }),
+                Some((status, body)) => Ok(Response::new(*status, body.clone())),
                 None => Err("the connection was reset".into()),
             }
         }
