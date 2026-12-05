@@ -14,7 +14,7 @@
 //! code: O-06 (#152) does that.
 
 use crate::Outcome;
-use crate::marker::{count_marked, with_marker};
+use crate::marker::{count_marked, lf_line_ends, with_marker};
 use crate::onedev::{InstanceUrl, Transport};
 use diffy_review::{Category, Finding, Severity};
 use serde::Deserialize;
@@ -64,13 +64,14 @@ fn category_word(c: Category) -> &'static str {
 }
 
 /// The text of a finding without its marker: `**major** security: notes`.
+/// Its line ends are LF only (`lf_line_ends`).
 pub fn finding_text(f: &Finding) -> String {
-    format!(
+    lf_line_ends(&format!(
         "**{}** {}: {}",
         severity_word(f.severity),
         category_word(f.category),
         f.notes.trim()
-    )
+    ))
 }
 
 /// The longest run of backticks in `text`.
@@ -146,7 +147,8 @@ pub fn code_comment_body(
 /// The text of a finding with where it is: the text, then the path, the
 /// lines (1-based, as a person counts them) and the revision, then the
 /// anchored lines in a fenced code block. It has no marker. A provider puts it
-/// where the finding cannot be an inline comment.
+/// where the finding cannot be an inline comment. Its line ends are LF only
+/// (`lf_line_ends`), also in the path and the anchored lines.
 pub fn located_text(f: &Finding) -> String {
     let a = &f.anchor;
     let first = a.lines.start + 1;
@@ -164,7 +166,7 @@ pub fn located_text(f: &Finding) -> String {
         place,
         short
     );
-    if let Some(text) = &a.text {
+    if let Some(text) = a.text.as_deref().map(lf_line_ends) {
         // The lines are code of the pull request author, and OneDev and GitHub
         // render a comment as Markdown: a quote would turn `[t](url)` into a live link,
         // `![](url)` into a fetched image and `# x` into a heading, under the
@@ -172,14 +174,14 @@ pub fn located_text(f: &Finding) -> String {
         // longer than any run of backticks in the text, so the text cannot end
         // the block.
         let shown: Vec<&str> = text.lines().take(MAX_QUOTED_LINES).collect();
-        let fence = "`".repeat(backtick_run(text).max(2) + 1);
+        let fence = "`".repeat(backtick_run(&text).max(2) + 1);
         body.push_str(&format!(":\n\n{fence}\n{}", shown.join("\n")));
         if text.lines().count() > MAX_QUOTED_LINES {
             body.push_str("\n…");
         }
         body.push_str(&format!("\n{fence}"));
     }
-    body
+    lf_line_ends(&body)
 }
 
 /// The body of `POST /~api/pull-request-comments` for a finding that cannot be
@@ -618,6 +620,23 @@ mod tests {
                 "not the note's: {c}"
             );
             assert_eq!(count_marked([c], "7", "a2"), Some(0), "another attempt");
+        }
+    }
+
+    #[test]
+    fn a_lone_carriage_return_in_a_note_is_sent_as_a_line_feed() {
+        let mut f = finding("a", 0..1, Some("x\ry"));
+        f.notes = "a\r```\rcode\r\n```".into();
+        let inline = code_comment_body(&TARGET, &f, "a1").unwrap();
+        let fallback = pull_request_comment_body(74, 2, &f, "a1").unwrap();
+        for body in [&inline, &fallback] {
+            let c = body["content"].as_str().unwrap();
+            assert!(!c.contains('\r'), "{c:?}");
+            assert!(
+                c.starts_with("**major** security: a\n```\ncode\n```\n\n"),
+                "{c:?}"
+            );
+            assert_eq!(count_marked([c], "7", "a1"), Some(1), "{c:?}");
         }
     }
 

@@ -119,6 +119,14 @@ pub fn leaves_fence_open(text: &str) -> bool {
         .is_some()
 }
 
+/// The text with each CRLF and each lone CR changed to LF. CommonMark ends a
+/// line at a lone CR, and Rust `lines()` does not. So each text that goes out
+/// gets LF line ends first, and the fence check and the marker count see the
+/// lines that GitHub and OneDev see.
+pub fn lf_line_ends(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// Whether a text holds the start of a Diffy marker anywhere. Such a note is
 /// not published: its marker could be taken for the marker of a finding.
 pub fn holds_marker(text: &str) -> bool {
