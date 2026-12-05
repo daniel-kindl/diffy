@@ -23,7 +23,7 @@ use diffy_providers::onedev::{
     CredentialStore, InstanceUrl, ReviewStatus, Transport, reviewer_status,
 };
 use diffy_providers::onedev_publish::{
-    CompareTarget, Publication, code_comment_body, publish_findings,
+    CompareTarget, Publication, code_comment_body, publish_findings, refusal,
 };
 use diffy_providers::onedev_review::{ReviewAction, ReviewOutcome, send_review};
 use diffy_remote::{KeyringStore, UreqTransport};
@@ -187,6 +187,9 @@ pub struct PreviewFinding {
     /// It goes as an inline comment. When false it goes as a pull request
     /// comment with the path, the lines and the text.
     pub inline: bool,
+    /// Why Publish would refuse it, or `None`. The page names the reason and
+    /// leaves the finding unchosen.
+    pub refused: Option<String>,
     /// The finding was carried from the review of earlier commits (O-05). It has
     /// a new ID and the new review has a new publication ID, so the marker check
     /// does not find a copy that the earlier review published. The page leaves it
@@ -356,6 +359,7 @@ pub fn preview_in(
             notes: f.notes.clone(),
             digest: digest_of(f),
             inline: code_comment_body(&target, f, PREVIEW_ID).is_some(),
+            refused: refusal(f, PREVIEW_ID),
             carried: f.carried_from.is_some(),
             outdated: crate::review::carried_off_head(f, Some(&current.head)),
         });
@@ -1067,6 +1071,43 @@ mod tests {
             "435c1dd0021cdf69ef3f5c04fe05f31898f5cddbbb12753d62232883b625079b",
             "the key is stable"
         );
+    }
+
+    #[test]
+    fn the_preview_names_a_note_that_leaves_a_code_block_open_and_publish_refuses_it() {
+        let w = world();
+        // Finding 7 is a line comment and finding 8 a body comment (another
+        // commit). After U+00A0 a closing fence is text, so the block is open.
+        let mut line = finding(7, &w.head, false);
+        line.notes = "```suggestion\nlet x = 1;\n```".into();
+        let mut body = finding(8, "some-other-commit", false);
+        body.notes = "Use this:\n```\nlet x = 1;\n```\u{a0}\nmore".into();
+        let fine = finding(9, &w.head, false);
+        let findings = [line, body, fine];
+        let p = preview_in(&w.db, &pull(), &findings, &w.current, &w.server, &w.store).unwrap();
+        let refused: Vec<(u64, bool)> = p
+            .findings
+            .iter()
+            .map(|f| {
+                let why = f.refused.as_deref().unwrap_or_default();
+                (f.id, why.contains("code block"))
+            })
+            .collect();
+        assert_eq!(refused, vec![(7, true), (8, true), (9, false)]);
+        assert_eq!(p.findings[2].refused, None);
+        // Publish refuses both and sends nothing for them.
+        let done = publish_in(
+            &w.db,
+            &input(&[7, 8], &findings),
+            &findings,
+            &w.current,
+            &w.server,
+            &w.store,
+        )
+        .unwrap();
+        let statuses: Vec<(u64, &str)> = done.results.iter().map(|r| (r.id, r.status)).collect();
+        assert_eq!(statuses, vec![(7, "unsupported"), (8, "unsupported")]);
+        assert!(w.server.posts.borrow().is_empty());
     }
 
     #[test]

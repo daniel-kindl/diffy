@@ -11,6 +11,9 @@ export interface PreviewFinding {
   notes: string;
   digest: string;
   inline: boolean;
+  /** Why Publish would refuse it, or null. The dialog names it and leaves it
+   * unchosen. */
+  refused: string | null;
   /** Carried from the review of earlier commits (O-05). The marker check does not
    * find a copy that the earlier review published. */
   carried: boolean;
@@ -72,7 +75,12 @@ export function describeTarget(p: Preview): string {
 export function describeFinding(f: PreviewFinding): string {
   const lines =
     f.start_line === f.end_line ? `line ${f.start_line}` : `lines ${f.start_line} to ${f.end_line}`;
-  const how = f.inline ? "inline comment" : "pull request comment";
+  const how =
+    f.refused !== null
+      ? `not published: ${f.refused}`
+      : f.inline
+        ? "inline comment"
+        : "pull request comment";
   return `${f.path} ${lines}, ${f.severity}, ${f.category}: ${how}`;
 }
 
@@ -81,6 +89,13 @@ export function describeFinding(f: PreviewFinding): string {
  * does not find that copy. The person can still choose it. */
 export function checkedAtFirst(f: { carried: boolean }): boolean {
   return !f.carried;
+}
+
+/** Whether a OneDev finding is chosen when the dialog opens. A carried
+ * finding is not (see checkedAtFirst), and a finding that Rust would refuse is
+ * not: describeFinding says why. */
+export function onedevCheckedAtFirst(f: PreviewFinding): boolean {
+  return checkedAtFirst(f) && f.refused === null;
 }
 
 /** The note shown next to a carried finding, or null. It names the provider. */

@@ -14,7 +14,9 @@
 //! code: O-06 (#152) does that.
 
 use crate::Outcome;
-use crate::marker::{count_marked, lf_line_ends, with_marker};
+use crate::marker::{
+    count_marked, count_marked_lines, leaves_fence_open, lf_line_ends, with_marker,
+};
 use crate::onedev::{InstanceUrl, Transport};
 use diffy_review::{Category, Finding, Severity};
 use serde::Deserialize;
@@ -204,6 +206,38 @@ pub fn pull_request_comment_body(
     Some(json!({ "requestId": request_id, "userId": user_id, "content": content }))
 }
 
+/// Why a finding cannot go, if it cannot, from the texts that Publish can
+/// send for it: the text of an inline comment ([`finding_text`]) and the text
+/// of a pull request comment ([`located_text`]). Both are checked, because
+/// OneDev can refuse the inline comment and then the other text goes.
+///
+/// - A text that leaves a code block open is refused: the marker after it
+///   would be inside the block, so it would show (the rule of GitHub,
+///   [`leaves_fence_open`]).
+/// - A text whose marker is not exactly once a line outside a code block is
+///   refused. The marker check of a retry must find one comment, so the text
+///   is counted with the same code before it goes.
+///
+/// `None` also when the attempt ID is not safe: the body builders refuse that.
+pub fn refusal(f: &Finding, attempt: &str) -> Option<String> {
+    let id = f.id.0.to_string();
+    for text in [finding_text(f), located_text(f)] {
+        if leaves_fence_open(&text) {
+            return Some(OPEN_FENCE.to_owned());
+        }
+        let content = with_marker(&text, &id, attempt)?;
+        if count_marked_lines([content.as_str()], &id, attempt) != Some(1) {
+            return Some(NOT_FOUND_ONCE.to_owned());
+        }
+    }
+    None
+}
+
+const OPEN_FENCE: &str = "the text leaves a code block (``` or ~~~) open before the marker: start the code block on its own line after a line of text, and close it";
+
+const NOT_FOUND_ONCE: &str =
+    "Diffy does not find its marker exactly once in the text to send, so it does not send it";
+
 /// What a publication needs besides the findings. `attempt` is the ID of this
 /// publication: a retry of it uses the same ID, so the comments that the first
 /// try made are found by their marker. Another publication has another ID.
@@ -337,13 +371,15 @@ fn unknown(why: &str) -> Outcome {
 ///    comment with the marker is a duplicate that a person must look at, and
 ///    nothing more is sent for that finding. A finding that is listed twice is
 ///    sent once.
-/// 3. Otherwise the finding goes as an inline comment. If OneDev answers that
+/// 3. A finding that [`refusal`] refuses is `Unsupported`, and nothing is
+///    sent for it.
+/// 4. Otherwise the finding goes as an inline comment. If OneDev answers that
 ///    it cannot place the comment ([`cannot_place`]), or the finding cannot be
 ///    inline at all, it goes as a pull request comment with its path, its
 ///    lines and its text (Q70). Any other answer is a `Failed` for that
 ///    finding, with the server's words, and it is not tried as a pull request
 ///    comment.
-/// 4. A 401 stops the publication (`token_refused`). A request that got no
+/// 5. A 401 stops the publication (`token_refused`). A request that got no
 ///    answer, or an answer that is not a comment ID, may have made the
 ///    comment: its finding is `Failed` with "the result is unknown", the
 ///    publication stops, the rest are `Failed` with "not sent", and the next
@@ -402,6 +438,12 @@ pub fn publish_findings(
                 results.push((fid, Outcome::Failed { reason }));
                 continue;
             }
+        }
+        // Nothing is sent for a finding whose text could show its marker or
+        // hide it from the marker check.
+        if let Some(reason) = refusal(f, p.attempt) {
+            results.push((fid, Outcome::Unsupported { reason }));
+            continue;
         }
         // The inline comment first, when the finding can be one.
         if let Some(body) = code_comment_body(&p.target, f, p.attempt) {
@@ -1125,6 +1167,70 @@ mod tests {
                 "{junk:?}: the comment may exist, so no fallback and no more"
             );
         }
+    }
+
+    #[test]
+    fn a_note_that_leaves_a_code_block_open_is_unsupported_as_a_line_and_a_body_comment() {
+        let i = instance();
+        // The prefix "**major** security: " makes the first fence plain text,
+        // so the last fence opens a block. Text after a closing fence other
+        // than spaces and tabs (here U+00A0) keeps the block open.
+        let notes = [
+            "```suggestion\nlet x = 1;\n```",
+            "text\n```\nopen",
+            "Use this:\n~~~\nlet x = 1;\n~~~\u{a0}\nmore",
+        ];
+        for note in notes {
+            // A line comment (the revision is in the comparison), and a body
+            // comment (the revision is not, so it goes as a pull request comment).
+            for revision in [TARGET.new_commit, "elsewhere1234567890"] {
+                let mut f = with_id(7, "a.rs");
+                f.notes = note.into();
+                f.anchor.revision = revision.into();
+                assert!(refusal(&f, "a1").is_some(), "{note:?} {revision}");
+                let fake = Fake::new();
+                let got = publish(&publication(&i, "a1"), &[f], &fake).unwrap();
+                match &got[0].1 {
+                    Outcome::Unsupported { reason } => {
+                        assert!(reason.contains("code block"), "{note:?}: {reason}")
+                    }
+                    other => panic!("{note:?} {revision}: {other:?}"),
+                }
+                assert!(fake.sent.borrow().is_empty(), "{note:?} {revision}");
+            }
+        }
+        // A closed block, also with spaces and a tab after the closing fence, goes.
+        let mut f = with_id(8, "a.rs");
+        f.notes = "Use this:\n```\nlet x = 1;\n``` \t\nmore".into();
+        assert_eq!(refusal(&f, "a1"), None);
+        let fake = Fake::new().code(vec![ok("101")]);
+        let got = publish(&publication(&i, "a1"), &[f], &fake).unwrap();
+        assert!(matches!(got[0].1, Outcome::Published { .. }), "{got:?}");
+    }
+
+    #[test]
+    fn a_text_with_its_marker_twice_is_unsupported_and_not_sent() {
+        // The last check before a send counts the marker lines outside code
+        // blocks, as GitHub does: the marker must be there exactly once.
+        let i = instance();
+        for revision in [TARGET.new_commit, "elsewhere1234567890"] {
+            let mut f = with_id(7, "a.rs");
+            f.anchor.revision = revision.into();
+            f.notes = "see\n<!-- diffy:f=7 a=a1 -->\nmore".into();
+            let fake = Fake::new();
+            let got = publish(&publication(&i, "a1"), &[f], &fake).unwrap();
+            match &got[0].1 {
+                Outcome::Unsupported { reason } => {
+                    assert!(reason.contains("exactly once"), "{reason}")
+                }
+                other => panic!("{revision}: {other:?}"),
+            }
+            assert!(fake.sent.borrow().is_empty(), "{revision}");
+        }
+        // The marker of another finding in a note is not this finding's marker.
+        let mut f = with_id(7, "a.rs");
+        f.notes = "see\n<!-- diffy:f=99 a=a1 -->".into();
+        assert_eq!(refusal(&f, "a1"), None);
     }
 
     #[test]

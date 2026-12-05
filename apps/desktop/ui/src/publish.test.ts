@@ -6,6 +6,7 @@ import {
   describeArmed,
   describeChoice,
   describeFinding,
+  onedevCheckedAtFirst,
   describeResult,
   describeReviewResult,
   describeReviewState,
@@ -48,6 +49,7 @@ const f = (id: number, over: Partial<PreviewFinding> = {}): PreviewFinding => ({
   notes: "n",
   digest: `d${id}`,
   inline: true,
+  refused: null,
   carried: false,
   outdated: false,
   ...over,
@@ -85,6 +87,17 @@ describe("publish text", () => {
     expect(carriedNote(f(3, { carried: true, outdated: true }))).toBe(
       "From earlier commits. Outdated: its lines changed or its file is gone. It can already be on OneDev.",
     );
+  });
+
+  it("names a finding that Publish would refuse and leaves it unchosen", () => {
+    const why = "the text leaves a code block (``` or ~~~) open before the marker";
+    expect(describeFinding(f(1, { refused: why }))).toBe(
+      `src/a.rs lines 1 to 2, major, correctness: not published: ${why}`,
+    );
+    expect(describeFinding(f(2, { inline: false, refused: why }))).toContain("not published");
+    expect(onedevCheckedAtFirst(f(1))).toBe(true);
+    expect(onedevCheckedAtFirst(f(2, { refused: why }))).toBe(false);
+    expect(onedevCheckedAtFirst(f(3, { carried: true }))).toBe(false);
   });
 
   it("keeps markup in a path as text", () => {
