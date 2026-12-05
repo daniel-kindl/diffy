@@ -37,6 +37,7 @@ import {
   type GithubResultItem,
   type Preview,
   type PreviewFinding,
+  type PublishResultItem,
 } from "./publish";
 
 const f = (id: number, over: Partial<PreviewFinding> = {}): PreviewFinding => ({
@@ -153,6 +154,18 @@ describe("publish results", () => {
     expect(describeResult(no)).toBe("Finding 9: not published, the file is binary.");
     expect(describeResult(bad)).toContain("failed, connection reset");
     expect(describeResult(bad)).toContain("Publishing again is safe");
+  });
+
+  it("says when a published finding was found from earlier commits and not sent", () => {
+    const earlier: PublishResultItem = {
+      id: 3,
+      status: "published",
+      remote_id: "900",
+      reason: "it is on OneDev already by a review of earlier commits: it was not sent again",
+    };
+    expect(describeResult(earlier)).toBe(
+      "Finding 3: published, it is on OneDev already by a review of earlier commits: it was not sent again.",
+    );
   });
 
   it("summarizes the run and puts a refused token first", () => {

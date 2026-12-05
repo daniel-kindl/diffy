@@ -14,8 +14,9 @@ export interface PreviewFinding {
   /** Why Publish would refuse it, or null. The dialog names it and leaves it
    * unchosen. */
   refused: string | null;
-  /** Carried from the review of earlier commits (O-05). The marker check does not
-   * find a copy that the earlier review published. */
+  /** Carried from the review of earlier commits (O-05). Publish looks for the
+   * copy that an earlier review of the pull request published, but only for the
+   * reviews in this database. */
   carried: boolean;
   /** A carried finding that stayed on the earlier commits: its lines changed or
    * its file is gone. The same rule as the findings list. */
@@ -85,8 +86,8 @@ export function describeFinding(f: PreviewFinding): string {
 }
 
 /** Whether a finding is chosen when the dialog opens. A carried finding is not:
- * the earlier review can have published it, and the marker check of this review
- * does not find that copy. The person can still choose it. */
+ * the earlier review can have published it, maybe from another database, where
+ * Publish does not find that copy. The person can still choose it. */
 export function checkedAtFirst(f: { carried: boolean }): boolean {
   return !f.carried;
 }
@@ -141,7 +142,8 @@ export function publishInput(p: Preview, checked: ReadonlySet<number>): PublishI
 export function describeResult(r: PublishResultItem): string {
   switch (r.status) {
     case "published":
-      return `Finding ${r.id}: published.`;
+      // A reason says that it was found from earlier commits and not sent.
+      return r.reason ? `Finding ${r.id}: published, ${r.reason}.` : `Finding ${r.id}: published.`;
     case "unsupported":
       return `Finding ${r.id}: not published, ${r.reason ?? "the server cannot take it"}.`;
     default:
