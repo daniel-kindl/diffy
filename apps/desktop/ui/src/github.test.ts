@@ -69,4 +69,14 @@ describe("GitHub accounts text", () => {
     );
     expect(cancelMessage("unknown")).toBe("Sign-in cancelled.");
   });
+
+  it("shows the finish error after a cancel, so an entry that can hold the token is named", () => {
+    const error =
+      "the account could not be saved in the database, and the credential store did not take back the new token. The entry github:5 can hold it: sign in again, or delete the entry in the credential store";
+    const text = cancelMessage("failed", error);
+    expect(text).toBe(`The sign-in had already stopped before the cancel: ${error}.`);
+    expect(text).not.toContain("Nothing was stored");
+    // An answer without its error still claims no save.
+    expect(cancelMessage("failed")).toBe("Sign-in cancelled.");
+  });
 });

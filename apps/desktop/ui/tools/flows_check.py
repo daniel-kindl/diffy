@@ -407,6 +407,24 @@ SCENARIO = r"""
     $('servers-close').click();
     return (said && listed) || $('github-status').textContent;
   });
+  await step('a cancel during a failed save shows the finish error and the entry', async () => {
+    window.__delay = { finish_github_sign_in: 1500 }; window.__cancelFailed = true;
+    window.__fail = ['finish_github_sign_in'];
+    $('servers-open').click();
+    await waitFor(() => $('servers').open);
+    $('github-sign-in').click();
+    await waitFor(() => !$('github-code').hidden);
+    const late = replied('finish_github_sign_in');
+    $('github-cancel').click();
+    const said = await waitFor(() => $('github-status').textContent.includes('github:3'));
+    // The finish error comes after the cancel and must not hide the line.
+    await waitFor(() => replied('finish_github_sign_in') > late);
+    await sleep(100);
+    const text = $('github-status').textContent;
+    window.__delay = {}; window.__cancelFailed = false; window.__fail = [];
+    $('servers-close').click();
+    return (said && text.includes('github:3') && !text.includes('Nothing was stored')) || text;
+  });
   await step('Sign in to GitHub stays off until the cancel answers', async () => {
     window.__delay = { finish_github_sign_in: 1500, cancel_github_sign_in: 800 };
     $('servers-open').click();

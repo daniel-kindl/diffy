@@ -89,6 +89,10 @@ struct Inner {
     live: Option<Flow>,
     /// The number of the last sign-in whose token and account were saved.
     saved: Option<u64>,
+    /// The last sign-in that stopped with an error that is not `CANCELLED`,
+    /// and that error. A cancel of that sign-in gives the error back, so the
+    /// page shows it even when it dropped the finish answer.
+    failed: Option<(u64, String)>,
 }
 
 /// No `Debug`: the device code must not be printed by chance.
@@ -114,6 +118,16 @@ impl SignIn {
         if inner.live.as_ref().is_some_and(|f| f.id == id) {
             inner.live = None;
         }
+    }
+
+    /// End the finish of the sign-in `id`: forget it, and note its error for
+    /// a cancel, in one lock.
+    fn end(&self, id: u64, result: &Result<AccountDto, String>) {
+        let mut inner = self.lock();
+        if inner.live.as_ref().is_some_and(|f| f.id == id) {
+            inner.live = None;
+        }
+        note_failure(&mut inner, id, result);
     }
 
     #[cfg(test)]
@@ -226,22 +240,36 @@ pub fn start_in(
 pub struct CancelDto {
     /// `stopped`: the sign-in stopped before a save, and nothing was stored.
     /// `signed_in`: the sign-in had already finished, so the account is
-    /// saved and selected. `unknown`: no sign-in has this number now, so the
-    /// cancel says nothing.
+    /// saved and selected. `failed`: the sign-in had already stopped with
+    /// `error`, which can name an entry that still holds the token.
+    /// `unknown`: no sign-in has this number now, so the cancel says nothing.
     pub outcome: &'static str,
+    /// The finish error, only for `failed`. It has no token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl CancelDto {
+    fn new(outcome: &'static str) -> Self {
+        Self {
+            outcome,
+            error: None,
+        }
+    }
     pub fn stopped() -> Self {
-        Self { outcome: "stopped" }
+        Self::new("stopped")
     }
     pub fn signed_in() -> Self {
+        Self::new("signed_in")
+    }
+    pub fn failed(error: String) -> Self {
         Self {
-            outcome: "signed_in",
+            outcome: "failed",
+            error: Some(error),
         }
     }
     pub fn unknown() -> Self {
-        Self { outcome: "unknown" }
+        Self::new("unknown")
     }
 }
 
@@ -261,6 +289,8 @@ pub fn cancel_in(state: &SignIn, id: u64) -> CancelDto {
         CancelDto::stopped()
     } else if inner.saved == Some(id) {
         CancelDto::signed_in()
+    } else if let Some((_, error)) = inner.failed.as_ref().filter(|(f, _)| *f == id) {
+        CancelDto::failed(error.clone())
     } else {
         CancelDto::unknown()
     }
@@ -323,20 +353,45 @@ pub fn finish_in(
         let user = who(transport, token.secret(), endpoints)?;
         // Hold the lock from the check to the end of the save: a cancel then
         // comes before the check (nothing is kept) or after the save.
-        let mut inner = state.lock();
-        // Authorized, but the person cancelled meanwhile: keep nothing.
-        if !inner.live.as_ref().is_some_and(|f| f.id == id) {
-            return Err(CANCELLED.to_owned());
-        }
-        let kept = keep(db, store, &user, token.secret());
-        if kept.is_ok() {
-            inner.saved = Some(id);
-        }
-        inner.live = None;
-        kept
+        save(&mut state.lock(), id, db, store, &user, token.secret())
     })();
-    state.clear(id);
+    state.end(id, &result);
     result
+}
+
+/// The save step of the sign-in `id`. The caller holds the lock of the
+/// sign-in state for the whole step.
+fn save(
+    inner: &mut Inner,
+    id: u64,
+    db: &Path,
+    store: &dyn CredentialStore,
+    user: &Result<GithubUser, u16>,
+    token: &str,
+) -> Result<AccountDto, String> {
+    // Authorized, but the person cancelled meanwhile: keep nothing.
+    if !inner.live.as_ref().is_some_and(|f| f.id == id) {
+        return Err(CANCELLED.to_owned());
+    }
+    let kept = keep(db, store, user, token);
+    if kept.is_ok() {
+        inner.saved = Some(id);
+    }
+    // Note a failed save in this lock: a cancel that waits for the save
+    // must see it before the finish ends.
+    note_failure(inner, id, &kept);
+    inner.live = None;
+    kept
+}
+
+/// Keep the error of the sign-in `id` for a cancel. A cancelled sign-in has
+/// nothing to add.
+fn note_failure(inner: &mut Inner, id: u64, result: &Result<AccountDto, String>) {
+    if let Err(e) = result
+        && e != CANCELLED
+    {
+        inner.failed = Some((id, e.clone()));
+    }
 }
 
 /// The user of a token: `GET /user`.
@@ -1286,6 +1341,94 @@ mod tests {
         assert!(!e.contains("Nothing was stored"), "{e}");
         assert!(e.contains("github:8"), "{e}");
         assert!(!e.contains(TOKEN), "{e}");
+    }
+
+    #[test]
+    fn a_cancel_during_a_failed_save_and_rollback_gives_the_finish_error() {
+        // Three failures together (#438): the person cancels during the save,
+        // the database write fails, and the store does not take the token back.
+        let (_d, path) = db();
+        let mut s = Hooked::new();
+        s.broken_delete = true;
+        let conn = diffy_storage::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER no_insert BEFORE INSERT ON github_accounts BEGIN SELECT RAISE(FAIL, 'read only'); END;",
+        )
+        .unwrap();
+        let state = Arc::new(SignIn::default());
+        let fake = Fake::signs_in(TOKEN, &user(5, "ada"));
+        let canceller = Arc::new(Mutex::new(None));
+        let (st, slot) = (Arc::clone(&state), Arc::clone(&canceller));
+        *s.on_save.lock().unwrap() = Some(Box::new(move || {
+            let st = Arc::clone(&st);
+            *slot.lock().unwrap() = Some(std::thread::spawn(move || cancel_in(&st, 1)));
+            std::thread::sleep(Duration::from_millis(200));
+        }));
+        let clock = FakeClock::default();
+        let id = start_in(&state, &fake, &s, &clock, &endpoints())
+            .unwrap()
+            .sign_in;
+        let e = finish_in(&path, &state, id, &fake, &s, &clock, &endpoints()).unwrap_err();
+        let said = canceller.lock().unwrap().take().unwrap().join().unwrap();
+        assert!(e.contains("github:5"), "{e}");
+        assert_eq!(said, CancelDto::failed(e.clone()));
+        assert!(!e.contains("Nothing was stored"), "{e}");
+        assert!(!serde_json::to_string(&said).unwrap().contains(TOKEN));
+    }
+
+    #[test]
+    fn a_cancel_between_a_failed_save_and_the_end_gives_the_finish_error() {
+        // The cancel waits for the save lock. It can take the lock after the
+        // save and before the finish ends. This test runs in that order.
+        let (_d, path) = db();
+        let mut s = Hooked::new();
+        s.broken_delete = true;
+        let conn = diffy_storage::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER no_insert BEFORE INSERT ON github_accounts BEGIN SELECT RAISE(FAIL, 'read only'); END;",
+        )
+        .unwrap();
+        let state = SignIn::default();
+        let fake = Fake::signs_in(TOKEN, &user(5, "ada"));
+        let id = start_in(&state, &fake, &s, &FakeClock::default(), &endpoints())
+            .unwrap()
+            .sign_in;
+        let ada = Ok(GithubUser {
+            id: 5,
+            login: "ada".into(),
+        });
+        let e = save(&mut state.lock(), id, &path, &s, &ada, TOKEN).unwrap_err();
+        assert!(e.contains("github:5"), "{e}");
+        // The lock is free again, and `end` has not run yet.
+        assert_eq!(cancel_in(&state, id), CancelDto::failed(e));
+    }
+
+    #[test]
+    fn a_cancel_after_a_finish_error_gives_that_error() {
+        // The finish failed, and its answer crossed the cancel on its way.
+        let (_d, path) = db();
+        let (s, _) = store();
+        let state = SignIn::default();
+        let clock = FakeClock::default();
+        let fake = Fake::new(&[(200, r#"{"error":"access_denied"}"#)], &user(1, "a"));
+        let id = start_in(&state, &fake, &s, &clock, &endpoints())
+            .unwrap()
+            .sign_in;
+        let e = finish_in(&path, &state, id, &fake, &s, &clock, &endpoints()).unwrap_err();
+        assert_eq!(cancel_in(&state, id), CancelDto::failed(e));
+        // A cancelled finish is no error to give.
+        let id = start_in(&state, &fake, &s, &clock, &endpoints())
+            .unwrap()
+            .sign_in;
+        assert_eq!(cancel_in(&state, id), CancelDto::stopped());
+        let e = finish_in(&path, &state, id, &fake, &s, &clock, &endpoints()).unwrap_err();
+        assert!(e.contains("no sign-in is waiting"), "{e}");
+        assert_eq!(cancel_in(&state, id), CancelDto::unknown());
+        // Serialized, a cancel without an error has only the outcome.
+        assert_eq!(
+            serde_json::to_string(&CancelDto::stopped()).unwrap(),
+            r#"{"outcome":"stopped"}"#
+        );
     }
 
     #[test]
