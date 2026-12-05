@@ -169,10 +169,22 @@ pub struct CarryOfferDto {
 }
 
 /// The key of the link of the pull request `input` in the folder of `state`.
+/// A GitHub pull request has one key for each spelling: the URL
+/// `https://github.com` and the names in lower case, as GitHub ignores their
+/// case. Each action reads the server before it writes a link, so a name that
+/// GitHub refuses never gets here.
 fn link_key(state: &RepoState, input: &PullRequestRef) -> PullRequestKey {
+    use diffy_providers::github_pulls::{GITHUB_URL, Repository, is_github};
+    let (url, project) = if is_github(&input.url) {
+        let project =
+            Repository::parse(&input.project).map_or_else(|| input.project.clone(), |r| r.path());
+        (GITHUB_URL.to_owned(), project)
+    } else {
+        (input.url.clone(), input.project.clone())
+    };
     PullRequestKey {
-        url: input.url.clone(),
-        project: input.project.clone(),
+        url,
+        project,
         number: input.number,
         root: crate::review::root_key(state),
     }
@@ -1232,5 +1244,33 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("git fetch <github remote> pull/5/head"), "{e}");
+    }
+
+    #[test]
+    fn a_github_link_has_one_key_for_any_spelling_of_the_url_and_the_names() {
+        let w = world();
+        let typed = PullRequestRef {
+            url: "https://GitHub.com/".into(),
+            project: "Octo-Org/App".into(),
+            number: 5,
+        };
+        open_at(&w, &w.old_head);
+        assert_eq!(
+            carry_offer_in(&w.repository, &w.db, &typed, &w.server, &w.store).unwrap(),
+            None
+        );
+        let l = github_link(&w).expect("the link is under https://github.com and octo-org/app");
+        assert_eq!(l.opened.head, w.old_head);
+        // A pasted address of the same pull request, at a newer head.
+        open_at(&w, &w.new_head);
+        assert_eq!(
+            carry_offer_in(&w.repository, &w.db, &github_pull(), &w.server, &w.store).unwrap(),
+            Some(CarryOfferDto {
+                from_head: w.old_head.clone(),
+                findings: 4,
+            })
+        );
+        let out = carry_last_review_in(&w.repository, &w.db, &typed, &w.server, &w.store).unwrap();
+        assert_eq!((out.moved, out.outdated), (2, 2));
     }
 }
