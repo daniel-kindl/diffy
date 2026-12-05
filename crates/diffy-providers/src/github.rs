@@ -77,6 +77,8 @@ pub struct GithubThread {
     pub thread_id: Option<String>,
     /// The REST ID of the first comment: a reply goes to it.
     pub root_rest_id: u64,
+    /// The highest REST ID of the comments of the thread.
+    pub max_comment_id: u64,
 }
 
 /// Group the comments into threads. `states` maps the `node_id` of a
@@ -144,6 +146,7 @@ pub fn threads(
             },
             thread_id: state.map(|s| s.thread_id.clone()),
             root_rest_id: root.id,
+            max_comment_id: members.iter().map(|c| c.id).max().unwrap_or(root.id),
         });
     }
     out
@@ -344,6 +347,7 @@ mod tests {
         assert!(root.discussion.state_known);
         assert_eq!(root.thread_id.as_deref(), Some("PRRT_kwDOAthread10"));
         assert_eq!(root.root_rest_id, 10);
+        assert_eq!(root.max_comment_id, 11, "the reply has the highest ID");
         assert_eq!(root.discussion.comments.len(), 2);
         assert!(root.discussion.comments[0].body.contains("<b>this</b>"));
     }

@@ -98,6 +98,10 @@ pub struct DiscussionsDto {
 pub(crate) struct Entry {
     pub(crate) thread_id: Option<String>,
     pub(crate) root_rest_id: u64,
+    /// The highest REST ID of the comments of the thread in the read. GitHub
+    /// comment IDs only grow, so a reply that this read did not have has a
+    /// higher ID. A lost reply is confirmed only by such a comment.
+    pub(crate) max_comment_id: u64,
     pub(crate) actions: Actions,
     pub(crate) path: String,
     pub(crate) where_text: String,
@@ -109,6 +113,10 @@ pub struct LastRead {
     pub(crate) project: String,
     pub(crate) number: u64,
     pub(crate) user_id: u64,
+    /// The comparison that the threads were placed on. A write after it
+    /// changed is refused.
+    pub(crate) base: String,
+    pub(crate) head: String,
     pub(crate) entries: HashMap<String, Entry>,
 }
 
@@ -332,6 +340,7 @@ pub fn load_in(
             Entry {
                 thread_id: t.thread_id.clone(),
                 root_rest_id: t.root_rest_id,
+                max_comment_id: t.max_comment_id,
                 actions: t.discussion.actions,
                 path: d.path.clone(),
                 where_text: where_text(&d.path, lines),
@@ -350,6 +359,8 @@ pub fn load_in(
             project: repository.path(),
             number: input.number,
             user_id: account.user_id,
+            base: open.base.clone(),
+            head: open.head.clone(),
             entries,
         },
     ))
@@ -388,6 +399,11 @@ pub async fn pull_request_discussions(
 ) -> Result<DiscussionsDto, String> {
     use tauri::Manager;
     let path = db_path(&db)?;
+    // The last read is dropped first: a write while this read runs, or after
+    // it fails, has no read to check against and is refused.
+    if let Ok(mut kept) = app.state::<Discussions>().0.lock() {
+        *kept = None;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let open = open_comparison(&app)?;
         let store = native_store()?;
@@ -490,6 +506,7 @@ fn target(
     last: Option<&LastRead>,
     pull_request: &PullRequestRef,
     id: &str,
+    open: &OpenComparison,
     store: &dyn CredentialStore,
 ) -> Result<Target, String> {
     if !is_github(&pull_request.url) {
@@ -503,6 +520,8 @@ fn target(
             l.project == repository.path()
                 && l.number == pull_request.number
                 && l.user_id == account.user_id
+                && open.base == l.base
+                && open.head == l.head
         })
         .and_then(|l| l.entries.get(id))
         .cloned()
@@ -536,12 +555,13 @@ fn not_allowed(account: &GithubAccount, action: &str) -> String {
 pub fn reply_in(
     db: &Path,
     last: Option<&LastRead>,
+    open: &OpenComparison,
     input: &ReplyInput,
     transport: &dyn Transport,
     store: &dyn CredentialStore,
     endpoints: &Endpoints,
 ) -> Result<WriteDto, String> {
-    let t = target(db, last, &input.pull_request, &input.id, store)?;
+    let t = target(db, last, &input.pull_request, &input.id, open, store)?;
     if let Some(problem) = reply_problem(&input.text) {
         return Err(problem);
     }
@@ -556,7 +576,7 @@ pub fn reply_in(
     let sent =
         transport.post_json_with_headers(&url, &t.token, &reply_body(&input.text), &api_headers());
     match sent {
-        Ok(r) if r.status == 200 || r.status == 201 => Ok(WriteDto {
+        Ok(r) if (200..300).contains(&r.status) => Ok(WriteDto {
             outcome: "done",
             message: format!("Replied as {} on {}.", t.account.login, t.text),
         }),
@@ -585,6 +605,7 @@ pub fn reply_in(
                     if reply_found(
                         &c.items,
                         t.entry.root_rest_id,
+                        t.entry.max_comment_id,
                         &t.account.login,
                         &input.text,
                     ) =>
@@ -635,12 +656,13 @@ fn read_node(
 pub fn set_resolved_in(
     db: &Path,
     last: Option<&LastRead>,
+    open: &OpenComparison,
     input: &ResolveInput,
     transport: &dyn Transport,
     store: &dyn CredentialStore,
     endpoints: &Endpoints,
 ) -> Result<WriteDto, String> {
-    let t = target(db, last, &input.pull_request, &input.id, store)?;
+    let t = target(db, last, &input.pull_request, &input.id, open, store)?;
     let want = input.resolved;
     let (verb, done, state) = if want {
         ("resolve", "Resolved", "resolved")
@@ -760,9 +782,11 @@ pub async fn reply_to_discussion(
     let path = db_path(&db)?;
     tauri::async_runtime::spawn_blocking(move || {
         let last = kept(&app);
+        let open = open_comparison(&app)?;
         reply_in(
             &path,
             last.as_ref(),
+            &open,
             &input,
             &diffy_remote::UreqTransport::new(),
             &native_store()?,
@@ -784,9 +808,11 @@ pub async fn set_discussion_resolved(
     let path = db_path(&db)?;
     tauri::async_runtime::spawn_blocking(move || {
         let last = kept(&app);
+        let open = open_comparison(&app)?;
         set_resolved_in(
             &path,
             last.as_ref(),
+            &open,
             &input,
             &diffy_remote::UreqTransport::new(),
             &native_store()?,
@@ -1369,6 +1395,7 @@ pub(crate) mod tests {
         reply_in(
             &w.db,
             Some(last),
+            &w.open,
             input,
             g,
             &w.store,
@@ -1385,6 +1412,7 @@ pub(crate) mod tests {
         set_resolved_in(
             &w.db,
             Some(last),
+            &w.open,
             input,
             g,
             &w.store,
@@ -1435,6 +1463,7 @@ pub(crate) mod tests {
         let e = reply_in(
             &w.db,
             None,
+            &w.open,
             &reply(ROOT, "hi"),
             &g,
             &w.store,
@@ -1745,5 +1774,53 @@ pub(crate) mod tests {
             capability["permissions"],
             serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"])
         );
+    }
+
+    #[test]
+    fn an_identical_earlier_reply_does_not_confirm_a_lost_reply() {
+        // octocat said "Done." before the last read. Today's "Done." is lost:
+        // the read shows only the old one, so nothing is confirmed.
+        let w = world();
+        let earlier = comments(&w).replacen(
+            "[",
+            r#"[{"id": 12, "node_id": "PRRC_old", "path": "src/a.rs", "commit_id": "h", "line": 12, "in_reply_to_id": 10, "user": {"login": "octocat"}, "body": "Done."},"#,
+            1,
+        );
+        let mut g = github(&w, &[]);
+        g.gets[0].1 = Some((200, earlier.clone()));
+        let (_, last) = load(&w, &g).unwrap();
+        let mut g = github(&w, &[(REPLIES, None)]);
+        g.gets[0].1 = Some((200, earlier));
+        let e = send_reply(&w, &last, &g, &reply(ROOT, "Done.")).unwrap_err();
+        assert!(e.contains("did not send it again"), "{e}");
+        assert_eq!(posts(&g, REPLIES).len(), 1);
+    }
+
+    #[test]
+    fn a_write_after_the_comparison_changed_is_refused() {
+        let (w, last, g) = read_then(&[(REPLIES, Some((201, "{}".into())))]);
+        let mut moved = last.clone();
+        moved.head = w.old.clone();
+        let e = send_reply(&w, &moved, &g, &reply(ROOT, "x")).unwrap_err();
+        assert!(e.contains("refresh the discussions"), "{e}");
+        let mut moved = last.clone();
+        moved.base = w.old.clone();
+        assert!(send_resolve(&w, &moved, &g, &resolve(ROOT, true)).is_err());
+        assert!(g.calls().is_empty(), "{:?}", g.calls());
+        // The same comparison is accepted.
+        assert_eq!(
+            send_reply(&w, &last, &g, &reply(ROOT, "x"))
+                .unwrap()
+                .outcome,
+            "done"
+        );
+    }
+
+    #[test]
+    fn another_2xx_to_a_reply_is_done() {
+        let (w, last, g) = read_then(&[(REPLIES, Some((202, String::new())))]);
+        let r = send_reply(&w, &last, &g, &reply(ROOT, "x")).unwrap();
+        assert_eq!(r.outcome, "done");
+        assert_eq!(posts(&g, REPLIES).len(), 1);
     }
 }

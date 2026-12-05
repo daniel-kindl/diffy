@@ -416,14 +416,24 @@ pub fn reply_problem(text: &str) -> Option<String> {
     None
 }
 
-/// Whether the comments hold a reply to `root_comment` by `login` with this
-/// text. A lost answer to a reply is confirmed with it. GitHub can keep line
-/// ends as `\r\n`, and the spaces at the end do not count.
-pub fn reply_found(comments: &[RestComment], root_comment: u64, login: &str, text: &str) -> bool {
+/// Whether the comments hold a new reply to `root_comment` by `login` with
+/// this text. A lost answer to a reply is confirmed with it. Only a comment
+/// with an ID above `known_max` counts: GitHub comment IDs only grow, so an
+/// older reply with the same text, which the last read had, does not confirm
+/// a lost one. GitHub can keep line ends as `\r\n`, and the spaces at the end
+/// do not count.
+pub fn reply_found(
+    comments: &[RestComment],
+    root_comment: u64,
+    known_max: u64,
+    login: &str,
+    text: &str,
+) -> bool {
     let norm = |t: &str| t.replace("\r\n", "\n").trim_end().to_owned();
     let want = norm(text);
     comments.iter().any(|c| {
-        c.in_reply_to_id == Some(root_comment)
+        c.id > known_max
+            && c.in_reply_to_id == Some(root_comment)
             && c.author().eq_ignore_ascii_case(login)
             && norm(&c.body) == want
     })
@@ -727,9 +737,11 @@ mod tests {
            "body": "Done.\r\nThanks. ", "user": {"login": "Octocat"}}
         ]"#;
         let c = parse_review_comments(json).unwrap();
-        assert!(reply_found(&c, 10, "octocat", "Done.\nThanks."));
-        assert!(!reply_found(&c, 10, "alice", "Done.\nThanks."));
-        assert!(!reply_found(&c, 10, "octocat", "Done."));
-        assert!(!reply_found(&c, 11, "octocat", "Done.\nThanks."));
+        assert!(reply_found(&c, 10, 11, "octocat", "Done.\nThanks."));
+        assert!(!reply_found(&c, 10, 11, "alice", "Done.\nThanks."));
+        assert!(!reply_found(&c, 10, 11, "octocat", "Done."));
+        assert!(!reply_found(&c, 11, 11, "octocat", "Done.\nThanks."));
+        // A reply that the last read had already is not a new one.
+        assert!(!reply_found(&c, 10, 12, "octocat", "Done.\nThanks."));
     }
 }
