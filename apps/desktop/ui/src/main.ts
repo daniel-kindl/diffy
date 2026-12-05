@@ -1931,7 +1931,7 @@ function cancelGithubSignIn(focus: boolean): void {
   // this sign-in only.
   invoke<CancelOutcome>("cancel_github_sign_in", { input: { sign_in: id } })
     .then((answer) => {
-      sayGithub(cancelMessage(answer.outcome));
+      sayGithub(cancelMessage(answer.outcome, answer.error));
       if (answer.outcome === "signed_in") return refreshGithub();
     })
     .catch((e) => sayGithub(`The cancel did not work: ${String(e)}`))
@@ -1986,7 +1986,8 @@ githubSignIn?.addEventListener("click", () => {
       if (!answered) githubStarting = false;
       if (!current()) {
         // A start that failed after a cancel has nothing to stop. After a
-        // start answer, the cancel itself ends the wait.
+        // start answer, the cancel itself ends the wait, and its answer
+        // gives a finish error that is not a cancel (outcome `failed`).
         if (!answered) endGithubCancel();
         return;
       }
