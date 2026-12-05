@@ -885,6 +885,9 @@ pub(crate) mod tests {
         pub(crate) gets: Vec<(String, Answer)>,
         pub(crate) posts: Mutex<Vec<(String, Answer)>>,
         pub(crate) calls: Mutex<Vec<Call>>,
+        /// The GET answers after the first POST, before `gets`: GitHub as it
+        /// is after a write, for example a push that came after it.
+        pub(crate) later: Vec<(String, Answer)>,
     }
 
     impl Github {
@@ -901,6 +904,7 @@ pub(crate) mod tests {
                         .collect(),
                 ),
                 calls: Mutex::new(Vec::new()),
+                later: Vec::new(),
             }
         }
 
@@ -947,10 +951,11 @@ pub(crate) mod tests {
             token: &str,
             headers: &[(&str, &str)],
         ) -> Result<Response, String> {
+            let posted = self.calls().iter().any(|c| c.method == "POST");
             self.record("GET", url, token, headers, "");
-            let (_, answer) = self
-                .gets
-                .iter()
+            let later = self.later.iter().filter(|_| posted);
+            let (_, answer) = later
+                .chain(self.gets.iter())
                 .find(|(part, _)| url.contains(part.as_str()))
                 .ok_or_else(|| format!("no answer for {url}"))?;
             Self::reply(answer)

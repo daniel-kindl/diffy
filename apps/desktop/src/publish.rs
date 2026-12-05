@@ -50,7 +50,12 @@ pub struct OpenComparison {
 /// It is only a key and it is not the ID. It is a fixed text hashed with a fixed
 /// algorithm, so it does not change when Diffy is updated: a changed key would
 /// lose the stored ID, and the findings that were published would be posted again.
-fn publication_key(current: &OpenComparison, server: &str, project: &str, number: u64) -> String {
+pub(crate) fn publication_key(
+    current: &OpenComparison,
+    server: &str,
+    project: &str,
+    number: u64,
+) -> String {
     let root = current
         .root
         .canonicalize()

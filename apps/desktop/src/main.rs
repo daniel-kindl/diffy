@@ -308,6 +308,7 @@ fn run_app(launch: cli::Launch) {
             discussions::set_discussion_resolved,
             github_publish::preview_github_review,
             github_publish::publish_github_review,
+            github_publish::reconcile_github_review,
             publish::preview_onedev_publication,
             publish::publish_to_onedev,
             publish::review_onedev_pull_request,
