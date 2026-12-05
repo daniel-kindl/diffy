@@ -31,11 +31,13 @@ export const KEPT = [
   "x-ratelimit-used",
 ];
 
+// Token-like strings. Each one stops at a character that a token does not
+// have, so a quote or a brace of a one-line JSON body stays. The headers are
+// kept by name (see KEPT), so an Authorization header is never written.
 const PATTERNS = [
   /\bgh[pousr]_[A-Za-z0-9]{10,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{10,}/g,
-  /\bbearer\s+\S+/gi,
-  /\bauthorization\b[^\n]*/gi,
+  /\bbearer\s+[A-Za-z0-9._~+/=-]+/gi,
 ];
 
 /** The text with the token and token-like strings replaced by "[removed]". */

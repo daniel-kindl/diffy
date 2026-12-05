@@ -5,7 +5,7 @@ import { buildFixture, keepHeaders, plan, scrub } from "./record-github-fixtures
 const TOKEN = "gho_" + "x".repeat(36);
 const ENV = { GH_TOKEN: TOKEN };
 
-test("the scrub removes authorization and token-like strings", () => {
+test("the scrub removes the token, token-like strings and bearer values", () => {
   const text = [
     `token ${TOKEN}`,
     "ghp_" + "a".repeat(36),
@@ -18,7 +18,8 @@ test("the scrub removes authorization and token-like strings", () => {
   for (const bad of [TOKEN, "ghp_", "github_pat_", "abc.def", "something", "secret-value-1"]) {
     assert.ok(!out.includes(bad), `${bad} is in ${out}`);
   }
-  assert.ok(!/authorization/i.test(out), out);
+  // The word may stay; the value after it goes.
+  assert.ok(out.includes("Authorization: [removed]"), out);
   assert.ok(out.includes("[removed]"));
   assert.equal(scrub("plain text", "secret-value-1"), "plain text");
 });
@@ -73,4 +74,15 @@ test("it refuses to run in CI or with no token", () => {
   assert.match(plan({ ...ENV, GITHUB_ACTIONS: "true" }, ["repos/o/r", "out"]).error, /CI/);
   assert.match(plan({}, ["repos/o/r", "out"]).error, /GH_TOKEN/);
   assert.match(plan(ENV, []).error, /usage/);
+});
+
+test("the scrub keeps the rest of a one-line JSON body", () => {
+  const body = `{"message":"Must have authorization for this org","documentation_url":"https://docs.github.com/x","token":"Bearer abc.def"}`;
+  const out = scrub(body, "secret-value-1");
+  const parsed = JSON.parse(out);
+  assert.equal(parsed.message, "Must have authorization for this org");
+  assert.equal(parsed.documentation_url, "https://docs.github.com/x");
+  assert.equal(parsed.token, "[removed]");
+  const f = buildFixture({ status: 403, headers: new Map(), body, token: "t0k", date: "d", path: "p" });
+  assert.equal(f.body.documentation_url, "https://docs.github.com/x");
 });
