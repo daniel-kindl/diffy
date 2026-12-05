@@ -297,7 +297,7 @@ pub fn parse_url_in(db: &Path, input: &UrlInput) -> Result<ParsedPullRequest, St
             number: p.number,
         })
         .ok_or_else(|| {
-            "this is not the address of a GitHub pull request or of a pull request on a OneDev server that you added. It looks like https://github.com/owner/repository/pull/5 or https://server/team/app/~pulls/5. Add a OneDev server in Servers first".to_owned()
+            "this is not the address of a pull request that Diffy can open. A GitHub address looks like https://github.com/owner/repository/pull/5. A OneDev address looks like https://server/team/app/~pulls/5, and the server must be added in Servers first".to_owned()
         })
 }
 
@@ -475,7 +475,7 @@ pub fn revisions_of(
         )
     } else {
         let points = pull_request_points_in(db, input, transport, store)?;
-        revisions_in_repo(root, &points.head, &points.target_head, None)
+        revisions_in_repo(root, &points.head, &points.target_head, "target", None)
     }
 }
 
@@ -488,8 +488,9 @@ fn is_full_commit_id(id: &str) -> bool {
 /// repository: the merge base of the target head and the head, and the head.
 /// A commit that the repository does not have is said in words, with what to
 /// do: Diffy never writes to a repository, so the person fetches it.
-/// `fetch_hint` is a command that the text names, for example the one that
-/// fetches the head of a GitHub pull request.
+/// `target_name` is the word of the provider for the target head: `target`
+/// for OneDev, `base` for GitHub. `fetch_hint` is a command that the text
+/// names, for example the one that fetches the head of a GitHub pull request.
 ///
 /// OneDev compares against its own comparison base (`getComparisonBase`). It
 /// is the same commit as this merge base for a plain pull request, for one
@@ -500,6 +501,7 @@ pub fn revisions_in_repo(
     root: &Path,
     head: &str,
     target_head: &str,
+    target_name: &str,
     fetch_hint: Option<&str>,
 ) -> Result<PullRequestRevisions, String> {
     // `resolve_commit` reads any revision: a name, `HEAD`, a short id. The
@@ -524,7 +526,7 @@ pub fn revisions_in_repo(
         .map_err(|_| missing("head", head))?;
     let target_id = repo
         .resolve_commit(target_head)
-        .map_err(|_| missing("target", target_head))?;
+        .map_err(|_| missing(target_name, target_head))?;
     let base = repo
         .merge_base(&head_id, &target_id)
         .map_err(|e| e.to_string())?;
@@ -710,7 +712,8 @@ mod tests {
         ] {
             let e = p(bad).unwrap_err();
             assert!(
-                e.contains("not the address of a GitHub pull request or of a pull request on a OneDev server that you added"),
+                e.starts_with("this is not the address of a pull request that Diffy can open.")
+                    && e.contains("added in Servers first"),
                 "{bad}: {e}"
             );
         }
@@ -1193,7 +1196,7 @@ mod tests {
         git(d.path(), &["add", "."]);
         git(d.path(), &["commit", "-q", "-m", "main"]);
         let target = git(d.path(), &["rev-parse", "HEAD"]);
-        let r = revisions_in_repo(d.path(), &head, &target, None).unwrap();
+        let r = revisions_in_repo(d.path(), &head, &target, "target", None).unwrap();
         assert_eq!(
             r,
             PullRequestRevisions {
@@ -1203,12 +1206,12 @@ mod tests {
         );
         // A commit that the repository does not have says what to do.
         let gone = "0123456789abcdef0123456789abcdef01234567";
-        let e = revisions_in_repo(d.path(), gone, &target, None).unwrap_err();
+        let e = revisions_in_repo(d.path(), gone, &target, "target", None).unwrap_err();
         assert!(
             e.contains("head commit") && e.contains("fetch it first"),
             "{e}"
         );
-        let e = revisions_in_repo(d.path(), &head, gone, None).unwrap_err();
+        let e = revisions_in_repo(d.path(), &head, gone, "target", None).unwrap_err();
         assert!(
             e.contains("target commit") && e.contains("fetch it first"),
             "{e}"
@@ -1314,15 +1317,15 @@ mod tests {
         let full = git(d.path(), &["rev-parse", "HEAD"]);
         let gone = "0123456789abcdef0123456789abcdef01234567";
         let hint = "git fetch <github remote> pull/7/head";
-        let e = revisions_in_repo(d.path(), gone, &full, Some(hint)).unwrap_err();
+        let e = revisions_in_repo(d.path(), gone, &full, "target", Some(hint)).unwrap_err();
         assert!(
             e.contains("head commit") && e.contains(hint) && e.contains("never writes"),
             "{e}"
         );
-        let e = revisions_in_repo(d.path(), &full, gone, Some(hint)).unwrap_err();
+        let e = revisions_in_repo(d.path(), &full, gone, "target", Some(hint)).unwrap_err();
         assert!(e.contains("target commit") && e.contains(hint), "{e}");
         // With no hint, the text names no command.
-        let e = revisions_in_repo(d.path(), gone, &full, None).unwrap_err();
+        let e = revisions_in_repo(d.path(), gone, &full, "target", None).unwrap_err();
         assert!(
             !e.contains("git fetch") && e.contains("fetch it first"),
             "{e}"
@@ -1347,12 +1350,12 @@ mod tests {
             &format!("{full}x"),
             ":/root",
         ] {
-            let e = revisions_in_repo(d.path(), bad, &full, None).unwrap_err();
+            let e = revisions_in_repo(d.path(), bad, &full, "target", None).unwrap_err();
             assert!(e.contains("cannot read"), "{bad:?}: {e}");
-            let e = revisions_in_repo(d.path(), &full, bad, None).unwrap_err();
+            let e = revisions_in_repo(d.path(), &full, bad, "target", None).unwrap_err();
             assert!(e.contains("cannot read"), "{bad:?}: {e}");
         }
-        assert!(revisions_in_repo(d.path(), &full, &full, None).is_ok());
+        assert!(revisions_in_repo(d.path(), &full, &full, "target", None).is_ok());
         // The upper case of a full id is still a full id.
         assert!(is_full_commit_id(&full.to_uppercase()));
         assert!(is_full_commit_id(&"a".repeat(64)) && !is_full_commit_id(&"a".repeat(41)));

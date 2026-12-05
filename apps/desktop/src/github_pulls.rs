@@ -202,6 +202,7 @@ pub fn revisions_in(
         root,
         &points.head,
         &points.target_head,
+        "base",
         Some(&fetch_hint(input.number)),
     )
 }
@@ -700,6 +701,15 @@ pub(crate) mod tests {
             e.contains("head commit")
                 && e.contains("git fetch <github remote> pull/7/head")
                 && e.contains("never writes"),
+            "{e}"
+        );
+        // A missing base commit is named as GitHub names it.
+        let body = pull(&head, &gone);
+        let fake = FakeGithub::new(&[("/repos/o/r/pulls/7", 200, &body)]);
+        let e =
+            revisions_in(&path, p, &pr("o/r", 7), &fake, &s, &Endpoints::production()).unwrap_err();
+        assert!(
+            e.contains("the base commit") && !e.contains("target"),
             "{e}"
         );
     }

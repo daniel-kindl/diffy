@@ -111,7 +111,7 @@ export interface PullRequestRevisions {
 /** What to say when the address field is empty. */
 export function addressProblem(text: string): string | null {
   return text.trim() === ""
-    ? "Paste the address of a pull request, for example https://github.com/owner/repository/pull/5 or https://server/team/app/~pulls/5."
+    ? "Paste the address of a pull request. Examples: https://github.com/owner/repository/pull/5 and https://server/team/app/~pulls/5."
     : null;
 }
 

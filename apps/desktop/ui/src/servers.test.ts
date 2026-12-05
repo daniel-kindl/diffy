@@ -210,9 +210,9 @@ describe("GitHub in the pull requests dialog", () => {
   });
 
   it("names both address shapes when the address is empty", () => {
-    const text = addressProblem("") ?? "";
-    expect(text).toContain("https://github.com/owner/repository/pull/5");
-    expect(text).toContain("https://server/team/app/~pulls/5");
+    expect(addressProblem("")).toBe(
+      "Paste the address of a pull request. Examples: https://github.com/owner/repository/pull/5 and https://server/team/app/~pulls/5.",
+    );
     expect(addressProblem("https://github.com/o/r/pull/5")).toBeNull();
   });
 });
