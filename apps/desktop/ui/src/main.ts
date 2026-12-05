@@ -92,6 +92,23 @@ import { buildTree, type TreeFolder } from "./tree";
 import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
+import {
+  actionLabel as discussionActionLabel,
+  byPath,
+  describeWriteResult,
+  describeWriteTarget,
+  disabledReason,
+  labels as discussionLabels,
+  linesToMark,
+  placementText,
+  replyProblem,
+  visibleBody,
+  type Discussion,
+  type DiscussionAction,
+  type DiscussionsReply,
+  type LineMark,
+  type WriteResult,
+} from "./discussions";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
 function report(message: string): void {
@@ -157,6 +174,7 @@ let view:
       scrollTop(): number;
       setScrollTop(top: number): void;
       setIntraline(marks: readonly LineMarks[]): void;
+      setDiscussionMarks(marks: readonly LineMark[]): void;
       goToLine(side: "left" | "right", line: number): GoToResult;
       state(): { expanded: number[]; cursor: Cursor | null };
       topLine(): number | null;
@@ -164,6 +182,20 @@ let view:
       setCursor(cursor: Cursor): void;
     }
   | undefined;
+// The state of the GitHub discussions (G-03). It is declared before any code
+// that can show a comparison, since show() marks the discussion lines.
+const discussionsSection = document.getElementById("discussions");
+const discussionsList = document.getElementById("discussions-list");
+const discussionsStatus = document.getElementById("discussions-status");
+const discussionsRefresh = document.getElementById(
+  "discussions-refresh",
+) as HTMLButtonElement | null;
+// A newer read, or a change of the pull request, makes an older answer stale.
+let discussionsSeq = 0;
+let discussionsShown: DiscussionsReply | undefined;
+let discussionWriting = false;
+const discussionConfirm = new Confirm();
+const ACTION_INDEX: Record<DiscussionAction, number> = { reply: 0, resolve: 1, reopen: 2 };
 let memory: ViewMemory | undefined;
 let pendingScroll: number | undefined;
 // A restored session scrolls to a line, not to a pixel: the folding can differ.
@@ -235,6 +267,7 @@ function show(c: Comparison): void {
     );
   }
   showIntraline();
+  applyDiscussionMarks();
   if (restore.cursor) view.setCursor(restore.cursor);
   // A restored session names its line: it replaces the pixel scroll of the place
   // before. The line stays until it is applied, so a second show() before the
@@ -1023,6 +1056,7 @@ function selectFile(path: string | undefined): void {
   selectedPath = path;
   if (selected) selected.textContent = path === undefined ? "Select a file." : `Selected: ${path}`;
   updateReviewControls();
+  applyDiscussionMarks();
 }
 
 function updateReviewControls(): void {
@@ -2077,6 +2111,7 @@ function openPullRequest(number: number, from?: { url: string; project: string }
       if (revHead) revHead.value = r.head;
       inputChanged();
       startRenameSearch(`${describeOpened(number, r)}${offer.text}`);
+      loadDiscussions();
     },
     (e) => {
       const text = `Pull request #${number} was not opened: ${String(e)}`;
@@ -2604,6 +2639,8 @@ function setOpenedPr(pr: typeof openedPr, shown?: { base: string; head: string }
   if (prCarry) prCarry.hidden = true;
   // Diffy cannot publish to GitHub yet: Rust refuses it too.
   if (publishOpen) publishOpen.hidden = pr === undefined || isGithub(pr.url);
+  // A change of the pull request, or of its comparison, clears the discussions.
+  resetDiscussions(pr !== undefined && isGithub(pr.url));
 }
 
 /** A reply that is too late is not shown. If the comparison changed meanwhile,
@@ -2704,6 +2741,7 @@ prOpenNew?.addEventListener("click", () => {
       if (revHead) revHead.value = r.head;
       inputChanged();
       startRenameSearch(describeCarried(pr.number, r));
+      loadDiscussions();
     },
     (e) => {
       setOpenedPr(pr, shown);
@@ -2968,3 +3006,278 @@ publishDialog?.addEventListener("close", () => {
   if (publishSend) publishSend.textContent = "Publish";
   publishOpen?.focus();
 });
+
+// The GitHub discussions of the open pull request (G-03). Rust reads them and
+// places them on the open comparison. The page shows each comment as text. A
+// write needs two presses, names its exact target, and sends only the ID of
+// the thread: Rust takes the other IDs from its last read.
+
+function sayDiscussions(text: string): void {
+  if (discussionsStatus) discussionsStatus.textContent = text;
+}
+
+function applyDiscussionMarks(): void {
+  view?.setDiscussionMarks(linesToMark(discussionsShown?.discussions ?? [], selectedPath));
+}
+
+function resetDiscussions(github: boolean): void {
+  discussionsSeq += 1;
+  discussionsShown = undefined;
+  discussionConfirm.disarm();
+  discussionsList?.replaceChildren();
+  sayDiscussions("");
+  if (discussionsSection) discussionsSection.hidden = !github;
+  applyDiscussionMarks();
+}
+
+/** Read the discussions again. `note` (the result of a write) stays first in
+ * the status line, so the answer of the read does not hide it. */
+function loadDiscussions(note = ""): void {
+  const pr = openedPr;
+  if (!pr || !isGithub(pr.url)) return;
+  discussionsSeq += 1;
+  const seq = discussionsSeq;
+  discussionConfirm.disarm();
+  sayDiscussions(`${note ? `${note} ` : ""}Reading the discussions of pull request #${pr.number}…`);
+  invoke<DiscussionsReply>("pull_request_discussions", { input: pr })
+    .then((reply) => {
+      if (seq !== discussionsSeq) return;
+      discussionsShown = reply;
+      renderDiscussions();
+      const n = reply.discussions.length;
+      const capped = reply.capped ? " Only the first 3,000 comments are shown." : "";
+      const before = note ? `${note} ` : "";
+      sayDiscussions(
+        `${before}${n} ${n === 1 ? "discussion" : "discussions"} on ${reply.target}, read as ${reply.account}.${capped}`,
+      );
+    })
+    .catch((e: unknown) => {
+      if (seq !== discussionsSeq) return;
+      const before = note ? `${note} ` : "";
+      sayDiscussions(`${before}The discussions were not read: ${String(e)}`);
+    });
+}
+
+discussionsRefresh?.addEventListener("click", () => loadDiscussions());
+
+function discussionButton(text: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/** Go to the lines of a discussion: open its file first when another is shown. */
+function goToDiscussion(d: Discussion): void {
+  if (d.start_line === null || d.side === null) return;
+  const line = d.start_line;
+  const side = d.side === "base" ? "left" : "right";
+  if (unifiedMode && side === "left") {
+    sayDiscussions(
+      "This discussion is on the base side: use the side by side view to go to a base line.",
+    );
+    return;
+  }
+  const go = (): void => {
+    const result = view?.goToLine(side, line) ?? "outside";
+    const message = describeGoTo(result, line, side);
+    if (message !== undefined) sayDiscussions(message);
+  };
+  if (selectedPath === d.path) {
+    go();
+    return;
+  }
+  if (comparisonChangePending) {
+    sayDiscussions("Another change is in progress. Try again in a moment.");
+    return;
+  }
+  // Opening a file of the same two commits keeps the pull request: the
+  // change of the comparison ends its view, so it is set again here.
+  const keep = { pr: openedPr, shown: openedShown, reply: discussionsShown };
+  const restore = (): void => {
+    if (!keep.pr) return;
+    setOpenedPr(keep.pr, keep.shown);
+    discussionsShown = keep.reply;
+    renderDiscussions();
+  };
+  selectFile(undefined);
+  changeComparison(
+    () => invoke<Comparison | null>("open_repository_file", { path: d.path }),
+    (c) => {
+      restore();
+      if (!c || refreshAfterChange) return;
+      show(c);
+      selectFile(d.path);
+      go();
+    },
+    (e) => {
+      restore();
+      fail(e);
+    },
+  );
+}
+
+function renderDiscussions(): void {
+  const reply = discussionsShown;
+  if (!discussionsList || !reply) return;
+  discussionConfirm.disarm();
+  const groups = byPath(reply.discussions);
+  if (groups.length === 0) {
+    const p = document.createElement("p");
+    p.textContent = "This pull request has no review discussion.";
+    discussionsList.replaceChildren(p);
+    applyDiscussionMarks();
+    return;
+  }
+  let index = 0;
+  discussionsList.replaceChildren(
+    ...groups.map(([path, list]) => {
+      const group = document.createElement("section");
+      group.className = "discussion-file";
+      const h = document.createElement("h3");
+      h.textContent = path;
+      const ul = document.createElement("ul");
+      ul.append(...list.map((d) => discussionItem(reply, d, index++)));
+      group.append(h, ul);
+      return group;
+    }),
+  );
+  applyDiscussionMarks();
+}
+
+function discussionItem(reply: DiscussionsReply, d: Discussion, index: number): HTMLLIElement {
+  const li = document.createElement("li");
+  li.className = "discussion";
+  li.dataset["id"] = d.id;
+  const place = document.createElement("p");
+  place.className = "discussion-place";
+  place.textContent = [placementText(d), ...discussionLabels(d)].join(". ");
+  li.append(place);
+  for (const c of d.comments) {
+    const p = document.createElement("p");
+    p.className = "discussion-comment";
+    const who = document.createElement("strong");
+    who.textContent = c.author;
+    const body = document.createElement("span");
+    body.className = "discussion-body";
+    // Text, never markup: a comment of GitHub can hold any HTML.
+    body.textContent = visibleBody(c.body);
+    p.append(who, ": ", body);
+    li.append(p);
+  }
+  const actions = document.createElement("div");
+  actions.className = "discussion-actions";
+  if (d.placement === "lines") {
+    actions.append(discussionButton("Go to lines", () => goToDiscussion(d)));
+  }
+  const reasonId = `discussion-reason-${index}`;
+  const reasons: string[] = [];
+  const replyReason = disabledReason("reply", reply.account, d);
+  const label = document.createElement("label");
+  label.textContent = `Reply to ${d.comments[0]?.author ?? "this discussion"}`;
+  const text = document.createElement("textarea");
+  text.rows = 2;
+  text.className = "discussion-reply";
+  text.disabled = replyReason !== undefined;
+  label.append(text);
+  const replyButton = discussionButton(discussionActionLabel("reply", false), () =>
+    pressDiscussion(reply, d, index, "reply", replyButton, text),
+  );
+  replyButton.dataset["action"] = "reply";
+  actions.append(label, replyButton);
+  if (replyReason) reasons.push(replyReason);
+  const toggle: DiscussionAction = d.resolved ? "reopen" : "resolve";
+  const toggleButton = discussionButton(discussionActionLabel(toggle, false), () =>
+    pressDiscussion(reply, d, index, toggle, toggleButton, text),
+  );
+  toggleButton.dataset["action"] = toggle;
+  actions.append(toggleButton);
+  const toggleReason = disabledReason(toggle, reply.account, d);
+  if (toggleReason && toggleReason !== replyReason) reasons.push(toggleReason);
+  for (const [button, why] of [
+    [replyButton, replyReason],
+    [toggleButton, toggleReason],
+  ] as const) {
+    if (why) {
+      // Kept in the tab order, so a keyboard user finds the reason.
+      button.setAttribute("aria-disabled", "true");
+      button.setAttribute("aria-describedby", reasonId);
+    }
+  }
+  li.append(actions);
+  if (reasons.length) {
+    const why = document.createElement("p");
+    why.id = reasonId;
+    why.className = "discussion-reason";
+    why.textContent = reasons.join(" ");
+    li.append(why);
+  }
+  return li;
+}
+
+function pressDiscussion(
+  reply: DiscussionsReply,
+  d: Discussion,
+  index: number,
+  action: DiscussionAction,
+  button: HTMLButtonElement,
+  text: HTMLTextAreaElement,
+): void {
+  const pr = openedPr;
+  if (!pr || discussionWriting || reply !== discussionsShown) return;
+  const why = disabledReason(action, reply.account, d);
+  if (why) {
+    sayDiscussions(why);
+    return;
+  }
+  const typed = text.value;
+  if (action === "reply") {
+    const problem = replyProblem(typed);
+    if (problem) {
+      discussionConfirm.disarm();
+      sayDiscussions(problem);
+      text.focus();
+      return;
+    }
+  }
+  // Any other armed button shows its plain label again.
+  for (const b of discussionsList?.querySelectorAll<HTMLButtonElement>("button[data-action]") ??
+    []) {
+    b.textContent = discussionActionLabel(b.dataset["action"] as DiscussionAction, false);
+  }
+  const target = describeWriteTarget(action, reply.account, reply.target, d);
+  const press = discussionConfirm.press(index * 3 + ACTION_INDEX[action], Date.now());
+  if (press === "ignore") return;
+  if (press === "arm") {
+    button.textContent = discussionActionLabel(action, true);
+    sayDiscussions(`${target}: press again to send it to GitHub.`);
+    return;
+  }
+  discussionWriting = true;
+  sayDiscussions(`${target}: sending…`);
+  const seq = discussionsSeq;
+  const call =
+    action === "reply"
+      ? invoke<WriteResult>("reply_to_discussion", {
+          input: { pull_request: pr, id: d.id, text: typed },
+        })
+      : invoke<WriteResult>("set_discussion_resolved", {
+          input: { pull_request: pr, id: d.id, resolved: action === "resolve" },
+        });
+  call
+    .then((r) => {
+      if (seq !== discussionsSeq) return;
+      if (action === "reply") text.value = "";
+      sayDiscussions(describeWriteResult(r));
+      loadDiscussions(describeWriteResult(r));
+    })
+    .catch((e: unknown) => {
+      if (seq !== discussionsSeq) return;
+      button.textContent = discussionActionLabel(action, false);
+      sayDiscussions(String(e));
+    })
+    .finally(() => {
+      discussionWriting = false;
+    });
+}

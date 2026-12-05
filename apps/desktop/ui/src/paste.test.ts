@@ -116,6 +116,7 @@ beforeEach(async () => {
     scrollTop: () => 0,
     setScrollTop: vi.fn(),
     setIntraline: vi.fn(),
+    setDiscussionMarks: vi.fn(),
     goToLine: vi.fn(),
     state: () => ({ expanded: [], cursor: null }),
     topLine: () => null,

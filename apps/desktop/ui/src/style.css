@@ -388,6 +388,35 @@ dialog button[aria-disabled="true"] {
   text-decoration-color: var(--c-mark-added);
 }
 
+/* The line numbers of the lines that a GitHub discussion is on (G-03). Bold and
+   underlined, so the mark does not rely on color, and it stays in forced colors. */
+.monaco-editor .line-numbers.diffy-discussion {
+  font-weight: bold;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
+/* The list of the discussions in the review panel. A comment keeps its line
+   breaks, and it is text only. */
+.discussion-file ul {
+  padding-left: 1rem;
+}
+.discussion-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.discussion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: end;
+}
+.discussion-actions label {
+  display: flex;
+  flex-direction: column;
+}
+
 /* Text for assistive technology only: not seen, still read. */
 .sr-only {
   position: absolute;
