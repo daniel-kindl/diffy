@@ -13,15 +13,15 @@ pub trait Transport {
     fn get(&self, url: &str, token: &str) -> Result<Response, String>;
 
     /// A GET with the token and these headers in place of
-    /// `Accept: application/json`. A fake that only has [`Transport::get`]
-    /// answers it with `get`.
+    /// `Accept: application/json`. The default cannot send: a call that
+    /// needs its headers must not go out without them.
     fn get_with_headers(
         &self,
-        url: &str,
-        token: &str,
+        _url: &str,
+        _token: &str,
         _headers: &[(&str, &str)],
     ) -> Result<Response, String> {
-        self.get(url, token)
+        Err("this transport cannot send these headers".into())
     }
 
     /// An HTTP POST of a JSON body with the token: a write to the server. The
@@ -55,11 +55,15 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_read_with_get_and_never_send() {
-        let r = ReadOnly
-            .get_with_headers("u", "tok", &[("Accept", "x")])
-            .unwrap();
+    fn the_defaults_never_send_and_never_drop_headers() {
+        let r = ReadOnly.get("u", "tok").unwrap();
         assert_eq!((r.status, r.body.as_str()), (200, "3"));
+        // A GET that must carry headers is refused, not sent without them.
+        assert!(
+            ReadOnly
+                .get_with_headers("u", "tok", &[("Accept", "x")])
+                .is_err()
+        );
         assert!(ReadOnly.post_form("u", &[("a", "b")]).is_err());
         assert!(ReadOnly.post_json("u", "t", "{}").is_err());
     }

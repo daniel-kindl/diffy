@@ -361,10 +361,7 @@ fn a_get_with_headers_sends_them_with_the_token() {
         .get_with_headers(
             &format!("{url}/user"),
             "tok-123",
-            &[
-                ("Accept", "application/vnd.github+json"),
-                ("X-GitHub-Api-Version", "2022-11-28"),
-            ],
+            &diffy_providers::github_auth::api_headers(),
         )
         .unwrap();
     server.join().unwrap();
