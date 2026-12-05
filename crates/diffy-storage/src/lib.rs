@@ -103,6 +103,16 @@ const MIGRATION_SQL: &[&str] = &[
         reviewed_head TEXT,
         PRIMARY KEY (url, project, number, root)
     ) STRICT;",
+    // 8: the GitHub accounts (G-01): one row for each numeric user ID. The
+    // token is not here: it is in the OS credential store, under
+    // `github:<user id>`. The index lets at most one row be selected.
+    "CREATE TABLE github_accounts (
+        user_id INTEGER PRIMARY KEY NOT NULL,
+        login TEXT NOT NULL,
+        signed_in INTEGER NOT NULL,
+        selected INTEGER NOT NULL
+    ) STRICT;
+    CREATE UNIQUE INDEX github_accounts_one_selected ON github_accounts (selected) WHERE selected = 1;",
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -174,6 +184,7 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
     Ok(conn)
 }
 
+pub mod github_accounts;
 pub mod instances;
 pub mod profiles;
 pub mod publications;
@@ -415,7 +426,7 @@ mod tests {
             .unwrap();
         }
         let mut conn = open(&path).unwrap();
-        assert_eq!(version(&conn), 7);
+        assert_eq!(version(&conn), MIGRATION_SQL.len() as u32);
         assert!(
             backup_path(&path, 6).exists(),
             "a copy is made before the migration"
@@ -443,6 +454,52 @@ mod tests {
                 [],
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn migration_8_keeps_older_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diffy.db");
+        // A database of version 7 (before the GitHub accounts) with a finding
+        // and a OneDev instance.
+        {
+            let mut c = Connection::open(&path).unwrap();
+            migrations().to_version(&mut c, 7).unwrap();
+            c.execute(
+                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
+                 VALUES ('/r', 'head', '', 'h', 1)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'h', 1, 2, 'major', 'security', 'old', 0, NULL, NULL)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO remote_instances VALUES ('https://h.example', 'onedev', '17', 'ada', 1, 0)",
+                [],
+            )
+            .unwrap();
+        }
+        let mut conn = open(&path).unwrap();
+        assert_eq!(version(&conn), 8);
+        assert!(
+            backup_path(&path, 7).exists(),
+            "a copy is made before the migration"
+        );
+        let notes: String = conn
+            .query_row("SELECT notes FROM findings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(notes, "old");
+        assert_eq!(crate::instances::list(&conn).unwrap().len(), 1);
+        assert!(crate::github_accounts::list(&conn).unwrap().is_empty());
+        crate::github_accounts::sign_in(&mut conn, 1, "ada").unwrap();
+        // The table is STRICT: a user ID that is not an integer is refused.
+        assert!(
+            conn.execute("INSERT INTO github_accounts VALUES ('x', 'l', 1, 0)", [],)
+                .is_err()
         );
     }
 }
