@@ -7,6 +7,7 @@ pub mod github;
 pub mod github_auth;
 pub mod github_pulls;
 pub mod github_threads;
+pub mod marker;
 pub mod onedev;
 pub mod onedev_publish;
 pub mod onedev_review;
@@ -217,7 +218,7 @@ mod tests {
         assert!(page.contains(&format!("const MARKER_START = \"{MARKER_START}\";")));
         assert!(page.contains(r#"const MARKER_LINE = /^<!-- diffy:[^>]*-->$/;"#));
         let ui_test = include_str!("../../../apps/desktop/ui/src/discussions.test.ts");
-        let made = onedev::marker("F1", "a1").unwrap();
+        let made = marker::marker("F1", "a1").unwrap();
         assert_eq!(made, "<!-- diffy:f=F1 a=a1 -->");
         assert!(made.starts_with(MARKER_START));
         assert!(

@@ -6,7 +6,7 @@
 //! hunk", 406), and then the finding goes as a pull request comment with its
 //! path, its lines, its text and the marker (Q70, `POST
 //! /~api/pull-request-comments`). Each body ends with the hidden marker of ADR
-//! 0003, so a retry can find the comment first ([`crate::onedev::count_marked`]).
+//! 0003, so a retry can find the comment first ([`crate::marker::count_marked`]).
 //!
 //! The shapes come from the OneDev v17.2.4 source (`CodeCommentResource.
 //! createComment` and its `CodeCommentCreateData`, `PullRequestCommentResource.
@@ -14,7 +14,8 @@
 //! code: O-06 (#152) does that.
 
 use crate::Outcome;
-use crate::onedev::{InstanceUrl, Transport, count_marked, with_marker};
+use crate::marker::{count_marked, with_marker};
+use crate::onedev::{InstanceUrl, Transport};
 use diffy_review::{Category, Finding, Severity};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -461,7 +462,7 @@ pub fn publish_findings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::onedev::count_marked;
+    use crate::marker::count_marked;
     use diffy_review::{Anchor, FindingId};
 
     fn finding(path: &str, lines: std::ops::Range<u32>, text: Option<&str>) -> Finding {

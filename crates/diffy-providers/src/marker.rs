@@ -1,0 +1,208 @@
+//! The hidden marker of a published finding (ADR 0003, Q34), for every
+//! provider: `<!-- diffy:f=<finding-id> a=<attempt-id> -->`. Diffy writes it
+//! on a line of its own, and a retry reads the remote comments for it before
+//! it sends anything.
+
+use crate::MARKER_START;
+
+/// The hidden marker at the end of each published comment (ADR 0003, Q34):
+/// `<!-- diffy:f=<finding-id> a=<attempt-id> -->`. The IDs are local. An ID
+/// with a character outside `A-Z a-z 0-9 _ -` is refused, so a marker never
+/// holds a path, a token or text that could end the comment early.
+pub fn marker(finding: &str, attempt: &str) -> Option<String> {
+    let ok = |id: &str| {
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    (ok(finding) && ok(attempt)).then(|| format!("{}f={finding} a={attempt} -->", MARKER_START))
+}
+
+/// A comment body with its marker on a line of its own at the end.
+pub fn with_marker(body: &str, finding: &str, attempt: &str) -> Option<String> {
+    let marker = marker(finding, attempt)?;
+    let body = body.trim_end();
+    // A comment that is only a marker says nothing, so it is refused.
+    (!body.is_empty()).then(|| format!("{body}\n\n{marker}"))
+}
+
+/// How many of the given comment contents have this marker as the whole last
+/// line. A retry reads the comments first: 0 means send, 1 means it was
+/// published, and more than 1 means a duplicate that needs a person. A missing
+/// marker is an unknown result, not a failure (ADR 0003).
+pub fn count_marked<'a>(
+    contents: impl IntoIterator<Item = &'a str>,
+    finding: &str,
+    attempt: &str,
+) -> Option<usize> {
+    let marker = marker(finding, attempt)?;
+    Some(
+        contents
+            .into_iter()
+            // The marker must be the whole last line, as `with_marker` writes
+            // it. A quote (`> <!-- ... -->`) or text before it does not count.
+            .filter(|c| c.trim_end().lines().next_back() == Some(marker.as_str()))
+            .count(),
+    )
+}
+
+/// How many lines of the given texts are this marker, whole and outside a
+/// fenced code block. A review body holds one section for each finding, and
+/// each section ends with its marker on a line of its own. A quote (`> ...`),
+/// text before or after it on the line, and a line of quoted code in a fence
+/// do not count. Line ends can be CRLF. `None` when an ID is not safe.
+pub fn count_marked_lines<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    finding: &str,
+    attempt: &str,
+) -> Option<usize> {
+    let marker = marker(finding, attempt)?;
+    Some(
+        texts
+            .into_iter()
+            .map(|text| outside_fences(text).filter(|line| *line == marker).count())
+            .sum(),
+    )
+}
+
+/// The lines of a text that are outside a fenced code block, with no space
+/// at the end.
+fn outside_fences(text: &str) -> impl Iterator<Item = &str> {
+    let mut open = None;
+    text.lines().filter_map(move |line| {
+        let line = line.trim_end();
+        let (next, inside) = fence_step(open, line);
+        open = next;
+        (!inside).then_some(line)
+    })
+}
+
+/// One line of a fence walk. A fence is a line that starts with 3 or more
+/// backticks. A line of at least as many backticks and nothing else closes
+/// it. `open` is the length of the open fence. It gives the new `open`, and
+/// whether the line is inside a block (a fence line is).
+fn fence_step(open: Option<usize>, line: &str) -> (Option<usize>, bool) {
+    let ticks = line.chars().take_while(|&c| c == '`').count();
+    match open {
+        Some(n) if ticks >= n && line[ticks..].trim().is_empty() => (None, true),
+        Some(n) => (Some(n), true),
+        None if ticks >= 3 => (Some(ticks), true),
+        None => (None, false),
+    }
+}
+
+/// Whether a text opens a fenced code block and does not close it. Such a
+/// note is not published in a review body: the marker after it would be
+/// inside the block, and the count would not find it.
+pub fn leaves_fence_open(text: &str) -> bool {
+    text.lines()
+        .fold(None, |open, line| fence_step(open, line.trim_end()).0)
+        .is_some()
+}
+
+/// Whether a text holds the start of a Diffy marker anywhere. Such a note is
+/// not published: its marker could be taken for the marker of a finding.
+pub fn holds_marker(text: &str) -> bool {
+    text.contains(MARKER_START)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_marker_is_built_for_safe_ids_only_and_found_again() {
+        assert_eq!(
+            marker("F1", "a23ba812").as_deref(),
+            Some("<!-- diffy:f=F1 a=a23ba812 -->"),
+            "the format of the Q49 run"
+        );
+        for bad in ["", "a b", "a-->b", "../x", "a\nb", "tok=1"] {
+            assert!(
+                marker(bad, "a").is_none() && marker("f", bad).is_none(),
+                "{bad:?}"
+            );
+        }
+        let body = with_marker("A note.\n\n", "F1", "a1").unwrap();
+        assert_eq!(body, "A note.\n\n<!-- diffy:f=F1 a=a1 -->");
+        let others = ["x", "<!-- diffy:f=F1 a=a2 -->", "<!-- diffy:f=F2 a=a1 -->"];
+        let all = [body.as_str(), others[0], others[1], others[2]];
+        assert_eq!(count_marked(all, "F1", "a1"), Some(1));
+        assert_eq!(count_marked(all, "F9", "a1"), Some(0));
+        assert_eq!(
+            count_marked([body.as_str(), body.as_str()], "F1", "a1"),
+            Some(2)
+        );
+        assert_eq!(count_marked(all, "bad id", "a1"), None);
+        let m = marker("F1", "a1").unwrap();
+        let quoted = format!("> {m}");
+        let inline = format!("see {m}");
+        let reply = format!("Re:\n{quoted}\n\nmine");
+        assert_eq!(
+            count_marked(
+                [quoted.as_str(), inline.as_str(), reply.as_str()],
+                "F1",
+                "a1"
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            count_marked([m.as_str(), format!("x\n{m}\n").as_str()], "F1", "a1"),
+            Some(2)
+        );
+        assert!(with_marker("", "F1", "a1").is_none() && with_marker(" \n", "F1", "a1").is_none());
+    }
+
+    #[test]
+    fn a_marker_section_in_a_review_body_is_found() {
+        let m = marker("7", "r1").unwrap();
+        let body = format!(
+            "Review from Diffy: 2 findings.\n\n---\n\n**major** tests: one\n\n{m}\n\n---\n\nnext\n\n<!-- diffy:f=8 a=r1 -->\n"
+        );
+        assert_eq!(count_marked_lines([body.as_str()], "7", "r1"), Some(1));
+        assert_eq!(count_marked_lines([body.as_str()], "8", "r1"), Some(1));
+        assert_eq!(count_marked_lines([body.as_str()], "9", "r1"), Some(0));
+        assert_eq!(count_marked_lines([body.as_str()], "7", "r2"), Some(0));
+        // GitHub can keep line ends as CRLF; the marker still counts.
+        let crlf = body.replace('\n', "\r\n");
+        assert_eq!(count_marked_lines([crlf.as_str()], "7", "r1"), Some(1));
+        // Two bodies, or one body with the section twice, count twice.
+        assert_eq!(
+            count_marked_lines([body.as_str(), body.as_str()], "7", "r1"),
+            Some(2)
+        );
+        assert_eq!(count_marked_lines([body.as_str()], "bad id", "r1"), None);
+    }
+
+    #[test]
+    fn a_quoted_or_mid_line_marker_does_not_count() {
+        let m = marker("7", "r1").unwrap();
+        let quoted = format!("> {m}");
+        let mid = format!("see {m} here");
+        // Code of the pull request, quoted in a fence, is not a marker.
+        let fenced = format!("text\n\n```\n{m}\n```\n");
+        let long_fence = format!("````\n```\n{m}\n```\n````\n");
+        let after = format!("```\ncode\n```\n\n{m}");
+        for body in [&quoted, &mid, &fenced, &long_fence] {
+            assert_eq!(
+                count_marked_lines([body.as_str()], "7", "r1"),
+                Some(0),
+                "{body}"
+            );
+        }
+        assert_eq!(count_marked_lines([after.as_str()], "7", "r1"), Some(1));
+    }
+
+    #[test]
+    fn a_note_with_a_marker_line_is_refused() {
+        assert!(holds_marker("fine\n<!-- diffy:f=1 a=x -->"));
+        assert!(holds_marker("text <!-- diffy:f=1 a=x --> more"));
+        assert!(!holds_marker("an <!-- html --> comment and diffy:"));
+        // A note that opens a code block and does not close it would hide the
+        // marker after it from the count.
+        assert!(leaves_fence_open("see\n```rust\nlet x = 1;"));
+        assert!(!leaves_fence_open("see\n```rust\nlet x = 1;\n```\nok"));
+        assert!(!leaves_fence_open("inline ``` is not a fence"));
+    }
+}

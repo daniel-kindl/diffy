@@ -380,48 +380,7 @@ pub fn reviewer_status(
         }))
 }
 
-/// The hidden marker at the end of each published comment (ADR 0003, Q34):
-/// `<!-- diffy:f=<finding-id> a=<attempt-id> -->`. The IDs are local. An ID
-/// with a character outside `A-Z a-z 0-9 _ -` is refused, so a marker never
-/// holds a path, a token or text that could end the comment early.
-pub fn marker(finding: &str, attempt: &str) -> Option<String> {
-    let ok = |id: &str| {
-        !id.is_empty()
-            && id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    };
-    (ok(finding) && ok(attempt))
-        .then(|| format!("{}f={finding} a={attempt} -->", crate::MARKER_START))
-}
-
-/// A comment body with its marker on a line of its own at the end.
-pub fn with_marker(body: &str, finding: &str, attempt: &str) -> Option<String> {
-    let marker = marker(finding, attempt)?;
-    let body = body.trim_end();
-    // A comment that is only a marker says nothing, so it is refused.
-    (!body.is_empty()).then(|| format!("{body}\n\n{marker}"))
-}
-
-/// How many of the given comment contents have this marker as the whole last
-/// line. A retry reads the comments first: 0 means send, 1 means it was
-/// published, and more than 1 means a duplicate that needs a person. A missing
-/// marker is an unknown result, not a failure (ADR 0003).
-pub fn count_marked<'a>(
-    contents: impl IntoIterator<Item = &'a str>,
-    finding: &str,
-    attempt: &str,
-) -> Option<usize> {
-    let marker = marker(finding, attempt)?;
-    Some(
-        contents
-            .into_iter()
-            // The marker must be the whole last line, as `with_marker` writes
-            // it. A quote (`> <!-- ... -->`) or text before it does not count.
-            .filter(|c| c.trim_end().lines().next_back() == Some(marker.as_str()))
-            .count(),
-    )
-}
+pub use crate::marker::{count_marked, marker, with_marker};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1075,49 +1034,6 @@ mod tests {
         assert_eq!(s(1), None, "the submitter is not a reviewer");
         assert_eq!(reviewer_status("[]", 1).unwrap(), None);
         assert!(reviewer_status("{}", 1).is_err());
-    }
-
-    #[test]
-    fn a_marker_is_built_for_safe_ids_only_and_found_again() {
-        assert_eq!(
-            marker("F1", "a23ba812").as_deref(),
-            Some("<!-- diffy:f=F1 a=a23ba812 -->"),
-            "the format of the Q49 run"
-        );
-        for bad in ["", "a b", "a-->b", "../x", "a\nb", "tok=1"] {
-            assert!(
-                marker(bad, "a").is_none() && marker("f", bad).is_none(),
-                "{bad:?}"
-            );
-        }
-        let body = with_marker("A note.\n\n", "F1", "a1").unwrap();
-        assert_eq!(body, "A note.\n\n<!-- diffy:f=F1 a=a1 -->");
-        let others = ["x", "<!-- diffy:f=F1 a=a2 -->", "<!-- diffy:f=F2 a=a1 -->"];
-        let all = [body.as_str(), others[0], others[1], others[2]];
-        assert_eq!(count_marked(all, "F1", "a1"), Some(1));
-        assert_eq!(count_marked(all, "F9", "a1"), Some(0));
-        assert_eq!(
-            count_marked([body.as_str(), body.as_str()], "F1", "a1"),
-            Some(2)
-        );
-        assert_eq!(count_marked(all, "bad id", "a1"), None);
-        let m = marker("F1", "a1").unwrap();
-        let quoted = format!("> {m}");
-        let inline = format!("see {m}");
-        let reply = format!("Re:\n{quoted}\n\nmine");
-        assert_eq!(
-            count_marked(
-                [quoted.as_str(), inline.as_str(), reply.as_str()],
-                "F1",
-                "a1"
-            ),
-            Some(0)
-        );
-        assert_eq!(
-            count_marked([m.as_str(), format!("x\n{m}\n").as_str()], "F1", "a1"),
-            Some(2)
-        );
-        assert!(with_marker("", "F1", "a1").is_none() && with_marker(" \n", "F1", "a1").is_none());
     }
 
     #[test]
