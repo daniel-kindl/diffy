@@ -2,6 +2,7 @@ mod cli;
 mod discussions;
 mod files;
 mod github;
+mod github_limits;
 mod github_publish;
 mod github_pulls;
 mod intraline;
