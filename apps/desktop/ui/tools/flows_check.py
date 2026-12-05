@@ -42,6 +42,9 @@ SCENARIO = r"""
     try { const r = await fn(); results.push({ name, ok: r === true, detail: r === true ? '' : String(r) }); }
     catch (e) { results.push({ name, ok: false, detail: 'threw ' + e }); }
   };
+  // Poll until cond() is true or the time is up; true when it became true.
+  const waitFor = async (cond, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(50); } return cond(); };
+  const replied = (cmd) => (window.__replied || []).filter((c) => c === cmd).length;
   const called = (cmd) => (window.__calls || []).filter((c) => c[0] === cmd).map((c) => c[1]);
   const lastCall = (cmd) => called(cmd).slice(-1)[0];
   const lines = (side) => document.querySelectorAll('#' + side + ' .view-line').length;
@@ -337,10 +340,14 @@ SCENARIO = r"""
     return ok || [$('github-code').hidden, code.textContent, $('github-url').textContent, document.activeElement && document.activeElement.id, $('github-status').textContent].join(' / ');
   });
   await step('cancel calls cancel and clears the code', async () => {
+    const late = replied('finish_github_sign_in');
     $('github-cancel').click();
+    const said = await waitFor(() => $('github-status').textContent.includes('cancelled'));
     // The finish answer comes after the cancel and must change nothing.
-    await sleep(2000);
+    const answered = await waitFor(() => replied('finish_github_sign_in') > late);
+    await sleep(0);
     window.__delay = {};
+    if (!said || !answered) return 'status: ' + $('github-status').textContent + ', finish answered: ' + answered;
     const ok = called('cancel_github_sign_in').length === 1 && $('github-code').hidden
       && $('github-user-code').textContent === '' && $('github-status').textContent.includes('cancelled')
       && document.activeElement === $('github-sign-in') && !$('github-list').textContent.includes('mona');
@@ -374,10 +381,31 @@ SCENARIO = r"""
   await step('closing the dialog cancels a sign-in that waits', async () => {
     window.__delay = { finish_github_sign_in: 1500 };
     const before = called('cancel_github_sign_in').length;
-    $('github-sign-in').click(); await sleep(500);
-    $('servers-close').click(); await sleep(2000);
+    $('github-sign-in').click();
+    await waitFor(() => !$('github-code').hidden);
+    const late = replied('finish_github_sign_in');
+    $('servers-close').click();
+    const said = await waitFor(() => $('github-status').textContent.includes('cancelled'));
+    await waitFor(() => replied('finish_github_sign_in') > late);
     window.__delay = {};
-    return (called('cancel_github_sign_in').length === before + 1 && !$('servers').open && $('github-code').hidden) || called('cancel_github_sign_in').length + ' ' + $('servers').open;
+    return (said && called('cancel_github_sign_in').length === before + 1 && !$('servers').open && $('github-code').hidden) || called('cancel_github_sign_in').length + ' ' + $('servers').open + ' ' + $('github-status').textContent;
+  });
+  await step('a cancel after the sign-in finished says so and reads the accounts again', async () => {
+    window.__delay = { finish_github_sign_in: 1500 }; window.__cancelLate = true;
+    $('servers-open').click();
+    await waitFor(() => $('servers').open);
+    $('github-sign-in').click();
+    await waitFor(() => !$('github-code').hidden);
+    const lists = called('list_github_accounts').length;
+    const late = replied('finish_github_sign_in');
+    $('github-cancel').click();
+    const said = await waitFor(() => $('github-status').textContent.includes('already finished'));
+    const listed = await waitFor(() => called('list_github_accounts').length > lists);
+    // Let the late finish answer arrive before the next step.
+    await waitFor(() => replied('finish_github_sign_in') > late);
+    window.__delay = {}; window.__cancelLate = false;
+    $('servers-close').click();
+    return (said && listed) || $('github-status').textContent;
   });
   await step('the page text has no token', async () => {
     const page = document.body.innerHTML + document.body.innerText;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cancelMessage,
   describeAccount,
   expiryText,
   formatUserCode,
@@ -58,6 +59,13 @@ describe("GitHub accounts text", () => {
     );
     expect(signInMessage("GitHub answered with the status 500.", false)).toBe(
       "Sign-in stopped: GitHub answered with the status 500.",
+    );
+  });
+
+  it("says what a cancel did", () => {
+    expect(cancelMessage(false)).toBe("Sign-in cancelled. Nothing was stored.");
+    expect(cancelMessage(true)).toBe(
+      "The sign-in had already finished before the cancel: the account is signed in and selected.",
     );
   });
 });

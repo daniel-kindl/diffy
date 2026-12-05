@@ -54,3 +54,17 @@ export function signInMessage(error: unknown, cancelled: boolean): string {
   const text = error instanceof Error ? error.message : String(error);
   return `Sign-in stopped: ${text.replace(/\.$/, "")}.`;
 }
+
+/** What a cancel did (from Rust). */
+export interface CancelOutcome {
+  /** The sign-in had already finished: the account is saved and selected. */
+  already_signed_in: boolean;
+}
+
+/** The line after a cancel. Rust says whether the sign-in had already
+ * finished, so the line is true in both cases. */
+export function cancelMessage(alreadySignedIn: boolean): string {
+  return alreadySignedIn
+    ? "The sign-in had already finished before the cancel: the account is signed in and selected."
+    : signInMessage(null, true);
+}

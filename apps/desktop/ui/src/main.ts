@@ -26,12 +26,14 @@ import { renameText, type RenameOutcome } from "./revisionText";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import {
+  cancelMessage,
   describeAccount,
   expiryText,
   formatUserCode,
   GITHUB_DEVICE_URL,
   signInMessage,
   verificationUrlIsGithub,
+  type CancelOutcome,
   type GithubAccount,
   type SignInStart,
 } from "./github";
@@ -1891,10 +1893,17 @@ function removeGithub(index: number): void {
 
 function cancelGithubSignIn(focus: boolean): void {
   githubSignInSeq++;
-  invoke("cancel_github_sign_in").catch(() => undefined);
   hideGithubCode();
-  sayGithub(signInMessage(null, true));
   if (focus) githubSignIn?.focus();
+  sayGithub("Cancelling the sign-in…");
+  // Rust waits while a token is being saved, then says whether the sign-in
+  // had already finished.
+  invoke<CancelOutcome>("cancel_github_sign_in")
+    .then((outcome) => {
+      sayGithub(cancelMessage(outcome.already_signed_in));
+      if (outcome.already_signed_in) return refreshGithub();
+    })
+    .catch((e) => sayGithub(`The cancel did not work: ${String(e)}`));
 }
 
 githubSignIn?.addEventListener("click", () => {
