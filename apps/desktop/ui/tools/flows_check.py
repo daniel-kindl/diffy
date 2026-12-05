@@ -481,14 +481,22 @@ SCENARIO = r"""
     const page = document.body.innerHTML + document.body.innerText;
     return (!page.includes('gho_') && !page.includes('device_code') && !page.includes('dc_')) || 'a token or a device code is in the page';
   });
-  await step('the pull requests dialog lists the servers and asks for the project first', async () => {
+  await step('the server list starts with the GitHub account, then the servers, and asks for the project first', async () => {
     $('prs-open').click(); await sleep(800);
     if (!$('prs').open) return 'the dialog did not open';
     if (document.activeElement !== $('prs-project')) return 'the focus is not in the project field: ' + (document.activeElement && document.activeElement.id);
     const options = Array.from($('prs-server').options).map((o) => o.textContent);
+    const values = Array.from($('prs-server').options).map((o) => o.value);
     const before = called('list_pull_requests').length;
     $('prs-list-button').click(); await sleep(400);
-    return (options.length === 2 && options[1].includes('signed out') && $('prs-status').textContent.includes('Type the path')
+    const github = options[0] === 'GitHub (signed in as octocat)' && values[0] === 'https://github.com'
+      && $('prs-project').placeholder === 'owner/repository' && $('prs-status').textContent.includes('owner/repository');
+    // The OneDev server for the steps that follow.
+    $('prs-server').value = 'https://onedev.example';
+    $('prs-server').dispatchEvent(new Event('change'));
+    $('prs-list-button').click(); await sleep(400);
+    return (github && options.length === 3 && options[2].includes('signed out') && $('prs-status').textContent.includes('Type the path')
+      && $('prs-project').placeholder === 'team/app'
       && called('list_pull_requests').length === before) || options.join('|') + ' / ' + $('prs-status').textContent;
   });
   await step('listing sends the server, the project and the open flag and shows the titles as text', async () => {
@@ -686,6 +694,45 @@ SCENARIO = r"""
     $('prs-close').click(); await sleep(1000);
     window.__delay = {};
     return called('pull_request_revisions').length === before || 'it opened after Close';
+  });
+  await step('a GitHub list sends https://github.com and owner/repo', async () => {
+    $('prs-open').click(); await sleep(600);
+    $('prs-server').value = 'https://github.com';
+    $('prs-server').dispatchEvent(new Event('change'));
+    await type($('prs-project'), 'Octo-Org/App');
+    $('prs-list-button').click(); await sleep(800);
+    const c = lastCall('list_pull_requests');
+    const ok = c && c.input.url === 'https://github.com' && c.input.project === 'Octo-Org/App'
+      && $('prs-list').children.length === 2 && $('prs-server').value === 'https://github.com';
+    return ok || JSON.stringify(c) + ' / ' + $('prs-server').value;
+  });
+  await step('a pasted GitHub address opens the pull request and Publish findings stays hidden', async () => {
+    await type($('prs-address'), 'https://github.com/Octo-Org/App/pull/12/files');
+    window.__parsedGithub = true;
+    $('prs-url-form').requestSubmit(); await sleep(1500);
+    window.__parsedGithub = false;
+    const o = lastCall('pull_request_revisions');
+    const ok = o && o.input.url === 'https://github.com' && o.input.project === 'octo-org/app' && o.input.number === 12
+      && !$('prs').open && $('rev-status').textContent.includes('Showing pull request #12')
+      && $('publish-open').hidden && !$('pr-check').hidden;
+    return ok || JSON.stringify(o) + ' / publish hidden ' + $('publish-open').hidden + ' / ' + $('rev-status').textContent;
+  });
+  await step('Check for new commits uses pull_request_revisions for a GitHub pull request', async () => {
+    const before = called('pull_request_revisions').length;
+    $('pr-check').click(); await sleep(600);
+    const c = lastCall('pull_request_revisions');
+    const ok = called('pull_request_revisions').length === before + 1 && c.input.url === 'https://github.com'
+      && c.input.number === 12 && $('rev-status').textContent.includes('No new commits: pull request #12')
+      && $('publish-open').hidden;
+    // Open the OneDev pull request again, so the next steps have it.
+    $('prs-open').click(); await sleep(600);
+    $('prs-server').value = 'https://onedev.example';
+    $('prs-server').dispatchEvent(new Event('change'));
+    await type($('prs-project'), 'team/app');
+    $('prs-list-button').click(); await sleep(800);
+    $('prs-list').querySelector('button').click(); await sleep(1500);
+    const back = !$('publish-open').hidden && $('rev-status').textContent.includes('Showing pull request #5');
+    return (ok && back) || JSON.stringify(c) + ' / ' + $('rev-status').textContent + ' / back ' + back;
   });
   await step('Check for new commits says that nothing is new when the commits are the same', async () => {
     if ($('pr-check').hidden) return 'the button is hidden';

@@ -10,7 +10,11 @@ import {
   describePullRequest,
   hasNextPage,
   describeServer,
+  githubServerLabel,
+  GITHUB_SERVER,
+  isGithub,
   listProblem,
+  projectPlaceholder,
   listSummary,
   plainHttpNote,
   providerName,
@@ -166,5 +170,49 @@ describe("opened pull request text", () => {
     expect(text).toBe(
       "Showing pull request #5: the changes from the merge base aaaaaaaaaaaa to bbbbbbbbbbbb.",
     );
+  });
+});
+
+describe("GitHub in the pull requests dialog", () => {
+  const account = { user_id: 1, login: "octocat", signed_in: true, selected: true };
+
+  it("names GitHub as a kind of server", () => {
+    expect(providerName("github")).toBe("GitHub");
+  });
+
+  it("knows the GitHub server by its URL only", () => {
+    expect(GITHUB_SERVER).toBe("https://github.com");
+    expect(isGithub("https://github.com")).toBe(true);
+    expect(isGithub("https://h.example")).toBe(false);
+    expect(isGithub("https://github.com.evil.example")).toBe(false);
+  });
+
+  it("labels the GitHub entry by the selected account", () => {
+    expect(githubServerLabel([account])).toBe("GitHub (signed in as octocat)");
+    expect(githubServerLabel([{ ...account, signed_in: false }])).toBe(
+      "GitHub (octocat is signed out)",
+    );
+    expect(githubServerLabel([{ ...account, selected: false }])).toBe(
+      "GitHub (no account is selected)",
+    );
+    expect(githubServerLabel([])).toBe("GitHub (no account is selected)");
+    // The login is text: the option shows it, and never as markup.
+    expect(githubServerLabel([{ ...account, login: "<b>x</b>" }])).toContain("<b>x</b>");
+  });
+
+  it("asks for owner/repository for GitHub and a project path for OneDev", () => {
+    expect(listProblem(GITHUB_SERVER, " ")).toBe(
+      "Type the GitHub repository as owner/repository, for example octo-org/app.",
+    );
+    expect(listProblem(GITHUB_SERVER, "octo-org/app")).toBeNull();
+    expect(projectPlaceholder(GITHUB_SERVER)).toBe("owner/repository");
+    expect(projectPlaceholder("https://h.example")).toBe("team/app");
+  });
+
+  it("names both address shapes when the address is empty", () => {
+    const text = addressProblem("") ?? "";
+    expect(text).toContain("https://github.com/owner/repository/pull/5");
+    expect(text).toContain("https://server/team/app/~pulls/5");
+    expect(addressProblem("https://github.com/o/r/pull/5")).toBeNull();
   });
 });

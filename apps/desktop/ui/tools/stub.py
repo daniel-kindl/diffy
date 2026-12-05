@@ -108,6 +108,8 @@ def make_stub(theme=""):
       if (cmd === 'cancel_github_sign_in') return { outcome: window.__cancelLate ? 'signed_in' : 'stopped' };
       if (cmd === 'remove_github_account') return data.list_github_accounts.filter((a) => a.user_id !== args.input.user_id);
       if (cmd === 'parse_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };
+      // window.__parsedGithub: Rust read a GitHub pull request address (G-02).
+      if (cmd === 'parse_pull_request_url' && window.__parsedGithub) return { url: 'https://github.com', project: 'octo-org/app', number: 12 };
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
         if (cmd === 'review_findings') return { review_key: 0, findings: [] };

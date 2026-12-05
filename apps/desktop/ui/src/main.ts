@@ -46,9 +46,13 @@ import {
   describeOpened,
   describePullRequest,
   describeServer,
+  githubServerLabel,
+  GITHUB_SERVER,
   hasNewCommits,
   hasNextPage,
+  isGithub,
   listProblem,
+  projectPlaceholder,
   listSummary,
   plainHttpNote,
   type PullRequestInfo,
@@ -2009,9 +2013,10 @@ githubCopy?.addEventListener("click", () => {
   );
 });
 
-// The pull requests of a project on a server that was added (O-02). Rust
-// asks the server with the token of the credential store: the page has no
-// token here. What the server says (the titles) is shown as text only.
+// The pull requests of a GitHub repository (G-02) or of a project on a OneDev
+// server that was added (O-02). Rust asks the server with the token of the
+// credential store: the page has no token here. What the server says (the
+// titles) is shown as text only.
 const prsDialog = document.getElementById("prs") as HTMLDialogElement | null;
 const prsOpen = document.getElementById("prs-open") as HTMLButtonElement | null;
 const prsServer = document.getElementById("prs-server") as HTMLSelectElement | null;
@@ -2122,27 +2127,42 @@ function setPrsStatus(text: string): void {
   if (prsStatus) prsStatus.textContent = text;
 }
 
-/** Read the saved servers again, so "(signed out)" follows what Rust knows. */
+/** Read the saved servers and the GitHub accounts again, so "(signed out)"
+ * follows what Rust knows. A failed read of the accounts still shows GitHub:
+ * the list then says what is wrong. */
 function refreshPrsServers(): void {
-  invoke<ServerInstance[]>("list_instances")
-    .then(fillPrsServers)
+  Promise.all([
+    invoke<ServerInstance[]>("list_instances"),
+    invoke<GithubAccount[]>("list_github_accounts").catch((): GithubAccount[] => []),
+  ])
+    .then(([list, accounts]) => fillPrsServers(list, accounts))
     .catch((e) => setPrsStatus(String(e)));
 }
 
-function fillPrsServers(list: ServerInstance[]): void {
+/** GitHub comes first, then the OneDev servers that were added. */
+function fillPrsServers(list: ServerInstance[], accounts: GithubAccount[]): void {
   if (!prsServer) return;
   const before = prsServer.value;
   prsServer.replaceChildren();
+  const github = document.createElement("option");
+  github.value = GITHUB_SERVER;
+  github.textContent = githubServerLabel(accounts);
+  prsServer.append(github);
   for (const server of list) {
     const option = document.createElement("option");
     option.value = server.url;
     option.textContent = server.signed_in ? server.url : `${server.url} (signed out)`;
     prsServer.append(option);
   }
-  if (list.some((s) => s.url === before)) prsServer.value = before;
-  if (prsListButton) prsListButton.disabled = list.length === 0;
-  if (list.length === 0) setPrsStatus("No server is added yet. Add one in Servers first.");
+  if (before === GITHUB_SERVER || list.some((s) => s.url === before)) prsServer.value = before;
+  if (prsListButton) prsListButton.disabled = false;
+  updateProjectPlaceholder();
 }
+
+function updateProjectPlaceholder(): void {
+  if (prsProject && prsServer) prsProject.placeholder = projectPlaceholder(prsServer.value);
+}
+prsServer?.addEventListener("change", updateProjectPlaceholder);
 
 prsOpen?.addEventListener("click", () => {
   if (prsDialog?.open) return;
@@ -2582,7 +2602,8 @@ function setOpenedPr(pr: typeof openedPr, shown?: { base: string; head: string }
   // A check must find new commits again for the comparison that is shown now.
   if (prOpenNew) prOpenNew.hidden = true;
   if (prCarry) prCarry.hidden = true;
-  if (publishOpen) publishOpen.hidden = pr === undefined;
+  // Diffy cannot publish to GitHub yet: Rust refuses it too.
+  if (publishOpen) publishOpen.hidden = pr === undefined || isGithub(pr.url);
 }
 
 /** A reply that is too late is not shown. If the comparison changed meanwhile,
