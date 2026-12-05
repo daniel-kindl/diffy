@@ -297,12 +297,12 @@ fn resolve_checked(
     Ok(resolved)
 }
 
-/// Publish findings, Approve and Request changes work for OneDev only. A
-/// GitHub pull request is refused before anything is read, stored or sent.
+/// These OneDev commands do not take a GitHub pull request: a GitHub review goes
+/// through `github_publish.rs`. It is refused before anything is read, stored or sent.
 fn refuse_github(url: &str) -> Result<(), String> {
     if diffy_providers::github_pulls::is_github(url) {
         return Err(
-            "Publish findings works for OneDev only: Diffy cannot publish to a GitHub pull request yet"
+            "this command works for OneDev only: a GitHub pull request is published as a GitHub review"
                 .to_owned(),
         );
     }
