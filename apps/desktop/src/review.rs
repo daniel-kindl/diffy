@@ -8,6 +8,7 @@ use diffy_git::Repo;
 use diffy_review::{
     Anchor, Baseline, Category, FindingId, RepositoryId, ReviewSession, Severity, SourceState,
 };
+use diffy_storage::pull_request_links::Pair;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -104,18 +105,57 @@ fn head_commit(r: &RepoState) -> Result<String, String> {
         .unwrap_or_default())
 }
 
-fn repository_id(r: &RepoState) -> RepositoryId {
-    let root = r
-        .root
+/// The canonical path of the repository folder, as review IDs have it.
+pub(crate) fn root_key(r: &RepoState) -> String {
+    r.root
         .canonicalize()
         .unwrap_or_else(|_| r.root.clone())
         .display()
-        .to_string();
+        .to_string()
+}
+
+/// The review ID of the comparison `pair` in the folder `root` (see `root_key`).
+pub(crate) fn review_id(root: &str, pair: &Pair) -> RepositoryId {
+    RepositoryId(diffy_storage::pull_request_links::review_id(root, pair))
+}
+
+fn repository_id(r: &RepoState) -> RepositoryId {
+    let root = root_key(r);
     // A comparison of two revisions has its own review, apart from the worktree's.
-    RepositoryId(match &r.revisions {
-        Some(v) => format!("{root}@{}..{}", v.base, v.head),
-        None => root,
-    })
+    match &r.revisions {
+        Some(v) => review_id(
+            &root,
+            &Pair {
+                base: v.base.clone(),
+                head: v.head.clone(),
+            },
+        ),
+        None => RepositoryId(root),
+    }
+}
+
+/// The comparison `pair` of the folder and database of `r`, with no changed
+/// files. It is enough to read the review of `pair` and its files in Git.
+pub(crate) fn pair_state(r: &RepoState, pair: &Pair) -> RepoState {
+    RepoState {
+        review_key: r.review_key,
+        root: r.root.clone(),
+        files: Vec::new(),
+        db: r.db.clone(),
+        revisions: Some(crate::ipc::Revisions {
+            base: pair.base.clone(),
+            head: pair.head.clone(),
+            renamed_from: Default::default(),
+        }),
+    }
+}
+
+/// The number of findings of the review of `old` that a carry would add to
+/// the review of `new`. It reads the two reviews only, and writes nothing.
+pub(crate) fn carry_candidates(old: &RepoState, new: &RepoState) -> Result<usize, String> {
+    let (_, from) = load(old)?;
+    let (_, to) = load(new)?;
+    Ok(to.carry_candidates(&repository_id(old), from.findings()))
 }
 
 /// The content identity of a worktree file now. A missing file has the identity

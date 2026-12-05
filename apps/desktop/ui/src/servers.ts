@@ -139,6 +139,22 @@ export function describeCarried(number: number, r: NewCommits): string {
   return parts.join(" ");
 }
 
+/** The offer to carry the findings of the last review of a pull request
+ * (from Rust, Q94). */
+export interface CarryOffer {
+  /** The head of the last review. */
+  from_head: string;
+  /** The findings that the open review does not have yet. */
+  findings: number;
+}
+
+/** The line that offers to carry the findings of the last review. */
+export function describeCarryOffer(offer: CarryOffer): string {
+  const n = offer.findings;
+  const what = n === 1 ? "1 finding" : `${n} findings`;
+  return `The review of ${offer.from_head.slice(0, 12)} has ${what} that this review does not have. Press Carry findings to add ${n === 1 ? "it" : "them"}.`;
+}
+
 /** The line that says which comparison an opened pull request shows. */
 export function describeOpened(number: number, revisions: PullRequestRevisions): string {
   const short = (id: string) => id.slice(0, 12);

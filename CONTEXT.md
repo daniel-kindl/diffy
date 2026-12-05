@@ -56,6 +56,10 @@ _Avoid_: Stale finding, orphaned finding
 A copy of a finding of an earlier review in the review of new commits of the same pull request. It has a new ID and keeps the key of the finding it came from. When its lines map, its anchor is on the new head. Otherwise it keeps its original anchor and is an outdated finding. The earlier review does not change.
 _Avoid_: Migrated finding, moved finding, synced finding
 
+**Last review**:
+The review of the last pair of commits of a pull request, before the pair that is open, that has findings. Diffy stores one for each pull request and repository folder, and offers to carry its findings into the open review.
+_Avoid_: Previous review, old session
+
 ### Publication
 
 **Publication**:

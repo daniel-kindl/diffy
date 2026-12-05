@@ -43,6 +43,8 @@ def make_stub(theme=""):
       findings: [
         { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true, carried: false, outdated: false },
         { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false, carried: false, outdated: false }] },
+    pull_request_carry_offer: null,
+    carry_last_review: { base: 'a'.repeat(40), head: 'b'.repeat(40), moved: 2, outdated: 1, skipped: 0 },
     open_new_commits: { base: 'a'.repeat(40), head: 'c'.repeat(40), moved: 2, outdated: 1, skipped: 0 },
     review_onedev_pull_request: { status: 'done', reason: null },
     publish_to_onedev: { token_refused: false, results: [
@@ -89,6 +91,8 @@ def make_stub(theme=""):
       if (cmd === 'preview_onedev_publication' && window.__carried) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.findings[1].carried = true; p.findings[1].outdated = true; return p; }
       // window.__carriedFindings: the review has a carried finding that is outdated.
       if (cmd === 'review_findings' && window.__carriedFindings) return { review_key: 1, findings: [{ id: 0, path: 'src/main.rs', start_line: 3, end_line: 3, severity: 'major', category: 'correctness', notes: 'carried', resolved: false, carried: true, outdated: true }] };
+      // window.__carryOffer: the offer to carry the findings of the last review (Q94).
+      if (cmd === 'pull_request_carry_offer' && window.__carryOffer) return window.__carryOffer;
       if (cmd === 'parse_onedev_pull_request_url' && window.__parsedUrl) return { url: window.__parsedUrl, project: 'team/app', number: 5 };
       if (window.__empty) {
         if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };

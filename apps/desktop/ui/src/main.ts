@@ -29,6 +29,7 @@ import {
   addProblem,
   addressProblem,
   describeCarried,
+  describeCarryOffer,
   describeNewCommits,
   describeOpened,
   describePullRequest,
@@ -40,6 +41,7 @@ import {
   plainHttpNote,
   type PullRequestInfo,
   PULL_REQUEST_PAGE,
+  type CarryOffer,
   type NewCommits,
   type PullRequestRevisions,
   type ServerInstance,
@@ -531,19 +533,25 @@ function changeComparison<T>(
     .then(accept)
     .catch(reject)
     .finally(() => {
-      comparisonChangePending = false;
-      if (refreshAfterChange) {
-        refreshAfterChange = false;
-        selectFile(undefined);
-        refreshComparison();
-      } else if (liveRefreshAfterChange) {
-        liveRefreshAfterChange = false;
-        refreshComparison();
-        refreshListing();
-      }
-      updateComparisonControls();
+      endComparisonChange();
       complete();
     });
+}
+
+/** End a change that set `comparisonChangePending`. A new input or a live
+ * refresh that came meanwhile waited for this: read it now. */
+function endComparisonChange(): void {
+  comparisonChangePending = false;
+  if (refreshAfterChange) {
+    refreshAfterChange = false;
+    selectFile(undefined);
+    refreshComparison();
+  } else if (liveRefreshAfterChange) {
+    liveRefreshAfterChange = false;
+    refreshComparison();
+    refreshListing();
+  }
+  updateComparisonControls();
 }
 
 function showIfPresent(c: Comparison | null): void {
@@ -1752,19 +1760,25 @@ function openPullRequest(number: number, from?: { url: string; project: string }
     return;
   }
   setPrsStatus(`Opening pull request #${number}…`);
+  const input = { url: listed.url, project: listed.project, number };
   changeComparison(
     () =>
-      invoke<PullRequestRevisions>("onedev_pull_request_revisions", {
-        input: { url: listed.url, project: listed.project, number },
-      }).then((r) =>
-        invoke<null>("compare_revisions", { base: r.base, head: r.head }).then(() => r),
-      ),
-    (r) => {
+      invoke<PullRequestRevisions>("onedev_pull_request_revisions", { input })
+        .then((r) =>
+          invoke<null>("compare_revisions", { base: r.base, head: r.head }).then(() => r),
+        )
+        // Rust records the pair that is open now, and offers the findings of the
+        // last review (Q94). A failed offer does not stop the Open.
+        .then((r) =>
+          invoke<CarryOffer | null>("pull_request_carry_offer", { input }).then(
+            (offer) => ({ r, offer: carryOfferText(offer) }),
+            (e: unknown) => ({ r, offer: carryOfferFailed(e) }),
+          ),
+        ),
+    ({ r, offer }) => {
       prsDialog?.close();
-      setOpenedPr(
-        { url: listed.url, project: listed.project, number },
-        { base: r.base, head: r.head },
-      );
+      setOpenedPr(input, { base: r.base, head: r.head });
+      if (prCarry) prCarry.hidden = !offer.shown;
       // The line that says what is shown is in the revisions section: open it
       // first, so the line is seen and announced, and let the two fields hold
       // the commits that are shown.
@@ -1772,7 +1786,7 @@ function openPullRequest(number: number, from?: { url: string; project: string }
       if (revBase) revBase.value = r.base;
       if (revHead) revHead.value = r.head;
       inputChanged();
-      startRenameSearch(describeOpened(number, r));
+      startRenameSearch(`${describeOpened(number, r)}${offer.text}`);
     },
     (e) => {
       const text = `Pull request #${number} was not opened: ${String(e)}`;
@@ -2252,8 +2266,25 @@ let openedShown: { base: string; head: string } | undefined;
 const prCheck = document.getElementById("pr-check") as HTMLButtonElement | null;
 // Shown when a check found other commits: it opens them as a new review (O-05).
 const prOpenNew = document.getElementById("pr-open-new") as HTMLButtonElement | null;
+// Shown when Rust offers the findings of the last review of the pull request (Q94).
+const prCarry = document.getElementById("pr-carry") as HTMLButtonElement | null;
 // A newer check or a change of the comparison makes an older answer stale.
 let prCheckSeq = 0;
+
+/** The text that an offer adds to the line, with a space before it, and
+ * whether Carry findings is shown. */
+function carryOfferText(offer: CarryOffer | null): { text: string; shown: boolean } {
+  return offer === null
+    ? { text: "", shown: false }
+    : { text: ` ${describeCarryOffer(offer)}`, shown: true };
+}
+
+function carryOfferFailed(e: unknown): { text: string; shown: boolean } {
+  return {
+    text: ` The findings of an earlier review were not checked: ${String(e)}`,
+    shown: false,
+  };
+}
 
 function setOpenedPr(pr: typeof openedPr, shown?: { base: string; head: string }): void {
   openedPr = pr;
@@ -2265,6 +2296,7 @@ function setOpenedPr(pr: typeof openedPr, shown?: { base: string; head: string }
   }
   // A check must find new commits again for the comparison that is shown now.
   if (prOpenNew) prOpenNew.hidden = true;
+  if (prCarry) prCarry.hidden = true;
   if (publishOpen) publishOpen.hidden = pr === undefined;
 }
 
@@ -2281,8 +2313,9 @@ prCheck?.addEventListener("click", () => {
   prCheckSeq += 1;
   const seq = prCheckSeq;
   prCheck.disabled = true;
-  // The answer of this check decides again whether new commits are offered.
+  // The answer of this check decides again whether new commits or a carry are offered.
   if (prOpenNew) prOpenNew.hidden = true;
+  if (prCarry) prCarry.hidden = true;
   showRevisionsSection();
   const checking = `Checking pull request #${pr.number} for new commits…`;
   // The rename search of the Open may still run: the line is the check's now.
@@ -2291,8 +2324,16 @@ prCheck?.addEventListener("click", () => {
   invoke<{ base: string; head: string }>("onedev_pull_request_revisions", { input: pr })
     .then((now) => {
       if (seq !== prCheckSeq) return dropStaleCheck(checking);
-      sayRevisions(describeNewCommits(pr.number, shown, now));
-      if (prOpenNew) prOpenNew.hidden = !hasNewCommits(shown, now);
+      const line = describeNewCommits(pr.number, shown, now);
+      sayRevisions(line);
+      const fresh = hasNewCommits(shown, now);
+      if (prOpenNew) prOpenNew.hidden = !fresh;
+      if (fresh) return;
+      // No new commits: Rust offers the findings of the last review, if any.
+      return invoke<CarryOffer | null>("pull_request_carry_offer", { input: pr }).then(
+        (o) => offerAfterCheck(seq, line, carryOfferText(o)),
+        (e: unknown) => offerAfterCheck(seq, line, carryOfferFailed(e)),
+      );
     })
     .catch((e) => {
       if (seq !== prCheckSeq) return dropStaleCheck(checking);
@@ -2300,6 +2341,42 @@ prCheck?.addEventListener("click", () => {
     })
     .finally(() => {
       if (seq === prCheckSeq) prCheck.disabled = false;
+    });
+});
+
+function offerAfterCheck(seq: number, line: string, offer: { text: string; shown: boolean }): void {
+  if (seq !== prCheckSeq) return;
+  sayRevisions(`${line}${offer.text}`);
+  if (prCarry) prCarry.hidden = !offer.shown;
+}
+
+// Carry the findings of the last review into the open review (Q94). The
+// comparison does not change, but no other change can start while it runs:
+// Rust refuses a carry into a comparison that changed. A failure keeps the
+// review and the offer.
+prCarry?.addEventListener("click", () => {
+  const pr = openedPr;
+  if (!pr || comparisonChangePending || prCarry.disabled) return;
+  showRevisionsSection();
+  renameLineTaken = renameToken;
+  // The answer of a check that runs now is stale.
+  prCheckSeq += 1;
+  prCarry.disabled = true;
+  if (prCheck) prCheck.disabled = true;
+  comparisonChangePending = true;
+  updateComparisonControls();
+  sayRevisions(`Carrying the findings into pull request #${pr.number}…`);
+  invoke<NewCommits>("carry_last_review", { input: pr })
+    .then((r) => {
+      prCarry.hidden = true;
+      sayRevisions(describeCarried(pr.number, r));
+      refreshFindings();
+    })
+    .catch((e: unknown) => sayRevisions(`The findings were not carried: ${String(e)}`))
+    .finally(() => {
+      endComparisonChange();
+      prCarry.disabled = false;
+      if (prCheck) prCheck.disabled = false;
     });
 });
 
