@@ -78,17 +78,35 @@ fn outside_fences(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// One line of a fence walk. A fence is a line that starts with 3 or more
-/// backticks. A line of at least as many backticks and nothing else closes
-/// it. `open` is the length of the open fence. It gives the new `open`, and
-/// whether the line is inside a block (a fence line is).
-fn fence_step(open: Option<usize>, line: &str) -> (Option<usize>, bool) {
-    let ticks = line.chars().take_while(|&c| c == '`').count();
-    match open {
-        Some(n) if ticks >= n && line[ticks..].trim().is_empty() => (None, true),
-        Some(n) => (Some(n), true),
-        None if ticks >= 3 => (Some(ticks), true),
-        None => (None, false),
+/// An open fence: its character and its length.
+type Fence = (char, usize);
+
+/// The fence on a line, if the line is one (CommonMark): at most 3 spaces,
+/// then 3 or more backticks or tildes. The rest of a backtick fence has no
+/// backtick. It gives the fence and the text after it.
+fn fence_of(line: &str) -> Option<(Fence, &str)> {
+    let body = line.trim_start_matches(' ');
+    if line.len() - body.len() > 3 {
+        return None;
+    }
+    let c = body.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let n = body.chars().take_while(|&x| x == c).count();
+    let rest = &body[n..];
+    (n >= 3 && !(c == '`' && rest.contains('`'))).then_some(((c, n), rest))
+}
+
+/// One line of a fence walk. A fence opens a block. A fence of the same
+/// character, at least as long, with nothing after it, closes the block.
+/// It gives the new open fence, and whether the line is inside a block (a
+/// fence line is).
+fn fence_step(open: Option<Fence>, line: &str) -> (Option<Fence>, bool) {
+    match (open, fence_of(line)) {
+        (Some((c, n)), Some(((d, m), rest))) if c == d && m >= n && rest.trim().is_empty() => {
+            (None, true)
+        }
+        (Some(f), _) => (Some(f), true),
+        (None, Some((f, _))) => (Some(f), true),
+        (None, None) => (None, false),
     }
 }
 
@@ -204,5 +222,32 @@ mod tests {
         assert!(leaves_fence_open("see\n```rust\nlet x = 1;"));
         assert!(!leaves_fence_open("see\n```rust\nlet x = 1;\n```\nok"));
         assert!(!leaves_fence_open("inline ``` is not a fence"));
+    }
+
+    #[test]
+    fn tilde_and_indented_fences_are_fences() {
+        // CommonMark: a fence is 3 or more backticks or tildes, after at most
+        // 3 spaces. A closing fence uses the same character, at least as many.
+        assert!(leaves_fence_open("see\n~~~\ncode"));
+        assert!(leaves_fence_open("see\n   ```\ncode"));
+        assert!(
+            leaves_fence_open("~~~\ncode\n```\n"),
+            "backticks do not close tildes"
+        );
+        assert!(
+            leaves_fence_open("````\ncode\n```\n"),
+            "a shorter fence does not close"
+        );
+        assert!(!leaves_fence_open("~~~\ncode\n~~~~\nok"));
+        assert!(!leaves_fence_open("  ~~~ rust\ncode\n  ~~~\n"));
+        // Four spaces are an indented code block, not a fence.
+        assert!(!leaves_fence_open("    ```\ncode"));
+        // A backtick fence has no backtick in its info string.
+        assert!(!leaves_fence_open("```inline``` text"));
+        let m = marker("7", "r1").unwrap();
+        let tilde = format!("~~~\n{m}\n~~~\n");
+        let indented = format!("  ```\n{m}\n  ```\n\n{m}");
+        assert_eq!(count_marked_lines([tilde.as_str()], "7", "r1"), Some(0));
+        assert_eq!(count_marked_lines([indented.as_str()], "7", "r1"), Some(1));
     }
 }
