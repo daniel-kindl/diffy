@@ -88,6 +88,21 @@ const MIGRATION_SQL: &[&str] = &[
     // Q88), as `<review id>#<finding id>`. NULL for a finding that was made in its
     // own review, and for each finding from before this migration.
     "ALTER TABLE findings ADD COLUMN carried_from TEXT;",
+    // 7: the link from a pull request to its last review (O-05, Q94): for each
+    // pull request and repository folder, the last pair of commits that was
+    // opened, and the last earlier pair whose review has findings (NULL when
+    // there is none).
+    "CREATE TABLE pull_request_reviews (
+        url TEXT NOT NULL,
+        project TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        root TEXT NOT NULL,
+        opened_base TEXT NOT NULL,
+        opened_head TEXT NOT NULL,
+        reviewed_base TEXT,
+        reviewed_head TEXT,
+        PRIMARY KEY (url, project, number, root)
+    ) STRICT;",
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -162,6 +177,7 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
 pub mod instances;
 pub mod profiles;
 pub mod publications;
+pub mod pull_request_links;
 pub mod review_store;
 pub mod sessions;
 
@@ -375,6 +391,58 @@ mod tests {
         assert_eq!(
             (notes.as_str(), text.as_deref(), from),
             ("old", Some("x"), None)
+        );
+    }
+
+    #[test]
+    fn the_pull_request_reviews_table_is_added_after_a_v6_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diffy.db");
+        // A database of version 6 (before the pull request links) with one finding.
+        {
+            let mut c = Connection::open(&path).unwrap();
+            migrations().to_version(&mut c, 6).unwrap();
+            c.execute(
+                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
+                 VALUES ('/r@b..h', 'head', '', 'h', 1)",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'h', 1, 2, 'major', 'security', 'old', 0, NULL, NULL)",
+                [],
+            )
+            .unwrap();
+        }
+        let mut conn = open(&path).unwrap();
+        assert_eq!(version(&conn), 7);
+        assert!(
+            backup_path(&path, 6).exists(),
+            "a copy is made before the migration"
+        );
+        let notes: String = conn
+            .query_row("SELECT notes FROM findings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(notes, "old");
+        let key = crate::pull_request_links::PullRequestKey {
+            url: "https://h.example".into(),
+            project: "p".into(),
+            number: 1,
+            root: "/r".into(),
+        };
+        assert_eq!(crate::pull_request_links::get(&conn, &key).unwrap(), None);
+        let pair = crate::pull_request_links::Pair {
+            base: "b".into(),
+            head: "h".into(),
+        };
+        crate::pull_request_links::record_opened(&mut conn, &key, &pair).unwrap();
+        // The table is STRICT: a number that is not an integer is refused.
+        assert!(
+            conn.execute(
+                "INSERT INTO pull_request_reviews VALUES ('u', 'p', 'x', '/r', 'b', 'h', NULL, NULL)",
+                [],
+            )
+            .is_err()
         );
     }
 }
