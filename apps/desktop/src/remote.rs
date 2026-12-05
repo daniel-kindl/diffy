@@ -51,7 +51,8 @@ fn dto(i: Instance) -> InstanceDto {
     }
 }
 
-fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
+/// Open the central database. The GitHub accounts use it too.
+pub(crate) fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
     diffy_storage::open(db).map_err(|e| e.to_string())
 }
 

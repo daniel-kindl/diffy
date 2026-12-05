@@ -73,7 +73,11 @@ fn dto(a: GithubAccount) -> AccountDto {
 #[derive(Default)]
 pub struct SignIn {
     generation: AtomicU64,
+    /// The lock also makes a cancel and the save of a token wait for each
+    /// other, so a cancel never says "nothing was stored" after a save.
     pending: Mutex<Option<Pending>>,
+    /// The generation whose token and account were saved.
+    saved: AtomicU64,
 }
 
 /// No `Debug`: the device code must not be printed by chance.
@@ -118,9 +122,7 @@ impl Clock for SystemClock {
     }
 }
 
-fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
-    diffy_storage::open(db).map_err(|e| e.to_string())
-}
+use crate::remote::connect;
 
 fn store_message(_: StoreError) -> String {
     STORE_MISSING.to_owned()
@@ -186,11 +188,22 @@ pub fn start_in(
 }
 
 /// Stop the sign-in that waits. Its poll loop stops within one slice.
-pub fn cancel_in(state: &SignIn) {
-    state.generation.fetch_add(1, Ordering::SeqCst);
-    if let Ok(mut p) = state.pending.lock() {
-        *p = None;
+/// It waits while a token is being saved. Then it says whether that sign-in
+/// had already finished, so the page tells the truth.
+pub fn cancel_in(state: &SignIn) -> CancelDto {
+    let mut pending = state.pending.lock().unwrap_or_else(|e| e.into_inner());
+    let current = state.generation.fetch_add(1, Ordering::SeqCst);
+    *pending = None;
+    CancelDto {
+        already_signed_in: current != 0 && state.saved.load(Ordering::SeqCst) == current,
     }
+}
+
+/// What a cancel did.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct CancelDto {
+    /// The sign-in had already finished: the account is saved and selected.
+    pub already_signed_in: bool,
 }
 
 /// Wait until `at`, in slices. `false` when the sign-in was cancelled.
@@ -250,11 +263,22 @@ pub fn finish_in(
             }
         };
         let user = who(transport, token.secret(), endpoints)?;
+        // Hold the lock from the check to the end of the save: a cancel then
+        // comes before the check (nothing is kept) or after the save.
+        let pending = state
+            .pending
+            .lock()
+            .map_err(|_| "the sign-in state is locked".to_owned())?;
         // Authorized, but the person cancelled meanwhile: keep nothing.
         if !state.is_current(mine) {
             return Err(CANCELLED.to_owned());
         }
-        keep(db, store, &user, token.secret())
+        let kept = keep(db, store, &user, token.secret());
+        if kept.is_ok() {
+            state.saved.store(mine, Ordering::SeqCst);
+        }
+        drop(pending);
+        kept
     })();
     state.clear(mine);
     result
@@ -303,11 +327,19 @@ fn keep(
     match saved {
         Ok(Some(row)) => Ok(dto(row)),
         Ok(None) | Err(_) => {
-            let _ = match &previous {
+            let undone = match &previous {
                 Some(old) => store.save(&key, old),
                 None => store.delete(&key),
             };
-            Err("the account could not be saved in the database. Nothing was stored".to_owned())
+            match undone {
+                Ok(()) => Err(
+                    "the account could not be saved in the database. Nothing was stored".to_owned(),
+                ),
+                Err(_) => Err(format!(
+                    "the account could not be saved in the database, and the credential store did not take back the new token. The entry {} can hold it: sign in again, or delete the entry in the credential store",
+                    key.as_str()
+                )),
+            }
         }
     }
 }
@@ -425,9 +457,13 @@ pub async fn finish_github_sign_in(
     .map_err(|_| "the sign-in stopped".to_owned())?
 }
 
+// A cancel waits while a token is being saved, so it runs on a blocking thread.
 #[tauri::command]
-pub fn cancel_github_sign_in(state: tauri::State<'_, SignIn>) {
-    cancel_in(&state);
+pub async fn cancel_github_sign_in(app: tauri::AppHandle) -> Result<CancelDto, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || cancel_in(&app.state::<SignIn>()))
+        .await
+        .map_err(|_| "the cancel stopped".to_owned())
 }
 
 #[tauri::command]
@@ -494,6 +530,9 @@ mod tests {
         format!(r#"{{"access_token":"{token}","token_type":"bearer","scope":"repo"}}"#)
     }
 
+    /// The token and the headers of one GET.
+    type Get = (String, Vec<(String, String)>);
+
     /// GitHub as a script: the code answer, then one answer per poll (the
     /// last one repeats), then the user answer.
     struct Fake {
@@ -501,6 +540,10 @@ mod tests {
         polls: Mutex<VecDeque<(u16, String)>>,
         user: (u16, String),
         calls: Mutex<Vec<String>>,
+        /// The token and the headers of each GET.
+        gets: Mutex<Vec<Get>>,
+        /// Runs inside each GET, for example a cancel.
+        on_get: Mutex<Option<Box<dyn Fn() + Send>>>,
     }
 
     impl Fake {
@@ -510,6 +553,8 @@ mod tests {
                 polls: Mutex::new(polls.iter().map(|(s, b)| (*s, b.to_string())).collect()),
                 user: (200, user.to_owned()),
                 calls: Mutex::new(Vec::new()),
+                gets: Mutex::new(Vec::new()),
+                on_get: Mutex::new(None),
             }
         }
 
@@ -523,8 +568,25 @@ mod tests {
     }
 
     impl Transport for Fake {
-        fn get(&self, url: &str, _token: &str) -> Result<Response, String> {
+        fn get(&self, _url: &str, _token: &str) -> Result<Response, String> {
+            Err("the GitHub calls must send their headers".into())
+        }
+
+        fn get_with_headers(
+            &self,
+            url: &str,
+            token: &str,
+            headers: &[(&str, &str)],
+        ) -> Result<Response, String> {
             self.calls.lock().unwrap().push(format!("GET {url}"));
+            let headers = headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            self.gets.lock().unwrap().push((token.to_owned(), headers));
+            if let Some(hook) = self.on_get.lock().unwrap().as_ref() {
+                hook();
+            }
             Ok(Response {
                 status: self.user.0,
                 body: self.user.1.clone(),
@@ -670,6 +732,12 @@ mod tests {
                 "GET https://api.test/user",
             ]
         );
+        // The user call sends the new token and the GitHub API headers.
+        let want: Vec<(String, String)> = diffy_providers::github_auth::api_headers()
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        assert_eq!(*fake.gets.lock().unwrap(), vec![(TOKEN.to_owned(), want)]);
         let entry =
             keyring_core::Entry::new_in_store(&backing, diffy_remote::SERVICE, "github:583231")
                 .unwrap();
@@ -915,6 +983,109 @@ mod tests {
         .join("\n");
         assert!(!text.contains(TOKEN) && !text.contains(DEVICE), "{text}");
         assert!(text.contains("WDJB-MJHT"));
+    }
+
+    /// The mock store, with a hook in each save and an optional failing delete.
+    struct Hooked {
+        inner: KeyringStore,
+        on_save: Mutex<Option<Box<dyn FnMut() + Send>>>,
+        broken_delete: bool,
+    }
+
+    impl Hooked {
+        fn new() -> Self {
+            Self {
+                inner: store().0,
+                on_save: Mutex::new(None),
+                broken_delete: false,
+            }
+        }
+    }
+
+    impl CredentialStore for Hooked {
+        fn save(&self, k: &CredentialKey, t: &str) -> Result<(), StoreError> {
+            if let Some(hook) = self.on_save.lock().unwrap().as_mut() {
+                hook();
+            }
+            self.inner.save(k, t)
+        }
+        fn load(&self, k: &CredentialKey) -> Result<Option<String>, StoreError> {
+            self.inner.load(k)
+        }
+        fn delete(&self, k: &CredentialKey) -> Result<(), StoreError> {
+            if self.broken_delete {
+                return Err(StoreError::Unavailable("locked".into()));
+            }
+            self.inner.delete(k)
+        }
+    }
+
+    #[test]
+    fn a_cancel_during_the_user_request_stores_nothing_and_says_so() {
+        let (_d, path) = db();
+        let s = Hooked::new();
+        let state = Arc::new(SignIn::default());
+        let fake = Fake::signs_in(TOKEN, &user(5, "ada"));
+        let outcome = Arc::new(Mutex::new(None));
+        let (st, out) = (Arc::clone(&state), Arc::clone(&outcome));
+        *fake.on_get.lock().unwrap() = Some(Box::new(move || {
+            *out.lock().unwrap() = Some(cancel_in(&st));
+        }));
+        let clock = FakeClock::default();
+        start_in(&state, &fake, &s, &clock, &endpoints()).unwrap();
+        let e = finish_in(&path, &state, &fake, &s, &clock, &endpoints()).unwrap_err();
+        assert_eq!(e, CANCELLED);
+        assert_eq!(
+            *outcome.lock().unwrap(),
+            Some(CancelDto {
+                already_signed_in: false
+            })
+        );
+        assert!(list_in(&path).unwrap().is_empty());
+        assert_eq!(s.load(&CredentialKey::github(5)).unwrap(), None);
+    }
+
+    #[test]
+    fn a_cancel_during_keep_waits_and_tells_the_truth() {
+        let (_d, path) = db();
+        let s = Hooked::new();
+        let state = Arc::new(SignIn::default());
+        let fake = Fake::signs_in(TOKEN, &user(5, "ada"));
+        let canceller = Arc::new(Mutex::new(None));
+        let (st, slot) = (Arc::clone(&state), Arc::clone(&canceller));
+        *s.on_save.lock().unwrap() = Some(Box::new(move || {
+            // The person presses Cancel while the token is being saved.
+            let st = Arc::clone(&st);
+            *slot.lock().unwrap() = Some(std::thread::spawn(move || cancel_in(&st)));
+            std::thread::sleep(Duration::from_millis(200));
+        }));
+        let clock = FakeClock::default();
+        start_in(&state, &fake, &s, &clock, &endpoints()).unwrap();
+        let result = finish_in(&path, &state, &fake, &s, &clock, &endpoints());
+        let said = canceller.lock().unwrap().take().unwrap().join().unwrap();
+        let stored = s.load(&CredentialKey::github(5)).unwrap().is_some();
+        let listed = !list_in(&path).unwrap().is_empty();
+        // What the cancel says must be what happened.
+        assert_eq!(said.already_signed_in, stored, "{result:?}");
+        assert_eq!(stored, listed);
+        assert!(said.already_signed_in, "the save that started finishes");
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn a_failed_rollback_says_that_the_token_may_stay() {
+        let (_d, path) = db();
+        let mut s = Hooked::new();
+        s.broken_delete = true;
+        let conn = diffy_storage::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER no_insert BEFORE INSERT ON github_accounts BEGIN SELECT RAISE(FAIL, 'read only'); END;",
+        )
+        .unwrap();
+        let e = sign_in(&path, &Fake::signs_in(TOKEN, &user(8, "bob")), &s).unwrap_err();
+        assert!(!e.contains("Nothing was stored"), "{e}");
+        assert!(e.contains("github:8"), "{e}");
+        assert!(!e.contains(TOKEN), "{e}");
     }
 
     #[test]
