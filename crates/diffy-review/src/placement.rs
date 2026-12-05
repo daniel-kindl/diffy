@@ -5,7 +5,7 @@
 //! is at its lines: the head side on the head, the base side on the base. The
 //! base of a pull request comparison is the merge base, as in the three-dot
 //! diff of GitHub, so its base side is the open base. A discussion on another
-//! commit is moved to the open head with the M0 mapping of the findings (Q45)
+//! commit is moved to the open head with the M3 mapping of the findings (Q45)
 //! when it can be, and listed with the reason when it cannot. An outdated
 //! discussion is never placed. Nothing here reads a file: the caller gives a
 //! reader.
@@ -24,6 +24,9 @@ pub enum ThreadSide {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position<'a> {
     pub path: &'a str,
+    /// The path of the file on the base side of the open comparison: the old
+    /// path of a renamed file, otherwise `path`.
+    pub base_path: &'a str,
     /// The commit of the lines.
     pub commit: &'a str,
     pub side: ThreadSide,
@@ -49,6 +52,8 @@ pub enum Unplaced {
     CommitMissing,
     /// The file is not in the commit.
     FileMissing,
+    /// The base side of the open comparison has no file under this path.
+    NotOnBase,
     /// The lines changed after the commit of the discussion.
     LinesChanged,
     /// The lines are past the end of the file.
@@ -111,17 +116,19 @@ fn place_or_reason(
     let Some(lines) = position.lines.clone() else {
         // On the whole file: the file must be on a side of the comparison.
         let on_head = file(read, open.head, position.path);
-        if on_head.is_ok() || file(read, open.base, position.path).is_ok() {
+        if on_head.is_ok() || file(read, open.base, position.base_path).is_ok() {
             return Ok(Placement::File);
         }
         return Err(on_head.err().unwrap_or(Unplaced::FileMissing));
     };
     if position.commit == open.head {
-        let commit = match position.side {
-            ThreadSide::Head => open.head,
-            ThreadSide::Base => open.base,
+        let content = match position.side {
+            ThreadSide::Head => file(read, open.head, position.path)?,
+            ThreadSide::Base => match file(read, open.base, position.base_path) {
+                Err(Unplaced::FileMissing) => return Err(Unplaced::NotOnBase),
+                other => other?,
+            },
         };
-        let content = file(read, commit, position.path)?;
         return if within(&content, &lines) {
             Ok(Placement::Lines {
                 side: position.side,
@@ -209,6 +216,7 @@ mod tests {
     fn at(commit: &'static str, side: ThreadSide, lines: Range<u32>) -> Position<'static> {
         Position {
             path: "a.rs",
+            base_path: "a.rs",
             commit,
             side,
             lines: Some(lines),
@@ -302,6 +310,7 @@ mod tests {
         );
         let mut p = at("head", ThreadSide::Head, 0..1);
         p.path = "missing.rs";
+        p.base_path = "missing.rs";
         assert_eq!(repo().place(&p), Placement::Listed(Unplaced::FileMissing));
         // The file is in the old commit and not at the open head.
         let r = Repo::new(&[("old", "a.rs", BASE)]);
@@ -330,6 +339,7 @@ mod tests {
         assert_eq!(r.place(&p), Placement::File);
         // A file on no side is listed.
         p.path = "missing.rs";
+        p.base_path = "missing.rs";
         assert_eq!(repo().place(&p), Placement::Listed(Unplaced::FileMissing));
         let none = place(&p, OPEN, &|_, _| Err(NoCommit));
         assert_eq!(none, Placement::Listed(Unplaced::CommitMissing));
@@ -350,6 +360,55 @@ mod tests {
         assert_eq!(
             r.place(&at("old", ThreadSide::Head, 1..2)),
             Placement::Listed(Unplaced::PastEnd)
+        );
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    fn read(commit: &str, path: &str) -> Result<Option<Vec<u8>>, NoCommit> {
+        Ok(match (commit, path) {
+            ("base", "old.rs") => Some(b"one\ntwo\n".to_vec()),
+            ("head", "new.rs") => Some(b"one\ntwo\nthree\n".to_vec()),
+            _ => None,
+        })
+    }
+
+    fn base_side(base_path: &'static str) -> Position<'static> {
+        Position {
+            path: "new.rs",
+            base_path,
+            commit: "head",
+            side: ThreadSide::Base,
+            lines: Some(1..2),
+            outdated: false,
+        }
+    }
+
+    const OPEN: OpenPair<'static> = OpenPair {
+        base: "base",
+        head: "head",
+    };
+
+    #[test]
+    fn a_base_side_thread_on_a_renamed_file_reads_the_old_path() {
+        assert_eq!(
+            place(&base_side("old.rs"), OPEN, &read),
+            Placement::Lines {
+                side: ThreadSide::Base,
+                lines: 1..2,
+                moved: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_base_side_thread_with_no_base_file_says_so() {
+        assert_eq!(
+            place(&base_side("new.rs"), OPEN, &read),
+            Placement::Listed(Unplaced::NotOnBase)
         );
     }
 }

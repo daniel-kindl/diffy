@@ -43,6 +43,8 @@ pub struct OpenComparison {
     pub root: PathBuf,
     pub base: String,
     pub head: String,
+    /// The old path of each renamed file, by its new path.
+    pub renamed_from: HashMap<String, String>,
 }
 
 /// One comment, as the page shows it: plain text.
@@ -195,6 +197,9 @@ fn reason_text(reason: Unplaced, commit: &str, line: Option<u32>) -> String {
             "the commit {c} of this discussion is not in the open repository: fetch it to see the lines"
         ),
         Unplaced::FileMissing => format!("the file is not in commit {c}"),
+        Unplaced::NotOnBase => {
+            "the base side of this comparison has no file under this path".to_owned()
+        }
         Unplaced::LinesChanged => format!("the lines changed after commit {c}"),
         Unplaced::PastEnd => "the lines are past the end of the file".to_owned(),
         Unplaced::BaseOfAnotherCommit => {
@@ -220,6 +225,7 @@ fn dto(t: &GithubThread, open: &OpenComparison, repo: Option<&diffy_git::Repo>) 
     };
     let position = Position {
         path: &d.path,
+        base_path: open.renamed_from.get(&d.path).unwrap_or(&d.path),
         commit: &d.revision.head,
         side,
         lines: d.lines.clone(),
@@ -386,6 +392,7 @@ fn open_comparison(app: &tauri::AppHandle) -> Result<OpenComparison, String> {
         root: r.root.clone(),
         base: revisions.base.clone(),
         head: revisions.head.clone(),
+        renamed_from: revisions.renamed_from.clone(),
     })
 }
 
@@ -1026,6 +1033,7 @@ pub(crate) mod tests {
                 root: p,
                 base: root,
                 head,
+                renamed_from: HashMap::new(),
             },
             old,
             target,
@@ -1822,5 +1830,26 @@ pub(crate) mod tests {
         let r = send_reply(&w, &last, &g, &reply(ROOT, "x")).unwrap();
         assert_eq!(r.outcome, "done");
         assert_eq!(posts(&g, REPLIES).len(), 1);
+    }
+
+    #[test]
+    fn a_base_side_thread_on_a_renamed_file_uses_the_old_path() {
+        let mut w = world();
+        let mut g = github(&w, &[]);
+        g.gets[0].1 = Some((200, comments(&w).replace("src/b.rs", "src/bb.rs")));
+        // Without the rename the base has no such path, and the reason says so.
+        let (d, _) = load(&w, &g).unwrap();
+        let left = find(&d, "PRRC_kwDOAleft20");
+        assert_eq!(left.placement, "listed");
+        assert_eq!(
+            left.reason.as_deref(),
+            Some("the base side of this comparison has no file under this path")
+        );
+        w.open
+            .renamed_from
+            .insert("src/bb.rs".into(), "src/b.rs".into());
+        let (d, _) = load(&w, &g).unwrap();
+        let left = find(&d, "PRRC_kwDOAleft20");
+        assert_eq!((left.placement, left.side), ("lines", Some("base")));
     }
 }
