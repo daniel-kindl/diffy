@@ -16,6 +16,19 @@ import {
   reviewInput,
   reviewStatusAfter,
   summarize,
+  describeGithubAction,
+  describeGithubResult,
+  describePlacement,
+  eventChoices,
+  githubPublishInput,
+  needsTwoPresses,
+  ownNote,
+  publishButtonLabel,
+  summarizeGithub,
+  type GithubFinding,
+  type GithubPreview,
+  type GithubPublishResult,
+  type GithubResultItem,
   type Preview,
   type PreviewFinding,
 } from "./publish";
@@ -202,5 +215,142 @@ describe("review actions", () => {
     );
     expect(reviewStatusAfter("approve", r("failed"), "pending")).toBe("pending");
     expect(reviewStatusAfter("approve", r("token_refused"), "pending")).toBe("pending");
+  });
+});
+
+const gf = (id: number, over: Partial<GithubFinding> = {}): GithubFinding => ({
+  id,
+  path: "src/a.rs",
+  start_line: 2,
+  end_line: 3,
+  severity: "major",
+  category: "correctness",
+  notes: "n",
+  digest: `d${id}`,
+  place: "inline",
+  place_text: "inline comment on the head side, lines 2 to 3",
+  carried: false,
+  outdated: false,
+  ...over,
+});
+const gp: GithubPreview = {
+  account: "octocat",
+  target: "github.com/octo-org/app #5",
+  url: "https://github.com",
+  project: "octo-org/app",
+  number: 5,
+  head: "a".repeat(40),
+  short_head: "aaaaaaaaaaaa",
+  own_pull_request: false,
+  events: ["comment", "request_changes", "approve"],
+  findings: [
+    gf(1),
+    gf(2, {
+      place: "body",
+      place_text: "in the review body: its lines are not in the diff that GitHub shows",
+    }),
+  ],
+  resolved_skipped: 0,
+};
+
+describe("GitHub review text", () => {
+  it("says the account, the pull request, the head, the event and the count", () => {
+    expect(describeGithubAction(gp, null, 2)).toBe(
+      "As octocat on github.com/octo-org/app #5 at commit aaaaaaaaaaaa: choose an event. 2 findings.",
+    );
+    expect(describeGithubAction(gp, "request_changes", 2)).toBe(
+      "As octocat on github.com/octo-org/app #5 at commit aaaaaaaaaaaa: Request changes with 2 findings.",
+    );
+    expect(describeGithubAction(gp, "comment", 1)).toBe(
+      "As octocat on github.com/octo-org/app #5 at commit aaaaaaaaaaaa: Comment with 1 finding.",
+    );
+  });
+
+  it("offers the events that Rust gives, and none is chosen", () => {
+    expect(eventChoices(gp)).toEqual([
+      { event: "comment", label: "Comment" },
+      { event: "request_changes", label: "Request changes" },
+      { event: "approve", label: "Approve" },
+    ]);
+    const own = { ...gp, own_pull_request: true, events: ["comment"] };
+    expect(eventChoices(own)).toEqual([{ event: "comment", label: "Comment" }]);
+    expect(ownNote(own)).toBe(
+      "This is your own pull request: GitHub lets you comment, not approve or request changes.",
+    );
+    expect(ownNote(gp)).toBeNull();
+    // An event that the page does not know is not offered.
+    expect(eventChoices({ ...gp, events: ["comment", "dismiss"] })).toHaveLength(1);
+  });
+
+  it("says where each finding goes", () => {
+    expect(describePlacement(gf(1))).toBe(
+      "src/a.rs lines 2 to 3, major, correctness: inline comment on the head side, lines 2 to 3",
+    );
+    expect(describePlacement(gf(3, { start_line: 4, end_line: 4, path: "<b>x</b>" }))).toContain(
+      "<b>x</b> line 4,",
+    );
+  });
+
+  it("names the provider in the note of a carried finding", () => {
+    expect(carriedNote(f(2, { carried: true }), "GitHub")).toBe(
+      "From earlier commits. It can already be on GitHub.",
+    );
+    expect(checkedAtFirst(gf(1, { carried: true }))).toBe(false);
+  });
+
+  it("builds the request with the event, the head and the account of the preview", () => {
+    expect(githubPublishInput(gp, "approve", new Set([2]))).toEqual({
+      url: "https://github.com",
+      project: "octo-org/app",
+      number: 5,
+      event: "approve",
+      head: "a".repeat(40),
+      account: "octocat",
+      findings: [{ id: 2, digest: "d2" }],
+    });
+  });
+
+  it("asks for a second press for Approve and Request changes only", () => {
+    expect(publishButtonLabel(null, false)).toBe("Publish");
+    expect(publishButtonLabel("comment", false)).toBe("Publish");
+    expect(publishButtonLabel("approve", false)).toBe("Publish");
+    expect(publishButtonLabel("approve", true)).toBe("Press again to approve");
+    expect(publishButtonLabel("request_changes", true)).toBe("Press again to request changes");
+    expect(needsTwoPresses("comment")).toBe(false);
+    expect(needsTwoPresses("approve")).toBe(true);
+    expect(needsTwoPresses("request_changes")).toBe(true);
+  });
+
+  it("says each result and the summary", () => {
+    const r = (id: number, status: string, reason: string | null = null): GithubResultItem => ({
+      id,
+      status,
+      review_id: status === "published" || status === "already" ? "80" : null,
+      reason,
+    });
+    expect(describeGithubResult(r(1, "published"))).toBe("Finding 1: published.");
+    expect(describeGithubResult(r(1, "already"))).toBe(
+      "Finding 1: on GitHub already. It was not sent again.",
+    );
+    expect(describeGithubResult(r(1, "unknown", "no answer"))).toBe(
+      "Finding 1: unknown, no answer.",
+    );
+    expect(describeGithubResult(r(1, "failed", "x"))).toBe("Finding 1: not published, x.");
+    expect(describeGithubResult(r(1, "unsupported", "too long"))).toBe(
+      "Finding 1: not published, too long.",
+    );
+    const d = (results: GithubResultItem[], over: Partial<GithubPublishResult> = {}) => ({
+      results,
+      sent: true,
+      signed_out: false,
+      ...over,
+    });
+    expect(summarizeGithub(d([r(1, "published"), r(2, "already")]))).toBe("2 of 2 are on GitHub.");
+    expect(summarizeGithub(d([r(1, "unknown")]))).toBe(
+      "0 of 1 are on GitHub. The result of 1 is unknown: publish again and Diffy checks first.",
+    );
+    expect(summarizeGithub(d([r(1, "failed")], { signed_out: true }))).toBe(
+      "GitHub did not accept the token: sign in to GitHub again in Servers. 0 of 1 are on GitHub.",
+    );
   });
 });
