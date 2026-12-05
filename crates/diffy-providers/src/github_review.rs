@@ -1014,6 +1014,48 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_carriage_return_in_a_note_is_a_line_end_in_a_comment_and_a_section() {
+        // CommonMark ends a line at a lone CR, and Rust `lines()` does not.
+        // So this note opens a code block after its first line.
+        for (id, lines) in [(7, 2..3), (8, 19..20)] {
+            let mut f = finding(id, HEAD, lines);
+            f.notes = "a\r```\rcode".into();
+            let built = review_request(HEAD, Event::Comment, &[chosen(&f)], ATTEMPT);
+            assert!(built.sent.is_empty(), "{id}: {:?}", built.request);
+            assert!(
+                built.unsupported[0].1.contains("code block"),
+                "{:?}",
+                built.unsupported
+            );
+        }
+        // A closed block with CR and CRLF line ends goes, with LF line ends
+        // only, and its marker is found once.
+        let mut inline = finding(9, HEAD, 2..3);
+        inline.notes = "a\r```\rcode\r\n```\rb".into();
+        let mut section = inline.clone();
+        section.id = FindingId(10);
+        section.anchor.lines = 19..20;
+        let built = review_request(
+            HEAD,
+            Event::Comment,
+            &[chosen(&inline), chosen(&section)],
+            ATTEMPT,
+        );
+        assert_eq!(built.sent, [9, 10], "{:?}", built.unsupported);
+        let text = built.request.to_string();
+        assert!(!text.contains("\\r"), "{text}");
+        assert!(
+            built.request["comments"][0]["body"]
+                .as_str()
+                .unwrap()
+                .starts_with("**major** correctness: a\n```\ncode\n```\nb\n\n"),
+            "{:?}",
+            built.request
+        );
+        assert!(unmarked(&built.request, &built.sent, ATTEMPT).is_empty());
+    }
+
+    #[test]
     fn every_sent_marker_is_found_once_in_the_request() {
         let notes = [
             "```suggestion\nx\n```",
