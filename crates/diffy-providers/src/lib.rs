@@ -5,6 +5,7 @@
 pub mod credentials;
 pub mod github;
 pub mod github_auth;
+pub mod github_pulls;
 pub mod onedev;
 pub mod onedev_publish;
 pub mod onedev_review;
