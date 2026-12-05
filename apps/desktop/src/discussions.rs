@@ -1869,9 +1869,14 @@ pub(crate) mod tests {
         let mut stale = last.clone();
         stale.head = w.old.clone();
         let kept = Discussions::default();
+        // A first read finishes and is kept.
+        let first = kept.start();
+        assert!(kept.finish(first, last.clone()));
+        assert_eq!(kept.last(), Some(last.clone()));
         let older = kept.start();
         let newer = kept.start();
-        // No read is kept while a read runs, so a write is refused.
+        // A read that starts drops the kept read, so a write while it runs
+        // is refused.
         assert_eq!(kept.last(), None);
         let e = reply_in(
             &w.db,
