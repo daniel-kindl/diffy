@@ -22,7 +22,7 @@ The workspace had no TLS stack. Tauri brings `reqwest` with no TLS feature.
 
 - `diffy-remote` is the only crate with these dependencies. It implements the `Transport` and `CredentialStore` traits of `diffy-providers`.
 - HTTP: `ureq` 3 with the `platform-verifier` feature and `rustls` with the `ring` provider. The code selects the OS trust store. The `rustls` feature of ureq is not used. It compiles the bundled web roots. Their license, CDLA-Permissive-2.0, is new to the dependency graph. The transport follows no redirect, so a token does not leave its host.
-- Tokens: `keyring-core` 1 with `zbus-secret-service-keyring-store` on Linux, `apple-native-keyring-store` on macOS and `windows-native-keyring-store` on Windows. The entry is the service `diffy` and the instance URL. This differs from the owner record on issue 147, which named `keyring` 4. `keyring` 4 is a wrapper of these crates, so the licenses and the stores are the same.
+- Tokens: `keyring-core` 1 with `zbus-secret-service-keyring-store` on Linux, `apple-native-keyring-store` on macOS and `windows-native-keyring-store` on Windows. The entry is the service `diffy` and a key. The key of a OneDev server is its instance URL. The key of a GitHub account is `github:<user ID>`, with the numeric user ID (issue 142). An instance URL starts with `https://` or `http://`, so the two kinds of keys cannot be the same. This differs from the owner record on issue 147, which named `keyring` 4. `keyring` 4 is a wrapper of these crates, so the licenses and the stores are the same.
 
 ## Consequences
 

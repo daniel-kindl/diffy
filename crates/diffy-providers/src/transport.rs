@@ -1,0 +1,66 @@
+//! The HTTP calls that the rules need, behind a trait. The rules are tested
+//! with a fake; `diffy-remote` has the real transport.
+
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+/// An HTTP GET with the token. HTTPS checks the certificate against the OS
+/// trust store, and an implementation has no option to skip the check. An
+/// error string must not contain the token.
+pub trait Transport {
+    fn get(&self, url: &str, token: &str) -> Result<Response, String>;
+
+    /// A GET with the token and these headers in place of
+    /// `Accept: application/json`. A fake that only has [`Transport::get`]
+    /// answers it with `get`.
+    fn get_with_headers(
+        &self,
+        url: &str,
+        token: &str,
+        _headers: &[(&str, &str)],
+    ) -> Result<Response, String> {
+        self.get(url, token)
+    }
+
+    /// An HTTP POST of a JSON body with the token: a write to the server. The
+    /// default cannot send, so a transport that only reads (a test fake, or
+    /// code that was never given the right to write) cannot publish by chance.
+    fn post_json(&self, _url: &str, _token: &str, _body: &str) -> Result<Response, String> {
+        Err("this transport cannot write to a server".into())
+    }
+
+    /// An HTTP POST of form fields with no token, that asks for JSON. The
+    /// GitHub device flow uses it. An error string must not contain a field
+    /// value. The default cannot send.
+    fn post_form(&self, _url: &str, _fields: &[(&str, &str)]) -> Result<Response, String> {
+        Err("this transport cannot send a form".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ReadOnly;
+
+    impl Transport for ReadOnly {
+        fn get(&self, _: &str, token: &str) -> Result<Response, String> {
+            Ok(Response {
+                status: 200,
+                body: token.len().to_string(),
+            })
+        }
+    }
+
+    #[test]
+    fn the_defaults_read_with_get_and_never_send() {
+        let r = ReadOnly
+            .get_with_headers("u", "tok", &[("Accept", "x")])
+            .unwrap();
+        assert_eq!((r.status, r.body.as_str()), (200, "3"));
+        assert!(ReadOnly.post_form("u", &[("a", "b")]).is_err());
+        assert!(ReadOnly.post_json("u", "t", "{}").is_err());
+    }
+}

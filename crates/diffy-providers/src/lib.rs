@@ -2,10 +2,12 @@
 //! publications. A provider adapter implements [`Provider`]. Nothing here
 //! names GitHub or OneDev, and nothing here holds a credential.
 
+pub mod credentials;
 pub mod github;
 pub mod onedev;
 pub mod onedev_publish;
 pub mod onedev_review;
+pub mod transport;
 
 use diffy_review::Finding;
 

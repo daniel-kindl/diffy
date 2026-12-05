@@ -137,39 +137,15 @@ impl InstanceUrl {
     pub fn api_path(&self, path: &str) -> String {
         self.api(path)
     }
-}
 
-pub struct Response {
-    pub status: u16,
-    pub body: String,
-}
-
-/// An HTTP GET with the token. HTTPS checks the certificate against the OS
-/// trust store, and an implementation has no option to skip the check. An
-/// error string must not contain the token.
-pub trait Transport {
-    fn get(&self, url: &str, token: &str) -> Result<Response, String>;
-
-    /// An HTTP POST of a JSON body with the token: a write to the server. The
-    /// default cannot send, so a transport that only reads (a test fake, or
-    /// code that was never given the right to write) cannot publish by chance.
-    fn post_json(&self, _url: &str, _token: &str, _body: &str) -> Result<Response, String> {
-        Err("this transport cannot write to a server".into())
+    /// The entry of this instance in the credential store: the URL itself.
+    pub fn key(&self) -> CredentialKey {
+        CredentialKey::instance(&self.0)
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum StoreError {
-    /// The credential store is not available (spec section 13).
-    Unavailable(String),
-}
-
-/// The OS credential store. The key is the instance URL.
-pub trait CredentialStore {
-    fn save(&self, instance: &InstanceUrl, token: &str) -> Result<(), StoreError>;
-    fn load(&self, instance: &InstanceUrl) -> Result<Option<String>, StoreError>;
-    fn delete(&self, instance: &InstanceUrl) -> Result<(), StoreError>;
-}
+pub use crate::credentials::{CredentialKey, CredentialStore, StoreError};
+pub use crate::transport::{Response, Transport};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -253,7 +229,9 @@ impl Accounts {
         }
         let me: Me = serde_json::from_str(&me.body)
             .map_err(|_| AddError::Unavailable("the user answer is not JSON".into()))?;
-        store.save(&instance, token).map_err(AddError::Store)?;
+        store
+            .save(&instance.key(), token)
+            .map_err(AddError::Store)?;
         let account = Account {
             instance: instance.clone(),
             version,
@@ -277,7 +255,7 @@ impl Accounts {
         instance: &InstanceUrl,
         store: &dyn CredentialStore,
     ) -> Result<(), StoreError> {
-        store.delete(instance)?;
+        store.delete(&instance.key())?;
         self.list.remove(instance);
         Ok(())
     }
@@ -827,22 +805,22 @@ mod tests {
 
     #[derive(Default)]
     struct Mem {
-        map: RefCell<BTreeMap<InstanceUrl, String>>,
+        map: RefCell<BTreeMap<CredentialKey, String>>,
         broken: bool,
     }
 
     impl CredentialStore for Mem {
-        fn save(&self, i: &InstanceUrl, t: &str) -> Result<(), StoreError> {
+        fn save(&self, i: &CredentialKey, t: &str) -> Result<(), StoreError> {
             if self.broken {
                 return Err(StoreError::Unavailable("no keyring".into()));
             }
             self.map.borrow_mut().insert(i.clone(), t.into());
             Ok(())
         }
-        fn load(&self, i: &InstanceUrl) -> Result<Option<String>, StoreError> {
+        fn load(&self, i: &CredentialKey) -> Result<Option<String>, StoreError> {
             Ok(self.map.borrow().get(i).cloned())
         }
-        fn delete(&self, i: &InstanceUrl) -> Result<(), StoreError> {
+        fn delete(&self, i: &CredentialKey) -> Result<(), StoreError> {
             self.map.borrow_mut().remove(i);
             Ok(())
         }
@@ -938,7 +916,7 @@ mod tests {
         assert_eq!(r.unwrap_err(), AddError::Unauthorized);
         assert_eq!(accounts.list()[0].status, Status::SignedOut);
         let key = InstanceUrl::parse("https://h").unwrap();
-        assert_eq!(s.load(&key).unwrap().as_deref(), Some("good"));
+        assert_eq!(s.load(&key.key()).unwrap().as_deref(), Some("good"));
     }
 
     #[test]
@@ -959,7 +937,7 @@ mod tests {
             ]
         );
         let key = InstanceUrl::parse("https://h.example").unwrap();
-        assert_eq!(s.load(&key).unwrap().as_deref(), Some("tok"));
+        assert_eq!(s.load(&key.key()).unwrap().as_deref(), Some("tok"));
     }
 
     #[test]
@@ -1012,7 +990,7 @@ mod tests {
         accounts.add("https://b", "3", false, &t, &s).unwrap();
         assert_eq!(accounts.list().len(), 2);
         let a = InstanceUrl::parse("https://a").unwrap();
-        assert_eq!(s.load(&a).unwrap().as_deref(), Some("2"));
+        assert_eq!(s.load(&a.key()).unwrap().as_deref(), Some("2"));
     }
 
     #[test]
@@ -1024,7 +1002,7 @@ mod tests {
         accounts.mark_unauthorized(&a);
         assert_eq!(accounts.list()[0].status, Status::SignedOut);
         accounts.remove(&a, &s).unwrap();
-        assert!(accounts.list().is_empty() && s.load(&a).unwrap().is_none());
+        assert!(accounts.list().is_empty() && s.load(&a.key()).unwrap().is_none());
     }
 
     #[test]
