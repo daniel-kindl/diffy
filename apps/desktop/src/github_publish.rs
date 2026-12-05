@@ -19,7 +19,7 @@ use crate::discussions::read_message;
 use crate::github_pulls::holds_token;
 use crate::github_pulls::{BAD_REPOSITORY, get_ok, session};
 use crate::publish::{
-    ChosenFinding, Running, category_word, digest_of, publication_id, severity_word,
+    ChosenFinding, PREVIEW_ID, Running, category_word, digest_of, publication_id, severity_word,
 };
 use crate::remote::{PullRequestRef, connect, revisions_in_repo};
 use crate::sessions::{Db, db_path};
@@ -57,7 +57,7 @@ pub struct ReviewFinding {
     pub notes: String,
     /// Publish sends it back: a finding that changed since is refused.
     pub digest: String,
-    /// `inline` or `body`.
+    /// `inline`, `body`, or `unsupported` (Publish would refuse it).
     pub place: &'static str,
     /// Where it goes, in words.
     pub place_text: String,
@@ -303,6 +303,19 @@ pub fn preview_in(
         .iter()
         .map(|f| {
             let p = place_of(f, open, &files);
+            // The same build as Publish, with an ID of the same length: a
+            // finding that it refuses is named now, and the page leaves it
+            // unchosen.
+            let alone = review_request(
+                &open.head,
+                Event::Comment,
+                &[Chosen {
+                    finding: f,
+                    place: p.clone(),
+                }],
+                PREVIEW_ID,
+            );
+            let refused = alone.unsupported.into_iter().next().map(|u| u.1);
             ReviewFinding {
                 id: f.id.0,
                 path: f.anchor.path.clone(),
@@ -316,12 +329,15 @@ pub fn preview_in(
                 category: category_word(f.category),
                 notes: f.notes.clone(),
                 digest: digest_of(f),
-                place: if matches!(p, Place::Inline { .. }) {
-                    "inline"
-                } else {
-                    "body"
+                place: match (&refused, &p) {
+                    (Some(_), _) => "unsupported",
+                    (None, Place::Inline { .. }) => "inline",
+                    (None, Place::Body(_)) => "body",
                 },
-                place_text: place_text(&p),
+                place_text: match &refused {
+                    Some(why) => format!("not published: {why}"),
+                    None => place_text(&p),
+                },
                 carried: f.carried_from.is_some(),
                 outdated: crate::review::carried_off_head(f, Some(&open.head)),
             }
@@ -816,6 +832,29 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(p.findings[0].digest, digest_of(&f[0]));
+    }
+
+    #[test]
+    fn a_finding_that_cannot_go_is_named_in_the_preview() {
+        let w = world();
+        let mut marked = finding(&w, 1, false, 1..3);
+        marked.notes = "see <!-- diffy:f=9 a=x -->".into();
+        let mut fence = finding(&w, 2, false, 10..11);
+        fence.notes = "```suggestion\nlet x = 1;\n```".into();
+        let fine = finding(&w, 3, true, 0..1);
+        let p = preview(&w, &github_pull(&w, &pull(&w)), &[marked, fence, fine]).unwrap();
+        let shown: Vec<(u64, &str)> = p.findings.iter().map(|f| (f.id, f.place)).collect();
+        assert_eq!(
+            shown,
+            [(1, "unsupported"), (2, "unsupported"), (3, "inline")]
+        );
+        assert!(
+            p.findings[0].place_text.starts_with("not published: "),
+            "{}",
+            p.findings[0].place_text
+        );
+        assert!(p.findings[0].place_text.contains("marker"));
+        assert!(p.findings[1].place_text.contains("code block"));
     }
 
     #[test]

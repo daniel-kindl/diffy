@@ -87,6 +87,7 @@ import {
   describeGithubResult,
   describePlacement,
   eventChoices,
+  githubCheckedAtFirst,
   githubPublishInput,
   needsTwoPresses,
   ownNote,
@@ -2862,7 +2863,7 @@ function renderGithubPreview(p: GithubPreview): void {
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = String(f.id);
-      box.checked = checkedAtFirst(f);
+      box.checked = githubCheckedAtFirst(f);
       box.addEventListener("change", githubChoiceChanged);
       label.append(box, ` ${describePlacement(f)}`);
       const note = carriedNote(f, "GitHub");

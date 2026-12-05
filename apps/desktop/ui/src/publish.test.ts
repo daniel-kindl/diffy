@@ -20,6 +20,7 @@ import {
   describeGithubResult,
   describePlacement,
   eventChoices,
+  githubCheckedAtFirst,
   githubPublishInput,
   needsTwoPresses,
   ownNote,
@@ -289,6 +290,17 @@ describe("GitHub review text", () => {
     expect(describePlacement(gf(3, { start_line: 4, end_line: 4, path: "<b>x</b>" }))).toContain(
       "<b>x</b> line 4,",
     );
+  });
+
+  it("leaves a finding that Rust would refuse unchecked, and names why", () => {
+    const refused = gf(4, {
+      place: "unsupported",
+      place_text: "not published: the note holds a Diffy marker",
+    });
+    expect(githubCheckedAtFirst(refused)).toBe(false);
+    expect(githubCheckedAtFirst(gf(1))).toBe(true);
+    expect(githubCheckedAtFirst(gf(5, { carried: true }))).toBe(false);
+    expect(describePlacement(refused)).toContain(": not published: the note holds a Diffy marker");
   });
 
   it("names the provider in the note of a carried finding", () => {

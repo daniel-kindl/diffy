@@ -100,7 +100,7 @@ fn new_publication_id() -> String {
 /// What the preview uses where it needs a publication ID: it writes nothing and
 /// stores no ID, and this has the length of one, which decides whether a long
 /// text fits as an inline comment.
-const PREVIEW_ID: &str = "r000000000000000000000000";
+pub(crate) const PREVIEW_ID: &str = "r000000000000000000000000";
 
 /// The stored publication ID of this review on this pull request, made now if
 /// there is none. It is stored before anything is sent, so a call that dies in

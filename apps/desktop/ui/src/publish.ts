@@ -235,8 +235,8 @@ export interface GithubFinding {
   category: string;
   notes: string;
   digest: string;
-  /** `inline` or `body`. */
-  place: "inline" | "body" | string;
+  /** `inline`, `body`, or `unsupported`: Rust would refuse it. */
+  place: "inline" | "body" | "unsupported" | string;
   /** Where it goes, in words from Rust. */
   place_text: string;
   carried: boolean;
@@ -316,6 +316,13 @@ export function describeGithubAction(
   const who = `As ${p.account} on ${p.target} at commit ${p.short_head}`;
   if (event === null) return `${who}: choose an event. ${count(chosen)}.`;
   return `${who}: ${EVENT_LABEL[event]} with ${count(chosen)}.`;
+}
+
+/** Whether a GitHub finding is chosen when the dialog opens. A carried
+ * finding is not (see checkedAtFirst), and a finding that Rust would refuse is
+ * not: place_text says why. */
+export function githubCheckedAtFirst(f: GithubFinding): boolean {
+  return checkedAtFirst(f) && f.place !== "unsupported";
 }
 
 /** Where one finding goes, as text (it is shown as text, never markup). */
