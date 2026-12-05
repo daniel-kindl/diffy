@@ -128,13 +128,18 @@ fn finish(
         if guard.as_ref().map(|r| r.review_key) != Some(key) {
             return Err(changed());
         }
-        let counts = crate::review::apply_carry(&prepared.new, prepared.carry)?;
-        // The link of the pull request: the old pair was open, and the new pair
-        // is open now. A link from before Q94 gets the old pair first.
-        let db = review_db(&prepared.new)?;
-        record(db, &prepared.link, &prepared.old_pair)?;
-        record(db, &prepared.link, &open_pair(&prepared.new)?)?;
-        counts
+        // The link of the pull request (Q94), before any review is written: a
+        // link that cannot be saved stops the action with nothing written. The
+        // old pair is recorded first, so its review becomes the reviewed pair.
+        // When the carry or the switch fails after this, the link names a pair
+        // that is not open. That is safe: the next Open or Check records the
+        // open pair again, and a retry here records both pairs again.
+        record_pairs(
+            review_db(&prepared.new)?,
+            &prepared.link,
+            &[&prepared.old_pair, &open_pair(&prepared.new)?],
+        )?;
+        crate::review::apply_carry(&prepared.new, prepared.carry)?
     };
     let Some(revisions) = prepared.new.revisions.clone() else {
         return Err(changed());
@@ -199,6 +204,15 @@ fn record(db: &Path, key: &PullRequestKey, pair: &Pair) -> Result<links::Link, S
     links::record_opened(&mut conn, key, pair).map_err(|e| e.to_string())
 }
 
+/// Record that each pair of `pairs` was opened, in this order, with one connection.
+fn record_pairs(db: &Path, key: &PullRequestKey, pairs: &[&Pair]) -> Result<(), String> {
+    let mut conn = diffy_storage::open(db).map_err(|e| e.to_string())?;
+    for pair in pairs {
+        links::record_opened(&mut conn, key, pair).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// The pair of the pull request now, as the server and the repository say.
 fn server_pair(
     db: &Path,
@@ -219,6 +233,12 @@ fn server_pair(
 /// offer to carry the findings of its last review, if any. When the server is
 /// at other commits, it records nothing and offers nothing. It reads the reviews
 /// and writes only the link.
+///
+/// The pair is recorded only after the server confirms it. The page names only
+/// the pull request, not its commits, so the server read keeps a wrong request
+/// from linking a pair that is not the pull request's. The cost: when this read
+/// fails, the open pair stays unrecorded until the next Open, Check, Carry
+/// findings or Open new commits of that pull request.
 pub fn carry_offer_in(
     repository: &Mutex<Option<RepoState>>,
     db: &Path,
@@ -257,7 +277,9 @@ pub fn carry_last_review_in(
     finish_last(repository, prepared)
 }
 
-/// What `prepare_last` read with no lock held.
+/// What `prepare_last` read with no lock held. `prepare_last` and `finish_last`
+/// have the shape of `prepare` and `finish` of Open new commits: read with no
+/// lock, then check and write under the repository lock.
 struct PreparedLast {
     key: u64,
     link: PullRequestKey,
@@ -1048,6 +1070,39 @@ mod tests {
         let e = finish_last(&w.repository, p).unwrap_err();
         assert!(e.contains("changed"), "{e}");
         assert_eq!(sessions(&w), count, "nothing is written");
+    }
+
+    #[test]
+    fn a_link_that_cannot_be_recorded_writes_no_review_and_switches_nothing() {
+        let w = world();
+        let count = sessions(&w);
+        let p = prepare(&w.repository, &w.db, &pull(), &w.server, &w.store).unwrap();
+        diffy_storage::open(&w.db)
+            .unwrap()
+            .execute_batch("DROP TABLE pull_request_reviews")
+            .unwrap();
+        assert!(finish(&w.repository, &w.open, p, || panic!("no switch")).is_err());
+        assert_eq!(sessions(&w), count, "no review is written");
+        assert_eq!(pair(&w).1, w.old_head);
+    }
+
+    #[test]
+    fn a_link_to_a_pair_that_did_not_open_heals_at_the_next_open() {
+        let w = world();
+        // Open new commits recorded B, then the switch failed: A is open.
+        run(&w, || {}).unwrap();
+        crate::revisions::compare_in(&w.repository, &w.open, &w.base, &w.old_head, || {}).unwrap();
+        *w.server.head.borrow_mut() = w.old_head.clone();
+        assert_eq!(offer(&w).unwrap(), None, "B has no findings of its own");
+        assert_eq!(link(&w).unwrap().opened.head, w.old_head);
+        // A retry of Open new commits links B again, with A as the last review.
+        *w.server.head.borrow_mut() = w.new_head.clone();
+        run(&w, || {}).unwrap();
+        let l = link(&w).unwrap();
+        assert_eq!(
+            (l.opened.head, l.reviewed.map(|p| p.head)),
+            (w.new_head.clone(), Some(w.old_head.clone()))
+        );
     }
 
     #[test]
