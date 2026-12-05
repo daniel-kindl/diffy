@@ -6,6 +6,7 @@ pub mod credentials;
 pub mod github;
 pub mod github_auth;
 pub mod github_pulls;
+pub mod github_review;
 pub mod github_threads;
 pub mod marker;
 pub mod onedev;
@@ -16,8 +17,8 @@ pub mod transport;
 use diffy_review::Finding;
 
 /// The start of the hidden marker of a published finding (ADR 0003):
-/// `<!-- diffy:f=<finding-id> a=<attempt-id> -->`. The OneDev writer makes
-/// it, a GitHub reply must not hold it, and the page hides it.
+/// `<!-- diffy:f=<finding-id> a=<attempt-id> -->`. The OneDev and GitHub
+/// writers make it, a GitHub reply must not hold it, and the page hides it.
 pub const MARKER_START: &str = "<!-- diffy:";
 
 /// The capabilities differ by provider, server version and permission.
