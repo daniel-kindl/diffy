@@ -888,6 +888,8 @@ pub(crate) mod tests {
         /// The GET answers after the first POST, before `gets`: GitHub as it
         /// is after a write, for example a push that came after it.
         pub(crate) later: Vec<(String, Answer)>,
+        /// Headers of the GET answers, by URL part.
+        pub(crate) headers: Vec<(String, String, String)>,
     }
 
     impl Github {
@@ -905,7 +907,15 @@ pub(crate) mod tests {
                 ),
                 calls: Mutex::new(Vec::new()),
                 later: Vec::new(),
+                headers: Vec::new(),
             }
+        }
+
+        /// A GET answer for a URL that ends with `part` has this header too.
+        pub(crate) fn with_header(mut self, part: &str, name: &str, value: &str) -> Self {
+            self.headers
+                .push((part.to_owned(), name.to_owned(), value.to_owned()));
+            self
         }
 
         pub(crate) fn calls(&self) -> Vec<Call> {
@@ -958,7 +968,12 @@ pub(crate) mod tests {
                 .chain(self.gets.iter())
                 .find(|(part, _)| url.contains(part.as_str()))
                 .ok_or_else(|| format!("no answer for {url}"))?;
-            Self::reply(answer)
+            let r = Self::reply(answer)?;
+            Ok(self
+                .headers
+                .iter()
+                .filter(|(part, _, _)| url.ends_with(part.as_str()))
+                .fold(r, |r, (_, n, v)| r.with_header(n, v)))
         }
 
         fn post_json_with_headers(

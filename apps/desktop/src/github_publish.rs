@@ -41,7 +41,7 @@ use diffy_providers::transport::{Response, Transport};
 use diffy_review::Finding;
 use diffy_review::carry::origin_of;
 use diffy_storage::github_accounts::{self, GithubAccount};
-use diffy_storage::publications;
+use diffy_storage::{publications, review_store};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -544,14 +544,6 @@ fn quiet_until(at: Option<u64>, now: u64) -> Option<u64> {
         .filter(|&u| u > now)
 }
 
-/// What the markers say about one finding. `None`: it is not on GitHub, so
-/// it can be sent.
-///
-/// A carried finding (D6) is also looked for under the attempt ID of its
-/// origin: the review of earlier commits of this pull request. That ID is
-/// only read, never made. A marker found there means that the earlier
-/// review published it, and it is not sent again. When the earlier review
-/// got no clear answer and is in its quiet time, the finding waits.
 /// What a marker check reads: the markers, the account, and the pull request.
 struct Lookup<'a> {
     markers: &'a (Vec<RestComment>, Vec<RestReview>),
@@ -562,6 +554,18 @@ struct Lookup<'a> {
     now: u64,
 }
 
+/// What the markers say about one finding. `None`: it is not on GitHub, so
+/// it can be sent.
+///
+/// A carried finding (D6) keeps the key of the first finding of its chain.
+/// Each review of the chain has its own copy, with its own finding ID. So the
+/// finding is also looked for in every other review of this pull request in
+/// the same folder that has the origin or a copy of it: under that review's
+/// attempt ID and that review's own finding ID. An attempt ID is only read,
+/// never made. A marker found there means that the earlier review published
+/// it, and it is not sent again. When such a review got no clear answer and
+/// is in its quiet time, the finding waits. The reviews are read from the
+/// app database, which also holds the review sessions.
 fn on_github(look: &Lookup<'_>, f: &Finding, attempt: Option<&str>) -> Option<ReviewResultItem> {
     let Lookup {
         markers,
@@ -611,29 +615,48 @@ fn on_github(look: &Lookup<'_>, f: &Finding, attempt: Option<&str>) -> Option<Re
     if let Some(r) = attempt.and_then(|a| found(id, a, false)) {
         return Some(r);
     }
-    let origin = f.carried_from.as_deref().and_then(origin_of)?;
-    if origin.head == open.head && origin.base == open.base {
-        return None; // the origin is this review
+    let key = f.carried_from.as_deref()?;
+    let origin = origin_of(key)?;
+    // The origin itself, and each copy of it in a review of the database.
+    let mut copies: Vec<(String, String, u64)> =
+        vec![(origin.base.clone(), origin.head.clone(), origin.finding.0)];
+    for (review, fid) in review_store::carried_copies(&c.conn, key).unwrap_or_default() {
+        if let Some(o) = origin_of(&format!("{review}#{fid}"))
+            && o.root == origin.root
+        {
+            copies.push((o.base, o.head, fid));
+        }
     }
-    let origin_open = OpenComparison {
-        root: origin.root.into(),
-        base: origin.base,
-        head: origin.head,
-        renamed_from: HashMap::new(),
-    };
-    let key = key_of(&origin_open, project, number);
-    let earlier = publications::get(&c.conn, &key).ok().flatten()?;
-    if let Some(r) = found(origin.finding.0, &earlier, true) {
-        return Some(r);
+    let mut waiting: Option<u64> = None;
+    for (base, head, fid) in copies {
+        if base == open.base && head == open.head {
+            continue; // this review: its own attempt was looked at above
+        }
+        let earlier = OpenComparison {
+            root: origin.root.clone().into(),
+            base,
+            head,
+            renamed_from: HashMap::new(),
+        };
+        let pkey = key_of(&earlier, project, number);
+        let Some(attempt) = publications::get(&c.conn, &pkey).ok().flatten() else {
+            continue; // that review never published
+        };
+        if let Some(r) = found(fid, &attempt, true) {
+            return Some(r);
+        }
+        let since = publications::unknown_since(&c.conn, &pkey).ok().flatten();
+        if let Some(until) = quiet_until(since, now) {
+            waiting = Some(waiting.map_or(until, |w| w.max(until)));
+        }
     }
-    let since = publications::unknown_since(&c.conn, &key).ok().flatten();
-    quiet_until(since, now).map(|until| {
+    waiting.map(|until| {
         item(
             id,
             "waiting",
             None,
             Some(format!(
-                "the review of earlier commits of this pull request got no clear answer from GitHub, and it can still show this finding: it was not sent. Publish again {}",
+                "a review of earlier commits of this pull request got no clear answer from GitHub, and it can still show this finding: it was not sent. Publish again {}",
                 wait_words(until, now)
             )),
         )
@@ -651,7 +674,8 @@ fn on_github(look: &Lookup<'_>, f: &Finding, attempt: Option<&str>) -> Option<Re
 /// 3. The review comments and the reviews are read. A failed or capped read
 ///    sends nothing. A finding whose marker is there once is `already`; more
 ///    than once is `failed`, for a person to look at. A carried finding is
-///    also looked for under the attempt ID of its origin.
+///    also looked for in each earlier review of the pull request that has
+///    it (see [`on_github`]).
 /// 4. After a create call with no clear answer, a quiet time of
 ///    [`QUIET_SECS`] follows. In it, a finding with no marker is `waiting`
 ///    and nothing is sent. After it, the finding is sent again with the
@@ -2130,6 +2154,110 @@ pub(crate) mod tests {
         assert_eq!(statuses(&d), [(7, "published")]);
     }
 
+    const H1: &str = "1111111111111111111111111111111111111111";
+    const H2: &str = "2222222222222222222222222222222222222222";
+
+    /// The review ID of `base..head` in the folder of the world.
+    fn review_of(w: &World, head: &str) -> String {
+        let root = w.open.root.canonicalize().unwrap();
+        format!("{}@{}..{head}", root.display(), w.open.base)
+    }
+
+    /// Store the review of `base..head` with these findings, as the app does.
+    fn save_review(w: &World, head: &str, findings: Vec<Finding>) {
+        let mut conn = diffy_storage::open(&w.db).unwrap();
+        let next = findings.iter().map(|f| f.id.0).max().unwrap_or(0) + 1;
+        let s = diffy_review::ReviewSession::from_parts(diffy_review::SessionParts {
+            repository: diffy_review::RepositoryId(review_of(w, head)),
+            baseline: diffy_review::Baseline::Head,
+            source: diffy_review::SourceState {
+                head_revision: head.to_owned(),
+            },
+            files: Default::default(),
+            findings,
+            next_finding_id: next,
+            checkpoints: Vec::new(),
+        });
+        diffy_storage::review_store::save(&mut conn, &s).unwrap();
+    }
+
+    /// Finding `id` of a review, carried from finding 1 of the review of `base..H1`.
+    fn from_h1(w: &World, id: u64) -> Finding {
+        let mut f = finding(w, id, false, 1..3);
+        f.carried_from = Some(format!("{}#1", review_of(w, H1)));
+        f
+    }
+
+    /// Three heads: finding 1 on H1, carried to H2 as finding 2, and to the
+    /// open head as finding 3.
+    fn three_heads(w: &World) -> Vec<Finding> {
+        save_review(w, H1, vec![finding(w, 1, false, 1..3)]);
+        save_review(w, H2, vec![from_h1(w, 2)]);
+        vec![from_h1(w, 3)]
+    }
+
+    #[test]
+    fn a_finding_published_on_a_middle_head_is_not_sent_again() {
+        let w = world();
+        let f = three_heads(&w);
+        // H1 never published. H2 published finding 2.
+        let a2 = attempt_of(&w, H2);
+        let comments = serde_json::json!([marked(&w, 900, 2, &a2, 70)]).to_string();
+        let g = github_for(&w, &comments, "[]", Some((200, CREATED.into())));
+        let d = publish(&w, &g, &f, &input(&w, "comment", &f, &[3])).unwrap();
+        assert_eq!(statuses(&d), [(3, "already")]);
+        assert!(posts(&g).is_empty());
+        let conn = diffy_storage::open(&w.db).unwrap();
+        assert_eq!(
+            diffy_storage::publications::get(&conn, &pkey(&w, H1)).unwrap(),
+            None,
+            "an earlier ID is read, never made"
+        );
+    }
+
+    #[test]
+    fn an_earlier_attempt_without_the_finding_does_not_hide_a_later_one() {
+        let w = world();
+        let f = three_heads(&w);
+        // H1 has an attempt, but finding 1 was not in it. H2 published finding 2.
+        let a1 = attempt_of(&w, H1);
+        let a2 = {
+            let conn = diffy_storage::open(&w.db).unwrap();
+            diffy_storage::publications::get_or_create(&conn, &pkey(&w, H2), || {
+                format!("r{}", "c".repeat(24))
+            })
+            .unwrap()
+        };
+        assert_ne!(a1, a2);
+        let comments =
+            serde_json::json!([marked(&w, 899, 7, &a1, 60), marked(&w, 900, 2, &a2, 70)])
+                .to_string();
+        let g = github_for(&w, &comments, "[]", Some((200, CREATED.into())));
+        let d = publish(&w, &g, &f, &input(&w, "comment", &f, &[3])).unwrap();
+        assert_eq!(statuses(&d), [(3, "already")]);
+        assert!(posts(&g).is_empty());
+        // Check GitHub says the same.
+        let r = reconcile(&w, &g, &f, &[3]).unwrap();
+        assert_eq!(statuses_of(&r.results), [(3, "already")]);
+    }
+
+    #[test]
+    fn a_middle_head_in_its_quiet_time_makes_the_finding_wait() {
+        let w = world();
+        let f = three_heads(&w);
+        attempt_of(&w, H2);
+        set_unknown(&w, H2, now());
+        let g = github_for(&w, "[]", "[]", Some((200, CREATED.into())));
+        let d = publish(&w, &g, &f, &input(&w, "comment", &f, &[3])).unwrap();
+        assert_eq!(statuses(&d), [(3, "waiting")]);
+        assert!(posts(&g).is_empty());
+        // After the quiet time, a missing marker means send.
+        set_unknown(&w, H2, now() - QUIET_SECS - 1);
+        let g = github_for(&w, "[]", "[]", Some((200, CREATED.into())));
+        let d = publish(&w, &g, &f, &input(&w, "comment", &f, &[3])).unwrap();
+        assert_eq!(statuses(&d), [(3, "published")]);
+    }
+
     #[test]
     fn a_push_between_preview_and_publish_sends_nothing() {
         let w = world();
@@ -2225,6 +2353,27 @@ pub(crate) mod tests {
         let e = publish(&w, &g, &f, &input(&w, "comment", &f, &[1])).unwrap_err();
         assert!(e.contains("try again in"), "{e}");
         assert!(g.calls().is_empty());
+    }
+
+    #[test]
+    fn a_limit_on_the_last_read_before_the_send_posts_nothing() {
+        let w = world();
+        let f = findings(&w);
+        // The pull request answers 200, but nothing is left of the limit.
+        let reset = (now() + 300).to_string();
+        let g = github_for(&w, "[]", "[]", Some((200, CREATED.into())))
+            .with_header("/repos/octo-org/app/pulls/5", "x-ratelimit-remaining", "0")
+            .with_header("/repos/octo-org/app/pulls/5", "x-ratelimit-reset", &reset);
+        let d = publish(&w, &g, &f, &input(&w, "comment", &f, &[1])).unwrap();
+        assert_eq!(statuses(&d), [(1, "failed")]);
+        let why = d.results[0].reason.as_deref().unwrap();
+        assert!(why.contains("try again in 5 minutes"), "{why}");
+        assert!(posts(&g).is_empty() && !d.sent);
+        assert_eq!(
+            unknown_at(&w),
+            None,
+            "nothing was sent, so nothing is unknown"
+        );
     }
 
     #[test]
