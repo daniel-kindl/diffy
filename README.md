@@ -146,7 +146,7 @@ Diffy also checks the revisions and the limits of GitHub:
 
 - **New commits.** Just before the send, Diffy reads the pull request again. If the head moved (a push or a force push), or the base branch moved so that the merge base is another commit, it sends nothing. Check for new commits, then open the dialog again. If the head moves after the send, the result says that the comments may show as outdated on GitHub.
 - **A lost answer.** If GitHub gives no clear answer (no answer, a server error, or a success with no review), Diffy stores the time. GitHub can still make the review after a slow answer. For 2 minutes after that time, **Publish again** reads the markers, and sends nothing that it does not find: the dialog says when to try again. After the 2 minutes, it sends the findings that it did not find, with the same hidden marker. **Check GitHub** reads the markers and says which findings are on GitHub. It never sends.
-- **Carried findings.** A finding that was carried from earlier commits of the same pull request is also looked for under the marker of the earlier review. If it is there, Diffy does not send it again. If the earlier review got no clear answer less than 2 minutes ago, the finding waits.
+- **Carried findings.** A finding that was carried from earlier commits of the same pull request has a copy in each review that it was carried through. Diffy also looks for the marker of each copy, in each such review of the same repository folder that published. If one is there, Diffy does not send the finding again. If such a review got no clear answer less than 2 minutes ago, the finding waits. Diffy knows only the reviews that are in its database: a review that was deleted, or made in another folder or on another computer, is not checked.
 - **Rate limits.** When GitHub says that the account is over its rate limit, Diffy sends no request with that account until GitHub's reset time, and says in how many minutes you can try again. Diffy never tries again by itself. Another account is not blocked. A restart forgets the limit, and the next request gets it from GitHub again.
 - **Permissions.** A 403 shows GitHub's message, cut to 200 characters. A 403 for an organization with single sign-on (SAML) asks you to authorize the token for that organization. A 404 says that the pull request does not exist or that the account cannot see it. A 401 signs the account out.
 
@@ -178,6 +178,7 @@ The same dialog has a section for the review of the pull request. It shows your 
 - Each change has one issue, one branch and one pull request. The pull request title is a conventional commit with 50 characters or fewer.
 - Pull requests merge with squash only, after each required check passes and a reviewer approves. [AGENTS.md](AGENTS.md) lists the required checks.
 - Report a vulnerability as [SECURITY.md](SECURITY.md) says.
+- Only the owner records GitHub fixtures, by hand, never in CI: `GH_TOKEN=<token of a test account> node scripts/local/record-github-fixtures.mjs <api path> <name>`. The script sends only GET to api.github.com, refuses to run when `CI` is set, keeps only the allowed headers and removes token-like strings. Read each file before you commit it.
 
 ## License
 

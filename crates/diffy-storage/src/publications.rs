@@ -53,8 +53,8 @@ pub fn get_or_create(
 const UNKNOWN: &str = "publication-unknown:";
 
 /// Store that the last create call of the publication `key` got no clear
-/// answer at `at` (UTC epoch seconds): the review can be on the server. A
-/// newer time replaces an older one. The next Publish reads the markers
+/// answer at `at` (UTC epoch seconds): the review can be on the server. Each
+/// call replaces the stored time with `at`. The next Publish reads the markers
 /// first, and waits a quiet time after `at` before it sends again.
 pub fn set_unknown(conn: &Connection, key: &str, at: u64) -> Result<(), StorageError> {
     conn.execute(

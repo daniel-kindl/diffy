@@ -8,4 +8,4 @@ The files with headers are written by hand in the same way. Each one is an envel
 
 A test checks that each envelope has a `provenance` field that starts with "hand-written from https://docs.github.com/" and says "not recorded", or that starts with "recorded " and says "by the owner". It also checks that each other file is named in this README, and that no file has token-like text.
 
-Recording NOT DONE: no file here comes from api.github.com. The owner can record answers later with `scripts/local/record-github-fixtures.mjs` (see the script). Its files say "recorded <date> by the owner" in `provenance`.
+No file here comes from api.github.com: nobody has recorded one yet. The owner can record answers later with `scripts/local/record-github-fixtures.mjs` (see the script). Its files say "recorded <date> by the owner" in `provenance`.
