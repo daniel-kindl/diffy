@@ -6,7 +6,7 @@
 //! hunk", 406), and then the finding goes as a pull request comment with its
 //! path, its lines, its text and the marker (Q70, `POST
 //! /~api/pull-request-comments`). Each body ends with the hidden marker of ADR
-//! 0003, so a retry can find the comment first ([`crate::onedev::count_marked`]).
+//! 0003, so a retry can find the comment first ([`crate::marker::count_marked`]).
 //!
 //! The shapes come from the OneDev v17.2.4 source (`CodeCommentResource.
 //! createComment` and its `CodeCommentCreateData`, `PullRequestCommentResource.
@@ -14,7 +14,8 @@
 //! code: O-06 (#152) does that.
 
 use crate::Outcome;
-use crate::onedev::{InstanceUrl, Transport, count_marked, with_marker};
+use crate::marker::{count_marked, with_marker};
+use crate::onedev::{InstanceUrl, Transport};
 use diffy_review::{Category, Finding, Severity};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -142,19 +143,12 @@ pub fn code_comment_body(
     }))
 }
 
-/// The body of `POST /~api/pull-request-comments` for a finding that cannot be
-/// an inline comment (Q70): the text, then the path, the lines (1-based, as a
-/// person counts them) and the anchored text, then the marker. `user_id` must
-/// be the ID of the signed-in user: OneDev refuses a comment of another user
-/// unless the caller is an administrator. `None` when the text is too long or
-/// the attempt ID is not safe for a marker.
-pub fn pull_request_comment_body(
-    request_id: u64,
-    user_id: u64,
-    finding: &Finding,
-    attempt: &str,
-) -> Option<Value> {
-    let a = &finding.anchor;
+/// The text of a finding with where it is: the text, then the path, the
+/// lines (1-based, as a person counts them) and the revision, then the
+/// anchored lines in a fenced code block. It has no marker. A provider puts it
+/// where the finding cannot be an inline comment.
+pub fn located_text(f: &Finding) -> String {
+    let a = &f.anchor;
     let first = a.lines.start + 1;
     let last = a.lines.end.max(first);
     let place = if last > first {
@@ -165,14 +159,14 @@ pub fn pull_request_comment_body(
     let short: String = a.revision.chars().take(12).collect();
     let mut body = format!(
         "{}\n\n{}, {} (revision {})",
-        finding_text(finding),
+        finding_text(f),
         code_span(&a.path),
         place,
         short
     );
     if let Some(text) = &a.text {
-        // The lines are code of the pull request author, and OneDev renders a
-        // comment as Markdown: a quote would turn `[t](url)` into a live link,
+        // The lines are code of the pull request author, and OneDev and GitHub
+        // render a comment as Markdown: a quote would turn `[t](url)` into a live link,
         // `![](url)` into a fetched image and `# x` into a heading, under the
         // reviewer's name. A fenced code block renders nothing. Its fence is
         // longer than any run of backticks in the text, so the text cannot end
@@ -185,6 +179,22 @@ pub fn pull_request_comment_body(
         }
         body.push_str(&format!("\n{fence}"));
     }
+    body
+}
+
+/// The body of `POST /~api/pull-request-comments` for a finding that cannot be
+/// an inline comment (Q70): the text, then the path, the lines (1-based, as a
+/// person counts them) and the anchored text, then the marker. `user_id` must
+/// be the ID of the signed-in user: OneDev refuses a comment of another user
+/// unless the caller is an administrator. `None` when the text is too long or
+/// the attempt ID is not safe for a marker.
+pub fn pull_request_comment_body(
+    request_id: u64,
+    user_id: u64,
+    finding: &Finding,
+    attempt: &str,
+) -> Option<Value> {
+    let body = located_text(finding);
     let content = with_marker(&body, &finding.id.0.to_string(), attempt)?;
     if content.len() > MAX_CONTENT_LEN {
         return None;
@@ -461,7 +471,7 @@ pub fn publish_findings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::onedev::count_marked;
+    use crate::marker::count_marked;
     use diffy_review::{Anchor, FindingId};
 
     fn finding(path: &str, lines: std::ops::Range<u32>, text: Option<&str>) -> Finding {

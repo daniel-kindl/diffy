@@ -513,3 +513,54 @@ fn a_post_redirect_is_not_followed() {
         "{e}"
     );
 }
+
+#[test]
+fn a_review_post_sends_the_token_and_github_headers_and_follows_no_redirect() {
+    use diffy_providers::github_auth::{Endpoints, api_headers};
+    use diffy_providers::github_pulls::Repository;
+    use diffy_providers::github_review::create_url;
+    let created = r#"{"id":80,"state":"COMMENTED"}"#;
+    let (url, seen, server) = serve(vec![
+        http("200 OK", "", created),
+        http(
+            "307 Temporary Redirect",
+            "Location: http://127.0.0.1:1/elsewhere\r\n",
+            "",
+        ),
+    ]);
+    let endpoints = Endpoints::at(&url, &format!("{url}/api/"));
+    let repo = Repository::parse("o/r").unwrap();
+    let target = create_url(&endpoints, &repo, 5).unwrap();
+    let body = r#"{"commit_id":"abc","event":"COMMENT","body":"Review from Diffy: 1 finding.","comments":[]}"#;
+    let t = UreqTransport::new();
+    let r = t
+        .post_json_with_headers(&target, "tok-review", body, &api_headers())
+        .unwrap();
+    assert_eq!((r.status, r.body.as_str()), (200, created));
+    // A redirect of the create call is an answer: the body does not go on.
+    let r = t
+        .post_json_with_headers(&target, "tok-review", body, &api_headers())
+        .unwrap();
+    assert_eq!(r.status, 307);
+    server.join().unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "the redirect target got nothing");
+    let lower = seen[0].to_ascii_lowercase();
+    assert!(
+        lower.starts_with("post /api/repos/o/r/pulls/5/reviews http/1.1"),
+        "{lower}"
+    );
+    assert!(
+        lower.contains("authorization: bearer tok-review"),
+        "{lower}"
+    );
+    assert!(
+        lower.contains("accept: application/vnd.github+json"),
+        "{lower}"
+    );
+    assert!(
+        lower.contains("x-github-api-version: 2022-11-28"),
+        "{lower}"
+    );
+    assert!(seen[0].ends_with(body), "{}", seen[0]);
+}

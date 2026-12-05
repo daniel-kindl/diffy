@@ -79,19 +79,22 @@ export function describeFinding(f: PreviewFinding): string {
 /** Whether a finding is chosen when the dialog opens. A carried finding is not:
  * the earlier review can have published it, and the marker check of this review
  * does not find that copy. The person can still choose it. */
-export function checkedAtFirst(f: PreviewFinding): boolean {
+export function checkedAtFirst(f: { carried: boolean }): boolean {
   return !f.carried;
 }
 
-/** The note shown next to a carried finding, or null. */
-export function carriedNote(f: PreviewFinding): string | null {
+/** The note shown next to a carried finding, or null. It names the provider. */
+export function carriedNote(
+  f: { carried: boolean; outdated: boolean },
+  provider: "OneDev" | "GitHub" = "OneDev",
+): string | null {
   if (!f.carried) return null;
   const outdated = f.outdated ? " Outdated: its lines changed or its file is gone." : "";
-  return `From earlier commits.${outdated} It can already be on OneDev.`;
+  return `From earlier commits.${outdated} It can already be on ${provider}.`;
 }
 
 /** What the dialog says about the findings that are not offered. */
-export function describeSkipped(p: Preview): string | null {
+export function describeSkipped(p: { resolved_skipped: number }): string | null {
   if (p.resolved_skipped === 0) return null;
   return p.resolved_skipped === 1
     ? "1 resolved finding is not published."
@@ -216,4 +219,173 @@ export function reviewStatusAfter(action: ReviewAction, r: ReviewResult, before:
     return action === "approve" ? "approved" : "requested_changes";
   }
   return before;
+}
+
+// ---- A GitHub review (G-04) ----
+
+/** The event of a GitHub review, as the page sends it. */
+export type GithubEvent = "comment" | "request_changes" | "approve";
+
+export interface GithubFinding {
+  id: number;
+  path: string;
+  start_line: number;
+  end_line: number;
+  severity: string;
+  category: string;
+  notes: string;
+  digest: string;
+  /** `inline`, `body`, or `unsupported`: Rust would refuse it. */
+  place: "inline" | "body" | "unsupported" | string;
+  /** Where it goes, in words from Rust. */
+  place_text: string;
+  carried: boolean;
+  outdated: boolean;
+}
+
+/** What Rust shows before a GitHub review is sent. It has no token. */
+export interface GithubPreview {
+  account: string;
+  target: string;
+  url: string;
+  project: string;
+  number: number;
+  head: string;
+  short_head: string;
+  own_pull_request: boolean;
+  events: string[];
+  findings: GithubFinding[];
+  resolved_skipped: number;
+}
+
+export interface GithubResultItem {
+  id: number;
+  status: "published" | "already" | "unsupported" | "failed" | "unknown" | string;
+  review_id: string | null;
+  reason: string | null;
+}
+
+export interface GithubPublishResult {
+  results: GithubResultItem[];
+  sent: boolean;
+  signed_out: boolean;
+}
+
+export interface GithubPublishInput {
+  url: string;
+  project: string;
+  number: number;
+  event: GithubEvent;
+  head: string;
+  account: string;
+  findings: { id: number; digest: string }[];
+}
+
+const EVENT_LABEL: Record<GithubEvent, string> = {
+  comment: "Comment",
+  request_changes: "Request changes",
+  approve: "Approve",
+};
+
+function isEvent(e: string): e is GithubEvent {
+  return e in EVENT_LABEL;
+}
+
+/** The events that the dialog offers, in the order that Rust gives. */
+export function eventChoices(p: GithubPreview): { event: GithubEvent; label: string }[] {
+  return p.events.filter(isEvent).map((event) => ({ event, label: EVENT_LABEL[event] }));
+}
+
+/** Why only Comment is offered, or null. */
+export function ownNote(p: GithubPreview): string | null {
+  return p.own_pull_request
+    ? "This is your own pull request: GitHub lets you comment, not approve or request changes."
+    : null;
+}
+
+function count(n: number): string {
+  return n === 1 ? "1 finding" : `${n} findings`;
+}
+
+/** The exact target and action, shown before anything is sent (spec 16). */
+export function describeGithubAction(
+  p: GithubPreview,
+  event: GithubEvent | null,
+  chosen: number,
+): string {
+  const who = `As ${p.account} on ${p.target} at commit ${p.short_head}`;
+  if (event === null) return `${who}: choose an event. ${count(chosen)}.`;
+  return `${who}: ${EVENT_LABEL[event]} with ${count(chosen)}.`;
+}
+
+/** Whether a GitHub finding is chosen when the dialog opens. A carried
+ * finding is not (see checkedAtFirst), and a finding that Rust would refuse is
+ * not: place_text says why. */
+export function githubCheckedAtFirst(f: GithubFinding): boolean {
+  return checkedAtFirst(f) && f.place !== "unsupported";
+}
+
+/** Where one finding goes, as text (it is shown as text, never markup). */
+export function describePlacement(f: GithubFinding): string {
+  const lines =
+    f.start_line === f.end_line ? `line ${f.start_line}` : `lines ${f.start_line} to ${f.end_line}`;
+  return `${f.path} ${lines}, ${f.severity}, ${f.category}: ${f.place_text}`;
+}
+
+/** The request for the checked findings, with the event, and the head and the
+ * account that the preview showed: Rust refuses it when either changed. */
+export function githubPublishInput(
+  p: GithubPreview,
+  event: GithubEvent,
+  checked: ReadonlySet<number>,
+): GithubPublishInput {
+  return {
+    url: p.url,
+    project: p.project,
+    number: p.number,
+    event,
+    head: p.head,
+    account: p.account,
+    findings: p.findings
+      .filter((f) => checked.has(f.id))
+      .map((f) => ({ id: f.id, digest: f.digest })),
+  };
+}
+
+/** Approve and Request changes need a second press; Comment does not. */
+export function needsTwoPresses(event: GithubEvent): boolean {
+  return event !== "comment";
+}
+
+/** The text of the Publish button. An armed button says that a second press sends. */
+export function publishButtonLabel(event: GithubEvent | null, armed: boolean): string {
+  if (event === null || !armed || !needsTwoPresses(event)) return "Publish";
+  return `Press again to ${EVENT_LABEL[event].toLowerCase()}`;
+}
+
+/** One line for each result of a GitHub review. */
+export function describeGithubResult(r: GithubResultItem): string {
+  switch (r.status) {
+    case "published":
+      return `Finding ${r.id}: published.`;
+    case "already":
+      return `Finding ${r.id}: on GitHub already. It was not sent again.`;
+    case "unknown":
+      return `Finding ${r.id}: unknown, ${r.reason ?? "GitHub gave no clear answer"}.`;
+    default:
+      return `Finding ${r.id}: not published, ${r.reason ?? "unknown reason"}.`;
+  }
+}
+
+/** The summary of a GitHub review. A refused token comes first. */
+export function summarizeGithub(r: GithubPublishResult): string {
+  const on = r.results.filter((x) => x.status === "published" || x.status === "already").length;
+  const unknown = r.results.filter((x) => x.status === "unknown").length;
+  let text = `${on} of ${r.results.length} are on GitHub.`;
+  if (unknown > 0) {
+    text += ` The result of ${unknown} is unknown: publish again and Diffy checks first.`;
+  }
+  return r.signed_out
+    ? `GitHub did not accept the token: sign in to GitHub again in Servers. ${text}`
+    : text;
 }

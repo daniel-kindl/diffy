@@ -1,7 +1,7 @@
 # ADR 0003: Publish findings as one review with hidden markers
 
 Status: Proposed
-Affects: docs/maps/diffy-v0.1.md
+Affects: crates/diffy-providers/src/marker.rs, crates/diffy-providers/src/github_review.rs, crates/diffy-providers/src/onedev_publish.rs, apps/desktop/src/github_publish.rs, apps/desktop/src/publish.rs, docs/maps/diffy-v0.1.md
 
 The owner decided this on 2026-11-24. The Status stays Proposed until M3a creates the provider crate. That pull request changes the Affects line to the provider paths and sets the Status to Accepted.
 

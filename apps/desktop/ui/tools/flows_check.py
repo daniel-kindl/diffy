@@ -43,6 +43,14 @@ SCENARIO = r"""
     catch (e) { results.push({ name, ok: false, detail: 'threw ' + e }); }
   };
   // Poll until cond() is true or the time is up; true when it became true.
+  // Close the Publish dialog and wait for its close event: the page resets
+  // the dialog in that event, after close() returns.
+  const closePublish = () => new Promise((resolve) => {
+    if (!$('publish').open) { resolve(true); return; }
+    const t = setTimeout(() => resolve(false), 5000);
+    $('publish').addEventListener('close', () => { clearTimeout(t); setTimeout(() => resolve(true), 0); }, { once: true });
+    $('publish-close').click();
+  });
   const waitFor = async (cond, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(50); } return cond(); };
   const replied = (cmd) => (window.__replied || []).filter((c) => c === cmd).length;
   const called = (cmd) => (window.__calls || []).filter((c) => c[0] === cmd).map((c) => c[1]);
@@ -706,7 +714,7 @@ SCENARIO = r"""
       && $('prs-list').children.length === 2 && $('prs-server').value === 'https://github.com';
     return ok || JSON.stringify(c) + ' / ' + $('prs-server').value;
   });
-  await step('a pasted GitHub address opens the pull request and Publish findings stays hidden', async () => {
+  await step('a pasted GitHub address opens the pull request and offers Publish findings', async () => {
     await type($('prs-address'), 'https://github.com/Octo-Org/App/pull/12/files');
     window.__parsedGithub = true;
     $('prs-url-form').requestSubmit(); await sleep(1500);
@@ -714,7 +722,7 @@ SCENARIO = r"""
     const o = lastCall('pull_request_revisions');
     const ok = o && o.input.url === 'https://github.com' && o.input.project === 'octo-org/app' && o.input.number === 12
       && !$('prs').open && $('rev-status').textContent.includes('Showing pull request #12')
-      && $('publish-open').hidden && !$('pr-check').hidden;
+      && !$('publish-open').hidden && !$('pr-check').hidden;
     return ok || JSON.stringify(o) + ' / publish hidden ' + $('publish-open').hidden + ' / ' + $('rev-status').textContent;
   });
   await step('Open loads the discussions and shows comment text as text', async () => {
@@ -792,13 +800,100 @@ SCENARIO = r"""
       && called('set_discussion_resolved').length === before;
     return ok || resolve.outerHTML + ' / ' + (why && why.textContent);
   });
+  await step('the GitHub Publish dialog names the target, and Publish stays disabled until an event is picked', async () => {
+    const before = called('publish_github_review').length;
+    $('publish-open').click();
+    await waitFor(() => $('publish-list').children.length === 2);
+    const c = lastCall('preview_github_review');
+    const radios = [...$('publish-events').querySelectorAll('input[type=radio]')];
+    const ok = $('publish').open && c && c.input.url === 'https://github.com' && c.input.number === 12
+      && called('preview_onedev_publication').every((x) => x.input.url !== 'https://github.com')
+      && $('publish-review').hidden && !$('publish-event').hidden
+      && radios.map((r) => r.value).join(',') === 'comment,request_changes,approve' && radios.every((r) => !r.checked)
+      && $('publish-target').textContent === 'As octocat on github.com/octo-org/app #12 at commit bbbbbbbbbbbb: choose an event. 2 findings.'
+      && $('publish-send').disabled && $('publish-send').textContent === 'Publish'
+      && called('publish_github_review').length === before;
+    return ok || [JSON.stringify(c), radios.length, $('publish-target').textContent, $('publish-send').disabled].join(' / ');
+  });
+  await step('the body findings are listed with where each goes, as text', async () => {
+    const text = $('publish-list').textContent;
+    const ok = text.includes('src/main.rs line 20, major, correctness: inline comment on the head side, line 20')
+      && text.includes('<b>x</b>.rs line 3, nit, style: in the review body: its lines are not in the diff that GitHub shows')
+      && $('publish-list').querySelector('b') === null && $('publish-skipped').textContent.includes('1 resolved finding');
+    return ok || text;
+  });
+  await step('Request changes needs two presses, and the request has the event, the head and the account', async () => {
+    const radio = $('publish-events').querySelector('input[value=request_changes]');
+    radio.click();
+    const enabled = await waitFor(() => !$('publish-send').disabled
+      && $('publish-target').textContent.includes(': Request changes with 2 findings.'));
+    const before = called('publish_github_review').length;
+    $('publish-send').click();
+    const armed = await waitFor(() => $('publish-send').textContent === 'Press again to request changes'
+      && $('publish-status').textContent.includes('Nothing is sent until then')) && called('publish_github_review').length === before;
+    $('publish-send').click(); // too fast (under 300 ms): ignored
+    const fast = called('publish_github_review').length === before && $('publish-send').textContent === 'Press again to request changes';
+    // The second press counts only after the confirm delay of 300 ms.
+    await sleep(350);
+    $('publish-send').click();
+    await waitFor(() => $('publish-results').children.length === 2);
+    const calls = called('publish_github_review');
+    const a = calls[calls.length - 1] && calls[calls.length - 1].input;
+    const sent = calls.length === before + 1 && a.event === 'request_changes' && a.head === 'b'.repeat(40) && a.account === 'octocat'
+      && a.number === 12 && a.findings.map((f) => f.id + ':' + f.digest).join(',') === '7:d7,8:d8'
+      && Object.keys(a).sort().join(',') === 'account,event,findings,head,number,project,url';
+    const said = await waitFor(() => $('publish-results').textContent.includes('Finding 7: published.')
+      && $('publish-results').textContent.includes('Finding 8: unknown')
+      && $('publish-status').textContent.includes('publish again and Diffy checks first')
+      && $('publish-send').textContent === 'Publish again');
+    return (enabled && armed && fast && sent && said) || JSON.stringify([enabled, armed, fast, sent, said, a]) + ' / ' + $('publish-status').textContent;
+  });
+  await step('Comment sends with one press', async () => {
+    $('publish-events').querySelector('input[value=comment]').click();
+    await waitFor(() => $('publish-target').textContent.includes(': Comment with'));
+    const before = called('publish_github_review').length;
+    $('publish-send').click();
+    const once = await waitFor(() => called('publish_github_review').length === before + 1);
+    const a = lastCall('publish_github_review').input;
+    // The dialog cannot close while a review is sent: wait for the answer.
+    const done = await waitFor(() => !$('publish-status').textContent.includes('Publishing') && $('publish-send').textContent === 'Publish again');
+    return (once && done && a.event === 'comment') || JSON.stringify([once, done, a]);
+  });
+  await step('your own pull request shows only Comment and says why', async () => {
+    const closed = await closePublish();
+    window.__ownPr = true;
+    $('publish-open').click();
+    const opened = await waitFor(() => $('publish-list').children.length === 2 && $('publish-events').children.length === 1);
+    window.__ownPr = false;
+    const radios = [...$('publish-events').querySelectorAll('input[type=radio]')];
+    const ok = radios.length === 1 && radios[0].value === 'comment' && !radios[0].checked
+      && $('publish-event-note').textContent.includes('your own pull request') && $('publish-send').disabled;
+    await closePublish();
+    return ok || JSON.stringify([closed, opened, radios.map((r) => r.value)]) + ' / ' + $('publish-event-note').textContent;
+  });
+  await step('a finding that Rust would refuse is unchecked and says why', async () => {
+    window.__refused = true;
+    $('publish-open').click();
+    await waitFor(() => $('publish-list').textContent.includes('not published:'));
+    window.__refused = false;
+    const boxes = [...$('publish-list').querySelectorAll('input[type=checkbox]')];
+    const ok = boxes.length === 2 && boxes[0].checked && !boxes[1].checked
+      && $('publish-list').textContent.includes('not published: the note holds a Diffy marker')
+      && $('publish-choice').textContent === '1 finding will be sent.';
+    await closePublish();
+    return ok || boxes.map((b) => b.checked).join(',') + ' / ' + $('publish-list').textContent;
+  });
+  await step('no token in the page text after a GitHub review', async () => {
+    const page = document.body.innerHTML + document.body.innerText;
+    return (!page.includes('gho_') && !page.toLowerCase().includes('token":')) || 'a token is in the page';
+  });
   await step('Check for new commits uses pull_request_revisions for a GitHub pull request', async () => {
     const before = called('pull_request_revisions').length;
     $('pr-check').click(); await sleep(600);
     const c = lastCall('pull_request_revisions');
     const ok = called('pull_request_revisions').length === before + 1 && c.input.url === 'https://github.com'
       && c.input.number === 12 && $('rev-status').textContent.includes('No new commits: pull request #12')
-      && $('publish-open').hidden;
+      && !$('publish-open').hidden;
     // Open the OneDev pull request again, so the next steps have it.
     $('prs-open').click(); await sleep(600);
     $('prs-server').value = 'https://onedev.example';

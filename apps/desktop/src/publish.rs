@@ -100,12 +100,12 @@ fn new_publication_id() -> String {
 /// What the preview uses where it needs a publication ID: it writes nothing and
 /// stores no ID, and this has the length of one, which decides whether a long
 /// text fits as an inline comment.
-const PREVIEW_ID: &str = "r000000000000000000000000";
+pub(crate) const PREVIEW_ID: &str = "r000000000000000000000000";
 
 /// The stored publication ID of this review on this pull request, made now if
 /// there is none. It is stored before anything is sent, so a call that dies in
 /// the middle finds the same ID when it is tried again.
-fn publication_id(
+pub(crate) fn publication_id(
     db: &Path,
     current: &OpenComparison,
     server: &str,
@@ -127,10 +127,10 @@ fn publication_id(
 /// both would post. The guard is released when the call ends, also by an error.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
-struct Running(String);
+pub(crate) struct Running(String);
 
 impl Running {
-    fn take(server: &str, project: &str, number: u64) -> Option<Running> {
+    pub(crate) fn take(server: &str, project: &str, number: u64) -> Option<Running> {
         // OneDev matches a project path without regard to case.
         let key = format!("{server}|{}|{number}", project.to_ascii_lowercase());
         let mut set = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
@@ -153,7 +153,7 @@ impl Drop for Running {
 /// gives it, and publish refuses a finding whose fingerprint changed, so the
 /// text that goes out is the text that the person saw. It detects a change; it
 /// is not a secret and not a defence against an attacker.
-fn digest_of(f: &Finding) -> String {
+pub(crate) fn digest_of(f: &Finding) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     f.id.0.hash(&mut h);
     f.anchor.path.hash(&mut h);
@@ -250,7 +250,7 @@ pub struct PublishResultDto {
     pub token_refused: bool,
 }
 
-fn severity_word(s: Severity) -> &'static str {
+pub(crate) fn severity_word(s: Severity) -> &'static str {
     match s {
         Severity::Blocker => "blocker",
         Severity::Major => "major",
@@ -259,7 +259,7 @@ fn severity_word(s: Severity) -> &'static str {
     }
 }
 
-fn category_word(c: Category) -> &'static str {
+pub(crate) fn category_word(c: Category) -> &'static str {
     match c {
         Category::Correctness => "correctness",
         Category::Security => "security",
@@ -297,12 +297,13 @@ fn resolve_checked(
     Ok(resolved)
 }
 
-/// Publish findings, Approve and Request changes work for OneDev only. A
-/// GitHub pull request is refused before anything is read, stored or sent.
+/// Refuse a GitHub pull request in these OneDev commands. A GitHub review goes
+/// through `github_publish.rs`. This check runs before anything is read, stored
+/// or sent.
 fn refuse_github(url: &str) -> Result<(), String> {
     if diffy_providers::github_pulls::is_github(url) {
         return Err(
-            "Publish findings works for OneDev only: Diffy cannot publish to a GitHub pull request yet"
+            "this command works for OneDev only: a GitHub pull request is published as a GitHub review"
                 .to_owned(),
         );
     }

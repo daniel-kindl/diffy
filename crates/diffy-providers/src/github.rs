@@ -15,6 +15,8 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Debug, Deserialize)]
 struct User {
     login: String,
+    #[serde(default)]
+    id: Option<u64>,
 }
 
 /// One review comment of the REST API (the fields that Diffy uses).
@@ -45,6 +47,9 @@ pub struct RestComment {
     pub subject_type: Option<String>,
     #[serde(default)]
     pub in_reply_to_id: Option<u64>,
+    /// The review that the comment belongs to.
+    #[serde(default)]
+    pub pull_request_review_id: Option<u64>,
     user: Option<User>,
     pub body: String,
 }
@@ -53,6 +58,11 @@ impl RestComment {
     /// The login of the author. A deleted account is `ghost`, as GitHub shows it.
     pub fn author(&self) -> &str {
         self.user.as_ref().map_or("ghost", |u| u.login.as_str())
+    }
+
+    /// The account ID of the author. `None` for a deleted account.
+    pub fn author_id(&self) -> Option<u64> {
+        self.user.as_ref().and_then(|u| u.id)
     }
 }
 

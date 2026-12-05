@@ -83,6 +83,19 @@ import {
   summarize as summarizePublish,
   type Preview as PublishPreview,
   type PublishResult,
+  describeGithubAction,
+  describeGithubResult,
+  describePlacement,
+  eventChoices,
+  githubCheckedAtFirst,
+  githubPublishInput,
+  needsTwoPresses,
+  ownNote,
+  publishButtonLabel,
+  summarizeGithub,
+  type GithubEvent,
+  type GithubPreview,
+  type GithubPublishResult,
 } from "./publish";
 import { overviewText, type Overview } from "./overview";
 import { describeReviewFinding } from "./findingText";
@@ -2638,8 +2651,7 @@ function setOpenedPr(pr: typeof openedPr, shown?: { base: string; head: string }
   // A check must find new commits again for the comparison that is shown now.
   if (prOpenNew) prOpenNew.hidden = true;
   if (prCarry) prCarry.hidden = true;
-  // Diffy cannot publish to GitHub yet: Rust refuses it too.
-  if (publishOpen) publishOpen.hidden = pr === undefined || isGithub(pr.url);
+  if (publishOpen) publishOpen.hidden = pr === undefined;
   // A change of the pull request, or of its comparison, clears the discussions.
   resetDiscussions(pr !== undefined && isGithub(pr.url));
 }
@@ -2764,10 +2776,181 @@ function checkedPublishIds(): Set<number> {
 }
 
 function updatePublishChoice(): void {
-  const total = publishShown?.findings.length ?? 0;
+  const gh = reviewShown;
+  const total = gh ? gh.findings.length : (publishShown?.findings.length ?? 0);
   const chosen = checkedPublishIds().size;
   if (publishChoice) publishChoice.textContent = describePublishChoice(chosen, total);
+  if (gh) {
+    // Publish stays disabled until an event is picked (G-04).
+    if (publishTarget) publishTarget.textContent = describeGithubAction(gh, githubEvent, chosen);
+    if (publishSend) {
+      publishSend.disabled = publishRunning || chosen === 0 || githubEvent === null;
+      if (!publishRunning && !githubResultShown) {
+        publishSend.textContent = publishButtonLabel(
+          githubEvent,
+          githubConfirm.armedId !== undefined,
+        );
+      }
+    }
+    return;
+  }
   if (publishSend) publishSend.disabled = publishRunning || chosen === 0;
+}
+
+// ---- A GitHub review in the same dialog (G-04) ----
+// The event is chosen with radio buttons; none is chosen at first. Comment
+// sends with one press. Approve and Request changes need a second press
+// (confirm.ts), so one gesture cannot send them.
+const publishReviewSection = document.getElementById("publish-review");
+const publishEvent = document.getElementById("publish-event") as HTMLFieldSetElement | null;
+const publishEvents = document.getElementById("publish-events");
+const publishEventNote = document.getElementById("publish-event-note");
+const githubConfirm = new Confirm();
+let reviewShown: GithubPreview | undefined;
+let githubEvent: GithubEvent | null = null;
+// After a result, the button says "Publish again" until the choice changes.
+let githubResultShown = false;
+const GITHUB_ARM_MS = 8000;
+let githubArmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function disarmGithub(): void {
+  githubConfirm.disarm();
+  if (githubArmTimer !== undefined) clearTimeout(githubArmTimer);
+  githubArmTimer = undefined;
+}
+
+function resetGithub(): void {
+  disarmGithub();
+  reviewShown = undefined;
+  githubEvent = null;
+  githubResultShown = false;
+  publishEvents?.replaceChildren();
+  if (publishEventNote) publishEventNote.textContent = "";
+  if (publishEvent) publishEvent.hidden = true;
+}
+
+function githubChoiceChanged(): void {
+  disarmGithub();
+  githubResultShown = false;
+  updatePublishChoice();
+}
+
+function renderGithubPreview(p: GithubPreview): void {
+  reviewShown = p;
+  if (publishReviewSection) publishReviewSection.hidden = true;
+  if (publishEvent) publishEvent.hidden = false;
+  publishEvents?.replaceChildren(
+    ...eventChoices(p).map((c) => {
+      const label = document.createElement("label");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "publish-event";
+      radio.value = c.event;
+      radio.addEventListener("change", () => {
+        if (radio.checked) githubEvent = c.event;
+        githubChoiceChanged();
+      });
+      label.append(radio, ` ${c.label}`);
+      return label;
+    }),
+  );
+  if (publishEventNote) publishEventNote.textContent = ownNote(p) ?? "";
+  if (publishSkipped) publishSkipped.textContent = describePublishSkipped(p) ?? "";
+  publishList?.replaceChildren(
+    ...p.findings.map((f) => {
+      const item = document.createElement("li");
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = String(f.id);
+      box.checked = githubCheckedAtFirst(f);
+      box.addEventListener("change", githubChoiceChanged);
+      label.append(box, ` ${describePlacement(f)}`);
+      const note = carriedNote(f, "GitHub");
+      if (note) label.append(`. ${note}`);
+      item.append(label);
+      return item;
+    }),
+  );
+  updatePublishChoice();
+}
+
+// A held key repeats, and each repeat clicks the button again: a held Enter
+// would arm and then confirm. A second keydown with no keyup between is a
+// repeat, not a press (as for Approve of OneDev).
+let publishKeyDown = false;
+let publishKeyHeld = false;
+publishSend?.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  if (publishKeyDown || e.repeat) {
+    publishKeyHeld = true;
+    e.preventDefault();
+  }
+  publishKeyDown = true;
+});
+for (const ev of ["keyup", "blur"] as const) {
+  publishSend?.addEventListener(ev, () => {
+    publishKeyDown = false;
+    publishKeyHeld = false;
+  });
+}
+
+function sendGithubReview(p: GithubPreview): void {
+  const event = githubEvent;
+  if (event === null || publishRunning || publishKeyHeld) return;
+  const input = githubPublishInput(p, event, checkedPublishIds());
+  if (input.findings.length === 0) return;
+  if (needsTwoPresses(event)) {
+    const press = githubConfirm.press(1, performance.now());
+    if (press === "ignore") return;
+    if (press === "arm") {
+      githubResultShown = false;
+      setPublishStatus(`${publishButtonLabel(event, true)}. Nothing is sent until then.`);
+      updatePublishChoice();
+      if (githubArmTimer !== undefined) clearTimeout(githubArmTimer);
+      githubArmTimer = setTimeout(() => {
+        githubArmTimer = undefined;
+        if (githubConfirm.armedId === undefined || publishRunning) return;
+        githubConfirm.disarm();
+        setPublishStatus("The first press timed out. Nothing was sent.");
+        updatePublishChoice();
+      }, GITHUB_ARM_MS);
+      return;
+    }
+  }
+  disarmGithub();
+  const seq = publishSeq;
+  publishRunning = true;
+  updatePublishChoice();
+  setPublishStatus("Publishing…");
+  invoke<GithubPublishResult>("publish_github_review", { input })
+    .then((r) => {
+      if (seq !== publishSeq) return;
+      publishRunning = false;
+      publishResults?.replaceChildren(
+        ...r.results.map((x) => {
+          const item = document.createElement("li");
+          item.textContent = describeGithubResult(x);
+          return item;
+        }),
+      );
+      setPublishStatus(summarizeGithub(r));
+      githubResultShown = true;
+      const again =
+        r.signed_out || r.results.some((x) => x.status !== "published" && x.status !== "already");
+      if (publishSend) publishSend.textContent = again ? "Publish again" : "Publish";
+      updatePublishChoice();
+    })
+    .catch((e) => {
+      if (seq !== publishSeq) return;
+      publishRunning = false;
+      setPublishStatus(
+        `Nothing was confirmed: ${String(e)}. Publish again and Diffy checks first.`,
+      );
+      githubResultShown = true;
+      if (publishSend) publishSend.textContent = "Publish again";
+      updatePublishChoice();
+    });
 }
 
 // Approve and Request changes: the first press arms, the second one sends
@@ -2945,6 +3128,8 @@ publishOpen?.addEventListener("click", () => {
   publishShown = undefined;
   publishRunning = false;
   resetReview();
+  resetGithub();
+  if (publishReviewSection) publishReviewSection.hidden = isGithub(pr.url);
   publishList?.replaceChildren();
   publishResults?.replaceChildren();
   if (publishTarget) publishTarget.textContent = "";
@@ -2953,6 +3138,19 @@ publishOpen?.addEventListener("click", () => {
   if (publishSend) publishSend.disabled = true;
   setPublishStatus("Reading the findings. Nothing is sent yet…");
   publishDialog?.showModal();
+  if (isGithub(pr.url)) {
+    invoke<GithubPreview>("preview_github_review", { input: pr })
+      .then((p) => {
+        if (seq !== publishSeq) return;
+        renderGithubPreview(p);
+        setPublishStatus("Choose an event. Nothing is sent until you press Publish.");
+      })
+      .catch((e) => {
+        if (seq !== publishSeq) return;
+        setPublishStatus(`The findings were not read: ${String(e)}`);
+      });
+    return;
+  }
   invoke<PublishPreview>("preview_onedev_publication", { input: pr })
     .then((p) => {
       if (seq !== publishSeq) return;
@@ -2969,6 +3167,7 @@ publishOpen?.addEventListener("click", () => {
 // Publish button, which is not a submit button, so a submit does nothing.
 publishForm?.addEventListener("submit", (event) => event.preventDefault());
 publishSend?.addEventListener("click", () => {
+  if (reviewShown) return sendGithubReview(reviewShown);
   const shown = publishShown;
   if (!shown || publishRunning) return;
   const input = buildPublishInput(shown, checkedPublishIds());
@@ -3004,6 +3203,7 @@ publishClose?.addEventListener("click", () => publishDialog?.close());
 publishDialog?.addEventListener("close", () => {
   publishSeq += 1; // a reply that comes later is dropped
   resetReview();
+  resetGithub();
   if (publishSend) publishSend.textContent = "Publish";
   publishOpen?.focus();
 });

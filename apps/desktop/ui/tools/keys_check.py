@@ -239,8 +239,64 @@ def held_enter_step(next_step):
         next_step()
 
     js("document.getElementById('prs-open').click()")
-    wait(800, lambda: (js("document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click()"), wait(900, lambda: (js("document.getElementById('prs-list').querySelector('button').click()"), wait(1600, setup3)))))
+    wait(800, lambda: (js("document.getElementById('prs-server').value = 'https://onedev.example'; document.getElementById('prs-server').dispatchEvent(new Event('change')); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click()"), wait(900, lambda: (js("document.getElementById('prs-list').querySelector('button').click()"), wait(1600, setup3)))))
 
+
+def held_enter_github_step(next_step):
+    """A held Enter on Publish of a GitHub review with Approve must arm it and
+    never send (G-04). The same real GDK events as held_enter_step."""
+    calls = "(window.__calls || []).filter((c) => c[0] === 'publish_github_review').length"
+    wait = lambda ms, f: GLib.timeout_add(ms, lambda: f() or False)
+
+    def poll(cond, then, left=100):
+        """Run `then` when the JavaScript `cond` is true; give up after 100 tries of 50 ms."""
+        def got(r):
+            if r == "true" or left <= 0:
+                then()
+            else:
+                wait(50, lambda: poll(cond, then, left - 1))
+        js("String(Boolean(" + cond + "))", got)
+
+    def open_pr():
+        js("document.getElementById('publish').close(); window.__parsedGithub = true; document.getElementById('prs-open').click()")
+        poll("document.getElementById('prs').open", paste)
+
+    def paste():
+        js("document.getElementById('prs-address').value = 'https://github.com/octo-org/app/pull/12'; document.getElementById('prs-url-form').requestSubmit()")
+        poll("!document.getElementById('prs').open && !document.getElementById('publish-open').hidden && document.getElementById('rev-status').textContent.includes('#12')", open_dialog)
+
+    def open_dialog():
+        js("document.getElementById('publish-open').click()")
+        poll("document.querySelector('#publish-events input[value=approve]')", choose)
+
+    def choose():
+        js("document.querySelector('#publish-events input[value=approve]').click(); document.getElementById('publish-send').focus()")
+        poll("!document.getElementById('publish-send').disabled && document.activeElement.id === 'publish-send'", hold)
+
+    def hold():
+        key_event(Gdk.EventType.KEY_PRESS, Gdk.KEY_Return)          # the first press arms
+        wait(500, lambda: repeat(0))                                 # the repeats start after a delay
+
+    def repeat(n):
+        if n < 15:
+            key_event(Gdk.EventType.KEY_PRESS, Gdk.KEY_Return)       # no release: a held key
+            wait(33, lambda: repeat(n + 1))
+        else:
+            key_event(Gdk.EventType.KEY_RELEASE, Gdk.KEY_Return)
+            wait(300, read_result)
+
+    def read_result():
+        js("JSON.stringify({ calls: " + calls + ", label: document.getElementById('publish-send').textContent })", finish)
+
+    def finish(r):
+        s = json.loads(r)
+        good = s["calls"] == 0 and s["label"] == "Press again to approve"
+        print(("ok   " if good else "FAIL ") + "a held Enter on Publish with Approve arms it and never sends " + r)
+        if not good:
+            failures.append("held Enter publishes a GitHub review")
+        next_step()
+
+    open_pr()
 
 steps = [
     check("F3 goes to the first change and the live region names it", Gdk.KEY_F3, 0, lambda s: s["line"] == "20" and not s["find"] and s["caret"] == "Head, line 20, modified"),
@@ -260,6 +316,7 @@ steps = [
     tab_step,
     focus_step,
     held_enter_step,
+    held_enter_github_step,
 ]
 
 

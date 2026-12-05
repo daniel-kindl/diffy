@@ -50,6 +50,15 @@ def make_stub(theme=""):
         { id: 7, path: 'src/main.rs', start_line: 1, end_line: 2, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', inline: true, carried: false, outdated: false },
         { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', inline: false, carried: false, outdated: false }] },
     pull_request_carry_offer: null,
+    // The preview and the result of a GitHub review (G-04). No answer has a token.
+    preview_github_review: { account: 'octocat', target: 'github.com/octo-org/app #12', url: 'https://github.com', project: 'octo-org/app', number: 12,
+      head: 'b'.repeat(40), short_head: 'bbbbbbbbbbbb', own_pull_request: false, events: ['comment', 'request_changes', 'approve'], resolved_skipped: 1,
+      findings: [
+        { id: 7, path: 'src/main.rs', start_line: 20, end_line: 20, severity: 'major', category: 'correctness', notes: 'check it', digest: 'd7', place: 'inline', place_text: 'inline comment on the head side, line 20', carried: false, outdated: false },
+        { id: 8, path: '<b>x</b>.rs', start_line: 3, end_line: 3, severity: 'nit', category: 'style', notes: '', digest: 'd8', place: 'body', place_text: 'in the review body: its lines are not in the diff that GitHub shows', carried: false, outdated: false }] },
+    publish_github_review: { sent: true, signed_out: false, results: [
+      { id: 7, status: 'published', review_id: '80', reason: null },
+      { id: 8, status: 'unknown', review_id: null, reason: 'the result is unknown: GitHub gave no clear answer (no answer came)' }] },
     // The discussions of a GitHub pull request (G-03). No answer has a token, a REST ID or a thread ID.
     pull_request_discussions: { account: 'octocat', target: 'github.com/octo-org/app #12', comments_capped: false, threads_capped: false, discussions: [
       { id: 'PRRC_a', path: 'src/main.rs', placement: 'lines', side: 'head', start_line: 20, end_line: 20, reason: null, moved: false,
@@ -107,6 +116,10 @@ def make_stub(theme=""):
       if (cmd === 'pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
       if (cmd === 'preview_onedev_publication' && window.__notReviewer) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.review = { can_review: false, status: 'none', reason: 'you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer' }; return p; }
       if (cmd === 'review_onedev_pull_request' && window.__reviewResult) return window.__reviewResult;
+      // window.__ownPr: the signed-in account wrote the GitHub pull request: only Comment.
+      // window.__refused: Rust would refuse finding 8 of the GitHub preview.
+      if (cmd === 'preview_github_review' && window.__refused) { const p = JSON.parse(JSON.stringify(data.preview_github_review)); p.findings[1].place = 'unsupported'; p.findings[1].place_text = 'not published: the note holds a Diffy marker (<!-- diffy:), which is kept for published findings: remove it'; return p; }
+      if (cmd === 'preview_github_review' && window.__ownPr) return { ...data.preview_github_review, own_pull_request: true, events: ['comment'] };
       // window.__carried: finding 8 of the preview was carried from earlier commits (O-05) and is outdated.
       if (cmd === 'preview_onedev_publication' && window.__carried) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.findings[1].carried = true; p.findings[1].outdated = true; return p; }
       // window.__carriedFindings: the review has a carried finding that is outdated.

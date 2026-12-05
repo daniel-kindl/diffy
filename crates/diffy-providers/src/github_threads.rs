@@ -72,14 +72,30 @@ pub fn read_comments<E>(
     endpoints: &Endpoints,
     repository: &Repository,
     number: u64,
-    mut get: impl FnMut(&str) -> Result<String, E>,
+    get: impl FnMut(&str) -> Result<String, E>,
 ) -> Result<Paged<RestComment>, ReadError<E>> {
+    read_pages(
+        |page| comments_url(endpoints, repository, number, page),
+        |body| parse_review_comments(body).ok(),
+        get,
+    )
+}
+
+/// Read a REST list page by page, as [`read_comments`] says. `url` gives the
+/// URL of a page (from 1), and `parse` reads one page.
+pub(crate) fn read_pages<T, E>(
+    url: impl Fn(u32) -> Option<String>,
+    parse: impl Fn(&str) -> Option<Vec<T>>,
+    mut get: impl FnMut(&str) -> Result<String, E>,
+) -> Result<Paged<T>, ReadError<E>> {
+    let mut page_of = |page: u32| -> Result<Vec<T>, ReadError<E>> {
+        let url = url(page).ok_or(ReadError::Answer(AnswerError::Bad))?;
+        let body = get(&url).map_err(ReadError::Call)?;
+        parse(&body).ok_or(ReadError::Answer(AnswerError::Bad))
+    };
     let mut items = Vec::new();
     for page in 1..=PAGE_CAP {
-        let url = comments_url(endpoints, repository, number, page)
-            .ok_or(ReadError::Answer(AnswerError::Bad))?;
-        let body = get(&url).map_err(ReadError::Call)?;
-        let list = parse_review_comments(&body).map_err(|_| ReadError::Answer(AnswerError::Bad))?;
+        let list = page_of(page)?;
         let full = list.len() >= PAGE_SIZE as usize;
         items.extend(list);
         if !full {
@@ -89,11 +105,8 @@ pub fn read_comments<E>(
             });
         }
     }
-    // Only to know whether more exist: the comments of this page are not kept.
-    let url = comments_url(endpoints, repository, number, PAGE_CAP + 1)
-        .ok_or(ReadError::Answer(AnswerError::Bad))?;
-    let body = get(&url).map_err(ReadError::Call)?;
-    let more = parse_review_comments(&body).map_err(|_| ReadError::Answer(AnswerError::Bad))?;
+    // Only to know whether more exist: the items of this page are not kept.
+    let more = page_of(PAGE_CAP + 1)?;
     Ok(Paged {
         items,
         capped: !more.is_empty(),
