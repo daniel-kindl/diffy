@@ -21,7 +21,7 @@ These are known and accepted for v0.1.
 - **Cancel time for a large file (Q66).** A cancel can take up to 450 ms when the open file is 50 MB or more. The target of 250 ms holds for each other cancel.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry. This applies once the updater exists, and it does not exist yet.
 - **Carried findings (Q88).** When Diffy cannot map the lines of a finding onto the new commits without doubt, the finding is marked outdated, also when a person would see where it went. Examples are a line that now occurs two times, and lines that were edited. The check against a real OneDev push is still open (issue 152).
-- **Carry findings has no decline (Q94).** To refuse the offer, do not press Carry findings. The offer comes back at each Open of that pull request until nothing is left to carry, or until you add findings to the new review.
+- **Carry findings has no decline (Q94).** To refuse the offer, do not press Carry findings. The offer comes back at each Open and each Check for new commits of that pull request, until nothing is left to carry. If you add findings to the new review, that review becomes the last review for the next head.
 - The Linux AppImage is not signed and has no updater.
 - Two folders are not compared yet: the command line accepts them and the window opens empty.
 - Nobody has run the app on Windows, and nobody has checked it with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
