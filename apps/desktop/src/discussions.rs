@@ -18,7 +18,8 @@ use diffy_providers::Actions;
 use diffy_providers::credentials::CredentialStore;
 use diffy_providers::github::{GithubThread, threads};
 use diffy_providers::github_auth::{Endpoints, api_headers};
-use diffy_providers::github_pulls::{CallError, Repository, check_status, is_github};
+use diffy_providers::github_limits::check_answer;
+use diffy_providers::github_pulls::{CallError, Repository, is_github};
 use diffy_providers::github_threads::{
     AnswerError, ReadError, ThreadNode, parse_set_resolved, parse_thread_node, read_comments,
     read_threads, reply_body, reply_found, reply_problem, reply_url, set_resolved_request,
@@ -167,7 +168,7 @@ pub(crate) fn post_graphql(
     if r.status >= 500 {
         return Err(None);
     }
-    if let Err(e) = check_status(r.status, &r.body) {
+    if let Err(e) = check_answer(&r) {
         if e == CallError::Unauthorized {
             let _ = github_accounts::set_status(conn, account.user_id, &account.login, false);
         }
@@ -591,7 +592,7 @@ pub fn reply_in(
             message: format!("Replied as {} on {}.", t.account.login, t.text),
         }),
         Ok(r) if r.status < 500 => {
-            let e = check_status(r.status, &r.body)
+            let e = check_answer(&r)
                 .err()
                 .unwrap_or(CallError::Status(r.status));
             if e == CallError::Unauthorized {

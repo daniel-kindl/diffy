@@ -15,8 +15,9 @@ use crate::remote::{
 use diffy_providers::RevisionPoints;
 use diffy_providers::credentials::{CredentialKey, CredentialStore};
 use diffy_providers::github_auth::{Endpoints, api_headers};
+use diffy_providers::github_limits::check_answer;
 use diffy_providers::github_pulls::{
-    CallError, ListState, Repository, check_status, fetch_hint, list_url, parse_pull_request_url,
+    CallError, ListState, Repository, fetch_hint, list_url, parse_pull_request_url,
     pull_requests_from_json, pull_url, revision_points,
 };
 use diffy_providers::transport::Transport;
@@ -103,6 +104,9 @@ pub(crate) fn call_message(e: CallError, account: &GithubAccount, leaks: bool) -
         CallError::RateLimited => {
             "the GitHub rate limit is reached: wait some minutes, then try again".to_owned()
         }
+        CallError::SingleSignOn => format!(
+            "the organization uses single sign-on (SAML), and the token of {login} is not authorized for it (403): authorize the token for the organization on GitHub, or sign in again, then try again"
+        ),
         CallError::Forbidden(Some(m)) if !leaks => {
             format!("GitHub refused the request (403): {m}")
         }
@@ -129,7 +133,7 @@ pub(crate) fn get_ok(
     let r = transport
         .get_with_headers(url, token, &api_headers())
         .map_err(|why| format!("GitHub could not be reached: {why}"))?;
-    if let Err(e) = check_status(r.status, &r.body) {
+    if let Err(e) = check_answer(&r) {
         if e == CallError::Unauthorized {
             let _ = github_accounts::set_status(conn, account.user_id, &account.login, false);
         }
@@ -568,6 +572,21 @@ pub(crate) mod tests {
         let fake = FakeGithub::new(&[]);
         let e = points_in(&path, &pr("o/r", 7), &fake, &s, &Endpoints::production()).unwrap_err();
         assert!(e.contains("GitHub could not be reached"), "{e}");
+    }
+
+    #[test]
+    fn single_sign_on_and_a_404_are_said_in_plain_words() {
+        let a = GithubAccount {
+            user_id: USER,
+            login: "octocat".into(),
+            selected: true,
+            signed_in: true,
+        };
+        let sso = call_message(CallError::SingleSignOn, &a, false);
+        assert!(sso.contains("single sign-on"), "{sso}");
+        assert!(sso.contains("authorize"), "{sso}");
+        let missing = call_message(CallError::NotFound, &a, false);
+        assert!(missing.contains("cannot see it"), "{missing}");
     }
 
     #[test]
