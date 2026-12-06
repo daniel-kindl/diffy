@@ -79,7 +79,7 @@ A code hosting service with pull requests, where Diffy reads and publishes revie
 _Avoid_: Forge, host, remote
 
 **Discussion**:
-A review thread of a pull request on a provider: its first comment and its replies, on lines of one file, on a whole file, or with no line when it is outdated. Diffy places it on the open comparison or lists it with the reason. It is not a finding: Diffy does not store it.
+A review thread of a pull request on a provider: its first comment and its replies (on OneDev, a code comment and its replies), on lines of one file, on a whole file, or with no line when it is outdated. Diffy places it on the open comparison or lists it with the reason. It is not a finding: Diffy does not store it.
 _Avoid_: Remote finding, conversation
 
 **Account**:
