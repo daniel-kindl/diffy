@@ -2382,6 +2382,26 @@ pub(crate) mod tests {
         }
 
         #[test]
+        fn a_base_side_comment_of_an_older_head_on_the_open_base_is_at_its_lines() {
+            // The author pushed after the comment, and the target did not
+            // move: the old commit is still the open base.
+            let w = world();
+            let base = w.open.base.clone();
+            let older = w.target.clone();
+            let list = format!(
+                "[{}]",
+                comment(11, &base, &base, &older, (1, 1))
+                    .replace(r#""replyCount":1"#, r#""replyCount":0"#)
+            );
+            let d = w.load(&w.server(&list)).unwrap();
+            let x = &d.discussions[0];
+            assert_eq!(
+                (x.placement, x.side, x.start_line, x.end_line),
+                ("lines", Some("base"), Some(2), Some(2))
+            );
+        }
+
+        #[test]
         fn a_comment_that_cannot_be_mapped_is_counted() {
             let w = world();
             let head = w.open.head.clone();
