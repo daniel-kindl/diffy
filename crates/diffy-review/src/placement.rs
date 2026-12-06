@@ -29,6 +29,11 @@ pub struct Position<'a> {
     pub base_path: &'a str,
     /// The commit of the lines.
     pub commit: &'a str,
+    /// The base commit that the provider compared against, when it gives one.
+    /// GitHub does not: its base side is the merge base, the open base. OneDev
+    /// does (the old commit of the compare context), and its base can be
+    /// another commit than the open base.
+    pub base: Option<&'a str>,
     pub side: ThreadSide,
     /// 0-based, with an exclusive end. `None` for the whole file.
     pub lines: Option<Range<u32>>,
@@ -60,6 +65,8 @@ pub enum Unplaced {
     PastEnd,
     /// A base side line of another commit: its base is not known here.
     BaseOfAnotherCommit,
+    /// A base side line of a base commit that is not the open base.
+    OtherBase,
 }
 
 /// Where a discussion is shown.
@@ -124,6 +131,9 @@ fn place_or_reason(
     if position.commit == open.head {
         let content = match position.side {
             ThreadSide::Head => file(read, open.head, position.path)?,
+            ThreadSide::Base if position.base.is_some_and(|b| b != open.base) => {
+                return Err(Unplaced::OtherBase);
+            }
             ThreadSide::Base => match file(read, open.base, position.base_path) {
                 Err(Unplaced::FileMissing) => return Err(Unplaced::NotOnBase),
                 other => other?,
@@ -218,6 +228,7 @@ mod tests {
             path: "a.rs",
             base_path: "a.rs",
             commit,
+            base: None,
             side,
             lines: Some(lines),
             outdated: false,
@@ -381,6 +392,7 @@ mod rename_tests {
             path: "new.rs",
             base_path,
             commit: "head",
+            base: None,
             side: ThreadSide::Base,
             lines: Some(1..2),
             outdated: false,
@@ -410,5 +422,30 @@ mod rename_tests {
             place(&base_side("new.rs"), OPEN, &read),
             Placement::Listed(Unplaced::NotOnBase)
         );
+    }
+
+    #[test]
+    fn a_base_side_thread_of_another_base_is_listed() {
+        let other = Position {
+            base: Some("other"),
+            ..base_side("old.rs")
+        };
+        assert_eq!(
+            place(&other, OPEN, &read),
+            Placement::Listed(Unplaced::OtherBase)
+        );
+        let same = Position {
+            base: Some("base"),
+            ..base_side("old.rs")
+        };
+        assert!(matches!(place(&same, OPEN, &read), Placement::Lines { .. }));
+        // The base does not matter for the head side.
+        let head = Position {
+            base: Some("other"),
+            side: ThreadSide::Head,
+            path: "new.rs",
+            ..base_side("old.rs")
+        };
+        assert!(matches!(place(&head, OPEN, &read), Placement::Lines { .. }));
     }
 }

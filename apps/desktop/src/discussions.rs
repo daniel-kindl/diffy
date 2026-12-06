@@ -254,6 +254,11 @@ fn reason_text(reason: Unplaced, commit: &str, line: Option<u32>) -> String {
         Unplaced::BaseOfAnotherCommit => {
             format!("it is on the base side of commit {c}, which is not the open head")
         }
+        Unplaced::OtherBase => {
+            format!(
+                "it is on the base side of a comparison with base {c}, which is not the open base"
+            )
+        }
     }
 }
 
@@ -276,6 +281,7 @@ fn dto(t: &GithubThread, open: &OpenComparison, repo: Option<&diffy_git::Repo>) 
         path: &d.path,
         base_path: open.renamed_from.get(&d.path).unwrap_or(&d.path),
         commit: &d.revision.head,
+        base: None,
         side,
         lines: d.lines.clone(),
         outdated: d.outdated,
