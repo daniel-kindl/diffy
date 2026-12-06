@@ -13,6 +13,7 @@ pub mod marker;
 pub mod onedev;
 pub mod onedev_publish;
 pub mod onedev_review;
+pub mod onedev_threads;
 pub mod transport;
 
 use diffy_review::Finding;
