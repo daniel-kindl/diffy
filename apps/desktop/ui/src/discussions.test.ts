@@ -10,9 +10,11 @@ import {
   labels,
   linesToMark,
   MAX_REPLY_CHARS,
+  ONEDEV_READ_ONLY,
   placementText,
   replyProblem,
   visibleBody,
+  writesOffered,
   type Discussion,
 } from "./discussions";
 
@@ -210,15 +212,66 @@ describe("describeWriteResult", () => {
 
 describe("cappedText", () => {
   it("names what was cut, only when more exist", () => {
-    expect(cappedText({ comments_capped: false, threads_capped: false })).toBe("");
-    expect(cappedText({ comments_capped: true, threads_capped: false })).toBe(
-      " GitHub has more review comments: only the first 3,000 are shown.",
-    );
-    expect(cappedText({ comments_capped: false, threads_capped: true })).toBe(
+    expect(
+      cappedText({
+        provider: "github",
+        unreadable: 0,
+        comments_capped: false,
+        threads_capped: false,
+      }),
+    ).toBe("");
+    expect(
+      cappedText({
+        provider: "github",
+        unreadable: 0,
+        comments_capped: true,
+        threads_capped: false,
+      }),
+    ).toBe(" GitHub has more review comments: only the first 3,000 are shown.");
+    expect(
+      cappedText({
+        provider: "github",
+        unreadable: 0,
+        comments_capped: false,
+        threads_capped: true,
+      }),
+    ).toBe(
       " GitHub has more review threads: the state of the threads after the first 3,000 is not known.",
     );
-    expect(cappedText({ comments_capped: true, threads_capped: true })).toBe(
+    expect(
+      cappedText({
+        provider: "github",
+        unreadable: 0,
+        comments_capped: true,
+        threads_capped: true,
+      }),
+    ).toBe(
       " GitHub has more review comments: only the first 3,000 are shown. GitHub has more review threads: the state of the threads after the first 3,000 is not known.",
+    );
+  });
+});
+
+describe("OneDev discussions", () => {
+  const onedev = { provider: "onedev" as const, threads_capped: false };
+
+  it("say what was cut and what could not be read", () => {
+    expect(cappedText({ ...onedev, comments_capped: false, unreadable: 0 })).toBe("");
+    expect(cappedText({ ...onedev, comments_capped: true, unreadable: 0 })).toBe(
+      " OneDev has more code comments: only the first 300 are shown.",
+    );
+    expect(cappedText({ ...onedev, comments_capped: false, unreadable: 1 })).toBe(
+      " 1 code comment is not shown: Diffy cannot read where it is.",
+    );
+    expect(cappedText({ ...onedev, comments_capped: false, unreadable: 2 })).toBe(
+      " 2 code comments are not shown: Diffy cannot read where they are.",
+    );
+  });
+
+  it("offer no write, and say why", () => {
+    expect(writesOffered({ provider: "github" })).toBe(true);
+    expect(writesOffered({ provider: "onedev" })).toBe(false);
+    expect(ONEDEV_READ_ONLY).toBe(
+      "Diffy cannot reply to or resolve a OneDev discussion yet: do it in OneDev.",
     );
   });
 });

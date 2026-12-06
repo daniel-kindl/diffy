@@ -64,7 +64,7 @@ def make_stub(theme=""):
       { id: 7, status: 'already', review_id: '80', reason: null },
       { id: 8, status: 'missing', review_id: null, reason: null }] },
     // The discussions of a GitHub pull request (G-03). No answer has a token, a REST ID or a thread ID.
-    pull_request_discussions: { account: 'octocat', target: 'github.com/octo-org/app #12', comments_capped: false, threads_capped: false, discussions: [
+    pull_request_discussions: { provider: 'github', account: 'octocat', target: 'github.com/octo-org/app #12', comments_capped: false, threads_capped: false, unreadable: 0, discussions: [
       { id: 'PRRC_a', path: 'src/main.rs', placement: 'lines', side: 'head', start_line: 20, end_line: 20, reason: null, moved: false,
         resolved: false, outdated: false, state_known: true, can_reply: true, can_resolve: true, can_reopen: false,
         comments: [{ author: 'alice', body: 'Why <b>200</b>?\\n\\n<!-- diffy:f=3 a=r0123 -->' }, { author: 'bob', body: 'Because.' }] },
@@ -117,6 +117,12 @@ def make_stub(theme=""):
         const n = off === 0 ? 100 : (off === 100 ? (window.__pagesFull ? 100 : 3) : 0);
         return Array.from({ length: n }, (_, i) => ({ number: 1000 - off - i, title: 'Change ' + (off + i + 1), open: true }));
       }
+      // The discussions of a OneDev pull request (O-03): read only, no write.
+      if (cmd === 'pull_request_discussions' && args && args.input && !String(args.input.url).startsWith('https://github.com')) return {
+        provider: 'onedev', account: 'ada', target: 'https://onedev.example/team/app #5', comments_capped: false, threads_capped: false, unreadable: 1, discussions: [
+          { id: '10', path: 'src/main.rs', placement: 'lines', side: 'head', start_line: 20, end_line: 21, reason: null, moved: false,
+            resolved: false, outdated: false, state_known: true, can_reply: false, can_resolve: false, can_reopen: false,
+            comments: [{ author: 'user 2', body: 'Is <i>200</i> right?\\n\\n<!-- diffy:f=3 a=r0123 -->' }, { author: 'user 1', body: 'Yes.' }] }] };
       if (cmd === 'pull_request_revisions' && window.__prHead) return { base: 'a'.repeat(40), head: window.__prHead };
       if (cmd === 'preview_onedev_publication' && window.__notReviewer) { const p = JSON.parse(JSON.stringify(data.preview_onedev_publication)); p.review = { can_review: false, status: 'none', reason: 'you are not a reviewer of this pull request, so there is no approve and no request changes. Diffy does not add you as a reviewer' }; return p; }
       if (cmd === 'review_onedev_pull_request' && window.__reviewResult) return window.__reviewResult;

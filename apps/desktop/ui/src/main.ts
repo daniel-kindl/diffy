@@ -122,6 +122,8 @@ import {
   placementText,
   replyProblem,
   visibleBody,
+  writesOffered,
+  ONEDEV_READ_ONLY,
   type Discussion,
   type DiscussionAction,
   type DiscussionsReply,
@@ -2660,7 +2662,7 @@ function setOpenedPr(pr: typeof openedPr, shown?: { base: string; head: string }
   if (prCarry) prCarry.hidden = true;
   if (publishOpen) publishOpen.hidden = pr === undefined;
   // A change of the pull request, or of its comparison, clears the discussions.
-  resetDiscussions(pr !== undefined && isGithub(pr.url));
+  resetDiscussions(pr !== undefined);
 }
 
 /** A reply that is too late is not shown. If the comparison changed meanwhile,
@@ -3255,10 +3257,11 @@ publishDialog?.addEventListener("close", () => {
   publishOpen?.focus();
 });
 
-// The GitHub discussions of the open pull request (G-03). Rust reads them and
-// places them on the open comparison. The page shows each comment as text. A
-// write needs two presses, names its exact target, and sends only the ID of
-// the thread: Rust takes the other IDs from its last read.
+// The discussions of the open pull request: GitHub (G-03) and OneDev (O-03).
+// Rust reads them and places them on the open comparison. The page shows each
+// comment as text. Only a GitHub discussion has writes. A write needs two
+// presses, names its exact target, and sends only the ID of the thread: Rust
+// takes the other IDs from its last read.
 
 function sayDiscussions(text: string): void {
   if (discussionsStatus) discussionsStatus.textContent = text;
@@ -3268,13 +3271,13 @@ function applyDiscussionMarks(): void {
   view?.setDiscussionMarks(linesToMark(discussionsShown?.discussions ?? [], selectedPath));
 }
 
-function resetDiscussions(github: boolean): void {
+function resetDiscussions(shown: boolean): void {
   discussionsSeq += 1;
   discussionsShown = undefined;
   discussionConfirm.disarm();
   discussionsList?.replaceChildren();
   sayDiscussions("");
-  if (discussionsSection) discussionsSection.hidden = !github;
+  if (discussionsSection) discussionsSection.hidden = !shown;
   applyDiscussionMarks();
 }
 
@@ -3282,7 +3285,7 @@ function resetDiscussions(github: boolean): void {
  * the status line, so the answer of the read does not hide it. */
 function loadDiscussions(note = ""): void {
   const pr = openedPr;
-  if (!pr || !isGithub(pr.url)) return;
+  if (!pr) return;
   discussionsSeq += 1;
   const seq = discussionsSeq;
   discussionConfirm.disarm();
@@ -3295,8 +3298,9 @@ function loadDiscussions(note = ""): void {
       const n = reply.discussions.length;
       const capped = cappedText(reply);
       const before = note ? `${note} ` : "";
+      const readOnly = writesOffered(reply) ? "" : ` ${ONEDEV_READ_ONLY}`;
       sayDiscussions(
-        `${before}${n} ${n === 1 ? "discussion" : "discussions"} on ${reply.target}, read as ${reply.account}.${capped}`,
+        `${before}${n} ${n === 1 ? "discussion" : "discussions"} on ${reply.target}, read as ${reply.account}.${capped}${readOnly}`,
       );
     })
     .catch((e: unknown) => {
@@ -3423,6 +3427,11 @@ function discussionItem(reply: DiscussionsReply, d: Discussion, index: number): 
     go.dataset["goto"] = "";
     go.disabled = discussionWriting;
     actions.append(go);
+  }
+  if (!writesOffered(reply)) {
+    // OneDev: no write. The reason is said once, below the status line.
+    if (actions.childElementCount) li.append(actions);
+    return li;
   }
   const reasonId = `discussion-reason-${index}`;
   const reasons: string[] = [];
