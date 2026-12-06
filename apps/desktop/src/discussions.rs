@@ -278,9 +278,13 @@ fn where_text(path: &str, lines: Option<(u32, u32)>) -> String {
 
 /// Place one discussion on the open comparison. `base` is the base commit
 /// that the provider compared against, when it gives one (OneDev).
+/// `base_path` is the path of the file on the base side, when the provider
+/// gives it (OneDev). Otherwise it is the old path of a renamed file, or
+/// `d.path`.
 fn dto(
     d: &Discussion,
     base: Option<&str>,
+    base_path: Option<&str>,
     open: &OpenComparison,
     repo: Option<&diffy_git::Repo>,
 ) -> DiscussionDto {
@@ -290,7 +294,9 @@ fn dto(
     };
     let position = Position {
         path: &d.path,
-        base_path: open.renamed_from.get(&d.path).unwrap_or(&d.path),
+        base_path: base_path
+            .or_else(|| open.renamed_from.get(&d.path).map(String::as_str))
+            .unwrap_or(&d.path),
         commit: &d.revision.head,
         base,
         side,
@@ -413,7 +419,7 @@ pub fn load_in(
     let mut entries = HashMap::new();
     let mut discussions = Vec::new();
     for t in &list {
-        let d = dto(&t.discussion, None, open, repo.as_ref());
+        let d = dto(&t.discussion, None, None, open, repo.as_ref());
         let lines = d.start_line.zip(d.end_line);
         entries.insert(
             d.id.clone(),
@@ -493,7 +499,33 @@ pub fn load_onedev_in(
     let discussions = read
         .discussions
         .iter()
-        .map(|d| dto(d, Some(&d.revision.base), open, repo.as_ref()))
+        .map(|d| match d.side {
+            // OneDev puts the old path on a base-side mark
+            // (`BlobChange.getMark`, v17.2.4). The page names a file by its
+            // new path, so the discussion gets the new path of a renamed
+            // file, and the mark path stays the path of the base file.
+            diffy_providers::Side::Base => {
+                let new_path = open
+                    .renamed_from
+                    .iter()
+                    .find(|(_, old)| **old == d.path)
+                    .map_or(&d.path, |(new, _)| new);
+                let shown = Discussion {
+                    path: new_path.clone(),
+                    ..d.clone()
+                };
+                dto(
+                    &shown,
+                    Some(&d.revision.base),
+                    Some(&d.path),
+                    open,
+                    repo.as_ref(),
+                )
+            }
+            diffy_providers::Side::Head => {
+                dto(d, Some(&d.revision.base), None, open, repo.as_ref())
+            }
+        })
         .collect();
     Ok(DiscussionsDto {
         provider: "onedev",
@@ -2314,6 +2346,38 @@ pub(crate) mod tests {
                     format!("it is on the base side of a comparison with base {short}, which is not the open base")
                         .as_str()
                 )
+            );
+        }
+
+        #[test]
+        fn a_base_side_comment_on_a_renamed_file_is_shown_under_the_new_path() {
+            // OneDev puts the old path on a base-side mark (`BlobChange.getMark`,
+            // v17.2.4). The open comparison knows the rename by the new path.
+            let mut w = world();
+            let d = w.open.root.clone();
+            git(&d, &["checkout", "-q", "topic"]);
+            git(&d, &["mv", "a.rs", "b.rs"]);
+            git(&d, &["commit", "-q", "-m", "rename"]);
+            w.open.head = git(&d, &["rev-parse", "HEAD"]);
+            git(&d, &["checkout", "-q", "main"]);
+            // A second entry names a.rs as the new path of another file, so a
+            // lookup by the mark path would read the wrong base file.
+            w.open.renamed_from = HashMap::from([
+                ("b.rs".to_owned(), "a.rs".to_owned()),
+                ("a.rs".to_owned(), "z.rs".to_owned()),
+            ]);
+            let (base, head) = (w.open.base.clone(), w.open.head.clone());
+            let list = format!(
+                "[{}]",
+                comment(11, &base, &base, &head, (1, 1))
+                    .replace(r#""replyCount":1"#, r#""replyCount":0"#)
+            );
+            let dto = w.load(&w.server(&list)).unwrap();
+            let x = &dto.discussions[0];
+            assert_eq!(x.path, "b.rs", "the page opens and marks the new path");
+            assert_eq!(
+                (x.placement, x.side, x.start_line),
+                ("lines", Some("base"), Some(2))
             );
         }
 
