@@ -2,9 +2,12 @@
 //! the replies of each. The shapes are from the recorded runs on OneDev 17.2.4
 //! (Q49, and the #149 record of 2026-12-06):
 //!
-//! - `GET /~api/pulls/{id}/code-comments` gives a list of code comments. Each
-//!   has `id`, `content`, `userId`, `resolved`, `replyCount`, `mark` and
-//!   `compareContext`.
+//! - `GET /~api/code-comments/{id}` gives one code comment with `id`,
+//!   `content`, `userId`, `resolved`, `replyCount`, `mark` and
+//!   `compareContext`. `GET /~api/pulls/{id}/code-comments` gives a list of
+//!   code comments. The list was not recorded field by field: Diffy expects
+//!   the same shape, and reads the replies of a comment that has no
+//!   `replyCount`.
 //! - `GET /~api/code-comments/{id}/replies` gives a list of replies. Each has
 //!   `id`, `date`, `content`, `userId` and `commentId`.
 //!

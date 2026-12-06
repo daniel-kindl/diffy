@@ -3429,7 +3429,7 @@ function discussionItem(reply: DiscussionsReply, d: Discussion, index: number): 
     actions.append(go);
   }
   if (!writesOffered(reply)) {
-    // OneDev: no write. The reason is said once, below the status line.
+    // OneDev: no write. The reason is in the status line.
     if (actions.childElementCount) li.append(actions);
     return li;
   }
