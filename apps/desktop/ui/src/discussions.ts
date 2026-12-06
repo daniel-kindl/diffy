@@ -17,7 +17,7 @@ export interface Discussion {
   path: string;
   placement: "lines" | "file" | "listed";
   side: "base" | "head" | null;
-  /** 1-based. Where it is shown, or for a listed one, where GitHub says it was. */
+  /** 1-based. Where it is shown, or for a listed one, where the provider says it was. */
   start_line: number | null;
   end_line: number | null;
   reason: string | null;
@@ -37,9 +37,11 @@ export interface DiscussionsReply {
   provider: "github" | "onedev";
   account: string;
   target: string;
-  /** GitHub has more review comments than the 3,000 that were read. */
+  /** The list was cut: GitHub has more review comments than the 3,000 that
+   * were read, or OneDev has more code comments than the 300 that were read. */
   comments_capped: boolean;
-  /** GitHub has more review threads than the 3,000 that were read. */
+  /** GitHub has more review threads than the 3,000 that were read. Always
+   * false for OneDev. */
   threads_capped: boolean;
   /** OneDev code comments that Diffy cannot read (no ID, or a mark or range that it cannot use), and does not show. A comment that is only not at lines is listed. */
   unreadable: number;

@@ -63,7 +63,8 @@ pub struct CommentDto {
 /// GraphQL thread ID.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct DiscussionDto {
-    /// The `node_id` of the first comment. A write names the thread by it.
+    /// GitHub: the `node_id` of the first comment, and a write names the
+    /// thread by it. OneDev: the ID of the code comment.
     pub id: String,
     pub path: String,
     /// `lines`, `file` or `listed`.
@@ -71,7 +72,7 @@ pub struct DiscussionDto {
     /// `base` or `head`, for `lines` only.
     pub side: Option<&'static str>,
     /// The first and the last line, 1-based: where the discussion is shown,
-    /// or for a listed one, where GitHub says it was.
+    /// or for a listed one, where the provider says it was.
     pub start_line: Option<u32>,
     pub end_line: Option<u32>,
     /// Why a listed discussion has no lines here.
@@ -80,7 +81,7 @@ pub struct DiscussionDto {
     pub moved: bool,
     pub resolved: bool,
     pub outdated: bool,
-    /// GitHub gave the state of the thread. When not, it has no action.
+    /// The provider gave the state of the thread. When not, it has no action.
     pub state_known: bool,
     pub can_reply: bool,
     pub can_resolve: bool,
@@ -93,15 +94,20 @@ pub struct DiscussionDto {
 pub struct DiscussionsDto {
     /// `github` or `onedev`. Diffy writes only to GitHub discussions.
     pub provider: &'static str,
-    /// The login of the account that read them, and that a write uses.
+    /// The account that read them: the GitHub login, which a write uses, or
+    /// the OneDev user name of the server.
     pub account: String,
-    /// The pull request, for example `github.com/octo-org/app #5`.
+    /// The pull request, for example `github.com/octo-org/app #5` or
+    /// `https://onedev.example/team/app #5`.
     pub target: String,
-    /// GitHub has more than the 3,000 review comments that were read.
+    /// The list was cut: GitHub has more than the 3,000 review comments that
+    /// were read, or OneDev has more than the 300 code comments that were read.
     pub comments_capped: bool,
-    /// GitHub has more than the 3,000 review threads that were read.
+    /// GitHub has more than the 3,000 review threads that were read. Always
+    /// false for OneDev.
     pub threads_capped: bool,
-    /// The comments that Diffy cannot map to a discussion, and does not show.
+    /// OneDev code comments that Diffy cannot read (no ID, or a mark or range
+    /// that it cannot use), and does not show. Always 0 for GitHub.
     pub unreadable: u32,
     pub discussions: Vec<DiscussionDto>,
 }
