@@ -41,7 +41,7 @@ export interface DiscussionsReply {
   comments_capped: boolean;
   /** GitHub has more review threads than the 3,000 that were read. */
   threads_capped: boolean;
-  /** OneDev code comments that Diffy cannot place, and does not show. */
+  /** OneDev code comments that Diffy cannot read (no ID, or a mark or range that it cannot use), and does not show. A comment that is only not at lines is listed. */
   unreadable: number;
   discussions: Discussion[];
 }
