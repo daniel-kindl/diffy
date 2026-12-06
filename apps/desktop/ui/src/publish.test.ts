@@ -71,8 +71,11 @@ describe("publish text", () => {
     expect(describeTarget(preview)).toBe("Pull request #5 of team/app on https://h.example");
   });
 
-  it("says how each finding would be posted", () => {
-    expect(describeFinding(f(7))).toBe("src/a.rs lines 1 to 2, major, correctness: inline comment");
+  it("says how each finding would be posted, and that OneDev decides where an inline one goes", () => {
+    // OneDev places a line comment only inside its own diff hunks, and only at send time.
+    expect(describeFinding(f(7))).toBe(
+      "src/a.rs lines 1 to 2, major, correctness: inline comment if OneDev can place it, else a pull request comment",
+    );
     expect(describeFinding(f(8, { inline: false, start_line: 3, end_line: 3 }))).toBe(
       "src/a.rs line 3, major, correctness: pull request comment",
     );

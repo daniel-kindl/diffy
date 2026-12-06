@@ -1123,7 +1123,7 @@ SCENARIO = r"""
     const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
     const text = $('publish-list').textContent;
     const ok = boxes.length === 2 && boxes.every((b) => b.checked)
-      && text.includes('src/main.rs lines 1 to 2, major, correctness: inline comment')
+      && text.includes('src/main.rs lines 1 to 2, major, correctness: inline comment if OneDev can place it, else a pull request comment')
       && text.includes('<b>x</b>.rs line 3, nit, style: pull request comment') && $('publish-list').querySelector('b') === null
       && $('publish-skipped').textContent.includes('1 resolved finding')
       && $('publish-target').textContent === 'Pull request #5 of team/app on https://onedev.example'
@@ -1288,7 +1288,7 @@ SCENARIO = r"""
     const boxes = Array.from($('publish-list').querySelectorAll('input[type=checkbox]'));
     const items = Array.from($('publish-list').children).map((li) => li.textContent);
     const ok = boxes.length === 2 && boxes[0].checked && !boxes[1].checked
-      && items[0].endsWith(': inline comment') && items[1].includes('not published: the text leaves a code block')
+      && items[0].endsWith(': inline comment if OneDev can place it, else a pull request comment') && items[1].includes('not published: the text leaves a code block')
       && $('publish-choice').textContent === '1 finding will be sent.';
     return ok || items.join(' | ') + ' / ' + $('publish-choice').textContent;
   });

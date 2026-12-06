@@ -248,8 +248,10 @@ pub struct PreviewFinding {
     pub notes: String,
     /// Publish sends it back: a finding that changed since is refused.
     pub digest: String,
-    /// It goes as an inline comment. When false it goes as a pull request
-    /// comment with the path, the lines and the text.
+    /// Publish tries it as an inline comment first. OneDev decides at send time
+    /// if it can place it: a line outside its diff hunks goes as a pull request
+    /// comment (Q70), so true is not a promise. When false it goes as a pull
+    /// request comment with the path, the lines and the text.
     pub inline: bool,
     /// Why Publish would refuse it, or `None`. The page names the reason and
     /// leaves the finding unchosen.

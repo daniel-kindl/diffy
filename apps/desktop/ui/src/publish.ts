@@ -80,7 +80,9 @@ export function describeFinding(f: PreviewFinding): string {
     f.refused !== null
       ? `not published: ${f.refused}`
       : f.inline
-        ? "inline comment"
+        ? // OneDev decides at send time: a line outside its diff hunks goes as
+          // a pull request comment (Q70), so the preview cannot promise "inline".
+          "inline comment if OneDev can place it, else a pull request comment"
         : "pull request comment";
   return `${f.path} ${lines}, ${f.severity}, ${f.category}: ${how}`;
 }
