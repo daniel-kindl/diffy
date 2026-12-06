@@ -260,10 +260,10 @@ describe("OneDev discussions", () => {
       " OneDev has more code comments: only the first 300 are shown.",
     );
     expect(cappedText({ ...onedev, comments_capped: false, unreadable: 1 })).toBe(
-      " 1 code comment is not shown: Diffy cannot read where it is.",
+      " 1 code comment is not shown: Diffy cannot read it.",
     );
     expect(cappedText({ ...onedev, comments_capped: false, unreadable: 2 })).toBe(
-      " 2 code comments are not shown: Diffy cannot read where they are.",
+      " 2 code comments are not shown: Diffy cannot read them.",
     );
   });
 

@@ -26,8 +26,10 @@ pub const MAX_CODE_COMMENTS: usize = 300;
 pub struct Read {
     /// In the order of the comment IDs, which grow with time.
     pub discussions: Vec<Discussion>,
-    /// The code comments that Diffy cannot map: no ID, or a mark that is on
-    /// neither commit of its compare context, or a range that is not valid.
+    /// The code comments that Diffy cannot map: no ID, a field that is
+    /// missing or of another type, a mark that is on neither commit of its
+    /// compare context, a range that is not valid, or a reply that has no ID,
+    /// content or user.
     pub unreadable: u32,
     /// The pull request has more than [`MAX_CODE_COMMENTS`] code comments:
     /// only the first are in `discussions`.

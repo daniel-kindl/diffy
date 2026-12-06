@@ -106,8 +106,10 @@ pub struct DiscussionsDto {
     /// GitHub has more than the 3,000 review threads that were read. Always
     /// false for OneDev.
     pub threads_capped: bool,
-    /// OneDev code comments that Diffy cannot read (no ID, or a mark or range
-    /// that it cannot use), and does not show. Always 0 for GitHub.
+    /// OneDev code comments that Diffy cannot read, and does not show: a
+    /// comment with no ID, a field that is missing or of another type, a mark
+    /// or a range that it cannot use, or a reply that it cannot read. Always 0
+    /// for GitHub.
     pub unreadable: u32,
     pub discussions: Vec<DiscussionDto>,
 }

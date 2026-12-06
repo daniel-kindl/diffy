@@ -43,7 +43,10 @@ export interface DiscussionsReply {
   /** GitHub has more review threads than the 3,000 that were read. Always
    * false for OneDev. */
   threads_capped: boolean;
-  /** OneDev code comments that Diffy cannot read (no ID, or a mark or range that it cannot use), and does not show. A comment that is only not at lines is listed. */
+  /** OneDev code comments that Diffy cannot read, and does not show: a comment
+   * with no ID, a field that is missing or of another type, a mark or a range
+   * that it cannot use, or a reply that it cannot read. A comment that is only
+   * not at lines is listed. Always 0 for GitHub. */
   unreadable: number;
   discussions: Discussion[];
 }
@@ -210,9 +213,9 @@ export function cappedText(
     let out = "";
     if (r.comments_capped) out += " OneDev has more code comments: only the first 300 are shown.";
     if (r.unreadable === 1) {
-      out += " 1 code comment is not shown: Diffy cannot read where it is.";
+      out += " 1 code comment is not shown: Diffy cannot read it.";
     } else if (r.unreadable > 1) {
-      out += ` ${r.unreadable} code comments are not shown: Diffy cannot read where they are.`;
+      out += ` ${r.unreadable} code comments are not shown: Diffy cannot read them.`;
     }
     return out;
   }
