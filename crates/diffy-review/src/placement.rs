@@ -6,7 +6,10 @@
 //! base of a pull request comparison is the merge base, as in the three-dot
 //! diff of GitHub, so its base side is the open base. A discussion on another
 //! commit is moved to the open head with the M3 mapping of the findings (Q45)
-//! when it can be, and listed with the reason when it cannot. An outdated
+//! when it can be, and listed with the reason when it cannot. When the
+//! provider gives the base of a discussion (OneDev), that base alone decides a
+//! base side discussion: at the open base it is at its lines, whatever head it
+//! was made on, and with another base it is listed. An outdated
 //! discussion is never placed. Nothing here reads a file: the caller gives a
 //! reader.
 

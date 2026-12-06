@@ -1,13 +1,16 @@
-//! The discussions of the open GitHub pull request (G-03).
+//! The discussions of the open pull request: GitHub (G-03) and OneDev (O-03).
 //!
-//! Rust reads the review comments (REST) and the review threads (GraphQL)
-//! with the token of the selected GitHub account, places each thread on the
-//! open comparison and gives the page a list. The token goes only to the
-//! transport. The page gets no token and no REST ID: a write names a thread by
-//! the `node_id` of its first comment, and Rust takes the IDs that the write
-//! needs from its own last read.
+//! GitHub: Rust reads the review comments (REST) and the review threads
+//! (GraphQL) with the token of the selected GitHub account, places each thread
+//! on the open comparison and gives the page a list. The page gets no token and
+//! no REST ID: a write names a thread by the `node_id` of its first comment,
+//! and Rust takes the IDs that the write needs from its own last read.
 //!
-//! Only GitHub is read now. A OneDev reader comes with O-03 (#149).
+//! OneDev: Rust reads the code comments and their replies with the token of
+//! the server and places them the same way. It only reads: a OneDev read keeps
+//! no read for a write, so a write is refused.
+//!
+//! The token goes only to the transport.
 //!
 //! This module logs nothing, as `github.rs`.
 
