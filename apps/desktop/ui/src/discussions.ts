@@ -1,4 +1,5 @@
-// The words of the GitHub discussions of the open pull request (G-03). Rust
+// The words of the discussions of the open pull request: GitHub review
+// threads (G-03) and OneDev code comments (O-03). Rust
 // reads them and places them on the open comparison. The page shows the text
 // of a comment as plain text, never as markup. A write names a thread only by
 // its `id` (the ID of its first comment): Rust takes the other IDs from its own
@@ -16,7 +17,7 @@ export interface Discussion {
   path: string;
   placement: "lines" | "file" | "listed";
   side: "base" | "head" | null;
-  /** 1-based. Where it is shown, or for a listed one, where GitHub says it was. */
+  /** 1-based. Where it is shown, or for a listed one, where the provider says it was. */
   start_line: number | null;
   end_line: number | null;
   reason: string | null;
@@ -32,12 +33,21 @@ export interface Discussion {
 
 /** The discussions of a pull request (from Rust). */
 export interface DiscussionsReply {
+  /** Diffy writes only to GitHub discussions. */
+  provider: "github" | "onedev";
   account: string;
   target: string;
-  /** GitHub has more review comments than the 3,000 that were read. */
+  /** The list was cut: GitHub has more review comments than the 3,000 that
+   * were read, or OneDev has more code comments than the 300 that were read. */
   comments_capped: boolean;
-  /** GitHub has more review threads than the 3,000 that were read. */
+  /** GitHub has more review threads than the 3,000 that were read. Always
+   * false for OneDev. */
   threads_capped: boolean;
+  /** OneDev code comments that Diffy cannot read, and does not show: a comment
+   * with no ID, a field that is missing or of another type, a mark or a range
+   * that it cannot use, or a reply that it cannot read. A comment that is only
+   * not at lines is listed. Always 0 for GitHub. */
+  unreadable: number;
   discussions: Discussion[];
 }
 
@@ -186,10 +196,29 @@ export function describeWriteResult(r: WriteResult): string {
   return r.message;
 }
 
+/** Why a OneDev discussion has no reply or resolve button. */
+export const ONEDEV_READ_ONLY =
+  "Diffy cannot reply to or resolve a OneDev discussion yet: do it in OneDev.";
+
+/** Whether the page offers a reply, a resolve and a reopen. */
+export function writesOffered(r: Pick<DiscussionsReply, "provider">): boolean {
+  return r.provider === "github";
+}
+
 /** What a read did not get, with a space before it, or "" when it got all. */
 export function cappedText(
-  r: Pick<DiscussionsReply, "comments_capped" | "threads_capped">,
+  r: Pick<DiscussionsReply, "provider" | "comments_capped" | "threads_capped" | "unreadable">,
 ): string {
+  if (r.provider === "onedev") {
+    let out = "";
+    if (r.comments_capped) out += " OneDev has more code comments: only the first 300 are shown.";
+    if (r.unreadable === 1) {
+      out += " 1 code comment is not shown: Diffy cannot read it.";
+    } else if (r.unreadable > 1) {
+      out += ` ${r.unreadable} code comments are not shown: Diffy cannot read them.`;
+    }
+    return out;
+  }
   let out = "";
   if (r.comments_capped) {
     out += " GitHub has more review comments: only the first 3,000 are shown.";

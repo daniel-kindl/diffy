@@ -948,9 +948,27 @@ SCENARIO = r"""
     const back = !$('publish-open').hidden && $('rev-status').textContent.includes('Showing pull request #5');
     return (ok && back) || JSON.stringify(c) + ' / ' + $('rev-status').textContent + ' / back ' + back;
   });
-  await step('changing the pull request clears the discussions', async () => {
-    const ok = $('discussions').hidden && $('discussions-list').children.length === 0 && $('discussions-status').textContent === '';
-    return ok || $('discussions').hidden + ' / ' + $('discussions-list').children.length;
+  await step('a OneDev pull request shows its discussions as text, with no write', async () => {
+    const c = lastCall('pull_request_discussions');
+    const items = [...$('discussions-list').querySelectorAll('li.discussion')];
+    const body = items[0] && items[0].querySelector('.discussion-body');
+    const status = $('discussions-status').textContent;
+    const ok = c && c.input.url === 'https://onedev.example' && c.input.number === 5
+      && !$('discussions').hidden && items.length === 1
+      && body && body.textContent === 'Is <i>200</i> right?' && !body.querySelector('i')
+      && items[0].querySelector('button[data-goto]') && !items[0].querySelector('textarea')
+      && !items[0].querySelector('button[data-action]')
+      && status.includes('1 discussion on https://onedev.example/team/app #5, read as ada.')
+      && status.includes('1 code comment is not shown')
+      && status.includes('Diffy cannot reply to or resolve a OneDev discussion yet');
+    return ok || JSON.stringify(c) + ' / ' + items.length + ' / ' + (body && body.innerHTML) + ' / ' + status;
+  });
+  await step('Go to lines works for a OneDev discussion', async () => {
+    const item = $('discussions-list').querySelector('li[data-id="10"]');
+    item.querySelector('button[data-goto]').click();
+    const marked = () => [...document.querySelectorAll('#right .line-numbers.diffy-discussion')].map((e) => e.textContent.trim());
+    const ok = await waitFor(() => marked().includes('20') && marked().includes('21'));
+    return ok || marked().join(',') + ' / ' + $('discussions-status').textContent;
   });
   await step('Check for new commits says that nothing is new when the commits are the same', async () => {
     if ($('pr-check').hidden) return 'the button is hidden';
