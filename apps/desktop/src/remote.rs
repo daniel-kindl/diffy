@@ -172,7 +172,7 @@ pub struct ListPullRequests {
 
 /// One authorized request. A 401 marks the server as signed out (Q86) and any
 /// other status than 200 is an error; no error text holds the token.
-fn get_ok(
+pub(crate) fn get_ok(
     conn: &rusqlite::Connection,
     instance: &InstanceUrl,
     url: &str,

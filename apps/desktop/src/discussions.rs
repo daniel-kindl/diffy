@@ -14,9 +14,8 @@
 use crate::github_pulls::{BAD_REPOSITORY, call_message, get_ok, holds_token, session};
 use crate::remote::{PullRequestRef, connect, is_full_commit_id};
 use crate::sessions::{Db, db_path};
-use diffy_providers::Actions;
 use diffy_providers::credentials::CredentialStore;
-use diffy_providers::github::{GithubThread, threads};
+use diffy_providers::github::threads;
 use diffy_providers::github_auth::{Endpoints, api_headers};
 use diffy_providers::github_limits::check_answer;
 use diffy_providers::github_pulls::{CallError, Repository, is_github};
@@ -25,7 +24,9 @@ use diffy_providers::github_threads::{
     read_threads, reply_body, reply_found, reply_problem, reply_url, set_resolved_request,
     thread_request,
 };
+use diffy_providers::onedev_threads::read_discussions;
 use diffy_providers::transport::Transport;
+use diffy_providers::{Actions, Discussion};
 use diffy_review::placement::{
     NoCommit, OpenPair, Placement, Position, ThreadSide, Unplaced, place,
 };
@@ -36,7 +37,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
-const ONLY_GITHUB: &str = "Diffy reads discussions only from GitHub pull requests for now";
+const ONLY_GITHUB: &str = "this is not a GitHub pull request";
 
 /// The comparison that is open: the repository and its two commits.
 #[derive(Clone, Debug)]
@@ -87,6 +88,8 @@ pub struct DiscussionDto {
 /// The discussions of a pull request, with what a write names.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct DiscussionsDto {
+    /// `github` or `onedev`. Diffy writes only to GitHub discussions.
+    pub provider: &'static str,
     /// The login of the account that read them, and that a write uses.
     pub account: String,
     /// The pull request, for example `github.com/octo-org/app #5`.
@@ -95,6 +98,8 @@ pub struct DiscussionsDto {
     pub comments_capped: bool,
     /// GitHub has more than the 3,000 review threads that were read.
     pub threads_capped: bool,
+    /// The comments that Diffy cannot map to a discussion, and does not show.
+    pub unreadable: u32,
     pub discussions: Vec<DiscussionDto>,
 }
 
@@ -271,8 +276,14 @@ fn where_text(path: &str, lines: Option<(u32, u32)>) -> String {
     }
 }
 
-fn dto(t: &GithubThread, open: &OpenComparison, repo: Option<&diffy_git::Repo>) -> DiscussionDto {
-    let d = &t.discussion;
+/// Place one discussion on the open comparison. `base` is the base commit
+/// that the provider compared against, when it gives one (OneDev).
+fn dto(
+    d: &Discussion,
+    base: Option<&str>,
+    open: &OpenComparison,
+    repo: Option<&diffy_git::Repo>,
+) -> DiscussionDto {
     let side = match d.side {
         diffy_providers::Side::Base => ThreadSide::Base,
         diffy_providers::Side::Head => ThreadSide::Head,
@@ -281,7 +292,7 @@ fn dto(t: &GithubThread, open: &OpenComparison, repo: Option<&diffy_git::Repo>) 
         path: &d.path,
         base_path: open.renamed_from.get(&d.path).unwrap_or(&d.path),
         commit: &d.revision.head,
-        base: None,
+        base,
         side,
         lines: d.lines.clone(),
         outdated: d.outdated,
@@ -320,7 +331,15 @@ fn dto(t: &GithubThread, open: &OpenComparison, repo: Option<&diffy_git::Repo>) 
             "listed",
             None,
             original,
-            Some(reason_text(why, &d.revision.head, original.map(|l| l.1))),
+            Some(reason_text(
+                why,
+                if why == Unplaced::OtherBase {
+                    &d.revision.base
+                } else {
+                    &d.revision.head
+                },
+                original.map(|l| l.1),
+            )),
             false,
         ),
     };
@@ -394,7 +413,7 @@ pub fn load_in(
     let mut entries = HashMap::new();
     let mut discussions = Vec::new();
     for t in &list {
-        let d = dto(t, open, repo.as_ref());
+        let d = dto(&t.discussion, None, open, repo.as_ref());
         let lines = d.start_line.zip(d.end_line);
         entries.insert(
             d.id.clone(),
@@ -411,10 +430,12 @@ pub fn load_in(
     }
     Ok((
         DiscussionsDto {
+            provider: "github",
             account: account.login.clone(),
             target: format!("github.com/{} #{}", repository.path(), input.number),
             comments_capped: comments.capped,
             threads_capped: states.capped,
+            unreadable: 0,
             discussions,
         },
         LastRead {
@@ -426,6 +447,68 @@ pub fn load_in(
             entries,
         },
     ))
+}
+
+/// Read the code comments of a OneDev pull request and their replies, and
+/// place them on the open comparison, which must be the comparison of that
+/// pull request (O-03). It sends no write and keeps no read for a write:
+/// Diffy has no OneDev discussion write. A OneDev hunk can differ from a
+/// canonical hunk (each code comment uses `IGNORE_TRAILING`), so the lines
+/// are placed by the file, never by a hunk.
+pub fn load_onedev_in(
+    db: &Path,
+    open: &OpenComparison,
+    input: &PullRequestRef,
+    transport: &dyn Transport,
+    store: &dyn CredentialStore,
+) -> Result<DiscussionsDto, String> {
+    if is_github(&input.url) {
+        return Err("this is a GitHub pull request, not a OneDev one".to_owned());
+    }
+    let resolved = crate::remote::resolve_in(db, input, false, transport, store)?;
+    let own = crate::remote::revisions_in_repo(
+        &open.root,
+        &resolved.points.head,
+        &resolved.points.target_head,
+        "target",
+        None,
+    )?;
+    if own.base != open.base || own.head != open.head {
+        return Err(format!(
+            "the open comparison is not the comparison of pull request #{} now: open the pull request again, or open its new commits",
+            input.number
+        ));
+    }
+    let conn = connect(db)?;
+    let account = diffy_storage::instances::list(&conn)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|i| i.url == resolved.instance.as_str())
+        .map(|i| i.user_name)
+        .unwrap_or_default();
+    let read = read_discussions(&resolved.instance, resolved.pull_request_id, |url| {
+        crate::remote::get_ok(&conn, &resolved.instance, url, &resolved.token, transport)
+    })?;
+    let repo = diffy_git::Repo::discover(&open.root).ok();
+    let discussions = read
+        .discussions
+        .iter()
+        .map(|d| dto(d, Some(&d.revision.base), open, repo.as_ref()))
+        .collect();
+    Ok(DiscussionsDto {
+        provider: "onedev",
+        account,
+        target: format!(
+            "{}/{} #{}",
+            resolved.instance.as_str().trim_end_matches('/'),
+            input.project,
+            input.number
+        ),
+        comments_capped: read.capped,
+        threads_capped: false,
+        unreadable: read.unreadable,
+        discussions,
+    })
 }
 
 /// The repository and the two commits of the open comparison. Only a
@@ -468,11 +551,16 @@ pub async fn pull_request_discussions(
     tauri::async_runtime::spawn_blocking(move || {
         let open = open_comparison(&app)?;
         let store = native_store()?;
+        let transport = diffy_remote::UreqTransport::new();
+        if !is_github(&input.url) {
+            // No read is kept: a write to a OneDev discussion is refused.
+            return load_onedev_in(&path, &open, &input, &transport, &store);
+        }
         let (dto, last) = load_in(
             &path,
             &open,
             &input,
-            &diffy_remote::UreqTransport::new(),
+            &transport,
             &store,
             &Endpoints::production(),
         )?;
@@ -1330,7 +1418,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_onedev_url_is_refused_until_o03() {
+    fn the_github_read_refuses_a_onedev_url() {
         let w = world();
         let g = github(&w, &[]);
         let mut input = pr();
@@ -2003,5 +2091,300 @@ pub(crate) mod tests {
         let (d, _) = load(&w, &g).unwrap();
         let left = find(&d, "PRRC_kwDOAleft20");
         assert_eq!((left.placement, left.side), ("lines", Some("base")));
+    }
+
+    /// The OneDev read of discussions (O-03, #149).
+    mod onedev {
+        use super::{git, *};
+        use crate::remote::AddInstance;
+        use diffy_providers::transport::Response;
+        use std::cell::RefCell;
+
+        /// OneDev as a script: the pull request #5 of `team/app` has the ID
+        /// 75. Each GET is recorded with its token.
+        struct Server {
+            head: String,
+            target: String,
+            comments: String,
+            replies: Vec<(u64, String)>,
+            status: u16,
+            gets: RefCell<Vec<(String, String)>>,
+        }
+
+        impl Transport for Server {
+            fn get(&self, url: &str, token: &str) -> Result<Response, String> {
+                self.gets.borrow_mut().push((url.into(), token.into()));
+                let body = if url.ends_with("/server/version") {
+                    "\"17.2.4\"".to_owned()
+                } else if url.ends_with("/users/me") {
+                    r#"{"id":1,"name":"ada"}"#.to_owned()
+                } else if url.contains("~api/pulls?query=") {
+                    r#"[{"id":75,"number":5,"status":"OPEN","title":"T","targetProjectId":8}]"#
+                        .to_owned()
+                } else if url.ends_with("/pulls/75/updates") {
+                    format!(
+                        r#"[{{"id":1,"headCommitHash":"{}","targetHeadCommitHash":"{}"}}]"#,
+                        self.head, self.target
+                    )
+                } else if url.ends_with("/pulls/75/code-comments") {
+                    return Ok(Response::new(self.status, self.comments.clone()));
+                } else if let Some((_, r)) = self
+                    .replies
+                    .iter()
+                    .find(|(id, _)| url.ends_with(&format!("/code-comments/{id}/replies")))
+                {
+                    r.clone()
+                } else {
+                    return Err(format!("no answer for {url}"));
+                };
+                Ok(Response::new(200, body))
+            }
+
+            fn post_json(&self, url: &str, _: &str, _: &str) -> Result<Response, String> {
+                Err(format!("a read must not POST: {url}"))
+            }
+        }
+
+        /// A code comment of the #149 record shape.
+        fn comment(id: u64, mark: &str, old: &str, new: &str, rows: (u32, u32)) -> String {
+            format!(
+                r#"{{"id":{id},"content":"Comment {id}.","userId":2,"resolved":false,"replyCount":1,
+                "mark":{{"commitHash":"{mark}","path":"a.rs",
+                  "range":{{"fromRow":{},"fromColumn":-1,"toRow":{},"toColumn":-1,"tabWidth":1}}}},
+                "compareContext":{{"oldCommitHash":"{old}","newCommitHash":"{new}",
+                  "whitespaceOption":"IGNORE_TRAILING","pullRequestId":75}}}}"#,
+                rows.0, rows.1
+            )
+        }
+
+        const REPLY: &str = r#"[{"id":26,"date":"2026-12-06T11:07:56.706+00:00","content":"A reply.","userId":1,"commentId":10}]"#;
+
+        struct World {
+            _repo: tempfile::TempDir,
+            _data: tempfile::TempDir,
+            db: PathBuf,
+            store: KeyringStore,
+            open: OpenComparison,
+            target: String,
+        }
+
+        /// A repository: the root, a topic branch (the head) that changes
+        /// only the trailing white space of line 2 of `a.rs`, and a main
+        /// branch (the target). A saved OneDev server with the user `ada`.
+        fn world() -> World {
+            let repo = tempfile::tempdir().unwrap();
+            let d = repo.path().to_path_buf();
+            let d = d.as_path();
+            git(d, &["init", "-q", "-b", "main"]);
+            std::fs::write(d.join("a.rs"), "one\ntwo\nthree\nfour\n").unwrap();
+            git(d, &["add", "."]);
+            git(d, &["commit", "-q", "-m", "root"]);
+            let root = git(d, &["rev-parse", "HEAD"]);
+            git(d, &["checkout", "-q", "-b", "topic"]);
+            std::fs::write(d.join("a.rs"), "one\ntwo  \nthree\nfour\n").unwrap();
+            git(d, &["commit", "-q", "-am", "trailing"]);
+            let head = git(d, &["rev-parse", "HEAD"]);
+            git(d, &["checkout", "-q", "main"]);
+            std::fs::write(d.join("m.txt"), "main\n").unwrap();
+            git(d, &["add", "."]);
+            git(d, &["commit", "-q", "-m", "main"]);
+            let target = git(d, &["rev-parse", "HEAD"]);
+            let data = tempfile::tempdir().unwrap();
+            let db = data.path().join("diffy.db");
+            let store = KeyringStore::with_store(keyring_core::mock::Store::new().unwrap());
+            let w = World {
+                _repo: repo,
+                _data: data,
+                db,
+                store,
+                open: OpenComparison {
+                    root: d.to_path_buf(),
+                    base: root,
+                    head,
+                    renamed_from: HashMap::new(),
+                },
+                target,
+            };
+            crate::remote::add_in(
+                &w.db,
+                &AddInstance {
+                    url: "https://h.example".into(),
+                    token: "tok-1".into(),
+                    accept_plain_http: false,
+                },
+                &w.server("[]"),
+                &w.store,
+            )
+            .unwrap();
+            w
+        }
+
+        impl World {
+            fn server(&self, comments: &str) -> Server {
+                Server {
+                    head: self.open.head.clone(),
+                    target: self.target.clone(),
+                    comments: comments.to_owned(),
+                    replies: vec![(10, REPLY.to_owned())],
+                    status: 200,
+                    gets: RefCell::default(),
+                }
+            }
+
+            fn load(&self, s: &Server) -> Result<DiscussionsDto, String> {
+                load_onedev_in(&self.db, &self.open, &input(), s, &self.store)
+            }
+        }
+
+        fn input() -> PullRequestRef {
+            PullRequestRef {
+                url: "https://h.example".into(),
+                project: "team/app".into(),
+                number: 5,
+            }
+        }
+
+        #[test]
+        fn a_comment_at_the_open_head_is_at_its_lines_with_its_reply() {
+            let w = world();
+            let (base, head) = (w.open.base.clone(), w.open.head.clone());
+            let s = w.server(&format!("[{}]", comment(10, &head, &base, &head, (1, 2))));
+            let d = w.load(&s).unwrap();
+            assert_eq!(d.provider, "onedev");
+            assert_eq!(d.account, "ada");
+            assert_eq!(d.target, "https://h.example/team/app #5");
+            assert_eq!((d.unreadable, d.comments_capped), (0, false));
+            let x = &d.discussions[0];
+            assert_eq!((x.placement, x.side), ("lines", Some("head")));
+            assert_eq!((x.start_line, x.end_line), (Some(2), Some(3)));
+            assert!(!x.moved);
+            let bodies: Vec<_> = x.comments.iter().map(|c| c.body.as_str()).collect();
+            assert_eq!(bodies, ["Comment 10.", "A reply."]);
+            // No write is offered: Diffy has no OneDev discussion write.
+            assert!(!x.can_reply && !x.can_resolve && !x.can_reopen);
+            // Every request used the token of the server.
+            assert!(s.gets.borrow().iter().all(|(_, t)| t == "tok-1"));
+        }
+
+        #[test]
+        fn a_line_with_only_a_trailing_white_space_change_is_at_its_lines() {
+            // OneDev compares with IGNORE_TRAILING, so its hunk has no change
+            // at line 2, and the canonical diff has one. The placement uses
+            // the lines of the file, not a hunk, so both sides place it.
+            let w = world();
+            let (base, head) = (w.open.base.clone(), w.open.head.clone());
+            let list = format!(
+                "[{},{}]",
+                comment(10, &head, &base, &head, (1, 1)),
+                comment(11, &base, &base, &head, (1, 1))
+                    .replace(r#""replyCount":1"#, r#""replyCount":0"#)
+            );
+            let d = w.load(&w.server(&list)).unwrap();
+            let at: Vec<_> = d
+                .discussions
+                .iter()
+                .map(|x| (x.placement, x.side, x.start_line, x.end_line))
+                .collect();
+            assert_eq!(
+                at,
+                [
+                    ("lines", Some("head"), Some(2), Some(2)),
+                    ("lines", Some("base"), Some(2), Some(2)),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_base_side_comment_of_another_base_is_listed() {
+            let w = world();
+            let head = w.open.head.clone();
+            let other = w.target.clone();
+            let list = format!(
+                "[{}]",
+                comment(11, &other, &other, &head, (1, 1))
+                    .replace(r#""replyCount":1"#, r#""replyCount":0"#)
+            );
+            let d = w.load(&w.server(&list)).unwrap();
+            let x = &d.discussions[0];
+            assert_eq!(x.placement, "listed");
+            let short: String = other.chars().take(12).collect();
+            assert_eq!(
+                x.reason.as_deref(),
+                Some(
+                    format!("it is on the base side of a comparison with base {short}, which is not the open base")
+                        .as_str()
+                )
+            );
+        }
+
+        #[test]
+        fn a_comment_that_cannot_be_mapped_is_counted() {
+            let w = world();
+            let head = w.open.head.clone();
+            let list = format!(
+                "[{}]",
+                comment(
+                    12,
+                    "ffffffffffffffffffffffffffffffffffffffff",
+                    &w.open.base,
+                    &head,
+                    (1, 1)
+                )
+                .replace(r#""replyCount":1"#, r#""replyCount":0"#)
+            );
+            let d = w.load(&w.server(&list)).unwrap();
+            assert!(d.discussions.is_empty());
+            assert_eq!(d.unreadable, 1);
+        }
+
+        #[test]
+        fn another_comparison_reads_no_comment() {
+            let mut w = world();
+            let s = w.server("[]");
+            w.open.head = w.open.base.clone();
+            let e = w.load(&s).unwrap_err();
+            assert!(e.contains("not the comparison of pull request #5"), "{e}");
+            assert!(
+                s.gets
+                    .borrow()
+                    .iter()
+                    .all(|(u, _)| !u.contains("code-comments")),
+                "nothing more is read"
+            );
+        }
+
+        #[test]
+        fn a_401_on_the_comments_signs_the_server_out() {
+            let w = world();
+            let mut s = w.server("");
+            s.status = 401;
+            let e = w.load(&s).unwrap_err();
+            assert!(e.contains("401"), "{e}");
+            assert!(!e.contains("tok-1"));
+            let conn = connect(&w.db).unwrap();
+            let known = diffy_storage::instances::list(&conn).unwrap();
+            assert!(!known[0].signed_in);
+        }
+
+        #[test]
+        fn a_server_that_was_not_added_gets_no_token() {
+            let w = world();
+            let s = w.server("[]");
+            let mut other = input();
+            other.url = "https://evil.example".into();
+            let e = load_onedev_in(&w.db, &w.open, &other, &s, &w.store).unwrap_err();
+            assert!(e.contains("not added"), "{e}");
+            assert!(s.gets.borrow().is_empty());
+        }
+
+        #[test]
+        fn a_github_address_is_not_read_as_onedev() {
+            let w = world();
+            let s = w.server("[]");
+            let mut gh = input();
+            gh.url = "https://github.com".into();
+            assert!(load_onedev_in(&w.db, &w.open, &gh, &s, &w.store).is_err());
+            assert!(s.gets.borrow().is_empty());
+        }
     }
 }
