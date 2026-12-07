@@ -52,10 +52,20 @@ jobs:
       - name: Run the tests
         run: cargo test --workspace --locked
 
+      # v0.1 is local only (map decision Q96): the GitHub and OneDev review is
+      # behind the Cargo feature remote of the desktop app. A default build does
+      # not compile it, so these two steps keep it checked.
+      - name: Run Clippy with the remote feature
+        run: cargo clippy --workspace --all-targets --locked --features remote -- -D warnings
+
+      - name: Run the tests with the remote feature
+        run: cargo test --workspace --locked --features remote
+
   # The line coverage gates of Q21. cargo-llvm-cov runs the tests once and then
   # reports: the domain crates need 90 percent of lines and 85 percent of branches,
   # and the adapters and the desktop app need 75 percent of lines. The vendored gix-imara-diff copy is not
-  # Diffy's own code and is left out of both. The job has a tool that is fixed by
+  # Diffy's own code and is left out of both. The run uses the feature remote, so
+  # the GitHub and OneDev code (Q96) stays in the gates. The job has a tool that is fixed by
   # version and SHA-256, no secret and no write permission.
   coverage:
     name: coverage
@@ -90,7 +100,7 @@ jobs:
           tar -xzf "$ARCHIVE" -C "$HOME/.cargo/bin" cargo-llvm-cov
 
       - name: Run the tests with coverage
-        run: cargo +nightly-2026-11-30 llvm-cov --workspace --locked --branch --no-report
+        run: cargo +nightly-2026-11-30 llvm-cov --workspace --locked --features remote --branch --no-report
 
       - name: Gate the domain crates (90 percent of lines)
         run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 90 --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-providers|diffy-storage)|apps/)'
