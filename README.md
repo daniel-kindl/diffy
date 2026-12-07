@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01), and a v0.1 build will not contain it. The signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01). A default build does not contain it. The signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -28,6 +28,8 @@ ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active
 ```
 
 Without the `tauri/custom-protocol` feature, a debug build loads the development server instead of the built page.
+
+These builds are local only, as v0.1 is (map decision Q96). The Cargo feature `remote` adds the GitHub and OneDev review. See [Remote review](#remote-review-not-in-v01).
 
 ## Use
 
@@ -91,7 +93,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
 ## Remote review (not in v0.1)
 
-The features in this section are not part of v0.1 (map decision Q96). The code is in the repository for a later release. The OneDev features have not run against a real OneDev server in CI yet (#152), and the GitHub features have not run against GitHub yet.
+The features in this section are not part of v0.1 (map decision Q96). The code is in the repository for a later release. A default build does not contain it. To try it, build with the Cargo feature `remote`, for example `cargo run -p diffy-desktop --features tauri/custom-protocol,remote -- <repo-path>`. The OneDev features have not run against a real OneDev server in CI yet (#152), and the GitHub features have not run against GitHub yet.
 
 ### Servers
 
