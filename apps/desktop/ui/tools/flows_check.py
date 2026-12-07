@@ -36,7 +36,7 @@ SCENARIO = r"""
   const results = [];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const $ = (id) => document.getElementById(id);
-  const files = () => [...document.querySelectorAll('#files button')].map((b) => b.textContent.replace(/\s+/g, ' ').trim());
+  const files = () => [...document.querySelectorAll('#files button[data-path]')].map((b) => b.textContent.replace(/\s+/g, ' ').trim());
   const type = async (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); await sleep(500); };
   const step = async (name, fn) => {
     try { const r = await fn(); results.push({ name, ok: r === true, detail: r === true ? '' : String(r) }); }
@@ -67,17 +67,19 @@ SCENARIO = r"""
   await step('the reviewed filter keeps the reviewed file', async () => { await type($('reviewed-filter'), 'yes'); return (files().length === 1 && files()[0].includes('main.rs')) || files().join('|'); });
   await step('the reviewed filter goes back to all', async () => { await type($('reviewed-filter'), ''); return files().length === 5 || files().join('|'); });
   await step('the files are grouped in folders and a folder can be closed and opened', async () => {
-    const shown = (b) => (b.checkVisibility ? b.checkVisibility() : b.getBoundingClientRect().height > 0);
-    const visible = () => [...document.querySelectorAll('#files button')].filter(shown).length;
-    const folders = [...document.querySelectorAll('#files details')];
-    if (folders.length < 2) return 'folders: ' + folders.length;
-    const all = visible();
-    const first = folders[0];
-    const inside = first.querySelectorAll('button').length;
-    first.querySelector('summary').click(); await sleep(400);
-    const closed = visible();
-    first.querySelector('summary').click(); await sleep(400);
-    return (all === 5 && inside >= 1 && closed === all - inside && visible() === all) || 'all ' + all + ', inside ' + inside + ', closed ' + closed + ', open again ' + visible();
+    const folders = () => [...document.querySelectorAll('#files button[data-folder]')];
+    if (folders().length < 2) return 'folders: ' + folders().length;
+    const all = files().length;
+    const path = folders()[0].dataset.folder;
+    const folder = () => folders().find((b) => b.dataset.folder === path);
+    const inside = Number((folder().textContent.match(/\((\d+) files?\)/) || [])[1]);
+    folder().click(); await sleep(400);
+    const closed = files().length;
+    const closedState = folder().getAttribute('aria-expanded');
+    folder().click(); await sleep(400);
+    const openState = folder().getAttribute('aria-expanded');
+    return (all === 5 && inside >= 1 && closed === all - inside && closedState === 'false' && openState === 'true' && files().length === all)
+      || 'all ' + all + ', inside ' + inside + ', closed ' + closed + ' (' + closedState + '), open again ' + files().length + ' (' + openState + ')';
   });
   await step('Show generated files asks Rust for the generated files and back', async () => {
     $('generated').click(); await sleep(600);

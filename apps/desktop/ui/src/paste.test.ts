@@ -23,6 +23,17 @@ class FixtureElement extends EventTarget {
   disabled = false;
   dataset = { side: "left" };
   children: FixtureElement[] = [];
+  // The file list measures its pane and its rows (#469). The fixture has no
+  // layout, so the list draws its first rows.
+  style: Record<string, string> = {};
+  scrollTop = 0;
+  clientHeight = 0;
+  getBoundingClientRect() {
+    return { top: 0, height: 0 };
+  }
+  get firstElementChild(): FixtureElement | null {
+    return this.children[0] ?? null;
+  }
   showModal() {
     this.open = true;
   }
