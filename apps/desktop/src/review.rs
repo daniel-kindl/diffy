@@ -518,9 +518,9 @@ fn line_count(bytes: &[u8]) -> usize {
 
 pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
     let (_, session) = load(r)?;
-    // Read each changed file once: its identity for the progress, its length for
-    // the anchors. Only a file with a reviewed mark or a finding needs its
-    // content. A repository can have thousands of untracked files (#469).
+    // Read each judged file once: its identity for the progress, its length for
+    // the anchors. Only a file with a reviewed mark or a finding is judged and
+    // needs its content. A repository can have thousands of untracked files (#469).
     let judged_paths: HashSet<&str> = session
         .reviewed_files()
         .map(|(p, _)| p)
@@ -598,7 +598,8 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
 // thread, so a long count does not stop the window (#469).
 #[tauri::command(async)]
 pub fn review_overview(state: tauri::State<'_, Repository>) -> Result<Option<OverviewDto>, String> {
-    // Copy what the count needs and free the lock: it reads every changed file.
+    // Copy what the count needs and free the lock: it reads each file with a
+    // reviewed mark or a finding.
     let copy = {
         let guard = state
             .0
