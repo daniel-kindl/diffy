@@ -93,7 +93,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
 ## Remote review (not in v0.1)
 
-The features in this section are not part of v0.1 (map decision Q96). The code is in the repository for a later release. A default build does not contain it. To try it, build with the Cargo feature `remote`, for example `cargo run -p diffy-desktop --features tauri/custom-protocol,remote -- <repo-path>`. The OneDev features have not run against a real OneDev server in CI yet (#152), and the GitHub features have not run against GitHub yet.
+The features in this section are not part of v0.1 (map decision Q96). The code is in the repository for a later release. A default build does not contain it, and the page has no **Servers** and no **Pull requests** button. To try it, build with the Cargo feature `remote`, for example `cargo run -p diffy-desktop --features tauri/custom-protocol,remote -- <repo-path>`. The OneDev features have not run against a real OneDev server in CI yet (#152), and the GitHub features have not run against GitHub yet.
 
 ### Servers
 
