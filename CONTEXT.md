@@ -75,7 +75,7 @@ The block of one GitHub account after GitHub said that it is over a rate limit. 
 _Avoid_: Throttle, backoff
 
 **Provider**:
-A code hosting service with pull requests, where Diffy reads and publishes reviews. v0.1 has GitHub and OneDev. Capabilities differ by provider, server version and permission.
+A code hosting service with pull requests, where Diffy reads and publishes reviews. Diffy has code for GitHub and OneDev, but v0.1 ships no provider (Q96). Capabilities differ by provider, server version and permission.
 _Avoid_: Forge, host, remote
 
 **Discussion**:
