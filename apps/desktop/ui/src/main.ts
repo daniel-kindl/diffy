@@ -831,31 +831,62 @@ function rowItem(row: Row<FileEntry>): HTMLLIElement {
   return li;
 }
 
-/** Draw the rows near the visible part of the explorer, between two spacers. */
-function drawRows(focused = focusedEntry()): void {
+// True while a draw puts the focus back on the entry that had it.
+let restoringFocus = false;
+// The rows drawn last, to skip a draw that would change nothing.
+let drawn: { rows: Row<FileEntry>[]; start: number; end: number } | undefined;
+
+/**
+ * Make the list hold the rows from `start` up to `end`. With the same rows as
+ * the last draw, the rows that stay are kept and only the ends change, so the
+ * focused row stays in the page: assistive technology does not hear it again.
+ */
+function placeRows(list: HTMLElement, start: number, end: number): void {
+  const old = drawn;
+  drawn = { rows: listRows, start, end };
+  if (!old || old.rows !== listRows || end <= old.start || start >= old.end) {
+    list.replaceChildren(...listRows.slice(start, end).map(rowItem));
+    return;
+  }
+  for (let i = old.start; i < start; i++) list.firstElementChild?.remove();
+  for (let i = end; i < old.end; i++) list.lastElementChild?.remove();
+  if (start < old.start) list.prepend(...listRows.slice(start, old.start).map(rowItem));
+  if (end > old.end) list.append(...listRows.slice(old.end, end).map(rowItem));
+}
+
+/**
+ * Draw the rows near the visible part of the explorer, between two spacers. A
+ * refresh or a folder toggle (`follow`) scrolls back to the focused entry when
+ * it is not drawn; a scroll by the person does not.
+ */
+function drawRows(focused = focusedEntry(), follow = true): void {
   if (!list || !explorer) return;
   const pane = explorer.getBoundingClientRect();
   const listTop = list.getBoundingClientRect().top - pane.top + explorer.scrollTop;
-  const { start, end } = rowWindow({
-    scrollTop: explorer.scrollTop,
-    viewport: explorer.clientHeight,
-    listTop,
-    rowHeight,
-    total: listRows.length,
-    overscan: OVERSCAN,
-  });
-  list.replaceChildren(...listRows.slice(start, end).map(rowItem));
+  const range = () =>
+    rowWindow({
+      scrollTop: explorer.scrollTop,
+      viewport: explorer.clientHeight,
+      listTop,
+      rowHeight,
+      total: listRows.length,
+      overscan: OVERSCAN,
+    });
+  let { start, end } = range();
+  if (drawn && drawn.rows === listRows && drawn.start === start && drawn.end === end) return;
+  placeRows(list, start, end);
+  // The CSS gives every row one height. Measure it on a drawn row: the first
+  // draw, or a new text size, draws once more with the true height.
   const first = list.firstElementChild;
   const measured = first ? first.getBoundingClientRect().height : 0;
   if (measured > 0 && Math.abs(measured - rowHeight) > 0.5) {
-    // The first draw, or the text size changed: draw again with the true height.
     rowHeight = measured;
-    drawRows(focused);
-    return;
+    ({ start, end } = range());
+    placeRows(list, start, end);
   }
   list.style.paddingTop = `${String(start * rowHeight)}px`;
   list.style.paddingBottom = `${String((listRows.length - end) * rowHeight)}px`;
-  if (!focused || restoreFocus(list, focused)) return;
+  if (!focused || restoreFocus(list, focused) || !follow) return;
   // The focused entry is not drawn: scroll to it, then put the focus back.
   const index = listRows.findIndex((r) =>
     focused.attribute === "folder"
@@ -864,7 +895,7 @@ function drawRows(focused = focusedEntry()): void {
   );
   if (index < 0 || rowHeight <= 0) return;
   explorer.scrollTop = listTop + index * rowHeight - explorer.clientHeight / 2;
-  drawRows(undefined);
+  drawRows(undefined, false);
   restoreFocus(list, focused);
 }
 
@@ -874,11 +905,11 @@ function scheduleDraw(): void {
   drawPending = true;
   requestAnimationFrame(() => {
     drawPending = false;
-    // A scroll that takes the focused row out of the window moves the focus
-    // to the list, not to the page.
+    // A scroll that takes the focused row out of the drawn rows moves the
+    // focus to the list, not to the page. The pane does not scroll back.
     const focused = focusedEntry();
-    drawRows(focused);
-    if (focused && !list?.contains(document.activeElement)) list?.focus();
+    drawRows(focused, false);
+    if (focused && !list?.contains(document.activeElement)) list?.focus({ preventScroll: true });
   });
 }
 explorer?.addEventListener("scroll", scheduleDraw, { passive: true });
@@ -891,6 +922,7 @@ if (explorer && typeof ResizeObserver !== "undefined") {
 
 // A row that gets the focus by the keyboard comes into view, so the next rows are drawn.
 list?.addEventListener("focusin", (e) => {
+  if (restoringFocus) return;
   const row = (e.target as HTMLElement | null)?.closest?.("li");
   row?.scrollIntoView?.({ block: "nearest" });
 });
@@ -919,7 +951,10 @@ function restoreFocus(
   const all = list.querySelectorAll?.<HTMLElement>("[data-path],[data-folder]") ?? [];
   for (const el of Array.from(all)) {
     if (el.dataset[entry.attribute] === entry.value) {
-      el.focus();
+      // The same entry again, not a move of the person: no scroll to it.
+      restoringFocus = true;
+      el.focus({ preventScroll: true });
+      restoringFocus = false;
       return true;
     }
   }

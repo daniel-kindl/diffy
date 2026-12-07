@@ -177,7 +177,9 @@ def make_stub(theme=""):
       }
       // window.__manyFiles = n: a repository with n untracked files, 100 in each folder (#469).
       if (window.__manyFiles && cmd === 'repository_files') {
-        const files = Array.from({ length: window.__manyFiles }, (_, i) => ({ path: 'junk/d' + Math.floor(i / 100) + '/f' + i + '.txt', status: 'added', reviewed: false, generated: false }));
+        // window.__mixedNames: every 7th name is in Arabic script, which has taller lines.
+        const name = (i) => (window.__mixedNames && i % 7 === 0 ? 'ملف-' : 'f') + i + '.txt';
+        const files = Array.from({ length: window.__manyFiles }, (_, i) => ({ path: 'junk/d' + Math.floor(i / 100) + '/' + name(i), status: 'added', reviewed: false, generated: false }));
         return { files, total: files.length, hidden: 0, generated: 0 };
       }
       if (window.__longPaths && cmd === 'repository_files') {

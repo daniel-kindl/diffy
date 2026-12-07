@@ -157,8 +157,18 @@ input:focus-visible {
   margin: 0;
   padding: 0;
 }
-/* The page draws only the rows in view (#469), so each row has one height: a
-   long name does not wrap. It ends in an ellipsis; the tooltip and the
+/* The page draws only the rows in view (#469), so each row has one height,
+   also for a name in a script with taller lines. */
+.explorer #files li {
+  height: 1.7em;
+  overflow: hidden;
+}
+/* The spacers already keep the rows in place, so the browser must not move
+   the scroll to keep a row still when rows come and go at the ends. */
+.explorer #files {
+  overflow-anchor: none;
+}
+/* A long name does not wrap. It ends in an ellipsis; the tooltip and the
    accessible name keep the full text. */
 .explorer #files button {
   display: block;

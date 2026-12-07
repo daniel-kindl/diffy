@@ -31,6 +31,9 @@ class FixtureElement extends EventTarget {
   getBoundingClientRect() {
     return { top: 0, height: 0 };
   }
+  get lastElementChild(): FixtureElement | null {
+    return this.children[this.children.length - 1] ?? null;
+  }
   get firstElementChild(): FixtureElement | null {
     return this.children[0] ?? null;
   }

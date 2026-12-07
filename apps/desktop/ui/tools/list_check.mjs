@@ -112,6 +112,9 @@ await page.evaluate(
 await sleep(300);
 await page.evaluate(`document.querySelector('#files button[data-path]').focus()`);
 const start = await json(`document.activeElement.dataset.path`);
+await page.evaluate(
+  `window.__focusins = 0; document.getElementById('files').addEventListener('focusin', () => { window.__focusins += 1; }); 'ok'`,
+);
 for (let i = 0; i < 150; i++) {
   await page.key("Tab", "Tab", 9);
   await sleep(10);
@@ -121,11 +124,11 @@ const tabbed = await json(`(() => {
   const a = document.activeElement;
   const pane = document.getElementById('explorer').getBoundingClientRect();
   const r = a.getBoundingClientRect();
-  return { inList: !!a.closest('#files'), path: a.dataset.path || a.dataset.folder || null, inView: r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1 };
+  return { inList: !!a.closest('#files'), path: a.dataset.path || a.dataset.folder || null, inView: r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1, focusins: window.__focusins };
 })()`);
 expect(
-  tabbed.inList && tabbed.inView && tabbed.path !== start,
-  `150 Tab presses from ${start} reach ${tabbed.path}, in the list and in view`,
+  tabbed.inList && tabbed.inView && tabbed.path !== start && tabbed.focusins <= 150,
+  `150 Tab presses from ${start} reach ${tabbed.path}, in the list and in view, with ${tabbed.focusins} focus events`,
 );
 
 // A refresh keeps the focus on the same entry.
@@ -139,6 +142,70 @@ const kept = await json(
 );
 expect(kept === tabbed.path, `after a refresh the focus is still on ${tabbed.path} (${kept})`);
 
+// A mouse user can scroll away from a row that has the focus (a click focuses it).
+await page.evaluate(
+  `(() => { const pane = document.getElementById('explorer'); pane.scrollTop = 0; })()`,
+);
+await sleep(300);
+const target = await json(
+  `(() => { const b = document.querySelector('#files button[data-path]'); const r = b.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`,
+);
+for (const type of ["mousePressed", "mouseReleased"]) {
+  await page.send("Input.dispatchMouseEvent", {
+    type,
+    x: target.x,
+    y: target.y,
+    button: "left",
+    clickCount: 1,
+  });
+}
+await sleep(300);
+for (let i = 0; i < 90; i++) {
+  await page.send("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    x: target.x,
+    y: target.y,
+    deltaX: 0,
+    deltaY: 100,
+  });
+  await sleep(16);
+}
+await sleep(500);
+const wheeled = await json(
+  `({ top: document.getElementById('explorer').scrollTop, focus: document.activeElement.id || document.activeElement.tagName })`,
+);
+expect(
+  wheeled.top > 5000,
+  `after a click on a row, 9,000 px of wheel scroll the pane to ${Math.round(wheeled.top)} px (focus on ${wheeled.focus})`,
+);
+
 clearTimeout(guard);
 page.close();
+
+// Rows with names in other scripts keep one height, and a scroll does not hang.
+const mixed = await startPage({
+  before: `window.__manyFiles = ${FILES}; window.__mixedNames = true; window.__long = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push(Math.round(e.duration)); }).observe({ type: 'longtask', buffered: true });`,
+});
+const guard2 = setTimeout(() => {
+  console.log("FAIL the page with mixed names did not answer in 60 s");
+  mixed.close();
+  process.exit(1);
+}, 60000);
+await mixed.load(1280, 720);
+await mixed.evaluate(`window.__long = [];`);
+await mixed.evaluate(
+  `(() => { const pane = document.getElementById('explorer'); pane.scrollTop = 15009; })()`,
+);
+await sleep(1000);
+const heights = JSON.parse(
+  await mixed.evaluate(
+    `JSON.stringify({ heights: [...new Set([...document.querySelectorAll('#files li')].map((li) => Math.round(li.getBoundingClientRect().height)))], long: window.__long })`,
+  ),
+);
+expect(
+  heights.heights.length === 1 && Math.max(0, ...heights.long) < 200,
+  `rows with Arabic names have one height (${heights.heights.join(", ")} px) and a scroll has no task over 200 ms (longest ${Math.max(0, ...heights.long)} ms)`,
+);
+clearTimeout(guard2);
+mixed.close();
 process.exit(failed ? 1 : 0);
