@@ -175,6 +175,13 @@ def make_stub(theme=""):
         return { whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, base: baseLines.join('\\n') + '\\n', head: headLines.join('\\n') + '\\n',
           sides: [{ label: 'HEAD:big.rs', encoding: 'UTF-8', encoding_override: '', first_error: null }, { label: 'big.rs', encoding: 'UTF-8', encoding_override: '', first_error: null }], hunks };
       }
+      // window.__manyFiles = n: a repository with n untracked files, 100 in each folder (#469).
+      if (window.__manyFiles && cmd === 'repository_files') {
+        // window.__mixedNames: every 7th name is in Arabic script, which has taller lines.
+        const name = (i) => (window.__mixedNames && i % 7 === 0 ? 'ملف-' : 'f') + i + '.txt';
+        const files = Array.from({ length: window.__manyFiles }, (_, i) => ({ path: 'junk/d' + Math.floor(i / 100) + '/' + name(i), status: 'added', reviewed: false, generated: false }));
+        return { files, total: files.length, hidden: 0, generated: 0 };
+      }
       if (window.__longPaths && cmd === 'repository_files') {
         const deep = 'very-long-directory-name-that-keeps-going-' + 'x'.repeat(60) + '/another-extremely-long-folder-' + 'y'.repeat(60) + '/';
         const files = data.repository_files.files.map((f, i) => ({ ...f, path: deep + (i % 2 ? 'nested-' + 'z'.repeat(40) + '/' : '') + 'a-file-with-a-name-that-is-far-too-long-' + 'w'.repeat(80) + '-' + i + '.rs' }));

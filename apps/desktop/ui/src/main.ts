@@ -108,6 +108,7 @@ import { readFeatures, shownRemoteEntries } from "./features";
 import { describeReviewFinding } from "./findingText";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
+import { rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
 import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
@@ -557,7 +558,7 @@ function updateComparisonControls(): void {
     restoreSessionButton.disabled = comparisonChangePending || !hasSessions();
   }
   updateReviewControls();
-  for (const button of document.querySelectorAll<HTMLButtonElement>("#files button")) {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#files button[data-path]")) {
     button.disabled = comparisonChangePending;
   }
   for (const select of encodingSelectors) {
@@ -734,79 +735,197 @@ function renderListing(l: Listing): void {
     const listed = l.files.some((f) => f.path === selectedPath);
     selected.textContent = `Selected: ${selectedPath}${listed ? "" : " (not in the list: a filter hides it)"}`;
   }
-  const fileItem = (f: FileEntry, name: string): HTMLLIElement => {
-    const li = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    // The accessible name comes from the content, so it always holds the visible
-    // text (WCAG 2.5.3): the status letter is for the eye and is hidden from
-    // assistive technology, which hears the status word, the name and "reviewed".
-    // The title has the full path, because the name has no folder in the tree.
-    const status = `${f.status.charAt(0).toUpperCase()}${f.status.slice(1)}`;
-    const letter = document.createElement("span");
-    letter.setAttribute("aria-hidden", "true");
-    letter.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  `;
-    const word = document.createElement("span");
-    word.className = "sr-only";
-    word.textContent = `${status}, `;
-    const text = document.createElement("span");
-    text.textContent = name;
-    button.append(letter, word, text);
-    if (f.reviewed) {
-      const done = document.createElement("span");
-      done.className = "sr-only";
-      done.textContent = ", reviewed";
-      button.append(done);
-    }
-    button.dataset["path"] = f.path;
-    if (f.reviewed) button.classList.add("reviewed");
-    button.title = f.path;
-    button.disabled = comparisonChangePending;
-    button.addEventListener("click", () => {
-      if (comparisonChangePending) return;
-      selectFile(undefined);
-      changeComparison(
-        () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
-        (c) => {
-          if (!c || refreshAfterChange) return;
-          show(c);
-          selectFile(f.path);
-        },
-      );
-    });
-    li.append(button);
-    return li;
-  };
-  const folderItem = (folder: TreeFolder<FileEntry>): HTMLLIElement => {
-    const li = document.createElement("li");
-    const details = document.createElement("details");
+  listTree = buildTree(l.files, (f) => f.path);
+  const focused = focusedEntry();
+  listRows = treeRows(listTree, closedFolders);
+  drawRows(focused);
+}
+
+// The listed files as a tree, and as the rows that are open (#469). The page
+// draws only the rows near the visible part of the explorer: a repository can
+// have tens of thousands of changed files.
+let listTree: TreeFolder<FileEntry> | undefined;
+let listRows: Row<FileEntry>[] = [];
+// The height of one row in pixels, measured on a drawn row. 0 until then.
+let rowHeight = 0;
+// The rows drawn above and below the visible part, so a short scroll shows rows at once.
+const OVERSCAN = 20;
+// One indent step of a row, as the folders of the tree had before.
+const INDENT_PX = 14;
+
+function fileButton(f: FileEntry, name: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  // The accessible name comes from the content, so it always holds the visible
+  // text (WCAG 2.5.3): the status letter is for the eye and is hidden from
+  // assistive technology, which hears the status word, the name and "reviewed".
+  // The title has the full path, because the name has no folder in the tree.
+  const status = `${f.status.charAt(0).toUpperCase()}${f.status.slice(1)}`;
+  const letter = document.createElement("span");
+  letter.setAttribute("aria-hidden", "true");
+  letter.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  `;
+  const word = document.createElement("span");
+  word.className = "sr-only";
+  word.textContent = `${status}, `;
+  const text = document.createElement("span");
+  text.textContent = name;
+  button.append(letter, word, text);
+  if (f.reviewed) {
+    const done = document.createElement("span");
+    done.className = "sr-only";
+    done.textContent = ", reviewed";
+    button.append(done);
+  }
+  button.dataset["path"] = f.path;
+  if (f.reviewed) button.classList.add("reviewed");
+  button.title = f.path;
+  button.disabled = comparisonChangePending;
+  button.addEventListener("click", () => {
+    if (comparisonChangePending) return;
+    selectFile(undefined);
+    changeComparison(
+      () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
+      (c) => {
+        if (!c || refreshAfterChange) return;
+        show(c);
+        selectFile(f.path);
+      },
+    );
+  });
+  return button;
+}
+
+function folderButton(row: FolderRow): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "folder";
+  button.dataset["folder"] = row.path;
+  button.setAttribute("aria-expanded", String(row.open));
+  const mark = document.createElement("span");
+  mark.setAttribute("aria-hidden", "true");
+  mark.textContent = row.open ? "▾ " : "▸ ";
+  const text = document.createElement("span");
+  text.textContent = `${row.name}/ (${String(row.count)} ${row.count === 1 ? "file" : "files"})`;
+  button.append(mark, text);
+  button.addEventListener("click", () => {
     // Open at first: a reviewer should not have to hunt for the changes. A
     // folder that the person closed stays closed after a refresh.
-    details.open = !closedFolders.has(folder.path);
-    details.addEventListener("toggle", () => {
-      if (details.open) closedFolders.delete(folder.path);
-      else closedFolders.add(folder.path);
+    if (closedFolders.has(row.path)) closedFolders.delete(row.path);
+    else closedFolders.add(row.path);
+    if (!listTree) return;
+    listRows = treeRows(listTree, closedFolders);
+    drawRows({ attribute: "folder", value: row.path });
+  });
+  return button;
+}
+
+function rowItem(row: Row<FileEntry>): HTMLLIElement {
+  const li = document.createElement("li");
+  // The list is flat: the level, the position and the size of each set tell
+  // assistive technology the shape of the tree, also for the rows not drawn.
+  li.setAttribute("aria-level", String(row.level));
+  li.setAttribute("aria-posinset", String(row.posinset));
+  li.setAttribute("aria-setsize", String(row.setsize));
+  li.style.paddingLeft = `${String((row.level - 1) * INDENT_PX)}px`;
+  li.append(row.kind === "folder" ? folderButton(row) : fileButton(row.item, row.name));
+  return li;
+}
+
+// True while a draw puts the focus back on the entry that had it.
+let restoringFocus = false;
+// The rows drawn last, to skip a draw that would change nothing.
+let drawn: { rows: Row<FileEntry>[]; start: number; end: number } | undefined;
+
+/**
+ * Make the list hold the rows from `start` up to `end`. With the same rows as
+ * the last draw, the rows that stay are kept and only the ends change, so the
+ * focused row stays in the page: assistive technology does not hear it again.
+ */
+function placeRows(list: HTMLElement, start: number, end: number): void {
+  const old = drawn;
+  drawn = { rows: listRows, start, end };
+  if (!old || old.rows !== listRows || end <= old.start || start >= old.end) {
+    list.replaceChildren(...listRows.slice(start, end).map(rowItem));
+    return;
+  }
+  for (let i = old.start; i < start; i++) list.firstElementChild?.remove();
+  for (let i = end; i < old.end; i++) list.lastElementChild?.remove();
+  if (start < old.start) list.prepend(...listRows.slice(start, old.start).map(rowItem));
+  if (end > old.end) list.append(...listRows.slice(old.end, end).map(rowItem));
+}
+
+/**
+ * Draw the rows near the visible part of the explorer, between two spacers. A
+ * refresh or a folder toggle (`follow`) scrolls back to the focused entry when
+ * it is not drawn; a scroll by the person does not.
+ */
+function drawRows(focused = focusedEntry(), follow = true): void {
+  if (!list || !explorer) return;
+  const pane = explorer.getBoundingClientRect();
+  const listTop = list.getBoundingClientRect().top - pane.top + explorer.scrollTop;
+  const range = () =>
+    rowWindow({
+      scrollTop: explorer.scrollTop,
+      viewport: explorer.clientHeight,
+      listTop,
+      rowHeight,
+      total: listRows.length,
+      overscan: OVERSCAN,
     });
-    const summary = document.createElement("summary");
-    summary.dataset["folder"] = folder.path;
-    summary.textContent = `${folder.name}/ (${String(folder.count)} ${folder.count === 1 ? "file" : "files"})`;
-    const inner = document.createElement("ul");
-    inner.append(
-      ...folder.folders.map(folderItem),
-      ...folder.files.map((f) => fileItem(f.item, f.name)),
-    );
-    details.append(summary, inner);
-    li.append(details);
-    return li;
-  };
-  const tree = buildTree(l.files, (f) => f.path);
-  const focused = focusedEntry();
-  list.replaceChildren(
-    ...tree.folders.map(folderItem),
-    ...tree.files.map((f) => fileItem(f.item, f.name)),
+  let { start, end } = range();
+  if (drawn && drawn.rows === listRows && drawn.start === start && drawn.end === end) return;
+  placeRows(list, start, end);
+  // The CSS gives every row one height. Measure it on a drawn row: the first
+  // draw, or a new text size, draws once more with the true height.
+  const first = list.firstElementChild;
+  const measured = first ? first.getBoundingClientRect().height : 0;
+  if (measured > 0 && Math.abs(measured - rowHeight) > 0.5) {
+    rowHeight = measured;
+    ({ start, end } = range());
+    placeRows(list, start, end);
+  }
+  list.style.paddingTop = `${String(start * rowHeight)}px`;
+  list.style.paddingBottom = `${String((listRows.length - end) * rowHeight)}px`;
+  if (!focused || restoreFocus(list, focused) || !follow) return;
+  // The focused entry is not drawn: scroll to it, then put the focus back.
+  const index = listRows.findIndex((r) =>
+    focused.attribute === "folder"
+      ? r.kind === "folder" && r.path === focused.value
+      : r.kind === "file" && r.item.path === focused.value,
   );
+  if (index < 0 || rowHeight <= 0) return;
+  explorer.scrollTop = listTop + index * rowHeight - explorer.clientHeight / 2;
+  drawRows(undefined, false);
   restoreFocus(list, focused);
 }
+
+let drawPending = false;
+function scheduleDraw(): void {
+  if (drawPending) return;
+  drawPending = true;
+  requestAnimationFrame(() => {
+    drawPending = false;
+    // A scroll that takes the focused row out of the drawn rows moves the
+    // focus to the list, not to the page. The pane does not scroll back.
+    const focused = focusedEntry();
+    drawRows(focused, false);
+    if (focused && !list?.contains(document.activeElement)) list?.focus({ preventScroll: true });
+  });
+}
+explorer?.addEventListener("scroll", scheduleDraw, { passive: true });
+window.addEventListener("resize", scheduleDraw);
+// The controls above the list change its place when they open or close.
+if (explorer && typeof ResizeObserver !== "undefined") {
+  const observer = new ResizeObserver(scheduleDraw);
+  for (const child of Array.from(explorer.children)) observer.observe(child);
+}
+
+// A row that gets the focus by the keyboard comes into view, so the next rows are drawn.
+list?.addEventListener("focusin", (e) => {
+  if (restoringFocus) return;
+  const row = (e.target as HTMLElement | null)?.closest?.("li");
+  row?.scrollIntoView?.({ block: "nearest" });
+});
 
 // The folders that the person closed, by full path.
 const closedFolders = new Set<string>();
@@ -820,19 +939,26 @@ function focusedEntry(): { attribute: "path" | "folder"; value: string } | undef
   return folder === undefined ? undefined : { attribute: "folder", value: folder };
 }
 
-/** A refresh builds the list again: put the focus back on the same entry. */
+/**
+ * A refresh builds the list again: put the focus back on the same entry. It
+ * returns false when the entry is not drawn.
+ */
 function restoreFocus(
   list: HTMLElement,
   entry: { attribute: "path" | "folder"; value: string } | undefined,
-): void {
-  if (!entry) return;
+): boolean {
+  if (!entry) return true;
   const all = list.querySelectorAll?.<HTMLElement>("[data-path],[data-folder]") ?? [];
   for (const el of Array.from(all)) {
     if (el.dataset[entry.attribute] === entry.value) {
-      el.focus();
-      return;
+      // The same entry again, not a move of the person: no scroll to it.
+      restoringFocus = true;
+      el.focus({ preventScroll: true });
+      restoringFocus = false;
+      return true;
     }
   }
+  return false;
 }
 
 const statusFilter = document.getElementById("status-filter") as HTMLSelectElement | null;
