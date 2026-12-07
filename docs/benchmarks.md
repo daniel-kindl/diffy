@@ -26,6 +26,10 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - The settled live refresh has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_settled`.
 - It starts the real watcher thread of the app on a temporary repository. The mock runtime of Tauri stands in for the window.
 - It writes a file and waits for the list to show it. It runs 10 times and prints one JSON line with the median, the 95th percentile and the maximum. With 10 runs the 95th percentile is the maximum.
+- The cold start has its own tool: `python3 apps/desktop/ui/tools/launch_time.py <binary> <runs> <tab text> <diffy arguments>`. Build the page and a release binary first (`cargo build --release -p diffy-desktop --features tauri/custom-protocol`). It needs a desktop session with AT-SPI.
+- Each run starts a new Diffy process in the real window, with its own data folder. It polls the accessibility tree (AT-SPI) every 10 ms and records two times from the exec: the window exists, and the page shows the tab of the comparison. The tab shows after Rust has read the inputs and the page has drawn its tabs. Monaco hides its lines from AT-SPI, so the paint of the diff is not in the time.
+- The poll asks the app, so it costs the app a little time, and the times are an upper bound. The operating system keeps the binary and the inputs in its file cache, because the tool cannot drop that cache. So "cold" means a new process, not a cold disk.
+- With `FRESH=1`, the tool deletes the data folder before each run, so each run is the first start of Diffy (it creates the database).
 
 ## Result on the reference host
 
@@ -65,7 +69,7 @@ The listing step is short because the test marks no file as reviewed. With marks
 | 10 MB diff, p95 under 3 s | 154 ms | Met |
 | 1,000-file change list, p95 under 3 s | 17.3 ms, 1.4 ms and 23.3 ms for the three steps | Met |
 | 50 MB stress input and 10,000 changed lines (record memory and time) | 800 ms and 412 MiB; 1,358 ms and 59 MiB | Recorded |
-| Cold launch, p95 under 2 s | Not measured | Needs the app window |
+| Cold launch, p95 under 2 s | Until the comparison tab shows: two files 1,112 ms (median 714 ms, 20 runs); the first start with no data folder 1,319 ms (median 928 ms, 10 runs); a clone of this repository with two changed files 681 ms (median 672 ms, 20 runs). The window exists after 98 ms to 177 ms (p95). Linux release build, local only, real window, 2026-12-07. Not measured on Windows. | Met on Linux |
 | 60 FPS normal scrolling | 60 FPS, a median frame of 16.7 ms and no frame over 33 ms, while real wheel input scrolls a comparison of 20,000 lines for 4 s, in headless Chromium (the engine of WebView2) with CPU drawing and the stub backend. Not measured in the app window, in WebKitGTK or on Windows. The prototype measured it on Windows and Fedora (Q54, Q59) | Met in Chromium, not in the window |
 | Cancel acknowledgement under 250 ms | The cancel of a live refresh job, on 1,000 changed files and one changed file of 50 MB that is open: median 84 ms, 95th percentile 208 ms and maximum 215 ms over 38 cancels (the job runs 273 ms when it is not cancelled). The open of a file of 50 MB is not cancellable in the app: the prototype missed the target there (Q46) and Q66 accepts 450 ms | Met for the refresh, accepted for the open |
 | Typical settled live refresh under 500 ms | 302 ms median and maximum over 10 runs, on Linux, for one changed file in a small repository, with the real watcher thread and no window. The 300 ms of quiet are most of it; the rest is the event, the refresh and a 10 ms poll. The refresh of a change list of 1,000 files is not measured with the watcher (its open, list and overview steps take about 42 ms in the benchmark above) | Met on Linux, without the window |
@@ -79,6 +83,8 @@ The time is in the histogram algorithm, not in the postprocessing: the histogram
 Git 2.55.0 with `git diff --no-index --histogram -U0` takes 4.0 s on the same two files, and `--patience` takes 0.08 s. So the canonical diff is about three times faster than Git on this shape. The cost comes from the histogram algorithm that ADR 0002 requires, and it is not a defect of the copy.
 
 A target of spec section 18 for this shape needs an owner decision on whether the canonical diff may change the algorithm for such inputs. A change would break the parity with Git.
+
+A start can be slow when the repository has many untracked files. With 24,000 small untracked files in one folder (`launch_time.py`, 2026-12-07), the tab showed after 0.6 s to 1.1 s in 11 runs and after 13.6 s to 20.2 s in 6 runs. The slow runs came later in a series of starts, also with a new data folder. In a slow start the main thread of Rust was busy for about 5 s. The cause is not known yet. Issue 469 tracks it.
 
 ## Known limitation
 
