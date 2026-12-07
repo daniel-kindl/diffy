@@ -518,8 +518,17 @@ fn line_count(bytes: &[u8]) -> usize {
 
 pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
     let (_, session) = load(r)?;
-    // Read each changed file once: its identity for the progress, its length for
-    // the anchors.
+    // Read each judged file once: its identity for the progress, its length for
+    // the anchors. Only a file with a reviewed mark or a finding is judged and
+    // needs its content. A repository can have thousands of untracked files (#469).
+    let judged_paths: HashSet<&str> = session
+        .reviewed_files()
+        .map(|(p, _)| p)
+        .chain(session.findings().iter().map(|f| f.anchor.path.as_str()))
+        .collect();
+    // A file with no reviewed mark needs review whatever its content, so its
+    // identity is never compared: the identity of no content stands in for it.
+    let unread = Snapshot::new(Source::Text(String::new()), Vec::new()).id();
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     let mut current = std::collections::BTreeMap::new();
     // The length of the files whose anchors can be checked. A deleted file has no
@@ -530,6 +539,10 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
     // at any place? A moved anchor is not outdated, a gone one is.
     let mut text_fits = std::collections::HashMap::new();
     for f in &r.files {
+        if !judged_paths.contains(f.path.as_str()) {
+            current.insert(f.path.clone(), unread);
+            continue;
+        }
         let bytes = r.current_bytes(&repo, &f.path)?.unwrap_or_default();
         if f.status != diffy_review::explorer::Status::Deleted && !bytes.contains(&0) {
             lengths.insert(f.path.clone(), line_count(&bytes));
@@ -581,9 +594,12 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
     })
 }
 
-#[tauri::command]
+// It reads every file with a reviewed mark or a finding: it runs on a worker
+// thread, so a long count does not stop the window (#469).
+#[tauri::command(async)]
 pub fn review_overview(state: tauri::State<'_, Repository>) -> Result<Option<OverviewDto>, String> {
-    // Copy what the count needs and free the lock: it reads every changed file.
+    // Copy what the count needs and free the lock: it reads each file with a
+    // reviewed mark or a finding.
     let copy = {
         let guard = state
             .0
@@ -664,6 +680,31 @@ mod tests {
         assert!(reviewed_paths(&state).unwrap().contains("a.txt"));
         fs::write(d.path().join("a.txt"), "one\nTHREE\n").unwrap();
         assert!(reviewed_paths(&state).unwrap().is_empty());
+    }
+
+    /// The overview reads only the files that it must judge: the files with a
+    /// reviewed mark or a finding. A repository with thousands of untracked files
+    /// stays fast (#469). A file that the overview cannot read shows that.
+    #[cfg(unix)]
+    #[test]
+    fn the_overview_does_not_read_a_file_without_a_mark_or_a_finding() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, _db, state) = fixture();
+        mark_reviewed(&state, "a.txt").unwrap();
+        let locked = d.path().join("locked.txt");
+        fs::write(&locked, "secret\n").unwrap();
+        let state = RepoState {
+            files: crate::ipc::scan_files(d.path()).unwrap(),
+            ..state
+        };
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&locked).is_ok() {
+            // The test runs as root, which reads every file: nothing to prove.
+            return;
+        }
+        let o = overview_of(&state).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!((o.files_total, o.files_reviewed), (2, 1));
     }
 
     /// The timing of the change list of a repository with 1,000 changed files

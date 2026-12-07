@@ -877,7 +877,8 @@ try {
 let listingRequest = 0;
 
 // `overview` is false when only the view of the list changed (a search, a filter,
-// a pattern): the review counts do not move, and they read every changed file.
+// a pattern): the review counts do not move, and they read each file with a
+// reviewed mark or a finding.
 function refreshListing(overview = true): void {
   const request = ++listingRequest;
   invoke<Listing | null>("repository_files", {
