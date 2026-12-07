@@ -57,9 +57,9 @@ The 1,000-file change list was timed with 10 runs. The p95 is the maximum of the
 |---|---|
 | Open the repository (Git status and attributes) | 17.3 ms |
 | List the files with the reviewed marks | 1.4 ms |
-| Review overview (reads every changed file) | 23.3 ms |
+| Review overview (reads the files with a reviewed mark or a finding) | 0.7 ms |
 
-The listing step is short because the test marks no file as reviewed. With marks, it reads and hashes each marked file, as the overview does.
+The listing step and the overview are short because the test marks no file as reviewed and adds no finding. With marks, both read and hash each marked file. Before issue 471, the overview read every changed file: 23.3 ms for this test. The overview was measured again on 2026-12-07.
 
 ### The targets of spec section 18
 
@@ -69,7 +69,7 @@ The listing step is short because the test marks no file as reviewed. With marks
 | 10 MB diff, p95 under 3 s | 154 ms | Met |
 | 1,000-file change list, p95 under 3 s | 17.3 ms, 1.4 ms and 23.3 ms for the three steps | Met |
 | 50 MB stress input and 10,000 changed lines (record memory and time) | 800 ms and 412 MiB; 1,358 ms and 59 MiB | Recorded |
-| Cold launch, p95 under 2 s | Until the comparison tab shows, before Monaco draws the diff: two files 1,112 ms (median 714 ms, 20 runs); the first start with no data folder 1,319 ms (median 928 ms, 10 runs); a clone of this repository with two changed files 681 ms (median 672 ms, 20 runs). The app is in the AT-SPI tree after 98 ms to 177 ms (p95). Linux release build with the default features (no `remote`), real window, 2026-12-07. A repository with 24,000 untracked files took 13.6 s to 20.2 s in some starts (issue 469, below). Not measured on Windows. | Met on Linux, except issue 469 |
+| Cold launch, p95 under 2 s | Until the comparison tab shows, before Monaco draws the diff: two files 1,112 ms (median 714 ms, 20 runs); the first start with no data folder 1,319 ms (median 928 ms, 10 runs); a clone of this repository with two changed files 681 ms (median 672 ms, 20 runs). The app is in the AT-SPI tree after 98 ms to 177 ms (p95). Linux release build with the default features (no `remote`), real window, 2026-12-07. A repository with 24,000 untracked files took 13.6 s to 20.2 s in some starts, mostly because the AT-SPI query of the measurement waited (issue 469, below). Not measured on Windows. | Met on Linux, except issue 469 |
 | 60 FPS normal scrolling | 60 FPS, a median frame of 16.7 ms and no frame over 33 ms, while real wheel input scrolls a comparison of 20,000 lines for 4 s, in headless Chromium (the engine of WebView2) with CPU drawing and the stub backend. Not measured in the app window, in WebKitGTK or on Windows. The prototype measured it on Windows and Fedora (Q54, Q59) | Met in Chromium, not in the window |
 | Cancel acknowledgement under 250 ms | The cancel of a live refresh job, on 1,000 changed files and one changed file of 50 MB that is open: median 84 ms, 95th percentile 208 ms and maximum 215 ms over 38 cancels (the job runs 273 ms when it is not cancelled). The open of a file of 50 MB is not cancellable in the app: the prototype missed the target there (Q46) and Q66 accepts 450 ms | Met for the refresh, accepted for the open |
 | Typical settled live refresh under 500 ms | 302 ms median and maximum over 10 runs, on Linux, for one changed file in a small repository, with the real watcher thread and no window. The 300 ms of quiet are most of it; the rest is the event, the refresh and a 10 ms poll. The refresh of a change list of 1,000 files is not measured with the watcher (its open, list and overview steps take about 42 ms in the benchmark above) | Met on Linux, without the window |
@@ -84,7 +84,7 @@ Git 2.55.0 with `git diff --no-index --histogram -U0` takes 4.0 s on the same tw
 
 A target of spec section 18 for this shape needs an owner decision on whether the canonical diff may change the algorithm for such inputs. A change would break the parity with Git.
 
-A start can be slow when the repository has many untracked files. With 24,000 small untracked files in one folder (`launch_time.py`, 2026-12-07), the tab showed after 0.6 s to 1.1 s in 11 runs and after 13.6 s to 20.2 s in 6 runs. A first version of the same timer gave 5 more slow runs (13.8 s to 16.5 s). A start in a working copy with an untracked folder of 24,129 files took about 20 s. The slow runs came later in a series of starts, also with a new data folder. In a slow start the main thread of Rust was busy for about 5 s. One cause is known (issue 471): the review overview read every changed file on the main thread, 2.5 s for each call, and the page calls it twice at start. The overview now reads only the files with a reviewed mark or a finding (7 ms with 24,000 untracked files, release build, 2026-12-07), and it runs on a worker thread. The start in the window was not measured again yet, because the host was busy with other work. Issue 469 stays open until then.
+A start was slow in a repository with 24,000 small untracked files: `launch_time.py` saw the tab after 0.6 s to 1.1 s in 11 runs and after 13.6 s to 20.2 s in 6 runs (2026-12-07). Most of that time came from the measurement. In each slow run, one AT-SPI query on a scroll pane of the page waited 10 s to 13 s, and the fast runs found the tab before the file list was full. So a screen reader can wait that long. Two causes are in Diffy. First, the review overview read every changed file on the main thread of Rust, 2.5 s for each of its two calls at start (issue 471). It now reads only the files with a reviewed mark or a finding: 7 ms on the same repository. With no AT-SPI query during the start, the main thread of Rust was busy for about 5.4 s before the fix and for 0.3 s after it. Second, the page process (WebKit) is busy for about 5 s, before and after the fix, probably while it draws the list of 24,000 files. Issue 469 tracks the rest.
 
 ## Known limitation
 
