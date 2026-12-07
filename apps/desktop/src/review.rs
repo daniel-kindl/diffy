@@ -134,6 +134,7 @@ fn repository_id(r: &RepoState) -> RepositoryId {
     }
 }
 
+#[cfg(feature = "remote")]
 /// The comparison `pair` of the folder and database of `r`, with no changed
 /// files. It is enough to read the review of `pair` and its files in Git.
 pub(crate) fn pair_state(r: &RepoState, pair: &Pair) -> RepoState {
@@ -150,6 +151,7 @@ pub(crate) fn pair_state(r: &RepoState, pair: &Pair) -> RepoState {
     }
 }
 
+#[cfg(feature = "remote")]
 /// The number of findings of the review of `old` that a carry would add to
 /// the review of `new`. It reads the two reviews only, and writes nothing.
 pub(crate) fn carry_candidates(old: &RepoState, new: &RepoState) -> Result<usize, String> {
@@ -299,6 +301,7 @@ pub fn findings(r: &RepoState) -> Result<Vec<FindingDto>, String> {
         .collect())
 }
 
+#[cfg(feature = "remote")]
 /// The renames from the commit `from` to the commit `to`: the old path to the new
 /// path, exact renames and renames with edits (Q67). A failed search gives none.
 fn renames_between(repo: &Repo, from: &str, to: &str) -> std::collections::HashMap<String, String> {
@@ -318,6 +321,7 @@ fn renames_between(repo: &Repo, from: &str, to: &str) -> std::collections::HashM
     out
 }
 
+#[cfg(feature = "remote")]
 /// What a carry read with no lock held: the findings of the old review, and the
 /// files of each of them at its own revision and at the new head.
 pub(crate) struct PreparedCarry {
@@ -327,6 +331,7 @@ pub(crate) struct PreparedCarry {
     sources: std::collections::HashMap<FindingId, diffy_review::carry::CarrySource>,
 }
 
+#[cfg(feature = "remote")]
 /// Read what the carry of the review of `old` into the review of `new` needs
 /// (O-05, Q88). Both are comparisons of two revisions. It reads Git and the old
 /// review only, and writes nothing. Each finding is read at its own revision. A
@@ -369,6 +374,7 @@ pub(crate) fn prepare_carry(old: &RepoState, new: &RepoState) -> Result<Prepared
     })
 }
 
+#[cfg(feature = "remote")]
 /// Load the review of `new`, carry the prepared findings into it and save it in
 /// one transaction. The caller holds the repository lock, as each other write
 /// of a review does, so a write in the meantime is kept. When nothing is
@@ -390,6 +396,7 @@ pub(crate) fn apply_carry(
     Ok(counts)
 }
 
+#[cfg(feature = "remote")]
 /// The findings of the review of the open repository, whole (the publication
 /// needs the anchors and the text, not only what the page shows).
 pub fn session_findings(r: &RepoState) -> Result<Vec<diffy_review::Finding>, String> {

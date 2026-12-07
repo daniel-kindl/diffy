@@ -44,6 +44,10 @@ These limits apply to every task. A project rule cannot remove them.
   - Lint: `cargo clippy --workspace --all-targets --locked -- -D warnings`
   - Tests: `cargo test --workspace --locked`
   - Coverage: `cargo +nightly-2026-11-30 llvm-cov --workspace --locked --branch --no-report`, then the `llvm-cov report` gates in `rust.yml`. The domain crates need 90 percent of lines and 85 percent of branches. The adapters and the desktop app need 75 percent of lines.
+- The GitHub and OneDev review (M3) is behind the Cargo feature `remote` of `diffy-desktop`, which is off by default. v0.1 is local only (map decision Q96). A default build does not link `diffy-providers` or `diffy-remote`. Check the remote build from the repository root, also when a change touches only shared code:
+  - Lint: `cargo clippy --workspace --all-targets --locked --features remote -- -D warnings`
+  - Tests: `cargo test --workspace --locked --features remote`
+  - CI does not run these yet (#461).
 - The CI workflow `.github/workflows/ui.yml` runs the UI checks. Run them in `apps/desktop/ui` after `npm ci`:
   - Types and build: `npm run build`
   - Tests: `npm test`
