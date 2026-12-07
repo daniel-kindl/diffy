@@ -28,9 +28,9 @@ def make_stub(theme=""):
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
     save_profile: null,
     list_instances: [
-      { url: 'https://onedev.example', provider: 'onedev', version: '17.2.4', user: 'ada', signed_in: true, plain_http: false },
-      { url: 'http://lab.example:6610', provider: 'onedev', version: '17.2.4', user: 'bob', signed_in: false, plain_http: true }],
-    add_onedev_instance: { url: 'https://new.example', provider: 'onedev', version: '17.2.4', user: 'eve', signed_in: true, plain_http: false },
+      { url: 'https://onedev.example', provider: 'onedev', version: '17.2.4', user: 'ada', signed_in: true, plain_http: false, old_version: false },
+      { url: 'http://lab.example:6610', provider: 'onedev', version: '16.0.0', user: 'bob', signed_in: false, plain_http: true, old_version: true }],
+    add_onedev_instance: { url: 'https://new.example', provider: 'onedev', version: '17.2.4', user: 'eve', signed_in: true, plain_http: false, old_version: false },
     remove_instance: null,
     // The GitHub accounts (G-01). No answer has a token or a device code.
     list_github_accounts: [

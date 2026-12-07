@@ -8,7 +8,14 @@ export interface ServerInstance {
   signed_in: boolean;
   /** The address is plain http: the token goes in clear text. */
   plain_http: boolean;
+  /** A OneDev server older than the tested version, or with a version that
+   * Diffy cannot read (Q17, Q95). */
+  old_version: boolean;
 }
+
+/** The newest stable OneDev that Diffy was tested with. It is the same as
+ * `TESTED_VERSION` in Rust, and a Rust test checks this line. */
+export const TESTED_ONEDEV_VERSION = "17.2.4";
 
 export function providerName(provider: string): string {
   if (provider === "onedev") return "OneDev";
@@ -50,6 +57,12 @@ export function describeServer(i: ServerInstance): string {
 /** The warning for a plain http address, or null. The list always shows it. */
 export function plainHttpNote(i: ServerInstance): string | null {
   return i.plain_http ? "Plain http: the token is sent in clear text." : null;
+}
+
+/** The warning for a OneDev server older than the tested version, or null.
+ * The server works, but Diffy supports only the latest stable OneDev. */
+export function oldVersionNote(i: ServerInstance): string | null {
+  return i.old_version ? `Diffy supports only OneDev ${TESTED_ONEDEV_VERSION} or later.` : null;
 }
 
 /** What is missing before the form is sent, or null. Rust checks the rest. */

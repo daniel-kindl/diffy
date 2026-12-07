@@ -758,6 +758,16 @@ mod tests {
     }
 
     #[test]
+    fn the_page_names_the_same_tested_version() {
+        let page = include_str!("../ui/src/servers.ts");
+        let line = format!(
+            "export const TESTED_ONEDEV_VERSION = \"{}\";",
+            diffy_providers::onedev::TESTED_VERSION
+        );
+        assert!(page.contains(&line), "servers.ts must have: {line}");
+    }
+
+    #[test]
     fn an_added_instance_is_listed_and_its_token_is_in_the_store_only() {
         let (_d, path) = db();
         let s = store();
