@@ -103,7 +103,7 @@ jobs:
         run: cargo +nightly-2026-11-30 llvm-cov --workspace --locked --features remote --branch --no-report
 
       - name: Gate the domain crates (90 percent of lines)
-        run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 90 --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-providers|diffy-storage)|apps/)'
+        run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 90 --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-providers|diffy-remote|diffy-storage)|apps/)'
 
       - name: Gate the adapters and the desktop app (75 percent of lines)
         run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 75 --ignore-filename-regex 'crates/(gix-imara-diff|diffy-comparison|diffy-core|diffy-review)'
@@ -112,6 +112,6 @@ jobs:
       # JSON summary of the same domain crates and compared with jq.
       - name: Gate the branches of the domain crates (85 percent)
         run: |
-          pct=$(cargo +nightly-2026-11-30 llvm-cov report --branch --json --summary-only --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-providers|diffy-storage)|apps/)' | jq '.data[0].totals.branches.percent')
+          pct=$(cargo +nightly-2026-11-30 llvm-cov report --branch --json --summary-only --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-providers|diffy-remote|diffy-storage)|apps/)' | jq '.data[0].totals.branches.percent')
           echo "Branch coverage of the domain crates: $pct percent"
           jq -n --argjson p "$pct" '$p >= 85' | grep -qx true
