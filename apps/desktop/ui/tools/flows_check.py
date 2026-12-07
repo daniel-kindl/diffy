@@ -1367,6 +1367,22 @@ SCENARIO = r"""
     $('prs-close').click(); await sleep(400);
     return (!$('prs').open && document.activeElement === $('prs-open')) || 'open: ' + $('prs').open + ' focus: ' + (document.activeElement && document.activeElement.id);
   });
+  await step('with the remote review, the Servers and Pull requests buttons show', async () => {
+    return (!$('servers-open').hidden && !$('prs-open').hidden) || 'hidden: ' + $('servers-open').hidden + ' ' + $('prs-open').hidden;
+  });
+  await step('a local only build hides the Servers and Pull requests buttons (Q96)', async () => {
+    const frame = document.createElement('iframe');
+    frame.style.width = '1000px'; frame.style.height = '400px';
+    frame.src = location.pathname + '?local-only';
+    document.body.append(frame);
+    const d = () => frame.contentDocument;
+    const ready = await waitFor(() => d() && d().getElementById('save-session') && (d().defaultView.__calls || []).some((c) => c[0] === 'list_app_features'), 15000);
+    await sleep(1000);
+    const s = d() && d().getElementById('servers-open'); const p = d() && d().getElementById('prs-open');
+    const ok = ready && s && p && s.hidden && p.hidden && s.offsetParent === null && p.offsetParent === null;
+    frame.remove();
+    return ok || 'ready ' + ready + ', hidden: ' + (s && s.hidden) + ' ' + (p && p.hidden);
+  });
   await step('the revision form reports what it compares', async () => {
     $('revisions').open = true;
     await type($('rev-base'), 'main'); await type($('rev-head'), 'topic');

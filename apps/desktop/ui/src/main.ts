@@ -104,6 +104,7 @@ import {
   type GithubPublishResult,
 } from "./publish";
 import { overviewText, type Overview } from "./overview";
+import { readFeatures, shownRemoteEntries } from "./features";
 import { describeReviewFinding } from "./findingText";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
@@ -2601,6 +2602,16 @@ profileDeleteButton?.addEventListener("click", () => {
 });
 
 void refreshProfiles();
+
+// v0.1 is local only (Q96): the Servers and Pull requests buttons start hidden,
+// and show only when Rust has the remote review. A failed call keeps them hidden.
+invoke<unknown>("list_app_features")
+  .catch(() => undefined)
+  .then((answer) => {
+    for (const id of shownRemoteEntries(readFeatures(answer))) {
+      document.getElementById(id)?.removeAttribute("hidden");
+    }
+  });
 
 // ---- Publish findings to the pull request that is open (O-04) ----
 // A pull request that is open as a comparison: the Publish findings button is

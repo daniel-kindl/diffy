@@ -26,6 +26,8 @@ def make_stub(theme=""):
     review_overview: { files_total: 5, files_reviewed: 3, findings_total: 4, findings_unresolved: 3, blockers_unresolved: 1, outdated: 2, progress_percent: 60 },
     delete_session: null,
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
+    // The remote review is built, unless the address has ?local-only (Q96).
+    list_app_features: { remote: !location.search.includes('local-only') },
     save_profile: null,
     list_instances: [
       { url: 'https://onedev.example', provider: 'onedev', version: '17.2.4', user: 'ada', signed_in: true, plain_http: false, old_version: false },
