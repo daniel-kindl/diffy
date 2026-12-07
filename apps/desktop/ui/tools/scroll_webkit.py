@@ -125,17 +125,34 @@ def finish():
     return False
 
 
+def record(_=None):
+    # The first line just before the first notch, as scroll_check.mjs reads it.
+    def got(raw):
+        result.update(scrolled_from_line=int(raw))
+        js(RECORD, scroll)
+    js(FIRST_LINE, got)
+    return False
+
+
 def begin():
-    js(FIRST_LINE, lambda raw: result.update(scrolled_from_line=int(raw)))
-    js(START, lambda _: GLib.timeout_add(3000, lambda: js(RECORD, scroll) and False))
+    js(START, lambda _: GLib.timeout_add(3000, record))
+    return False
+
+
+def give_up():
+    result["timeout"] = True
+    Gtk.main_quit()
     return False
 
 
 GLib.timeout_add(4000, begin)
-GLib.timeout_add(60000, Gtk.main_quit)
+GLib.timeout_add(60000, give_up)
 Gtk.main()
 
 print(json.dumps(result))
+if result.get("timeout"):
+    print("FAIL the page did not answer in 60 s")
+    sys.exit(1)
 scrolled = result.get("to_line", 0) > result.get("scrolled_from_line", 0) + 100
 if not scrolled:
     print("FAIL the editor did not scroll")
