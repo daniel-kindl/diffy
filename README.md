@@ -99,6 +99,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 - One account for each address, and any number of servers. Adding the same address again replaces its token.
 - Diffy does not follow a redirect, so the token cannot go to another host.
 - **Remove** needs a second click. It deletes the token and the entry.
+- Diffy supports only the latest stable OneDev, and it was tested with OneDev 17.2.4. A server that is older, or whose version Diffy cannot read, is still added, but the list shows "Diffy supports only OneDev 17.2.4 or later." for it. Diffy does not ask the internet for the latest version.
 - A server that rejects the token (401) is not added. A saved server that rejects its token later is shown as signed out, and the next good answer signs it in again.
 
 ### GitHub accounts

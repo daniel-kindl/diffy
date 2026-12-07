@@ -54,6 +54,7 @@ import {
   listProblem,
   projectPlaceholder,
   listSummary,
+  oldVersionNote,
   plainHttpNote,
   type PullRequestInfo,
   PULL_REQUEST_PAGE,
@@ -1693,8 +1694,8 @@ function drawServers(focusIndex?: number): void {
     about.className = "server-note";
     about.textContent = describeServer(server);
     item.append(about);
-    const note = plainHttpNote(server);
-    if (note) {
+    for (const note of [plainHttpNote(server), oldVersionNote(server)]) {
+      if (!note) continue;
       const warn = document.createElement("span");
       warn.className = "server-note";
       warn.textContent = note;

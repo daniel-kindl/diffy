@@ -16,6 +16,7 @@ import {
   listProblem,
   projectPlaceholder,
   listSummary,
+  oldVersionNote,
   plainHttpNote,
   providerName,
   PULL_REQUEST_PAGE,
@@ -29,6 +30,7 @@ const inst: ServerInstance = {
   user: "ada",
   signed_in: true,
   plain_http: false,
+  old_version: false,
 };
 
 describe("servers text", () => {
@@ -51,6 +53,13 @@ describe("servers text", () => {
   it("warns for a plain http address only", () => {
     expect(plainHttpNote({ ...inst, plain_http: true })).toContain("clear text");
     expect(plainHttpNote(inst)).toBeNull();
+  });
+
+  it("warns for a OneDev server older than the tested version only", () => {
+    expect(oldVersionNote({ ...inst, version: "11.0.0", old_version: true })).toBe(
+      "Diffy supports only OneDev 17.2.4 or later.",
+    );
+    expect(oldVersionNote(inst)).toBeNull();
   });
 
   it("asks for the address and then the token", () => {

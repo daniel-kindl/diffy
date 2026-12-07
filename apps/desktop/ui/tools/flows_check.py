@@ -279,12 +279,14 @@ SCENARIO = r"""
     $('paste-compare').click(); await sleep(1500);
     return (!$('paste').open && $('status').textContent.includes('Pasted text')) || 'open: ' + $('paste').open + ' / ' + $('status').textContent;
   });
-  await step('the servers dialog lists the servers, with the warning for plain http', async () => {
+  await step('the servers dialog lists the servers, with the warnings for plain http and an old version', async () => {
     $('servers-open').click(); await sleep(800);
     if (!$('servers').open) return 'the dialog did not open';
     const text = $('servers-list').textContent;
+    const old = 'Diffy supports only OneDev 17.2.4 or later.';
     const ok = text.includes('https://onedev.example') && text.includes('signed in as ada')
-      && text.includes('signed out') && text.includes('clear text');
+      && text.includes('signed out') && text.includes('clear text')
+      && text.split(old).length === 2;
     return ok || text;
   });
   await step('adding a server sends the token once and clears the field', async () => {

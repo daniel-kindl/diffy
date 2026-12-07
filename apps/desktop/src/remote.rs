@@ -9,7 +9,7 @@ use diffy_providers::github_auth::Endpoints;
 use diffy_providers::github_pulls::is_github;
 use diffy_providers::onedev::{
     Accounts, AddError, CredentialStore, InstanceUrl, ListState, MAX_PAGE_SIZE, Transport,
-    UrlError, list_url, number_lookup_url, pull_request_id, pull_request_target,
+    UrlError, list_url, number_lookup_url, older_than_tested, pull_request_id, pull_request_target,
     pull_requests_from_json, revision_points, updates_url, user_id,
 };
 use diffy_remote::{KeyringStore, UreqTransport};
@@ -28,6 +28,9 @@ pub struct InstanceDto {
     pub signed_in: bool,
     /// The URL is plain `http`: the list shows a warning (Q86).
     pub plain_http: bool,
+    /// A OneDev server older than the tested version, or with a version that
+    /// cannot be read: the list shows a warning (Q17, Q95).
+    pub old_version: bool,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +46,7 @@ pub struct AddInstance {
 // No `Debug` for `AddInstance`: a derived `Debug` would print the token.
 
 fn dto(i: Instance) -> InstanceDto {
+    let old_version = i.provider == ONEDEV && older_than_tested(&i.version);
     InstanceDto {
         url: i.url,
         provider: i.provider,
@@ -50,6 +54,7 @@ fn dto(i: Instance) -> InstanceDto {
         user: i.user_name,
         signed_in: i.signed_in,
         plain_http: i.plain_http,
+        old_version,
     }
 }
 
@@ -711,6 +716,55 @@ mod tests {
                 "{bad}: {e}"
             );
         }
+    }
+
+    #[test]
+    fn the_list_marks_a_onedev_server_older_than_the_tested_version() {
+        let (_d, path) = db();
+        let conn = diffy_storage::open(&path).unwrap();
+        for (url, provider, version) in [
+            ("https://old.example", "onedev", "11.0.0"),
+            ("https://new.example", "onedev", "17.2.4"),
+            ("https://odd.example", "onedev", "unknown"),
+            ("https://other.example", "github", ""),
+        ] {
+            instances::save(
+                &conn,
+                &Instance {
+                    url: url.into(),
+                    provider: provider.into(),
+                    version: version.into(),
+                    user_name: "ada".into(),
+                    signed_in: true,
+                    plain_http: false,
+                },
+            )
+            .unwrap();
+        }
+        let old: Vec<(String, bool)> = list_in(&path)
+            .unwrap()
+            .into_iter()
+            .map(|i| (i.url, i.old_version))
+            .collect();
+        assert_eq!(
+            old,
+            vec![
+                ("https://new.example".to_owned(), false),
+                ("https://odd.example".to_owned(), true),
+                ("https://old.example".to_owned(), true),
+                ("https://other.example".to_owned(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_page_names_the_same_tested_version() {
+        let page = include_str!("../ui/src/servers.ts");
+        let line = format!(
+            "export const TESTED_ONEDEV_VERSION = \"{}\";",
+            diffy_providers::onedev::TESTED_VERSION
+        );
+        assert!(page.contains(&line), "servers.ts must have: {line}");
     }
 
     #[test]

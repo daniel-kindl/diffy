@@ -563,6 +563,36 @@ pub enum ListState {
     All,
 }
 
+/// The newest stable OneDev that Diffy was tested with. Diffy supports only the
+/// latest stable OneDev (Q17), and has no lookup for it (Q95). Update this by
+/// hand when Diffy is tested with a newer release.
+pub const TESTED_VERSION: &str = "17.2.4";
+
+/// The three numbers of a version such as `17.2.4`. A suffix after `-` or `+`
+/// (a pre-release or a build) is ignored. Anything else is `None`.
+fn version_numbers(version: &str) -> Option<[u32; 3]> {
+    let core = version.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let mut numbers = [0; 3];
+    for n in &mut numbers {
+        let part = parts.next()?;
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *n = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(numbers)
+}
+
+/// The server is older than [`TESTED_VERSION`], or its version cannot be read.
+/// The list warns about it, but Diffy still adds the server (Q95).
+pub fn older_than_tested(version: &str) -> bool {
+    match (version_numbers(version), version_numbers(TESTED_VERSION)) {
+        (Some(v), Some(tested)) => v < tested,
+        _ => true,
+    }
+}
+
 /// The most pull requests that one call may ask for. OneDev refuses a larger
 /// `count` from a user who is not an administrator (`RestConstants`, v17.2.4).
 pub const MAX_PAGE_SIZE: u32 = 100;
@@ -1223,5 +1253,30 @@ mod tests {
         assert_eq!(user_id(r#"{"id":2,"name":"ada"}"#).unwrap(), 2);
         assert!(user_id(r#"{"name":"ada"}"#).is_err());
         assert!(user_id("[]").is_err());
+    }
+
+    #[test]
+    fn a_version_older_than_the_tested_one_or_unreadable_is_old() {
+        assert_eq!(TESTED_VERSION, "17.2.4");
+        for v in ["17.2.4", "17.2.5", "17.10.0", "18.0.0", "17.2.4-rc1"] {
+            assert!(!older_than_tested(v), "{v} is not old");
+        }
+        for v in ["17.2.3", "17.1.9", "16.9.9", "11.0.0", "9.99.99"] {
+            assert!(older_than_tested(v), "{v} is old");
+        }
+        // Diffy cannot show that these are supported.
+        for v in [
+            "",
+            "17.2",
+            "17",
+            "abc",
+            "17.x.4",
+            "17.2.4.1",
+            "v17.2.4",
+            "+17.2.4",
+            "99999999999999999999.0.0",
+        ] {
+            assert!(older_than_tested(v), "{v:?} is unreadable");
+        }
     }
 }
