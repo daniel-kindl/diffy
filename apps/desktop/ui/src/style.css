@@ -158,10 +158,10 @@ input:focus-visible {
   padding: 0;
 }
 /* The page draws only the rows in view (#469), so each row has one height,
-   also for a name in a script with taller lines. */
+   also for a name in a script with taller lines. The row does not clip, so the
+   focus outline of its button shows in full. */
 .explorer #files li {
   height: 1.7em;
-  overflow: hidden;
 }
 /* The spacers already keep the rows in place, so the browser must not move
    the scroll to keep a row still when rows come and go at the ends. */
@@ -181,6 +181,11 @@ input:focus-visible {
   color: inherit;
   background: none;
   border: 0;
+  /* The button fills its row and clips only its own text: a taller glyph
+     cannot make it higher than the row. */
+  box-sizing: border-box;
+  height: 100%;
+  line-height: 1.3;
   padding: 2px 0;
   cursor: pointer;
 }

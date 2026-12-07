@@ -31,7 +31,7 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - The poll asks the app, so it costs the app a little time, and the times are an upper bound. The operating system keeps the binary and the inputs in its file cache, because the tool cannot drop that cache. So "cold" means a new process, not a cold disk.
 - With `FRESH=1`, the tool deletes the `data`, `config` and `cache` folders that it makes in its data folder before each run, so each run is the first start of Diffy (it creates the database).
 - A very long file list has its own tool: `node apps/desktop/ui/tools/list_check.mjs`. Run `npm run build` first. It needs the headless Chromium that the tool folder describes.
-- It shows a list of 24,000 files in 240 folders with the stub backend. It counts the page nodes of the list and checks the height of the list, the row in view after a scroll, the longest task of a refresh, 150 Tab presses and the focus after a refresh. It prints PASS or FAIL for each check.
+- It shows a list of 24,000 files in 240 folders with the stub backend. It counts the page nodes of the list and checks the height of the list, the row in view after a scroll, the longest task of a refresh, 150 Tab presses with one focus event each, the focus after a refresh, and a mouse wheel scroll after a click on a row. A second list has a name in Arabic script in every 7th row: the rows keep one height, no row cuts off the focus outline, each button fits its row, and a scroll has no long task. It prints PASS or FAIL for each check.
 
 ## Result on the reference host
 

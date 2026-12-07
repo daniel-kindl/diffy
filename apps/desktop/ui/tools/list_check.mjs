@@ -202,6 +202,17 @@ const heights = JSON.parse(
     `JSON.stringify({ heights: [...new Set([...document.querySelectorAll('#files li')].map((li) => Math.round(li.getBoundingClientRect().height)))], long: window.__long })`,
   ),
 );
+// The focus outline of a row must not be cut off (spec section 15: visible
+// focus), and each button fits in its row, also with Arabic names.
+const fit = JSON.parse(
+  await mixed.evaluate(
+    `JSON.stringify((() => { const rows = [...document.querySelectorAll('#files li')]; return { clipped: rows.filter((li) => getComputedStyle(li).overflow !== 'visible').length, outside: rows.filter((li) => { const r = li.getBoundingClientRect(); const b = li.querySelector('button').getBoundingClientRect(); return b.top < r.top - 0.5 || b.bottom > r.bottom + 0.5; }).length, rows: rows.length }; })())`,
+  ),
+);
+expect(
+  fit.clipped === 0 && fit.outside === 0,
+  `no row cuts off its focus outline (${fit.clipped} of ${fit.rows} clip) and each button fits its row (${fit.outside} do not)`,
+);
 expect(
   heights.heights.length === 1 && Math.max(0, ...heights.long) < 200,
   `rows with Arabic names have one height (${heights.heights.join(", ")} px) and a scroll has no task over 200 ms (longest ${Math.max(0, ...heights.long)} ms)`,
