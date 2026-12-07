@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. You can add a OneDev server, list the pull requests of a project on it and open one as a comparison in a repository. You can publish your findings to the pull request and approve it or request changes. When the pull request gets new commits, you can open them as a new review, and Diffy carries your findings onto them. The OneDev features have not run against a real OneDev server yet (#152). You can sign in to GitHub with one or more accounts and select one. With the selected account, you can list the pull requests of a GitHub repository or paste the address of one. You can open it as a comparison in a repository. Check for new commits, Open new commits and Carry findings work for GitHub as for OneDev. When a GitHub pull request is open, the Discussions list shows its review threads at their lines or with the reason they have no lines. You can reply to a thread, resolve it and reopen it when GitHub lets your account do it. Each of these writes needs two presses. When a OneDev pull request is open, the Discussions list shows its code comments with their replies in the same way. You cannot reply to a OneDev comment or resolve it in Diffy yet. You can publish your findings to a GitHub pull request as one review, with the event that you choose. The GitHub pull request features have not run against GitHub yet. The tests use answers that are written from the GitHub REST and GraphQL docs. Diffy checks a GitHub review against new commits, rate limits and lost answers before it sends it, as the GitHub accounts section says. The signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01), and a v0.1 build will not contain it. The signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -89,6 +89,10 @@ If clipboard access is blocked, Diffy shows the Markdown in a selectable field f
 
 Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 
+## Remote review (not in v0.1)
+
+The features in this section are not part of v0.1 (map decision Q96). The code is in the repository for a later release. The OneDev features have not run against a real OneDev server in CI yet (#152), and the GitHub features have not run against GitHub yet.
+
 ### Servers
 
 **Servers** adds a OneDev server with its address and an access token. Diffy asks the server for its version and for the user of the token, and the list shows both. Rules:
@@ -155,6 +159,11 @@ Diffy also checks the revisions and the limits of GitHub:
 
 The same dialog has a section for the review of the pull request. It shows your status: pending, approved or changes requested. If you are a reviewer, it has **Approve** and **Request changes**. The first press arms a button and the second press sends. A held key counts as one press. It can arm a button, but it never arms and sends in one gesture. An armed button times out after 8 seconds and nothing is sent. If you are not a reviewer, there are no buttons and the section says why. Diffy does not add you as a reviewer. It acts only on the pull request that is open, so you approve what you reviewed. If you already have that status, nothing is sent. After a failure, check the pull request on the server before you try again.
 
+Limits of the remote review:
+
+- Diffy does not fetch. To open a GitHub pull request, the open repository must have its head commit and its base commit. For a pull request from a fork, fetch the head first, for example with `git fetch origin pull/5/head`. The error message names the command.
+- A GitHub review has not been published to GitHub yet (Q15). GitHub can compute other hunks than the canonical diff. If GitHub cannot place one inline comment, it refuses the whole review and nothing is published.
+
 ## Known limitations
 - `git difftool` passes two paths, so it works with `diffy <local> <remote>`. Set it up once:
 
@@ -168,8 +177,6 @@ The same dialog has a section for the review of the pull request. It shows your 
 - **Open files** has tests for what happens after the files are chosen, but nobody has used the real file dialog in the app window yet. That means the GTK dialog in the AppImage and the dialog on Windows. A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
 - The AppImage is about 113 MB and is not signed. It has no updater and no release channel yet.
 - The window has been built and started on Linux only. The Windows build compiles and its tests run in CI, and nobody has run the app there. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
-- Diffy does not fetch. To open a GitHub pull request, the open repository must have its head commit and its base commit. For a pull request from a fork, fetch the head first, for example with `git fetch origin pull/5/head`. The error message names the command.
-- A GitHub review has not been published to GitHub yet (Q15). GitHub can compute other hunks than the canonical diff. If GitHub cannot place one inline comment, it refuses the whole review and nothing is published.
 - The live status still reads "Live" while a comparison of two revisions is shown, though the two commits do not change.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.
 - The search for renamed files uses its own similarity measure. It agrees with Git on the tests, and it can differ on files with few or very long lines. It looks for renames only between two revisions, not in the worktree. Copies are not detected.

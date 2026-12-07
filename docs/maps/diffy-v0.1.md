@@ -13,7 +13,7 @@ Next: none
 - DKSTACK allows a release only when the owner starts it, and a release workflow starts only by `workflow_dispatch`. Source: the retired dkstack workflow rules, page safety.
 - The repository has the 10 DKSTACK labels (six `type:` and four `priority:` labels) and no other labels. Source: `gh label list` on 2026-11-24.
 - The specification links the logo as `diffy-assets/media/image1.png`, but the file is `image1.png` at the repository root. Source: Diffy_Master_Specification.md line 3.
-- Some decisions change the specification. The changed sections are signing (Q6), M3 scope (Q16), OneDev versions (Q17) and the Windows minimum (Q18). Q24 adds requirement C-09 for the CLI. Q28 adds requirement R-08 for the Markdown copy. Source: the Decisions section of this map.
+- Some decisions change the specification. The changed sections are signing (Q6), M3 scope (Q16, then Q96: M3 is not in v0.1), OneDev versions (Q17) and the Windows minimum (Q18). Q24 adds requirement C-09 for the CLI. Q28 adds requirement R-08 for the Markdown copy. Source: the Decisions section of this map.
 - The Q41 run used WebKitGTK 2.54.2 in the `rust-dev` distrobox container (Fedora 44) on the host, in a Wayland session. Source: https://github.com/daniel-kindl/diffy/blob/627236e4c92c2161e51aa06204d0705537b46f86/prototypes/s1-monaco/bench-results/q41-open-fedora.json
 - Each frontend phase duration in the Q41 result file is a whole number of milliseconds. Q41 did not measure the clock resolution. Source: https://github.com/daniel-kindl/diffy/blob/627236e4c92c2161e51aa06204d0705537b46f86/prototypes/s1-monaco/bench-results/q41-open-fedora.json
 - On the 1 MB fixture, 246 of the 250 option A presentation changes are equal to a canonical block. Q54 checks the coordinates. Source: https://github.com/daniel-kindl/diffy/blob/627236e4c92c2161e51aa06204d0705537b46f86/prototypes/s1-monaco/bench-results/q41-open-fedora.json
@@ -268,7 +268,7 @@ Next: none
 - Q13 Canonical diff: hunks match `git diff --histogram`. Decided by: Daniel Kindl, 2026-11-24. Record: [ADR 0002](../adr/0002-canonical-diff-matches-git-histogram.md).
 - Q14 OneDev server: the homelab instance. Owner words: "I have OneDev on my local homelab, we can test it there, but I dont use it often." Decided by: Daniel Kindl, 2026-11-24. Record: this line.
 - Q15 GitHub tests: recorded fixtures in CI, plus a manual live smoke test against a sandbox repository. Decided by: Daniel Kindl, 2026-11-24. Record: this line.
-- Q16 Provider order: M3a is GitHub and M3b is OneDev. Both are necessary for v0.1.0. Decided by: Daniel Kindl, 2026-11-24. Record: this line.
+- Q16 Provider order: M3a is GitHub and M3b is OneDev. Both are necessary for v0.1.0. Decided by: Daniel Kindl, 2026-11-24. Record: this line. Superseded by Q96.
 - Q17 OneDev versions: latest stable only, tested in a CI container. The homelab is upgraded to match. Decided by: Daniel Kindl, 2026-11-24. Record: this line.
 - Q18 Windows minimum: Windows 11 only. Decided by: Daniel Kindl, 2026-11-24. Record: this line.
 - Q19 Linux baseline: build the AppImage on Ubuntu 22.04. Decided by: Daniel Kindl, 2026-11-24. Record: this line.
@@ -348,6 +348,7 @@ Next: none
 - Q93 Runner images (#374): the workflows stay on their pinned Ubuntu runner images. Ubuntu 22.04 is the build base of the AppImage, and the required checks name it. Renovate does not propose a major update of a GitHub-hosted runner image. Decided by: Daniel Kindl, 2026-12-04. Record: this line.
 - Q94 Carry after a restart or an Open of a new head (#434): Diffy stores a link from each pull request to its last review in the table `pull_request_reviews` (migration 7, after a `VACUUM INTO` copy, Q84). The key is the server, the project, the number and the canonical repository folder, because a review ID starts with the folder. Findings are never offered from another folder. The link keeps the last opened pair, and the last earlier pair whose review has findings. When the person opens a newer head, Diffy offers to carry the findings of that review with the Q88 rules: a status line and a **Carry findings** button in the pull request area, with no new screen. Diffy carries only when the person presses the button. There is no decline button: to ignore the offer is the decline. The offer comes back at each Open and each Check of that pull request until nothing is left to carry. Findings that the person adds to the new review make it the last review for the next head. Diffy does not check the publication markers of the old review. Decided by: Daniel Kindl, 2026-12-05. Record: this line.
 - Q95 OneDev version check (#147): Diffy pins the newest stable OneDev that it was tested with, 17.2.4, as `TESTED_VERSION` in `diffy-providers`. A person updates it by hand. Diffy does not look up the latest version. A server that is older, or whose version Diffy cannot read, is still added, and the Servers list shows "Diffy supports only OneDev 17.2.4 or later." Decided by: Daniel Kindl, 2026-12-07. Record: [the owner record on #147](https://github.com/daniel-kindl/diffy/issues/147#issuecomment-7473529299).
+- Q96 v0.1 is local only (#457): v0.1.0 compares and reviews local files and repositories only. M3 (remote review, GitHub and OneDev) leaves v0.1 and moves to a later release. Q16 no longer applies to v0.1.0. The merged GitHub and OneDev code stays in the repository, but a default build does not contain it: the code is behind the Cargo feature `remote` of the desktop app, which is off by default, and the page hides the remote controls when Rust does not have the feature. The remote issues stay open and their milestone is "after v0.1". Decided by: Daniel Kindl, 2026-12-07. Record: [the owner record on #457](https://github.com/daniel-kindl/diffy/issues/457).
 
 ## Open questions
 
@@ -355,6 +356,7 @@ Next: none
 
 ## Out of scope
 
+- Remote review with GitHub and OneDev (M3) in v0.1.0. Reason: Q96.
 - Windows Authenticode signing. Reason: Q6.
 - Windows 10. Reason: Q18.
 - OneDev versions older than the latest stable. Reason: Q17.
@@ -530,7 +532,7 @@ Each milestone has a plan-work plan in its plan issue. Each task issue is a sub-
   - [L-04: Keep the view state on refresh](https://github.com/daniel-kindl/diffy/issues/139) (#139)
   - [L-05: Add pause, resume and live status](https://github.com/daniel-kindl/diffy/issues/140) (#140)
   - [M2: Publish the second AppImage pre-release](https://github.com/daniel-kindl/diffy/issues/141) (#141)
-- [M3 plan: Remote review](https://github.com/daniel-kindl/diffy/issues/107) (#107):
+- [M3 plan: Remote review](https://github.com/daniel-kindl/diffy/issues/107) (#107), not in v0.1 (Q96):
   - [G-01: Add GitHub sign-in and accounts](https://github.com/daniel-kindl/diffy/issues/142) (#142)
   - [G-02: List and open GitHub pull requests](https://github.com/daniel-kindl/diffy/issues/143) (#143)
   - [G-03: Show GitHub discussions and anchors](https://github.com/daniel-kindl/diffy/issues/144) (#144)
