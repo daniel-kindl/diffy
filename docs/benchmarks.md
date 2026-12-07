@@ -29,7 +29,7 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - The cold start has its own tool: `python3 apps/desktop/ui/tools/launch_time.py <binary> <runs> <tab text> <diffy arguments>`. Build the page and a release binary first (`cargo build --release -p diffy-desktop --features tauri/custom-protocol`). It needs a desktop session with AT-SPI. The tool runs in the `rust-dev` container, and the Diffy window shows in the KDE Wayland session of the host.
 - Each run starts a new Diffy process in the real window, with its own data folder. It polls the accessibility tree (AT-SPI) every 10 ms and records two times from the exec: the app is in the AT-SPI tree (its window can show a little later), and the page shows the tab of the comparison. The tab shows after Rust has read the inputs and the page has drawn its tabs. Monaco hides its lines from AT-SPI, so the paint of the diff is not in the time. A run that finds no tab within 30 s is a failure: the tool then gives no p95 and exits with 1.
 - The poll asks the app, so it costs the app a little time, and the times are an upper bound. The operating system keeps the binary and the inputs in its file cache, because the tool cannot drop that cache. So "cold" means a new process, not a cold disk.
-- With `FRESH=1`, the tool deletes the data folder before each run, so each run is the first start of Diffy (it creates the database).
+- With `FRESH=1`, the tool deletes the `data`, `config` and `cache` folders that it makes in its data folder before each run, so each run is the first start of Diffy (it creates the database).
 
 ## Result on the reference host
 
