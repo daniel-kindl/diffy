@@ -1287,6 +1287,35 @@ pub fn compare_text(input: CompareInput) -> Result<Comparison, String> {
 
 #[cfg(test)]
 mod tests {
+    /// The timing of one comparison of a pair of files on disk, step by step:
+    /// read, compare, and the JSON for the page (spec section 18: the 50 MB
+    /// stress input). It is not part of the normal run. Make the pair with
+    /// `python3 apps/desktop/ui/tools/proc_sample.py pair <folder>`, then:
+    /// `DIFFY_PAIR=<folder> cargo test --release -p diffy-desktop -- --ignored --nocapture perf_comparison_of_a_pair`
+    #[test]
+    #[ignore = "a timing of a pair on disk, run it in release mode"]
+    fn perf_comparison_of_a_pair() {
+        let dir = std::path::PathBuf::from(
+            std::env::var("DIFFY_PAIR").expect("DIFFY_PAIR: the folder of the pair"),
+        );
+        let t = std::time::Instant::now();
+        let (l, r) =
+            crate::cli::read_snapshots(&dir.join("left.txt"), &dir.join("right.txt")).unwrap();
+        let read = t.elapsed();
+        let c = super::Session::new(l, r).comparison().unwrap();
+        let compared = t.elapsed();
+        let json = serde_json::to_string(&c).unwrap();
+        let serialized = t.elapsed();
+        println!(
+            "{{\"case\":\"comparison of a pair\",\"read_ms\":{},\"comparison_ms\":{},\"json_ms\":{},\"hunks\":{},\"json_mb\":{}}}",
+            read.as_millis(),
+            (compared - read).as_millis(),
+            (serialized - compared).as_millis(),
+            c.hunks.len(),
+            json.len() / 1_000_000
+        );
+    }
+
     use super::*;
     use diffy_comparison::Source;
 
