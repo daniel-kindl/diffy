@@ -11,8 +11,10 @@ of the desktop. It records two times from the exec:
 The poll asks the app through AT-SPI, so it costs the app a little time. The
 times are an upper bound.
 
-Each run uses its own data folder (XDG_DATA_HOME, XDG_CONFIG_HOME and
-XDG_CACHE_HOME under DATA), so it never touches the Diffy data of the user.
+All runs of a series share one data folder of the tool (XDG_DATA_HOME,
+XDG_CONFIG_HOME and XDG_CACHE_HOME under DATA), so the tool never touches the
+Diffy data of the user. Without FRESH=1, a later run finds what the earlier
+runs wrote there.
 Close every Diffy window first: a running Diffy would get the inputs of the
 second process (single instance), the new process would end, and the run
 would find no tab.
