@@ -5,7 +5,7 @@ These are the draft notes for the first pre-release. Nothing is released yet. Th
 ## What it does
 
 - Compares two files and two pasted texts, side by side or unified, with word and character changes inside a line. You open the two files from the command line or with **Open files**, which shows the file dialog of the system.
-- Opens a Git repository, lists its changed files as a folder tree with search, status and reviewed filters, and hides generated files (they stay counted).
+- Opens a Git repository, lists its changed files as a folder tree with search, status and reviewed filters, and hides generated files (they stay counted). The list stays fast with tens of thousands of changed files.
 - Compares two revisions of a repository and finds renamed files that also have edits.
 - Keeps a review: reviewed files, findings with anchors, a progress overview, and a Markdown copy of the findings for an agent.
 - Watches the repository and refreshes. You can pause it.
