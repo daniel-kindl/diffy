@@ -1,40 +1,91 @@
 /*
- * Design tokens (spec section 15): primitive, then semantic, then component.
- * A component uses only component tokens. A component token uses a semantic
- * token. A semantic token uses a primitive. Contrast is tested in
+ * Design tokens (spec sections 14 and 15): primitive, then semantic, then
+ * component. A component uses only component tokens. A component token uses a
+ * semantic token. A semantic token uses a primitive. Contrast is tested in
  * tokens.test.ts against WCAG 2.2 AA.
  */
 
-/* Primitive: raw values. The light scale is the default. */
+/* Primitive: raw values. The brand primitives of spec 14 (Graphite, Azure,
+   Silver, Porcelain) and the neutral and state steps of the spec 15 table. */
 :root {
-  --p-gray-0: #ffffff;
-  --p-gray-50: #f3f4f6;
-  --p-gray-300: #9ca3af;
-  --p-gray-600: #4b5563;
-  --p-gray-900: #111827;
-  --p-blue-600: #1d4ed8;
-  --p-blue-300: #93c5fd;
-  --p-green-100: #d1fae5;
-  --p-green-800: #065f46;
+  --p-graphite: #18181b;
+  --p-zinc-850: #202024;
+  --p-zinc-800: #27272a;
+  --p-zinc-700: #3f3f46;
+  --p-zinc-600: #52525b;
+  --p-zinc-500: #71717a;
+  --p-silver: #a1a1aa;
+  --p-zinc-300: #d4d4d8;
+  --p-zinc-100: #f4f4f5;
+  --p-porcelain: #fafafa;
+  --p-white: #ffffff;
+  --p-azure: #2563eb;
+  --p-azure-700: #1d4ed8;
+  --p-azure-300: #93c5fd;
+  --p-azure-100: #dbeafe;
+  --p-periwinkle: #7aa2f7;
+  --p-navy: #293d5e;
+  --p-green-800: #166534;
+  --p-green-300: #86d99b;
+  --p-green-100: #dcfce7;
+  --p-green-950: #183526;
+  --p-red-700: #b91c1c;
+  --p-red-300: #fca5a5;
   --p-red-100: #fee2e2;
-  --p-red-800: #991b1b;
-  --p-amber-100: #fef3c7;
+  --p-red-950: #3d2025;
   --p-amber-800: #92400e;
+  --p-amber-300: #fcd34d;
+  --p-amber-100: #fef3c7;
+  --p-amber-950: #382f1c;
 }
 
-/* Semantic: meaning, light theme. */
+/* Type, spacing, radius and size. rem, so the text size of the system scales
+   the whole interface. */
+:root {
+  --t-font-ui: system-ui, "Segoe UI", Ubuntu, Cantarell, "Noto Sans", sans-serif;
+  --t-font-mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --t-size-sm: 0.75rem;
+  --t-size-md: 0.875rem;
+  --t-size-lg: 1rem;
+  --t-size-xl: 1.125rem;
+  --t-weight-strong: 600;
+  --t-line: 1.4;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --control-height: 1.75rem;
+  --shadow-overlay: 0 8px 24px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.12);
+  --duration-fast: 150ms;
+}
+
+/* Semantic: meaning, light theme (spec 15). */
 :root {
   color-scheme: light;
-  --s-surface: var(--p-gray-0);
-  --s-surface-raised: var(--p-gray-50);
-  --s-text: var(--p-gray-900);
-  --s-text-muted: var(--p-gray-600);
-  --s-border: var(--p-gray-600);
-  --s-focus: var(--p-blue-600);
+  --s-canvas: var(--p-porcelain);
+  --s-surface: var(--p-white);
+  --s-surface-raised: var(--p-zinc-100);
+  /* Spec 15 Border: a quiet divider. It is not an essential boundary. */
+  --s-separator: var(--p-zinc-300);
+  /* The boundary of a control: 3:1 on every surface. */
+  --s-border: var(--p-zinc-500);
+  --s-text: var(--p-graphite);
+  --s-text-muted: var(--p-zinc-600);
+  --s-accent: var(--p-azure);
+  --s-on-accent: var(--p-white);
+  --s-focus: var(--p-azure-700);
+  --s-selection: var(--p-azure-100);
+  --s-success: var(--p-green-800);
+  --s-danger: var(--p-red-700);
+  --s-warning: var(--p-amber-800);
   --s-added-bg: var(--p-green-100);
   --s-added-fg: var(--p-green-800);
   --s-removed-bg: var(--p-red-100);
-  --s-removed-fg: var(--p-red-800);
+  --s-removed-fg: var(--p-red-700);
   --s-modified-bg: var(--p-amber-100);
   --s-modified-fg: var(--p-amber-800);
 }
@@ -43,46 +94,78 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --s-surface: var(--p-gray-900);
-    --s-surface-raised: #1f2937;
-    --s-text: var(--p-gray-50);
-    --s-text-muted: #d1d5db;
-    --s-border: var(--p-gray-300);
-    --s-focus: var(--p-blue-300);
-    --s-added-bg: #064e3b;
-    --s-added-fg: #a7f3d0;
-    --s-removed-bg: #7f1d1d;
-    --s-removed-fg: #fecaca;
-    --s-modified-bg: #78350f;
-    --s-modified-fg: #fde68a;
+    --s-canvas: var(--p-graphite);
+    --s-surface: var(--p-zinc-850);
+    --s-surface-raised: var(--p-zinc-800);
+    --s-separator: var(--p-zinc-700);
+    --s-border: var(--p-zinc-500);
+    --s-text: var(--p-porcelain);
+    --s-text-muted: var(--p-silver);
+    --s-accent: var(--p-periwinkle);
+    --s-on-accent: var(--p-graphite);
+    --s-focus: var(--p-azure-300);
+    --s-selection: var(--p-navy);
+    --s-success: var(--p-green-300);
+    --s-danger: var(--p-red-300);
+    --s-warning: var(--p-amber-300);
+    --s-added-bg: var(--p-green-950);
+    --s-added-fg: var(--p-green-300);
+    --s-removed-bg: var(--p-red-950);
+    --s-removed-fg: var(--p-red-300);
+    --s-modified-bg: var(--p-amber-950);
+    --s-modified-fg: var(--p-amber-300);
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --s-surface: var(--p-gray-900);
-  --s-surface-raised: #1f2937;
-  --s-text: var(--p-gray-50);
-  --s-text-muted: #d1d5db;
-  --s-border: var(--p-gray-300);
-  --s-focus: var(--p-blue-300);
-  --s-added-bg: #064e3b;
-  --s-added-fg: #a7f3d0;
-  --s-removed-bg: #7f1d1d;
-  --s-removed-fg: #fecaca;
-  --s-modified-bg: #78350f;
-  --s-modified-fg: #fde68a;
+  --s-canvas: var(--p-graphite);
+  --s-surface: var(--p-zinc-850);
+  --s-surface-raised: var(--p-zinc-800);
+  --s-separator: var(--p-zinc-700);
+  --s-border: var(--p-zinc-500);
+  --s-text: var(--p-porcelain);
+  --s-text-muted: var(--p-silver);
+  --s-accent: var(--p-periwinkle);
+  --s-on-accent: var(--p-graphite);
+  --s-focus: var(--p-azure-300);
+  --s-selection: var(--p-navy);
+  --s-success: var(--p-green-300);
+  --s-danger: var(--p-red-300);
+  --s-warning: var(--p-amber-300);
+  --s-added-bg: var(--p-green-950);
+  --s-added-fg: var(--p-green-300);
+  --s-removed-bg: var(--p-red-950);
+  --s-removed-fg: var(--p-red-300);
+  --s-modified-bg: var(--p-amber-950);
+  --s-modified-fg: var(--p-amber-300);
 }
 
 /* Component: what a part of the UI uses. */
 :root {
+  --c-page-bg: var(--s-canvas);
   --c-bar-bg: var(--s-surface-raised);
   --c-bar-fg: var(--s-text);
-  --c-bar-border: var(--s-border);
-  --c-explorer-bg: var(--s-surface);
+  --c-bar-separator: var(--s-separator);
+  --c-explorer-bg: var(--s-canvas);
   --c-explorer-fg: var(--s-text);
   --c-explorer-muted: var(--s-text-muted);
+  --c-explorer-hover: var(--s-surface-raised);
   --c-focus-ring: var(--s-focus);
+  --c-button-bg: var(--s-surface);
+  --c-button-fg: var(--s-text);
+  --c-button-border: var(--s-border);
+  --c-button-hover-bg: var(--s-surface-raised);
+  --c-button-primary-bg: var(--s-accent);
+  --c-button-primary-fg: var(--s-on-accent);
+  --c-field-bg: var(--s-surface);
+  --c-field-fg: var(--s-text);
+  --c-field-border: var(--s-border);
+  --c-dialog-bg: var(--s-surface);
+  --c-dialog-fg: var(--s-text);
+  --c-dialog-border: var(--s-separator);
+  --c-muted: var(--s-text-muted);
+  --c-tab-active: var(--s-accent);
   --c-line-added-bg: var(--s-added-bg);
   --c-line-removed-bg: var(--s-removed-bg);
   --c-line-modified-bg: var(--s-modified-bg);
@@ -98,13 +181,29 @@
  */
 @media (forced-colors: active) {
   :root {
+    --c-page-bg: Canvas;
     --c-bar-bg: Canvas;
     --c-bar-fg: CanvasText;
-    --c-bar-border: CanvasText;
+    --c-bar-separator: CanvasText;
     --c-explorer-bg: Canvas;
     --c-explorer-fg: CanvasText;
     --c-explorer-muted: CanvasText;
+    --c-explorer-hover: Canvas;
     --c-focus-ring: Highlight;
+    --c-button-bg: ButtonFace;
+    --c-button-fg: ButtonText;
+    --c-button-border: ButtonText;
+    --c-button-hover-bg: ButtonFace;
+    --c-button-primary-bg: ButtonFace;
+    --c-button-primary-fg: ButtonText;
+    --c-field-bg: Field;
+    --c-field-fg: FieldText;
+    --c-field-border: FieldText;
+    --c-dialog-bg: Canvas;
+    --c-dialog-fg: CanvasText;
+    --c-dialog-border: CanvasText;
+    --c-muted: CanvasText;
+    --c-tab-active: Highlight;
     --c-line-added-bg: transparent;
     --c-line-removed-bg: transparent;
     --c-line-modified-bg: transparent;

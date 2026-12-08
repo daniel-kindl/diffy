@@ -8,7 +8,7 @@
 // /usr/lib64/chromium-browser/headless_shell.
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,21 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * forced colors; `before` is a script that runs in the page before its own scripts
  * (a test flag for the stub). It returns the helpers and a `close`.
  */
+// Each started browser, stopped when the tool exits: one handler for every page.
+const browsers = new Set();
+process.once("exit", () => {
+  for (const stop of browsers) stop();
+});
+// A signal does not run the exit handler, and the browser has its own process
+// group, so Ctrl+C would not reach it: exit, which stops each browser.
+for (const [signal, code] of [
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+  ["SIGHUP", 129],
+]) {
+  process.once(signal, () => process.exit(code));
+}
+
 export async function startPage({
   theme = "light",
   forced = false,
@@ -74,8 +89,19 @@ export async function startPage({
       `--window-size=${width},${height}`,
       "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    // Its own process group on Linux, so that a stop also reaches the helper
+    // processes, which otherwise still write to the profile after it is removed.
+    { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" },
   );
+  const stop = () => {
+    try {
+      process.kill(process.platform === "win32" ? browser.pid : -browser.pid, "SIGKILL");
+    } catch {
+      // The browser has already exited.
+    }
+    rmSync(profile, { recursive: true, force: true });
+  };
+  browsers.add(stop);
   const port = await new Promise((resolve, reject) => {
     let text = "";
     browser.stderr.on("data", (d) => {
@@ -147,8 +173,9 @@ export async function startPage({
       await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode });
       await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });
     },
+    /** Stop the browser and remove its profile. The exit handler removes it again. */
     close() {
-      browser.kill();
+      stop();
       server.close();
     },
   };
