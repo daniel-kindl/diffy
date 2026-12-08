@@ -70,6 +70,10 @@ expect(
   `the list is ${Math.round(size.height)} px high for ${ROWS} rows of ${size.row} px`,
 );
 
+// Each row is a target of at least 24 px (WCAG 2.5.8): the rows touch, so the
+// spacing exception does not apply.
+expect(size.row >= 24, `a row is ${size.row} px high (at least 24 px)`);
+
 // After a scroll to the middle, the row in the middle of the pane is the right one.
 // The scroll puts the centre of a row at the middle of the pane, not its edge:
 // at an edge, the rounding of the scroll decides between two rows.

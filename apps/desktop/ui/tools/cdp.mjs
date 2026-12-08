@@ -8,7 +8,7 @@
 // /usr/lib64/chromium-browser/headless_shell.
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +64,11 @@ export async function startPage({
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${server.address().port}/`;
   const profile = mkdtempSync(join(tmpdir(), "diffy-chromium-"));
+  // A tool that exits right after close() does not wait for the browser.
+  process.once("exit", () => {
+    browser.kill("SIGKILL");
+    rmSync(profile, { recursive: true, force: true });
+  });
   const browser = spawn(
     chrome,
     [
@@ -148,6 +153,9 @@ export async function startPage({
       await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });
     },
     close() {
+      // The profile is removed once the browser has exited, so each run leaves
+      // no folder in the temporary directory.
+      browser.once("exit", () => rmSync(profile, { recursive: true, force: true }));
       browser.kill();
       server.close();
     },

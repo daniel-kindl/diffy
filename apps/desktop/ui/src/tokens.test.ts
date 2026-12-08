@@ -38,7 +38,8 @@ const NON_TEXT: [string, string, number][] = [
   ["s-focus", "s-canvas", 3],
   ["s-focus", "s-surface", 3],
   ["s-focus", "s-surface-raised", 3],
-  ["c-bar-border", "c-bar-bg", 3],
+  ["c-button-border", "c-bar-bg", 3],
+  ["c-field-border", "c-explorer-bg", 3],
   ["c-focus-ring", "c-explorer-bg", 3],
 ];
 

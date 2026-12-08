@@ -309,7 +309,8 @@ dialog button[aria-disabled="true"] {
    also for a name in a script with taller lines. The row does not clip, so the
    focus outline of its button shows in full. */
 .explorer #files li {
-  height: 1.7em;
+  /* At least 24 px: the rows touch, so each one is a full target (WCAG 2.5.8). */
+  height: max(1.7em, 1.5rem);
 }
 /* The spacers already keep the rows in place, so the browser must not move
    the scroll to keep a row still when rows come and go at the ends. */
