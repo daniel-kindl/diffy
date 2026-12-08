@@ -320,8 +320,6 @@ pub fn stop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let _ = app.emit("diffy-live-status", ());
 }
 
-/// Make the running refresh jobs stale. Call it before the repository is
-/// replaced, so a refresh of the old one cancels before it can write.
 /// A check that is true when a tab switch or another repository came after
 /// this call. A job that stores into the open session after a long step uses
 /// it, so it does not overwrite the session of a newer tab.
@@ -334,6 +332,8 @@ pub fn superseded_check<R: tauri::Runtime>(
     move || app.state::<Live>().generation.load(Ordering::SeqCst) != generation
 }
 
+/// Make the running refresh jobs stale. Call it before the repository is
+/// replaced, so a refresh of the old one cancels before it can write.
 pub fn invalidate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
     app.state::<Live>()
@@ -816,6 +816,22 @@ mod tests {
                 }
             }
             false
+        }
+
+        /// #475: an open that computes outside the lock checks this before it
+        /// stores. A tab switch and a new repository make it true.
+        #[test]
+        fn a_tab_switch_or_a_new_repository_supersedes_an_open() {
+            let app = mock_app();
+            let check = superseded_check(app.handle());
+            assert!(!check());
+            invalidate(app.handle());
+            assert!(check());
+            let d = clean_repo();
+            let check = superseded_check(app.handle());
+            start(app.handle(), d.path().to_path_buf());
+            assert!(check());
+            stop(app.handle());
         }
 
         #[test]
