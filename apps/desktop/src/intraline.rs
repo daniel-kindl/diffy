@@ -2,7 +2,7 @@
 //! pairs with the added line k. A mark is a view hint only: it never changes
 //! the canonical hunks, the anchors or a publication.
 
-use crate::ipc::{HunkDto, Open, with_session};
+use crate::ipc::{HunkDto, Open, change_and_compute};
 use diffy_comparison::profile::{Intraline, intraline};
 use serde::Serialize;
 
@@ -99,14 +99,24 @@ pub fn marks(base: &str, head: &str, hunks: &[HunkDto], mode: Intraline) -> Vec<
 /// freeze the window.
 #[tauri::command]
 pub async fn intraline_marks(
-    state: tauri::State<'_, Open>,
+    app: tauri::AppHandle,
     mode: String,
 ) -> Result<Option<Vec<LineMarks>>, String> {
     let mode = parse_mode(&mode)?;
-    with_session(&state, |s| {
-        let c = s.comparison()?;
-        Ok(marks(&c.base, &c.head, &c.hunks, mode))
+    // The comparison is computed outside the lock of the session, so a large
+    // file does not make the other commands wait (#475).
+    crate::ipc::off_main_thread(app, move |app| {
+        use tauri::Manager;
+        change_and_compute(
+            &app.state::<Open>(),
+            |_| Ok(()),
+            |s| {
+                let c = s.comparison()?;
+                Ok(marks(&c.base, &c.head, &c.hunks, mode))
+            },
+        )
     })
+    .await
 }
 
 #[cfg(test)]

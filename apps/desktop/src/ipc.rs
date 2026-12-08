@@ -202,6 +202,7 @@ pub fn compare_view(
 /// The two inputs of the open comparison. Rust keeps the raw snapshots, so a
 /// change of the encoding or of the order never rereads a file and never
 /// changes a source. Each snapshot keeps its own source label.
+#[derive(Clone)]
 pub struct Session {
     left: Snapshot,
     right: Snapshot,
@@ -431,63 +432,104 @@ pub(crate) fn with_session<T>(
     guard.as_mut().map(f).transpose()
 }
 
-#[tauri::command]
-pub fn current_comparison(state: tauri::State<'_, Open>) -> Result<Option<Comparison>, String> {
-    with_session(&state, |s| s.comparison())
+/// Change the open session under its lock, then compute from a copy after the
+/// lock is released (#475). A copy is cheap: the snapshots share their bytes.
+/// So a long comparison does not make the other commands of the session wait.
+/// `None` when no comparison is open. A failed change computes nothing.
+pub(crate) fn change_and_compute<T>(
+    state: &Open,
+    change: impl FnOnce(&mut Session) -> Result<(), String>,
+    compute: impl FnOnce(&Session) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let copy = with_session(state, |s| {
+        change(s)?;
+        Ok(s.clone())
+    })?;
+    copy.as_ref().map(compute).transpose()
+}
+
+/// Run the work of a command on a worker thread (#475). A sync command runs on
+/// the main thread, so a long comparison there freezes the window.
+pub(crate) async fn off_main_thread<T: Send + 'static>(
+    app: tauri::AppHandle,
+    work: impl FnOnce(&tauri::AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || work(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The comparison of the open session after `change`, off the main thread and
+/// outside the lock of the session.
+async fn change_open(
+    app: tauri::AppHandle,
+    change: impl FnOnce(&mut Session) -> Result<(), String> + Send + 'static,
+) -> Result<Option<Comparison>, String> {
+    off_main_thread(app, |app| {
+        use tauri::Manager;
+        change_and_compute(&app.state::<Open>(), change, Session::comparison)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn select_encoding(
-    state: tauri::State<'_, Open>,
+pub async fn current_comparison(app: tauri::AppHandle) -> Result<Option<Comparison>, String> {
+    change_open(app, |_| Ok(())).await
+}
+
+#[tauri::command]
+pub async fn select_encoding(
+    app: tauri::AppHandle,
     side: Side,
     label: String,
 ) -> Result<Option<Comparison>, String> {
-    with_session(&state, |s| {
-        s.set_encoding(side, &label)?;
-        s.comparison()
-    })
+    change_open(app, move |s| s.set_encoding(side, &label)).await
 }
 
 #[tauri::command]
-pub fn select_whitespace(
-    state: tauri::State<'_, Open>,
+pub async fn select_whitespace(
+    app: tauri::AppHandle,
     mode: String,
 ) -> Result<Option<Comparison>, String> {
     let mode = parse_whitespace(&mode)?;
-    with_session(&state, |s| {
+    change_open(app, move |s| {
         s.set_whitespace(mode);
-        s.comparison()
+        Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn select_ignore_cr(
-    state: tauri::State<'_, Open>,
+pub async fn select_ignore_cr(
+    app: tauri::AppHandle,
     ignore: bool,
 ) -> Result<Option<Comparison>, String> {
-    with_session(&state, |s| {
+    change_open(app, move |s| {
         s.set_ignore_cr(ignore);
-        s.comparison()
+        Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn select_ignore_blank_lines(
-    state: tauri::State<'_, Open>,
+pub async fn select_ignore_blank_lines(
+    app: tauri::AppHandle,
     ignore: bool,
 ) -> Result<Option<Comparison>, String> {
-    with_session(&state, |s| {
+    change_open(app, move |s| {
         s.set_ignore_blank_lines(ignore);
-        s.comparison()
+        Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn swap_sides(state: tauri::State<'_, Open>) -> Result<Option<Comparison>, String> {
-    with_session(&state, |s| {
+pub async fn swap_sides(app: tauri::AppHandle) -> Result<Option<Comparison>, String> {
+    change_open(app, |s| {
         s.swap();
-        s.comparison()
+        Ok(())
     })
+    .await
 }
 
 /// The repository of a `diffy <repo-path>` start. Rust owns it. The frontend
@@ -1199,10 +1241,23 @@ pub fn repository_files(
 }
 
 #[tauri::command]
-pub fn open_repository_file(
-    repo: tauri::State<'_, Repository>,
-    open: tauri::State<'_, Open>,
+pub async fn open_repository_file(
+    app: tauri::AppHandle,
     path: String,
+) -> Result<Option<Comparison>, String> {
+    off_main_thread(app, move |app| {
+        use tauri::Manager;
+        open_repository_file_in(&app.state::<Repository>(), &app.state::<Open>(), &path)
+    })
+    .await
+}
+
+/// Open a changed file of the repository as the current comparison. The
+/// comparison is computed before the session is stored, outside both locks.
+pub(crate) fn open_repository_file_in(
+    repo: &Repository,
+    open: &Open,
+    path: &str,
 ) -> Result<Option<Comparison>, String> {
     let session = {
         let guard = repo
@@ -1210,11 +1265,11 @@ pub fn open_repository_file(
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?;
         match guard.as_ref() {
-            Some(r) => r.session_for(&path)?,
+            Some(r) => r.session_for(path)?,
             None => return Ok(None),
         }
     };
-    let session = keep_whitespace(&open, session)?;
+    let session = keep_whitespace(open, session)?;
     let comparison = session.comparison()?;
     *open
         .0
@@ -1270,8 +1325,18 @@ pub fn open_text_session(input: CompareInput) -> Result<Session, String> {
 }
 
 #[tauri::command]
-pub fn open_text(state: tauri::State<'_, Open>, input: CompareInput) -> Result<Comparison, String> {
-    let session = keep_whitespace(&state, open_text_session(input)?)?;
+pub async fn open_text(app: tauri::AppHandle, input: CompareInput) -> Result<Comparison, String> {
+    off_main_thread(app, move |app| {
+        use tauri::Manager;
+        open_text_in(&app.state::<Open>(), input)
+    })
+    .await
+}
+
+/// Open two pasted texts as the current comparison. The comparison is computed
+/// before the session is stored, outside the lock.
+pub(crate) fn open_text_in(state: &Open, input: CompareInput) -> Result<Comparison, String> {
+    let session = keep_whitespace(state, open_text_session(input)?)?;
     let comparison = session.comparison()?;
     *state
         .0
@@ -1414,6 +1479,62 @@ mod tests {
         // and the two together still show a real change.
         assert_eq!(n("a  b\n", "a b\r\n", Amount, true), 0);
         assert_eq!(n("a  b\n", "a c\r\n", Amount, true), 1);
+    }
+
+    /// #475: a long comparison must not hold the lock of the session, or every
+    /// other command that reads the session waits for it.
+    #[test]
+    fn a_change_is_stored_and_the_comparison_runs_without_the_lock() {
+        let l = Snapshot::new(Source::File("l".into()), b"a\n".to_vec());
+        let r = Snapshot::new(Source::File("r".into()), b"b\n".to_vec());
+        let open = Open(std::sync::Mutex::new(Some(Session::new(l, r))));
+        let c = change_and_compute(
+            &open,
+            |s| {
+                s.swap();
+                Ok(())
+            },
+            |s| {
+                assert!(
+                    open.0.try_lock().is_ok(),
+                    "the lock is held while computing"
+                );
+                s.comparison()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!((c.base.as_str(), c.head.as_str()), ("b\n", "a\n"));
+        // The swap is kept in the stored session, not only in the copy.
+        let stored = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(stored.base, "b\n");
+    }
+
+    #[test]
+    fn a_change_of_no_session_computes_nothing() {
+        let open = Open::default();
+        let c = change_and_compute(&open, |_| Ok(()), |s| s.comparison()).unwrap();
+        assert!(c.is_none());
+    }
+
+    #[test]
+    fn a_failed_change_computes_nothing() {
+        let l = Snapshot::new(Source::File("l".into()), b"a\n".to_vec());
+        let open = Open(std::sync::Mutex::new(Some(Session::new(l.clone(), l))));
+        let e = change_and_compute(
+            &open,
+            |s| s.set_encoding(Side::Left, "no-such-encoding"),
+            |_| -> Result<(), String> { panic!("computed after a failed change") },
+        )
+        .unwrap_err();
+        assert!(!e.is_empty());
     }
 
     #[test]

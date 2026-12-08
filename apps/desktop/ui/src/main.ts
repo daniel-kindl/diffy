@@ -238,6 +238,14 @@ let refreshAfterChange = false;
 // A live refresh came during a change of the person: read again after it, and keep the selection.
 let liveRefreshAfterChange = false;
 let readRevision = 0;
+// The reads of a comparison that are running (#475). Rust can take long to
+// compute a large one, so after a short wait the status says that it compares.
+// A fast one does not flash the message.
+const COMPARING = "Comparing…";
+const COMPARING_DELAY_MS = 300;
+let comparing = 0;
+let comparingTimer: ReturnType<typeof setTimeout> | undefined;
+let statusBeforeComparing = "";
 let pasteBusy = false;
 let openFilesBusy = false;
 
@@ -568,19 +576,41 @@ function updateComparisonControls(): void {
   }
 }
 
+function startComparing(): void {
+  comparing++;
+  if (comparing > 1 || !status) return;
+  comparingTimer = setTimeout(() => {
+    comparingTimer = undefined;
+    statusBeforeComparing = status.textContent;
+    status.textContent = COMPARING;
+  }, COMPARING_DELAY_MS);
+}
+
+/** End a read that `startComparing` began. A result or an error that the read
+ * wrote stays. A read that wrote nothing puts back the status from before. */
+function endComparing(): void {
+  comparing = Math.max(0, comparing - 1);
+  if (comparing > 0) return;
+  clearTimeout(comparingTimer);
+  comparingTimer = undefined;
+  if (status?.textContent === COMPARING) status.textContent = statusBeforeComparing;
+}
+
 function refreshComparison(): void {
   if (comparisonChangePending) {
     refreshAfterChange = true;
     return;
   }
   const revision = ++readRevision;
+  startComparing();
   load()
     .then((c) => {
       if (revision === readRevision) show(c);
     })
     .catch((e: unknown) => {
       if (revision === readRevision) fail(e);
-    });
+    })
+    .finally(endComparing);
 }
 
 // The renderer and Rust must agree on which comparison a control changes.
@@ -602,10 +632,12 @@ function changeComparison<T>(
   pendingScrollLine = 0;
   readRevision++;
   updateComparisonControls();
+  startComparing();
   change()
     .then(accept)
     .catch(reject)
     .finally(() => {
+      endComparing();
       endComparisonChange();
       complete();
     });
