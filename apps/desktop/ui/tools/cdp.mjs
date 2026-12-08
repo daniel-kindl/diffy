@@ -20,6 +20,12 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * forced colors; `before` is a script that runs in the page before its own scripts
  * (a test flag for the stub). It returns the helpers and a `close`.
  */
+// Each started browser, stopped when the tool exits: one handler for every page.
+const browsers = new Set();
+process.once("exit", () => {
+  for (const stop of browsers) stop();
+});
+
 export async function startPage({
   theme = "light",
   forced = false,
@@ -64,11 +70,6 @@ export async function startPage({
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${server.address().port}/`;
   const profile = mkdtempSync(join(tmpdir(), "diffy-chromium-"));
-  // A tool that exits right after close() does not wait for the browser.
-  process.once("exit", () => {
-    browser.kill("SIGKILL");
-    rmSync(profile, { recursive: true, force: true });
-  });
   const browser = spawn(
     chrome,
     [
@@ -79,8 +80,19 @@ export async function startPage({
       `--window-size=${width},${height}`,
       "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    // Its own process group on Linux, so that a stop also reaches the helper
+    // processes, which otherwise still write to the profile after it is removed.
+    { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" },
   );
+  const stop = () => {
+    try {
+      process.kill(process.platform === "win32" ? browser.pid : -browser.pid, "SIGKILL");
+    } catch {
+      // The browser has already exited.
+    }
+    rmSync(profile, { recursive: true, force: true });
+  };
+  browsers.add(stop);
   const port = await new Promise((resolve, reject) => {
     let text = "";
     browser.stderr.on("data", (d) => {
@@ -152,11 +164,9 @@ export async function startPage({
       await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode });
       await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });
     },
+    /** Stop the browser and remove its profile. The exit handler removes it again. */
     close() {
-      // The profile is removed once the browser has exited, so each run leaves
-      // no folder in the temporary directory.
-      browser.once("exit", () => rmSync(profile, { recursive: true, force: true }));
-      browser.kill();
+      stop();
       server.close();
     },
   };

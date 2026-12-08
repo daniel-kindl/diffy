@@ -225,8 +225,17 @@ dialog button[aria-disabled="true"] {
   margin: 0;
   flex: 1 0 100%;
 }
-.session-status:empty {
-  display: none;
+/* An empty status takes no space but stays in the accessibility tree: a screen
+   reader announces a live region only when it knows the region before its text
+   changes. */
+.session-status:empty,
+dialog [role="status"]:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .app {
   display: grid;
@@ -468,9 +477,6 @@ dialog textarea {
 }
 dialog button {
   margin: var(--space-2) var(--space-2) 0 0;
-}
-dialog [role="status"]:empty {
-  display: none;
 }
 dialog [role="status"] {
   margin: var(--space-2) 0;
