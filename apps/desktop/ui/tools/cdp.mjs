@@ -25,6 +25,15 @@ const browsers = new Set();
 process.once("exit", () => {
   for (const stop of browsers) stop();
 });
+// A signal does not run the exit handler, and the browser has its own process
+// group, so Ctrl+C would not reach it: exit, which stops each browser.
+for (const [signal, code] of [
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+  ["SIGHUP", 129],
+]) {
+  process.once(signal, () => process.exit(code));
+}
 
 export async function startPage({
   theme = "light",

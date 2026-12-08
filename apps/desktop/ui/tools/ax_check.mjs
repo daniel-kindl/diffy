@@ -86,7 +86,10 @@ const statuses = JSON.parse(
 );
 const mainIds = await ids(main);
 for (const id of statuses) {
-  expect(mainIds.has(id), `the status #${id} is in the tree`);
+  expect(
+    mainIds.has(id) && mainIds.get(id).role?.value === "status",
+    `the status #${id} is in the tree with the role status`,
+  );
 }
 
 // A status in a closed disclosure or a hidden panel is not in the tree, and need
