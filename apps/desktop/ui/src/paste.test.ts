@@ -419,3 +419,49 @@ describe("open files", () => {
     expect(element("open-files").disabled).toBe(false);
   });
 });
+
+// #475: Rust can take long to compute a large comparison. The page says so,
+// but a fast comparison does not flash the message.
+describe("comparison progress", () => {
+  function deferSwap() {
+    const baseline = invoke.getMockImplementation();
+    let resolve: (value: unknown) => void = () => {};
+    const reply = new Promise((done) => {
+      resolve = done;
+    });
+    invoke.mockImplementation((command: string, ...args: unknown[]) =>
+      command === "swap_sides" ? reply : baseline?.(command, ...args),
+    );
+    return { resolve };
+  }
+
+  it("a slow comparison says that it is comparing, and the result replaces it", async () => {
+    await vi.waitFor(() => expect(element("status").textContent).toContain("initial"));
+    const reply = deferSwap();
+    element("swap").click();
+    await vi.waitFor(() => expect(element("status").textContent).toBe("Comparing…"));
+    reply.resolve(comparison("swapped"));
+    await vi.waitFor(() => expect(element("status").textContent).toContain("swapped"));
+  });
+
+  it("a comparison that ends with no result puts back the status that was shown", async () => {
+    await vi.waitFor(() => expect(element("status").textContent).toContain("initial"));
+    const shown = element("status").textContent;
+    const reply = deferSwap();
+    element("swap").click();
+    await vi.waitFor(() => expect(element("status").textContent).toBe("Comparing…"));
+    reply.resolve(null);
+    await vi.waitFor(() => expect(element("status").textContent).toBe(shown));
+  });
+
+  it("a fast comparison does not show the message", async () => {
+    await vi.waitFor(() => expect(element("status").textContent).toContain("initial"));
+    const reply = deferSwap();
+    element("swap").click();
+    reply.resolve(comparison("swapped"));
+    await vi.waitFor(() => expect(element("status").textContent).toContain("swapped"));
+    // A timer that started with the change must not write the message later.
+    await new Promise((done) => setTimeout(done, 400));
+    expect(element("status").textContent).toContain("swapped");
+  });
+});

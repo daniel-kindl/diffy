@@ -5,7 +5,9 @@
 //! canonical diff, the anchors or a publication.
 
 use crate::intraline::parse_mode;
-use crate::ipc::{Comparison, Open, clean_globs, parse_whitespace, whitespace_label, with_session};
+use crate::ipc::{
+    Comparison, Open, Session, change_and_compute, clean_globs, parse_whitespace, whitespace_label,
+};
 use crate::sessions::{Db, clean_name, db_path, mode_label};
 use diffy_comparison::profile::Profile;
 use diffy_storage::profiles;
@@ -137,12 +139,16 @@ pub fn apply_in(open: &Open, db: Option<&Path>, name: Option<&str>) -> Result<Ap
                 .ok_or("there is no such profile")?
         }
     };
-    let comparison = with_session(open, |s| {
-        s.set_whitespace(profile.whitespace);
-        s.set_ignore_cr(profile.ignore_cr_at_eol);
-        s.set_ignore_blank_lines(profile.ignore_blank_lines);
-        s.comparison()
-    })?;
+    let comparison = change_and_compute(
+        open,
+        |s| {
+            s.set_whitespace(profile.whitespace);
+            s.set_ignore_cr(profile.ignore_cr_at_eol);
+            s.set_ignore_blank_lines(profile.ignore_blank_lines);
+            Ok(())
+        },
+        Session::comparison,
+    )?;
     Ok(Applied {
         comparison,
         intraline: mode_label(profile.intraline),
@@ -168,19 +174,20 @@ pub fn delete_profile(db: tauri::State<'_, Db>, name: String) -> Result<(), Stri
     delete_in(&db_path(&db)?, &name)
 }
 
+/// Async, so the comparison runs off the main thread (#475).
 #[tauri::command]
-pub fn apply_profile(
-    open: tauri::State<'_, Open>,
-    db: tauri::State<'_, Db>,
-    name: Option<String>,
-) -> Result<Applied, String> {
-    // The default profile needs no database.
-    let path = if name.is_some() {
-        Some(db_path(&db)?)
-    } else {
-        None
-    };
-    apply_in(&open, path.as_deref(), name.as_deref())
+pub async fn apply_profile(app: tauri::AppHandle, name: Option<String>) -> Result<Applied, String> {
+    crate::ipc::off_main_thread(app, move |app| {
+        use tauri::Manager;
+        // The default profile needs no database.
+        let path = if name.is_some() {
+            Some(db_path(&app.state::<Db>())?)
+        } else {
+            None
+        };
+        apply_in(&app.state::<Open>(), path.as_deref(), name.as_deref())
+    })
+    .await
 }
 
 #[cfg(test)]
