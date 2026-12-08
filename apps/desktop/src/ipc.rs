@@ -1247,7 +1247,13 @@ pub async fn open_repository_file(
 ) -> Result<Option<Comparison>, String> {
     off_main_thread(app, move |app| {
         use tauri::Manager;
-        open_repository_file_in(&app.state::<Repository>(), &app.state::<Open>(), &path)
+        let superseded = crate::live::superseded_check(app);
+        open_repository_file_in(
+            &app.state::<Repository>(),
+            &app.state::<Open>(),
+            &path,
+            superseded,
+        )
     })
     .await
 }
@@ -1258,6 +1264,7 @@ pub(crate) fn open_repository_file_in(
     repo: &Repository,
     open: &Open,
     path: &str,
+    superseded: impl Fn() -> bool,
 ) -> Result<Option<Comparison>, String> {
     let session = {
         let guard = repo
@@ -1271,11 +1278,29 @@ pub(crate) fn open_repository_file_in(
     };
     let session = keep_whitespace(open, session)?;
     let comparison = session.comparison()?;
-    *open
+    store_unless_superseded(open, session, superseded)?;
+    Ok(Some(comparison))
+}
+
+/// Store a newly opened session, unless another tab became the active one
+/// while its comparison was computed outside the lock (#475). Then the new
+/// tab keeps its comparison, and the error tells the page to read it again.
+fn store_unless_superseded(
+    open: &Open,
+    session: Session,
+    superseded: impl Fn() -> bool,
+) -> Result<(), String> {
+    let mut guard = open
         .0
         .lock()
-        .map_err(|_| "the session is locked".to_owned())? = Some(session);
-    Ok(Some(comparison))
+        .map_err(|_| "the session is locked".to_owned())?;
+    // A tab switch makes the generation stale before it changes the session,
+    // so the check under the lock sees each switch that came first.
+    if superseded() {
+        return Err("another comparison opened meanwhile".to_owned());
+    }
+    *guard = Some(session);
+    Ok(())
 }
 
 /// A new comparison that the person opens keeps the whitespace mode that they
@@ -1328,20 +1353,22 @@ pub fn open_text_session(input: CompareInput) -> Result<Session, String> {
 pub async fn open_text(app: tauri::AppHandle, input: CompareInput) -> Result<Comparison, String> {
     off_main_thread(app, move |app| {
         use tauri::Manager;
-        open_text_in(&app.state::<Open>(), input)
+        let superseded = crate::live::superseded_check(app);
+        open_text_in(&app.state::<Open>(), input, superseded)
     })
     .await
 }
 
 /// Open two pasted texts as the current comparison. The comparison is computed
 /// before the session is stored, outside the lock.
-pub(crate) fn open_text_in(state: &Open, input: CompareInput) -> Result<Comparison, String> {
+pub(crate) fn open_text_in(
+    state: &Open,
+    input: CompareInput,
+    superseded: impl Fn() -> bool,
+) -> Result<Comparison, String> {
     let session = keep_whitespace(state, open_text_session(input)?)?;
     let comparison = session.comparison()?;
-    *state
-        .0
-        .lock()
-        .map_err(|_| "the session is locked".to_owned())? = Some(session);
+    store_unless_superseded(state, session, superseded)?;
     Ok(comparison)
 }
 
@@ -1535,6 +1562,40 @@ mod tests {
         )
         .unwrap_err();
         assert!(!e.is_empty());
+    }
+
+    /// #475: an open computes outside the lock. A tab that another start opened
+    /// meanwhile keeps its own comparison.
+    #[test]
+    fn an_open_that_another_tab_superseded_keeps_the_new_comparison() {
+        let l = Snapshot::new(Source::File("l".into()), b"tab\n".to_vec());
+        let open = Open(std::sync::Mutex::new(Some(Session::new(l.clone(), l))));
+        let input = || CompareInput {
+            base: "a\n".into(),
+            head: "b\n".into(),
+        };
+        let e = open_text_in(&open, input(), || true).unwrap_err();
+        assert!(e.contains("another comparison"), "{e}");
+        let kept = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(kept.base, "tab\n");
+        // An open that nothing superseded is stored.
+        open_text_in(&open, input(), || false).unwrap();
+        let stored = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(stored.base, "a\n");
     }
 
     #[test]

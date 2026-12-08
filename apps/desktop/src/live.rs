@@ -322,6 +322,18 @@ pub fn stop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 /// Make the running refresh jobs stale. Call it before the repository is
 /// replaced, so a refresh of the old one cancels before it can write.
+/// A check that is true when a tab switch or another repository came after
+/// this call. A job that stores into the open session after a long step uses
+/// it, so it does not overwrite the session of a newer tab.
+pub fn superseded_check<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> impl Fn() -> bool + use<R> {
+    use tauri::Manager;
+    let app = app.clone();
+    let generation = app.state::<Live>().generation.load(Ordering::SeqCst);
+    move || app.state::<Live>().generation.load(Ordering::SeqCst) != generation
+}
+
 pub fn invalidate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
     app.state::<Live>()
