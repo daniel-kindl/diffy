@@ -170,7 +170,7 @@ export function setEditorTheme(dark: boolean): boolean {
       "--c-line-collapsed-bg",
     ].map((name) => css.getPropertyValue(name)),
   );
-  const plain = asHex(css.getPropertyValue("--s-surface")) ?? (dark ? "#111827" : "#ffffff");
+  const plain = asHex(css.getPropertyValue("--s-surface")) ?? (dark ? "#202024" : "#ffffff");
   // A token that is not a plain color (forced colors) falls back to the surface.
   const read = (name: string) => asHex(css.getPropertyValue(name)) ?? plain;
   // A stripe in forced colors still needs a color that differs from the surface.

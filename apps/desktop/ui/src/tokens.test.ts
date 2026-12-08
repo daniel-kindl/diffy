@@ -5,6 +5,13 @@ import { css, darkAttr, darkMedia, light, style, themes } from "./testing/tokens
 
 // [foreground, background, minimum ratio]
 const TEXT: [string, string, number][] = [
+  ["s-text", "s-canvas", 4.5],
+  ["s-text-muted", "s-canvas", 4.5],
+  ["s-on-accent", "s-accent", 4.5],
+  ["s-success", "s-surface", 4.5],
+  ["s-danger", "s-surface", 4.5],
+  ["s-warning", "s-surface", 4.5],
+  ["s-text", "s-selection", 4.5],
   ["s-text", "s-surface", 4.5],
   ["s-text", "s-surface-raised", 4.5],
   ["s-text-muted", "s-surface", 4.5],
@@ -20,9 +27,15 @@ const TEXT: [string, string, number][] = [
   ["c-mark-modified", "c-line-modified-bg", 4.5],
 ];
 // Essential boundaries and the focus ring need 3:1 (WCAG 2.2 non-text contrast).
+// `s-border` is the boundary of a control. The quiet divider `s-separator` is
+// not an essential boundary, so it has no minimum (spec 15 Border, #479).
 const NON_TEXT: [string, string, number][] = [
+  ["s-border", "s-canvas", 3],
   ["s-border", "s-surface", 3],
   ["s-border", "s-surface-raised", 3],
+  ["s-accent", "s-canvas", 3],
+  ["s-accent", "s-surface", 3],
+  ["s-focus", "s-canvas", 3],
   ["s-focus", "s-surface", 3],
   ["s-focus", "s-surface-raised", 3],
   ["c-bar-border", "c-bar-bg", 3],
@@ -51,6 +64,53 @@ describe.each(Object.entries(themes))("Monaco text on the %s line backgrounds", 
       );
     },
   );
+});
+
+// The semantic values of spec section 15 (#479). Border is the separator; the
+// boundary of a control is darker, so it reaches 3:1.
+const SPEC_15: Record<string, { light: string; dark: string }> = {
+  "s-canvas": { dark: "#18181B", light: "#FAFAFA" },
+  "s-surface": { dark: "#202024", light: "#FFFFFF" },
+  "s-surface-raised": { dark: "#27272A", light: "#F4F4F5" },
+  "s-separator": { dark: "#3F3F46", light: "#D4D4D8" },
+  "s-text": { dark: "#FAFAFA", light: "#18181B" },
+  "s-text-muted": { dark: "#A1A1AA", light: "#52525B" },
+  "s-accent": { dark: "#7AA2F7", light: "#2563EB" },
+  "s-focus": { dark: "#93C5FD", light: "#1D4ED8" },
+  "s-selection": { dark: "#293D5E", light: "#DBEAFE" },
+  "s-success": { dark: "#86D99B", light: "#166534" },
+  "s-danger": { dark: "#FCA5A5", light: "#B91C1C" },
+  "s-warning": { dark: "#FCD34D", light: "#92400E" },
+  "s-added-bg": { dark: "#183526", light: "#DCFCE7" },
+  "s-added-fg": { dark: "#86D99B", light: "#166534" },
+  "s-removed-bg": { dark: "#3D2025", light: "#FEE2E2" },
+  "s-removed-fg": { dark: "#FCA5A5", light: "#B91C1C" },
+  "s-modified-bg": { dark: "#382F1C", light: "#FEF3C7" },
+  "s-modified-fg": { dark: "#FCD34D", light: "#92400E" },
+};
+describe.each(Object.entries(themes))("spec 15 values, %s theme", (name, resolve) => {
+  it.each(Object.keys(SPEC_15))("%s", (token) => {
+    const want = SPEC_15[token]?.[name as "light" | "dark"] ?? "";
+    expect(resolve(token).toUpperCase()).toBe(want);
+  });
+});
+
+describe("type, spacing and radius tokens", () => {
+  it("style.css takes fonts and sizes from tokens, not literal values", () => {
+    expect(style).not.toMatch(/system-ui|Cascadia|Consolas/);
+    expect(style).not.toMatch(/font(-size)?:[^;]*\b\d+px/);
+  });
+  it("the type scale grows by at least 1.125 at each step", () => {
+    const sizes = ["t-size-sm", "t-size-md", "t-size-lg", "t-size-xl"].map((t) =>
+      parseFloat(light.get(t) ?? "0"),
+    );
+    for (let i = 1; i < sizes.length; i++) {
+      expect((sizes[i] ?? 0) / (sizes[i - 1] ?? 1)).toBeGreaterThanOrEqual(1.125);
+    }
+  });
+  it("a control is at least 24 px high (WCAG 2.5.8)", () => {
+    expect(parseFloat(light.get("control-height") ?? "0") * 16).toBeGreaterThanOrEqual(24);
+  });
 });
 
 describe("contrast", () => {

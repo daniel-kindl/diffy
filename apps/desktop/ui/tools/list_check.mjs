@@ -71,9 +71,11 @@ expect(
 );
 
 // After a scroll to the middle, the row in the middle of the pane is the right one.
+// The scroll puts the centre of a row at the middle of the pane, not its edge:
+// at an edge, the rounding of the scroll decides between two rows.
 const middle = Math.floor(ROWS / 2);
 await page.evaluate(
-  `(() => { const pane = document.getElementById('explorer'); pane.scrollTop = ${size.listTop} + ${middle} * ${size.row} - pane.clientHeight / 2; })()`,
+  `(() => { const pane = document.getElementById('explorer'); pane.scrollTop = ${size.listTop} + (${middle} + 0.5) * ${size.row} - pane.clientHeight / 2; })()`,
 );
 await sleep(500);
 const seen = await json(`(() => {
