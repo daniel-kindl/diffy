@@ -17,8 +17,9 @@ name: release
 # has one: the key of the `release` environment (secret RELEASE_DEPLOY_KEY). Do
 # not add another write deploy key. protect-release-tags stops each update and
 # deletion of a v* tag. So no one can push, move or delete a release tag; a new
-# one comes only from a run of this workflow that the `release` environment
-# approved. The approval does not tell the owner apart from an agent that uses
+# one comes only from a job that the `release` environment approved, because
+# only such a job gets the key. Today the publish job of this workflow is the
+# only one. The approval does not tell the owner apart from an agent that uses
 # the owner's token: AGENTS.md forbids agents to start or approve a run.
 #
 # A v0.0.x version or a version with a pre-release part is a pre-release (Q36).
