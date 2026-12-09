@@ -626,16 +626,7 @@ function changeComparison<T>(
   complete: () => void = () => {},
 ): void {
   if (comparisonChangePending) return;
-  comparisonChangePending = true;
-  // Any change of the comparison ends the pull request view: its own success
-  // handler sets it again. Rust refuses a publish for a comparison that is not
-  // the pull request's, and the button is hidden so no one asks it.
-  setOpenedPr(undefined);
-  // A line that an earlier restore left must not scroll a comparison it was not for.
-  pendingScrollLine = 0;
-  readRevision++;
-  updateComparisonControls();
-  startComparing();
+  beginComparisonChange();
   change()
     .then(accept)
     .catch(reject)
@@ -653,26 +644,25 @@ function changeComparison<T>(
 let fileOpen = 0;
 let fileOpenTokens = 0;
 let fileOpenPath = "";
+// True when an open of the running chain replaced another open. Then an older
+// open may have stored its file in Rust before the newer select came.
+let fileOpenReplaced = false;
 
 function openRepositoryFile(path: string): void {
   if (comparisonChangePending && fileOpen === 0) return;
+  // A forwarded input waits for this change, and it replaces the comparison.
+  if (refreshAfterChange) return;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
   const token = ++fileOpenTokens;
   fileOpenPath = path;
-  const first = fileOpen === 0;
-  fileOpen = token;
+  fileOpenReplaced = fileOpen !== 0;
   selectFile(undefined);
-  if (first) {
-    // As changeComparison: the pull request view ends, and the comparing
-    // status shows until the newest open ends.
-    comparisonChangePending = true;
-    setOpenedPr(undefined);
-    startComparing();
-  }
-  pendingScrollLine = 0;
-  readRevision++;
+  if (fileOpen === 0) beginComparisonChange();
+  fileOpen = token;
   updateComparisonControls();
+  let failed: unknown;
+  let hasFailed = false;
   invoke<Comparison | null>("open_repository_file", { path })
     .then((c) => {
       if (fileOpen !== token || !c || refreshAfterChange) return;
@@ -680,14 +670,46 @@ function openRepositoryFile(path: string): void {
       selectFile(path);
     })
     .catch((e: unknown) => {
-      if (fileOpen === token) fail(e);
+      failed = e;
+      hasFailed = true;
     })
     .finally(() => {
       if (fileOpen !== token) return;
       fileOpen = 0;
+      const readAgain = hasFailed && fileOpenReplaced && !refreshAfterChange;
       endComparing();
       endComparisonChange();
+      if (!hasFailed) return;
+      if (!readAgain) {
+        fail(failed);
+        return;
+      }
+      // Show what Rust holds now, then the error over it.
+      const revision = ++readRevision;
+      load()
+        .then((c) => {
+          if (revision === readRevision) show(c);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (revision === readRevision) fail(failed);
+        });
     });
+}
+
+/** Start a change of the comparison: the controls that write go off until
+ * `endComparisonChange`. */
+function beginComparisonChange(): void {
+  comparisonChangePending = true;
+  // Any change of the comparison ends the pull request view: its own success
+  // handler sets it again. Rust refuses a publish for a comparison that is not
+  // the pull request's, and the button is hidden so no one asks it.
+  setOpenedPr(undefined);
+  // A line that an earlier restore left must not scroll a comparison it was not for.
+  pendingScrollLine = 0;
+  readRevision++;
+  updateComparisonControls();
+  startComparing();
 }
 
 /** End a change that set `comparisonChangePending`. A new input or a live

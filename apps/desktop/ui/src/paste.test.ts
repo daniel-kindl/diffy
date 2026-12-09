@@ -335,6 +335,45 @@ describe("cancel of a file open (#509)", () => {
     await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
   });
 
+  it("clears the selection while a file opens", async () => {
+    file(1).click();
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: next.rs"));
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    expect(element("selected").textContent).toBe("Select a file.");
+    await slow.finish("old.rs");
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
+  });
+
+  it("takes no select of a file while a forwarded input waits", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    forwardComparison();
+    const before = invoke.mock.calls.filter(([name]) => name === "open_repository_file").length;
+    file(1).click();
+    const after = invoke.mock.calls.filter(([name]) => name === "open_repository_file").length;
+    expect(after).toBe(before);
+    await slow.finish("old.rs");
+    await vi.waitFor(() => expect(element("status").textContent).toContain("initial"));
+  });
+
+  it("reads the comparison again when the newest open fails after a replace", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    const next = deferOpen("next.rs");
+    file(1).click();
+    await slow.finish("old.rs");
+    const reads = invoke.mock.calls.filter(([name]) => name === "current_comparison").length;
+    await next.refuse("the file is gone");
+    await vi.waitFor(() =>
+      expect(invoke.mock.calls.filter(([name]) => name === "current_comparison").length).toBe(
+        reads + 1,
+      ),
+    );
+    await vi.waitFor(() => expect(element("status").textContent).toContain("the file is gone"));
+    expect(element("selected").textContent).toBe("Select a file.");
+  });
+
   it("keeps the other controls off until the last open ends", async () => {
     const slow = deferOpen("old.rs");
     file(0).click();
