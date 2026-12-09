@@ -60,7 +60,9 @@ In the file list, open **Compare revisions**, type a base and a head, and select
 
 ### View options
 
-These change what the view shows. They never change the canonical diff, the anchors of a finding or a publication.
+The bar shows the frequent actions: **Open files**, **Paste text**, **Swap sides**, the view and the context. The other settings are behind three buttons at the end of the bar: **Options** (whitespace, CR, blank lines, changes in a line, context lines and the encoding of each side), **Sessions** and **Profile**. A button opens its panel with a click, Enter or Space. Escape or a click outside closes it. The status bar at the bottom shows the two sources, the live status and the session messages.
+
+These settings change what the view shows. They never change the canonical diff, the anchors of a finding or a publication.
 
 - **Whitespace**: exact, ignore trailing, ignore amount or ignore all.
 - **Ignore CR at line end** and **Ignore blank lines**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
@@ -73,7 +75,7 @@ These change what the view shows. They never change the canonical diff, the anch
 
 Diffy runs no filter and no `git-lfs` program. A file that Git stores with LFS counts as unchanged when the pointer that Diffy builds from the worktree file equals the stored pointer. A changed LFS file, and a file with any other `filter` attribute, opens with a limitation and no content diff. A changed submodule opens as its two commit ids, as `git diff` shows it.
 
-For a side, you can select a legacy encoding. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. The Swap button swaps the sides, and each source stays with its input.
+For a side, you can select a legacy encoding in **Options**. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. **Swap sides** swaps the sides, and each source stays with its input.
 
 | Key | Action |
 |---|---|

@@ -30,11 +30,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 AXE = open(os.path.join(HERE, "..", "node_modules", "axe-core", "axe.min.js")).read()
 THEMES = ["light", "dark"]
 # The states that are checked: the page as it opens, the folded section of the
-# patterns open, and each dialog open (a modal dialog hides the rest of the page).
+# patterns open, each disclosure of the bar open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
     ("page", ""),
     ("patterns open", "document.querySelector('#explorer > details:not(#revisions)').open = true;"),
     ("revisions open", "document.getElementById('revisions').open = true;"),
+    ("options open", "document.getElementById('options-menu').open = true;"),
+    ("sessions open", "document.getElementById('sessions-menu').open = true;"),
+    ("profile open", "document.getElementById('profile-menu').open = true;"),
     ("go to line dialog", "document.getElementById('goto').showModal();"),
     ("rename dialog", "document.getElementById('rename').showModal();"),
     ("paste dialog", "document.getElementById('paste').showModal();"),

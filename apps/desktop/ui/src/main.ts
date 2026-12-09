@@ -112,6 +112,7 @@ import { rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
 import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
+import { setUpMenus } from "./menus";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
 import {
   actionLabel as discussionActionLabel,
@@ -191,6 +192,7 @@ const ignoreCr = document.getElementById("ignore-cr") as HTMLInputElement | null
 const ignoreBlank = document.getElementById("ignore-blank") as HTMLInputElement | null;
 const left = document.getElementById("left");
 const right = document.getElementById("right");
+setUpMenus();
 const status = document.getElementById("status");
 let view:
   | {

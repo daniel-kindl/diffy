@@ -92,6 +92,35 @@ for (const id of statuses) {
   );
 }
 
+// Each disclosure of the bar (#482): its button tells whether it is expanded,
+// and each control in its open panel has a name.
+async function summaryNode(menu) {
+  const { result } = await send("Runtime.evaluate", {
+    expression: `document.querySelector('#${menu} > summary')`,
+  });
+  const { node } = await send("DOM.describeNode", { objectId: result.objectId });
+  const { nodes } = await send("Accessibility.getPartialAXTree", {
+    backendNodeId: node.backendNodeId,
+    fetchRelatives: false,
+  });
+  return nodes[0];
+}
+const expanded = (n) => n?.properties?.find((p) => p.name === "expanded")?.value?.value;
+for (const menu of ["options-menu", "sessions-menu", "profile-menu"]) {
+  const closed = await summaryNode(menu);
+  await evaluate(`document.getElementById('${menu}').open = true`);
+  await send("DOM.getDocument", { depth: -1 });
+  const opened = await summaryNode(menu);
+  const nodes = await tree();
+  const bad = nameless(nodes);
+  expect(
+    !!closed?.name?.value && expanded(closed) === false && expanded(opened) === true,
+    `#${menu}: its button "${closed?.name?.value}" is collapsed, then expanded when open`,
+  );
+  expect(bad.length === 0, `#${menu}: open, ${bad.length} controls without a name`);
+  await evaluate(`document.getElementById('${menu}').open = false`);
+}
+
 // A status in a closed disclosure or a hidden panel is not in the tree, and need
 // not be: the panel is not shown either.
 
