@@ -5,8 +5,8 @@ acknowledgement. This tool measures both in the app window, not in a stub.
 
     python3 tools/window_time.py live <binary> <repository> <runs>
 
-opens `small.txt` of the repository, then writes a new line 5 to it on disk in
-each run and records the time until the Head editor shows that line. The
+opens `small.txt` of the repository (at least 5 lines), then writes a new line
+5 to it on disk in each run and records the time until the Head editor shows that line. The
 repository must have `small.txt` as a changed file. The tool writes the file
 back to its first text at the end.
 
@@ -18,11 +18,14 @@ the time until the page shows `small.txt` (at most 120 s). Use the 50 MB pair of
 
 Each run of `switch`, and each series of `live`, starts the binary with its own
 data folder, never the Diffy data of the user. Each poll reads the
-accessibility tree again (about 70 ms), so a time is an upper bound. It needs a
-desktop session with AT-SPI, as `launch_time.py` does.
+accessibility tree again (about 70 ms), so a time is an upper bound. The time
+ends when the accessible text shows the change, not when Monaco paints it. It
+needs a desktop session with AT-SPI, as `launch_time.py` does. Close other
+Diffy windows first. The tool deletes its data folders at the end.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,6 +37,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi  # noqa: E402
 
 SMALL = "Modified, small.txt"
+DATA_FOLDERS = []
 BIG = "Modified, big.txt"
 
 
@@ -83,6 +87,7 @@ def text(node):
 
 def start(binary, repo):
     data = tempfile.mkdtemp(prefix="diffy-window-time-")
+    DATA_FOLDERS.append(data)
     env = dict(
         os.environ,
         XDG_DATA_HOME=os.path.join(data, "data"),
@@ -180,4 +185,8 @@ def summary(times, key):
 if __name__ == "__main__":
     if len(sys.argv) != 5 or sys.argv[1] not in ("live", "switch"):
         sys.exit(__doc__)
-    {"live": live, "switch": switch}[sys.argv[1]](sys.argv[2], sys.argv[3], int(sys.argv[4]))
+    try:
+        {"live": live, "switch": switch}[sys.argv[1]](sys.argv[2], sys.argv[3], int(sys.argv[4]))
+    finally:
+        for folder in DATA_FOLDERS:
+            shutil.rmtree(folder, ignore_errors=True)
