@@ -262,6 +262,7 @@ fn run_app(launch: cli::Launch) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .manage(ipc::Open::default())
+        .manage(ipc::FileOpens::default())
         .manage(ipc::Repository::default())
         .manage(revisions::RenameJob::default())
         .manage(tabs::Tabs::default())
@@ -471,6 +472,7 @@ mod tests {
         fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
             let app = tauri::test::mock_app();
             app.manage(ipc::Open::default());
+            app.manage(ipc::FileOpens::default());
             app.manage(ipc::Repository::default());
             app.manage(revisions::RenameJob::default());
             app.manage(tabs::Tabs::default());

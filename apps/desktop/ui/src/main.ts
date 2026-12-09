@@ -570,7 +570,7 @@ function updateComparisonControls(): void {
   }
   updateReviewControls();
   for (const button of document.querySelectorAll<HTMLButtonElement>("#files button[data-path]")) {
-    button.disabled = comparisonChangePending;
+    button.disabled = comparisonChangePending && fileOpen === 0;
   }
   for (const select of encodingSelectors) {
     const side = last?.sides[select.dataset["side"] === "left" ? 0 : 1];
@@ -643,6 +643,50 @@ function changeComparison<T>(
       endComparing();
       endComparisonChange();
       complete();
+    });
+}
+
+// The token of the newest open of a repository file, or 0 when none runs.
+// While a file opens, the person can select another file (#509): the new open
+// replaces the old one. Rust stores only the newest open, and the page drops
+// the reply of each older one, so only the newest open ends the change.
+let fileOpen = 0;
+let fileOpenTokens = 0;
+let fileOpenPath = "";
+
+function openRepositoryFile(path: string): void {
+  if (comparisonChangePending && fileOpen === 0) return;
+  // A second select of the file that opens does not start the same work again.
+  if (fileOpen !== 0 && path === fileOpenPath) return;
+  const token = ++fileOpenTokens;
+  fileOpenPath = path;
+  const first = fileOpen === 0;
+  fileOpen = token;
+  selectFile(undefined);
+  if (first) {
+    // As changeComparison: the pull request view ends, and the comparing
+    // status shows until the newest open ends.
+    comparisonChangePending = true;
+    setOpenedPr(undefined);
+    startComparing();
+  }
+  pendingScrollLine = 0;
+  readRevision++;
+  updateComparisonControls();
+  invoke<Comparison | null>("open_repository_file", { path })
+    .then((c) => {
+      if (fileOpen !== token || !c || refreshAfterChange) return;
+      show(c);
+      selectFile(path);
+    })
+    .catch((e: unknown) => {
+      if (fileOpen === token) fail(e);
+    })
+    .finally(() => {
+      if (fileOpen !== token) return;
+      fileOpen = 0;
+      endComparing();
+      endComparisonChange();
     });
 }
 
@@ -814,19 +858,8 @@ function fileButton(f: FileEntry, name: string): HTMLButtonElement {
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
   button.title = f.path;
-  button.disabled = comparisonChangePending;
-  button.addEventListener("click", () => {
-    if (comparisonChangePending) return;
-    selectFile(undefined);
-    changeComparison(
-      () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
-      (c) => {
-        if (!c || refreshAfterChange) return;
-        show(c);
-        selectFile(f.path);
-      },
-    );
-  });
+  button.disabled = comparisonChangePending && fileOpen === 0;
+  button.addEventListener("click", () => openRepositoryFile(f.path));
   return button;
 }
 

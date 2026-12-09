@@ -421,6 +421,25 @@ pub enum Side {
 #[derive(Default)]
 pub struct Open(pub Mutex<Option<Session>>);
 
+/// The count of the opens of a repository file. A file that the person selects
+/// while another file opens replaces that open (#509): the older open still
+/// computes to its end, because a canonical diff is not stopped partway (Q92),
+/// but it stores nothing.
+#[derive(Default)]
+pub struct FileOpens(AtomicU64);
+
+impl FileOpens {
+    /// Start an open, and give its place in the order of the opens.
+    pub(crate) fn start(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// True when an open started after the open at place `mine`.
+    pub(crate) fn superseded(&self, mine: u64) -> bool {
+        self.0.load(Ordering::SeqCst) != mine
+    }
+}
+
 pub(crate) fn with_session<T>(
     state: &Open,
     f: impl FnOnce(&mut Session) -> Result<T, String>,
@@ -1245,9 +1264,14 @@ pub async fn open_repository_file(
     app: tauri::AppHandle,
     path: String,
 ) -> Result<Option<Comparison>, String> {
+    use tauri::Manager;
+    // Take the place in the order of the opens before the work starts, so the
+    // order follows the clicks.
+    let mine = app.state::<FileOpens>().start();
     off_main_thread(app, move |app| {
-        use tauri::Manager;
-        let superseded = crate::live::superseded_check(app);
+        let tab_switched = crate::live::superseded_check(app);
+        let opens = app.state::<FileOpens>();
+        let superseded = || tab_switched() || opens.superseded(mine);
         open_repository_file_in(
             &app.state::<Repository>(),
             &app.state::<Open>(),
@@ -1562,6 +1586,39 @@ mod tests {
         )
         .unwrap_err();
         assert!(!e.is_empty());
+    }
+
+    /// #509: a file that the person selects while another file opens replaces
+    /// that open. The older open is superseded and stores nothing.
+    #[test]
+    fn a_newer_file_open_supersedes_an_older_one() {
+        let opens = FileOpens::default();
+        let older = opens.start();
+        assert!(
+            !opens.superseded(older),
+            "an open that nothing replaced is current"
+        );
+        let newer = opens.start();
+        assert!(opens.superseded(older), "the older open is superseded");
+        assert!(!opens.superseded(newer), "the newest open stays current");
+
+        let l = Snapshot::new(Source::File("l".into()), b"new\n".to_vec());
+        let open = Open(std::sync::Mutex::new(Some(Session::new(l.clone(), l))));
+        let old = Snapshot::new(Source::File("o".into()), b"old\n".to_vec());
+        let e = store_unless_superseded(&open, Session::new(old.clone(), old), || {
+            opens.superseded(older)
+        })
+        .unwrap_err();
+        assert!(e.contains("another comparison"), "{e}");
+        let kept = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(kept.base, "new\n");
     }
 
     /// #475: an open computes outside the lock. A tab that another start opened
