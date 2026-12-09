@@ -377,7 +377,7 @@ describe("cancel of a file open (#509)", () => {
     await vi.waitFor(() => expect(render.mock.calls.length).toBeGreaterThan(drawn));
   });
 
-  it("ends the comparing state once after a replace (#518)", async () => {
+  it("ends the comparing state once after a replace (#525)", async () => {
     const slow = deferOpen("old.rs");
     file(0).click();
     const next = deferOpen("next.rs");
