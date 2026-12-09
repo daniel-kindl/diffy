@@ -27,6 +27,12 @@ To build an AppImage (Linux), run this from `apps/desktop`. The result is in `ta
 ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]}}'
 ```
 
+To build the Windows installer (NSIS) you need, on Windows, a stable Rust toolchain with the MSVC build tools, Node.js 24, and WebView2 (Windows 11 has it). Build the page as above, then run this in Git Bash from `apps/desktop`. The command needs a POSIX shell: PowerShell and `cmd.exe` do not keep the quotes of the JSON. The result is in `target/release/bundle/nsis`. The CI workflow `nsis.yml` builds it, also in bash, on each push to `main` that changes a path in its filter, and keeps it as an artifact for 7 days. It is not signed (map decision Q6).
+
+```sh
+ui/node_modules/.bin/tauri build --bundles nsis --config '{"bundle":{"active":true,"targets":["nsis"]}}'
+```
+
 Without the `tauri/custom-protocol` feature, a debug build loads the development server instead of the built page.
 
 These builds are local only, as v0.1 is (map decision Q96). The Cargo feature `remote` adds the GitHub and OneDev review. See [Remote review](#remote-review-not-in-v01).
