@@ -1706,41 +1706,80 @@ mod tests {
     /// place when one is freed. A waiter that is replaced meanwhile gets none.
     #[test]
     fn a_third_file_open_waits_for_a_place() {
+        use std::sync::Arc;
         use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc::channel;
         use std::time::Duration;
-        let opens = FileOpens::default();
+        // Plain threads and channels with a time limit: a broken wait fails
+        // this test instead of hanging it (#518).
+        let limit = Duration::from_secs(10);
+        let opens = Arc::new(FileOpens::default());
         let a = opens.slot(|| false).unwrap();
         let b = opens.slot(|| false).unwrap();
-        let placed = AtomicBool::new(false);
-        let replaced = AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            let waiter = scope.spawn(|| {
-                let place = opens.slot(|| false);
-                placed.store(true, Ordering::SeqCst);
-                place.is_some()
-            });
-            let gives_up = scope.spawn(|| opens.slot(|| replaced.load(Ordering::SeqCst)).is_none());
-            std::thread::sleep(Duration::from_millis(150));
-            assert!(
-                !placed.load(Ordering::SeqCst),
-                "a third open waits while two compute"
-            );
-            replaced.store(true, Ordering::SeqCst);
-            assert!(
-                gives_up.join().unwrap(),
-                "a replaced waiter stops without a place"
-            );
-            assert!(!placed.load(Ordering::SeqCst));
-            drop(a);
-            assert!(waiter.join().unwrap(), "the waiter gets the freed place");
+        let replaced = Arc::new(AtomicBool::new(false));
+
+        let (placed, waiter) = channel();
+        let o = Arc::clone(&opens);
+        std::thread::spawn(move || {
+            let place = o.slot(|| false);
+            placed.send(place.is_some()).unwrap();
         });
+        let (stopped, gives_up) = channel();
+        let (o, r) = (Arc::clone(&opens), Arc::clone(&replaced));
+        std::thread::spawn(move || {
+            let place = o.slot(|| r.load(Ordering::SeqCst));
+            stopped.send(place.is_none()).unwrap();
+        });
+
+        assert!(
+            waiter.recv_timeout(Duration::from_millis(150)).is_err(),
+            "a third open waits while two compute"
+        );
+        replaced.store(true, Ordering::SeqCst);
+        assert_eq!(
+            gives_up.recv_timeout(limit),
+            Ok(true),
+            "a replaced waiter stops without a place"
+        );
+        assert!(waiter.try_recv().is_err(), "the waiter still waits");
+        drop(a);
+        assert_eq!(
+            waiter.recv_timeout(limit),
+            Ok(true),
+            "the waiter gets the freed place"
+        );
         drop(b);
     }
 
-    /// #514 review: the command checks the order of the opens. An open that a
-    /// later open replaced reads and computes nothing and stores nothing.
+    /// #518: the command takes a place before it reads the file, holds it
+    /// until it stores, and checks the order again before the diff.
     #[test]
-    fn a_replaced_file_open_computes_and_stores_nothing() {
+    fn a_file_open_holds_a_place_while_it_computes() {
+        let (dir, repo) = changed_repository();
+        let open = Open::default();
+        let opens = FileOpens::default();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let mine = opens.start();
+        // Each check of the order records the places in use. Inside `slot`
+        // the lock of the places is held, so `try_lock` gives `None` there.
+        let tab_switched = || {
+            seen.lock()
+                .unwrap()
+                .push(opens.computing.try_lock().ok().map(|n| *n));
+            false
+        };
+        open_repository_file_in(&repo, &open, &opens, mine, "a.txt", tab_switched)
+            .unwrap()
+            .unwrap();
+        let seen = seen.into_inner().unwrap();
+        // In the wait, before the diff, and in the store: one place in use.
+        assert_eq!(seen, vec![None, Some(1), Some(1)], "{seen:?}");
+        assert_eq!(*opens.computing.lock().unwrap(), 0, "the place is freed");
+        drop(dir);
+    }
+
+    /// A Git repository whose `a.txt` changed from `a` to `b`.
+    fn changed_repository() -> (tempfile::TempDir, Repository) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
@@ -1764,6 +1803,14 @@ mod tests {
         std::fs::write(root.join("a.txt"), "b\n").unwrap();
         let repo = Repository::default();
         *repo.0.lock().unwrap() = Some(RepoState::open(root).unwrap());
+        (dir, repo)
+    }
+
+    /// #514 review: the command checks the order of the opens. An open that a
+    /// later open replaced reads and computes nothing and stores nothing.
+    #[test]
+    fn a_replaced_file_open_computes_and_stores_nothing() {
+        let (_dir, repo) = changed_repository();
         let l = Snapshot::new(Source::File("l".into()), b"kept\n".to_vec());
         let open = Open(std::sync::Mutex::new(Some(Session::new(l.clone(), l))));
         let opens = FileOpens::default();

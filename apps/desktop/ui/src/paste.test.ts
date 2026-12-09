@@ -384,6 +384,18 @@ describe("cancel of a file open (#509)", () => {
     await vi.waitFor(() => expect(file(1).disabled).toBe(false));
   });
 
+  it("builds the file rows off while a forwarded input waits (#518)", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    const before = file(1);
+    forwardComparison();
+    // The forwarded input lists the files again; the rows are built anew.
+    await vi.waitFor(() => expect(file(1)).not.toBe(before));
+    expect(file(1).disabled).toBe(true);
+    await slow.finish("old.rs");
+    await vi.waitFor(() => expect(file(1).disabled).toBe(false));
+  });
+
   it("shows the error of a failed newest open at once", async () => {
     const slow = deferOpen("old.rs");
     file(0).click();
