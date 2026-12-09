@@ -107,8 +107,11 @@ impl StartEnv {
 /// is no `OWD` (#521). But the bash `AppRun` sets `PWD` to the folder it
 /// started in, and the `chdir` of the binary `AppRun` leaves `PWD` as it was.
 fn start_folder(env: StartEnv, current: std::path::PathBuf) -> (std::path::PathBuf, bool) {
-    if let Some(owd) = env.owd {
-        return (owd.into(), true);
+    // Only an absolute folder is used: a run again with "." would loop.
+    if let Some(owd) = env.owd.map(std::path::PathBuf::from)
+        && owd.is_absolute()
+    {
+        return (owd, true);
     }
     if env.appimage
         && let Some(pwd) = env.pwd.map(std::path::PathBuf::from)
@@ -465,13 +468,24 @@ mod tests {
             start_folder(env(None, true, Some(&pwd)), usr.clone()),
             (pwd.clone(), true)
         );
-        // A PWD that is not an absolute folder is not used.
+        // A PWD that is not an absolute folder is not used. "." is a folder,
+        // so only the absolute check refuses it; a re-exec with it would loop.
         assert_eq!(
             start_folder(
-                env(None, true, Some(std::path::Path::new("rel"))),
+                env(None, true, Some(std::path::Path::new("."))),
                 usr.clone()
             ),
             (usr.clone(), false)
+        );
+        // No PWD at all.
+        assert_eq!(
+            start_folder(env(None, true, None), usr.clone()),
+            (usr.clone(), false)
+        );
+        // A relative OWD is not used either: "." would loop the same way.
+        assert_eq!(
+            start_folder(env(Some("."), true, Some(&pwd)), usr.clone()),
+            (pwd.clone(), true)
         );
         assert_eq!(
             start_folder(env(None, true, Some(&pwd.join("missing"))), usr.clone()),
