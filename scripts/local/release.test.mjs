@@ -75,10 +75,11 @@ test("versions compare by number, and a pre-release is lower than its release", 
   assert.equal(compareVersions("0.1.0", "0.1.0"), 0);
 });
 
-const files = (cargo, tauri, pkg) => ({
+const files = (cargo, tauri, pkg, lock = pkg) => ({
   cargoToml: `[workspace]\nmembers = []\n\n[workspace.package]\nversion = "${cargo}"\nedition = "2024"\n\n[workspace.dependencies]\nserde = { version = "1.0.0" }\n`,
   tauriConf: JSON.stringify({ productName: "Diffy", version: tauri }),
   packageJson: JSON.stringify({ name: "diffy-ui", version: pkg }),
+  packageLock: JSON.stringify({ name: "diffy-ui", version: lock, packages: { "": { name: "diffy-ui", version: lock } } }),
 });
 
 test("the release version is the one version of Cargo.toml, tauri.conf.json and package.json", () => {
@@ -91,6 +92,10 @@ test("the release version is the one version of Cargo.toml, tauri.conf.json and 
     () => releaseVersion({ ...files("0.0.2", "0.0.3", "0.0.2"), tags: [] }),
     /Cargo.toml has 0.0.2, tauri.conf.json has 0.0.3, package.json has 0.0.2/,
   );
+  assert.throws(
+    () => releaseVersion({ ...files("0.0.2", "0.0.2", "0.0.2", "0.0.1"), tags: [] }),
+    /package-lock.json has 0.0.1, not 0.0.2/,
+  );
 });
 
 test("a v0.0.x version or a pre-release part is on the pre-release channel, as updates.rs selects it", () => {
@@ -101,9 +106,18 @@ test("a v0.0.x version or a pre-release part is on the pre-release channel, as u
   assert.equal(channel("1.0.0"), false);
 });
 
-test("version 0.0.0 is a developer build and is refused, unless the dry run allows it", () => {
+test("version 0.0.0 is a developer build and is refused, unless it is a dry run", () => {
   assert.throws(() => releaseVersion({ ...files("0.0.0", "0.0.0", "0.0.0"), tags: [] }), /0\.0\.0 is the developer version/);
-  assert.equal(releaseVersion({ ...files("0.0.0", "0.0.0", "0.0.0"), tags: ["v0.0.1"], allowDev: true }).version, "0.0.0");
+  assert.equal(releaseVersion({ ...files("0.0.0", "0.0.0", "0.0.0"), tags: ["v0.0.1"], dryRun: true }).version, "0.0.0");
+});
+
+test("a dry run does not check the tags, so it passes after the version is released", () => {
+  assert.equal(releaseVersion({ ...files("0.0.1", "0.0.1", "0.0.1"), tags: ["v0.0.1"], dryRun: true }).tag, "v0.0.1");
+  assert.throws(
+    () => releaseVersion({ ...files("0.0.1", "0.0.2", "0.0.1"), tags: [], dryRun: true }),
+    /the versions differ/,
+    "the files must still agree",
+  );
 });
 
 test("a version that has a tag, or is not higher than each released version, is refused", () => {
@@ -211,9 +225,10 @@ test("the version command prints the outputs for the workflow, and exits 1 on a 
       writeFileSync(join(dir, "Cargo.toml"), f.cargoToml);
       writeFileSync(join(dir, "tauri.conf.json"), f.tauriConf);
       writeFileSync(join(dir, "package.json"), f.packageJson);
+      writeFileSync(join(dir, "package-lock.json"), f.packageLock);
     };
     writeFileSync(join(dir, "tags"), "v0.0.1\nchannel-prerelease\n");
-    const args = ["version", "--cargo", join(dir, "Cargo.toml"), "--tauri", join(dir, "tauri.conf.json"), "--package", join(dir, "package.json"), "--tags", join(dir, "tags")];
+    const args = ["version", "--cargo", join(dir, "Cargo.toml"), "--tauri", join(dir, "tauri.conf.json"), "--package", join(dir, "package.json"), "--package-lock", join(dir, "package-lock.json"), "--tags", join(dir, "tags")];
 
     write("0.0.2");
     let r = run(...args);
@@ -224,7 +239,7 @@ test("the version command prints the outputs for the workflow, and exits 1 on a 
     r = run(...args);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /0\.0\.0 is the developer version/);
-    assert.equal(run(...args, "--allow-dev").status, 0);
+    assert.equal(run(...args, "--dry-run").status, 0);
 
     r = run("version");
     assert.equal(r.status, 1);

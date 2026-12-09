@@ -29,6 +29,12 @@ on:
 permissions:
   contents: read
 
+# `shell: bash` runs each step with -e and pipefail: without it, a failed
+# command in a pipe does not fail the step.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: release-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -62,9 +68,12 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'pull_request' }}
         run: |
           gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' > "$RUNNER_TEMP/tags"
-          args=(version --cargo Cargo.toml --tauri apps/desktop/tauri.conf.json --package apps/desktop/ui/package.json --tags "$RUNNER_TEMP/tags")
-          if [ "$DRY_RUN" = "true" ]; then args+=(--allow-dev); fi
-          node scripts/local/release.mjs "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+          args=(version --cargo Cargo.toml --tauri apps/desktop/tauri.conf.json --package apps/desktop/ui/package.json
+            --package-lock apps/desktop/ui/package-lock.json --tags "$RUNNER_TEMP/tags")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node scripts/local/release.mjs "${args[@]}" > "$RUNNER_TEMP/version"
+          cat "$RUNNER_TEMP/version"
+          cat "$RUNNER_TEMP/version" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
@@ -98,13 +107,15 @@ jobs:
           name: diffy-appimage
           path: ${{ runner.temp }}/appimage
 
+      # The key goes in as a string, as the secret does in the publish job, so
+      # that the dry run tests the same sign command.
       - name: Sign the AppImage with a throwaway key
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           tauri=apps/desktop/ui/node_modules/.bin/tauri
           "$tauri" signer generate --ci -w "$RUNNER_TEMP/throwaway.key" -p throwaway
-          TAURI_SIGNING_PRIVATE_KEY_PATH="$RUNNER_TEMP/throwaway.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway \
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway \
             "$tauri" signer sign --app-version "$VERSION" "$RUNNER_TEMP/appimage/Diffy_${VERSION}_amd64.AppImage"
 
       - name: Check the signature and write latest.json
@@ -171,7 +182,9 @@ jobs:
         run: |
           gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' > "$RUNNER_TEMP/tags"
           node scripts/local/release.mjs version --cargo Cargo.toml --tauri apps/desktop/tauri.conf.json \
-            --package apps/desktop/ui/package.json --tags "$RUNNER_TEMP/tags" | grep -qx "version=$VERSION"
+            --package apps/desktop/ui/package.json --package-lock apps/desktop/ui/package-lock.json \
+            --tags "$RUNNER_TEMP/tags" > "$RUNNER_TEMP/version"
+          grep -qx "version=$VERSION" "$RUNNER_TEMP/version"
 
       - name: Sign the AppImage
         env:
@@ -196,6 +209,18 @@ jobs:
             --url "https://github.com/$REPO/releases/download/$TAG/$name" \
             --notes "Diffy $VERSION. See docs/release-notes.md." --out "$RUNNER_TEMP/latest.json"
           cat "$RUNNER_TEMP/latest.json"
+
+      # If a later step fails after the release exists, the owner uploads this
+      # file to the channel by hand: the run cannot publish the same tag again.
+      - name: Keep the signature and latest.json
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diffy-release-manifest
+          path: |
+            ${{ runner.temp }}/latest.json
+            ${{ runner.temp }}/appimage/*.sig
+          if-no-files-found: error
+          retention-days: 30
 
       # The release and its assets first, latest.json last, so that the
       # manifest never names a file that is not there.

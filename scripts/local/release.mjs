@@ -3,12 +3,14 @@
 // version: a reviewed pull request sets it before each release.
 //
 //   node scripts/local/release.mjs version --cargo Cargo.toml --tauri apps/desktop/tauri.conf.json \
-//     --package apps/desktop/ui/package.json --tags <file> [--allow-dev]
+//     --package apps/desktop/ui/package.json --package-lock apps/desktop/ui/package-lock.json \
+//     --tags <file> [--dry-run]
 //
 // prints `version=`, `tag=` and `prerelease=` lines for GITHUB_OUTPUT. It
-// exits with 1 when the three files do not have the same version, when the
-// version is 0.0.0 (without --allow-dev), when its tag exists, or when it is
-// not higher than each released version.
+// exits with 1 when the four files do not have the same version. Without
+// --dry-run, it also exits with 1 when the version is 0.0.0, when its tag
+// exists, or when it is not higher than each released version. CI checks
+// Cargo.lock with --locked.
 //
 //   node scripts/local/release.mjs manifest --version <v> --file <AppImage> --sig <AppImage.sig> \
 //     (--config apps/desktop/tauri.conf.json | --pubkey-file <file>) --url <download URL> \
@@ -67,20 +69,24 @@ function cargoVersion(text) {
  * The version to release, from the files that the version pull request
  * changes, and the tags of the repository.
  */
-export function releaseVersion({ cargoToml, tauriConf, packageJson, tags, allowDev = false }) {
+export function releaseVersion({ cargoToml, tauriConf, packageJson, packageLock, tags, dryRun = false }) {
   const cargo = cargoVersion(cargoToml);
   const tauri = JSON.parse(tauriConf).version;
   const pkg = JSON.parse(packageJson).version;
   if (cargo !== tauri || cargo !== pkg) {
     throw new Error(`the versions differ: Cargo.toml has ${cargo}, tauri.conf.json has ${tauri}, package.json has ${pkg}`);
   }
+  const lock = JSON.parse(packageLock);
+  for (const v of [lock.version, lock.packages?.[""]?.version]) {
+    if (v !== cargo) throw new Error(`package-lock.json has ${v}, not ${cargo}: run npm install in apps/desktop/ui`);
+  }
   const v = parseVersion(cargo);
   const tag = `v${cargo}`;
-  if (cargo === "0.0.0") {
-    if (!allowDev) throw new Error("0.0.0 is the developer version: set the release version in a pull request first");
-    // The dry run of a pull request: a developer build is never tagged.
-    return { version: cargo, tag, prerelease: true };
-  }
+  // The same rule as check_channel in apps/desktop/src/updates.rs (Q36).
+  const prerelease = v.pre.length > 0 || (v.major === 0 && v.minor === 0);
+  // A dry run publishes nothing, so the tags do not matter.
+  if (dryRun) return { version: cargo, tag, prerelease };
+  if (cargo === "0.0.0") throw new Error("0.0.0 is the developer version: set the release version in a pull request first");
   if (tags.includes(tag)) throw new Error(`the tag ${tag} exists`);
   for (const t of tags) {
     if (!t.startsWith("v")) continue;
@@ -91,8 +97,6 @@ export function releaseVersion({ cargoToml, tauriConf, packageJson, tags, allowD
     }
     if (compareVersions(cargo, t.slice(1)) <= 0) throw new Error(`${cargo} is not higher than ${t}`);
   }
-  // The same rule as check_channel in apps/desktop/src/updates.rs (Q36).
-  const prerelease = v.pre.length > 0 || (v.major === 0 && v.minor === 0);
   return { version: cargo, tag, prerelease };
 }
 
@@ -183,18 +187,19 @@ function options(args, names, flags = []) {
   return out;
 }
 
-const USAGE = "usage: release.mjs version --cargo F --tauri F --package F --tags F [--allow-dev] | release.mjs manifest --version V --file F --sig F (--config F | --pubkey-file F) --url U --notes T --out F";
+const USAGE = "usage: release.mjs version --cargo F --tauri F --package F --package-lock F --tags F [--dry-run] | release.mjs manifest --version V --file F --sig F (--config F | --pubkey-file F) --url U --notes T --out F";
 
 function main([command, ...args]) {
   if (command === "version") {
-    const o = options(args, ["cargo", "tauri", "package", "tags"], ["allow-dev"]);
-    if (!o.cargo || !o.tauri || !o.package || !o.tags) throw new Error(USAGE);
+    const o = options(args, ["cargo", "tauri", "package", "package-lock", "tags"], ["dry-run"]);
+    if (!o.cargo || !o.tauri || !o.package || !o["package-lock"] || !o.tags) throw new Error(USAGE);
     const r = releaseVersion({
       cargoToml: readFileSync(o.cargo, "utf8"),
       tauriConf: readFileSync(o.tauri, "utf8"),
       packageJson: readFileSync(o.package, "utf8"),
+      packageLock: readFileSync(o["package-lock"], "utf8"),
       tags: readFileSync(o.tags, "utf8").split("\n").map((t) => t.trim()).filter(Boolean),
-      allowDev: o["allow-dev"] === true,
+      dryRun: o["dry-run"] === true,
     });
     process.stdout.write(`version=${r.version}\ntag=${r.tag}\nprerelease=${r.prerelease}\n`);
     return 0;
