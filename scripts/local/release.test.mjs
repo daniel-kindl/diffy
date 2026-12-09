@@ -93,9 +93,18 @@ test("the release version is the one version of Cargo.toml, tauri.conf.json and 
     /Cargo.toml has 0.0.2, tauri.conf.json has 0.0.3, package.json has 0.0.2/,
   );
   assert.throws(
+    () => releaseVersion({ ...files("0.0.2", "0.0.2", "0.0.3"), tags: [] }),
+    /Cargo.toml has 0.0.2, tauri.conf.json has 0.0.2, package.json has 0.0.3/,
+  );
+  assert.throws(
     () => releaseVersion({ ...files("0.0.2", "0.0.2", "0.0.2", "0.0.1"), tags: [] }),
     /package-lock.json has 0.0.1, not 0.0.2/,
   );
+  // Each of the two versions of package-lock.json is checked on its own.
+  const lock = (top, root) => JSON.stringify({ name: "diffy-ui", version: top, packages: { "": { name: "diffy-ui", version: root } } });
+  const ok = files("0.0.2", "0.0.2", "0.0.2");
+  assert.throws(() => releaseVersion({ ...ok, packageLock: lock("0.0.1", "0.0.2"), tags: [] }), /package-lock.json has 0.0.1, not 0.0.2/);
+  assert.throws(() => releaseVersion({ ...ok, packageLock: lock("0.0.2", "0.0.1"), tags: [] }), /package-lock.json has 0.0.1, not 0.0.2/);
 });
 
 test("a v0.0.x version or a pre-release part is on the pre-release channel, as updates.rs selects it", () => {

@@ -13,10 +13,13 @@ name: release
 # The installer has no Authenticode signature (Q6).
 #
 # The tag v<version> exists only after the checks pass. The ruleset
-# create-release-tags lets only the deploy key of the `release` environment
-# (secret RELEASE_DEPLOY_KEY) create a v* tag, and protect-release-tags stops
-# each update and deletion of one. No person and no other workflow can create,
-# move or delete a release tag.
+# create-release-tags lets only deploy keys create a v* tag, and the repository
+# has one: the key of the `release` environment (secret RELEASE_DEPLOY_KEY). Do
+# not add another write deploy key. protect-release-tags stops each update and
+# deletion of a v* tag. So no one can push, move or delete a release tag; a new
+# one comes only from a run of this workflow that the `release` environment
+# approved. The approval does not tell the owner apart from an agent that uses
+# the owner's token: AGENTS.md forbids agents to start or approve a run.
 #
 # A v0.0.x version or a version with a pre-release part is a pre-release (Q36).
 # Its latest.json replaces the asset of the fixed-tag pre-release
@@ -31,6 +34,8 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - ".github/workflows/release.yml"
+      - ".github/workflows/appimage.yml"
+      - ".github/workflows/nsis.yml"
       - "scripts/local/release.mjs"
   workflow_dispatch:
 
@@ -237,15 +242,16 @@ jobs:
             --notes "Diffy $VERSION. See docs/release-notes.md." --out "$RUNNER_TEMP/latest.json"
           cat "$RUNNER_TEMP/latest.json"
 
-      # If a later step fails after the release exists, the owner uploads this
-      # file to the channel by hand: the run cannot publish the same tag again.
-      - name: Keep the signature and latest.json
+      # If a later step fails after the tag exists, the owner finishes the
+      # release by hand from this artifact: the run cannot publish the same tag
+      # again. It has the two files, their signatures and latest.json.
+      - name: Keep the signed files and latest.json
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: diffy-release-manifest
           path: |
             ${{ runner.temp }}/latest.json
-            ${{ runner.temp }}/dist/*.sig
+            ${{ runner.temp }}/dist/*
           if-no-files-found: error
           retention-days: 30
 

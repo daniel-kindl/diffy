@@ -8,7 +8,7 @@ Diffy is in early development and has no release. You can compare two files, pas
 
 ## Install and run
 
-There is nothing to install yet. The first pre-release is a Linux AppImage after milestone M1. See map decision Q11.
+There is nothing to install yet. Each release, the first pre-release too, has a Linux AppImage and a Windows installer. See map decision Q11.
 
 To build and run from source on Linux you need:
 
