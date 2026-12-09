@@ -10,6 +10,12 @@ name: release
 # `tauri signer sign --app-version`, which is the same signing as `tauri build`
 # (sign_file of the Tauri CLI, which writes the version into the signature).
 #
+# The tag v<version> exists only after the checks pass. The ruleset
+# create-release-tags lets only the deploy key of the `release` environment
+# (secret RELEASE_DEPLOY_KEY) create a v* tag, and protect-release-tags stops
+# each update and deletion of one. No person and no other workflow can create,
+# move or delete a release tag.
+#
 # A v0.0.x version or a version with a pre-release part is a pre-release (Q36).
 # Its latest.json replaces the asset of the fixed-tag pre-release
 # `channel-prerelease` (Q72). A stable version has its latest.json on its own
@@ -222,6 +228,21 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Only the deploy key can create a v* tag (ruleset create-release-tags).
+      # The host key is the ed25519 key of github.com from the meta API.
+      - name: Push the release tag
+        env:
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          key="$RUNNER_TEMP/deploy_key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" > "$key")
+          printf '%s\n' "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+          git push "git@github.com:$REPO.git" "$GITHUB_SHA:refs/tags/$TAG"
+
       # The release and its assets first, latest.json last, so that the
       # manifest never names a file that is not there.
       - name: Publish the release
@@ -235,7 +256,7 @@ jobs:
           app="$RUNNER_TEMP/appimage/Diffy_${VERSION}_amd64.AppImage"
           notes="Diffy $VERSION. The known limitations are in docs/release-notes.md."
           if [ "$PRERELEASE" = "true" ]; then
-            gh release create "$TAG" "$app" "$app.sig" --target "$GITHUB_SHA" --title "Diffy $VERSION" \
+            gh release create "$TAG" "$app" "$app.sig" --verify-tag --title "Diffy $VERSION" \
               --notes "$notes" --prerelease --latest=false
             if ! gh release view channel-prerelease > /dev/null 2>&1; then
               gh release create channel-prerelease --target "$GITHUB_SHA" --title "Pre-release channel" \
@@ -244,6 +265,6 @@ jobs:
             fi
             gh release upload channel-prerelease "$RUNNER_TEMP/latest.json" --clobber
           else
-            gh release create "$TAG" "$app" "$app.sig" "$RUNNER_TEMP/latest.json" --target "$GITHUB_SHA" \
+            gh release create "$TAG" "$app" "$app.sig" "$RUNNER_TEMP/latest.json" --verify-tag \
               --title "Diffy $VERSION" --notes "$notes" --latest
           fi
