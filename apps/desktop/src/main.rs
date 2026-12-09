@@ -25,6 +25,7 @@ mod sessions;
 #[cfg(feature = "remote")]
 mod sync;
 mod tabs;
+mod updates;
 
 /// Turn a launch request into the state to show. It reads the inputs into
 /// snapshots, so the caller can return at once (Q74).
@@ -256,6 +257,10 @@ fn run_app(launch: cli::Launch) {
         // calls that the window may not make: `confirm` then gives a Promise,
         // which is true. So the page must not use them.
         .plugin(tauri_plugin_dialog::init())
+        // Rust checks and installs the updates (Q50). The window has no
+        // updater permission.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .manage(ipc::Open::default())
         .manage(ipc::Repository::default())
         .manage(revisions::RenameJob::default())
@@ -276,6 +281,7 @@ fn run_app(launch: cli::Launch) {
                 *open = start.session;
             }
             set_session_db(app.handle());
+            updates::note_failed_update(app.handle());
             if let Ok(mut repo) = app.state::<ipc::Repository>().0.lock() {
                 *repo = start.repository.map(|mut r| {
                     attach_db(app.handle(), &mut r);
@@ -295,6 +301,9 @@ fn run_app(launch: cli::Launch) {
         })
         .invoke_handler(tauri::generate_handler![
             features::list_app_features,
+            updates::check_for_update,
+            updates::install_update,
+            updates::update_not_installed,
             intraline::intraline_marks,
             live::live_status,
             live::set_live_paused,
