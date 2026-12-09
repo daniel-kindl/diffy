@@ -333,3 +333,98 @@ test("the manifest command writes latest.json, and exits 1 with another public k
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// The "Publish the release" step of release.yml, run under bash with a
+// stand-in gh that logs each call (#523). The step itself never runs in a
+// pull request, so this is its only test before a release.
+function publishStep() {
+  const yml = readFileSync(join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", ".github", "workflows", "release.yml"), "utf8");
+  const start = yml.indexOf("      - name: Publish the release");
+  assert.ok(start >= 0, "release.yml has the publish step");
+  const lines = yml.slice(yml.indexOf("        run: |\n", start) + "        run: |\n".length).split("\n");
+  const body = [];
+  for (const line of lines) {
+    if (line.trim() !== "" && !line.startsWith("          ")) break;
+    body.push(line.slice(10));
+  }
+  return body.join("\n");
+}
+
+function runPublish({ prerelease, channelExists = false, uploadFailures = 0 }) {
+  const dir = mkdtempSync(join(tmpdir(), "diffy-publish-"));
+  try {
+    const version = prerelease ? "0.0.2" : "0.1.0";
+    // gh is a shell function, so the test needs no executable file (a temporary
+    // folder can be mounted noexec).
+    const stub = `gh() {
+  echo "gh $*" >> "$LOG"
+  if [ "$1 $2" = "release view" ]; then [ "$CHANNEL_EXISTS" = 1 ]; return; fi
+  if [ "$1 $2" = "release upload" ]; then
+    local n; n=$(cat "$COUNT" 2>/dev/null || echo 0); echo $((n + 1)) > "$COUNT"
+    [ "$n" -ge "$UPLOAD_FAILURES" ] || { echo "HTTP 502" >&2; return 1; }
+  fi
+}
+`;
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", stub + publishStep()], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        LOG: join(dir, "log"),
+        COUNT: join(dir, "count"),
+        CHANNEL_EXISTS: channelExists ? "1" : "0",
+        UPLOAD_FAILURES: String(uploadFailures),
+        UPLOAD_RETRY_SECONDS: "0",
+        RUNNER_TEMP: "/T",
+        GITHUB_SHA: "abc",
+        VERSION: version,
+        TAG: `v${version}`,
+        PRERELEASE: String(prerelease),
+      },
+    });
+    let log = "";
+    try {
+      log = readFileSync(join(dir, "log"), "utf8");
+    } catch {}
+    return { status: r.status, stdout: r.stdout, calls: log.trim().split("\n").filter(Boolean) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const bashOnly = { skip: process.platform === "win32" ? "the step runs in bash on Linux" : false };
+const uploads = (calls) => calls.filter((c) => c.startsWith("gh release upload channel-prerelease /T/latest.json --clobber"));
+
+test("the publish step creates the channel when it is missing, and uploads latest.json", bashOnly, () => {
+  const r = runPublish({ prerelease: true });
+  assert.equal(r.status, 0);
+  assert.match(r.calls[0], /^gh release create v0\.0\.2 .* --prerelease --latest=false$/);
+  assert.ok(r.calls.some((c) => c.startsWith("gh release create channel-prerelease --target abc")));
+  assert.equal(uploads(r.calls).length, 1);
+});
+
+test("the publish step keeps an existing channel and replaces its latest.json", bashOnly, () => {
+  const r = runPublish({ prerelease: true, channelExists: true });
+  assert.equal(r.status, 0);
+  assert.ok(!r.calls.some((c) => c.startsWith("gh release create channel-prerelease")));
+  assert.equal(uploads(r.calls).length, 1);
+});
+
+test("a stable release is the latest release with its own latest.json, and moves the channel too", bashOnly, () => {
+  const r = runPublish({ prerelease: false, channelExists: true });
+  assert.equal(r.status, 0);
+  assert.match(r.calls[0], /^gh release create v0\.1\.0 .*\/T\/latest\.json --verify-tag .* --latest$/);
+  assert.equal(uploads(r.calls).length, 1);
+});
+
+test("a failed upload of latest.json is tried again", bashOnly, () => {
+  const r = runPublish({ prerelease: true, channelExists: true, uploadFailures: 2 });
+  assert.equal(r.status, 0);
+  assert.equal(uploads(r.calls).length, 3);
+});
+
+test("after the last try, the step fails and names the artifact to upload by hand", bashOnly, () => {
+  const r = runPublish({ prerelease: true, channelExists: true, uploadFailures: 9 });
+  assert.notEqual(r.status, 0);
+  assert.equal(uploads(r.calls).length, 3);
+  assert.match(r.stdout, /::error::.*diffy-release-manifest/);
+});
