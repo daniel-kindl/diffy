@@ -1,0 +1,275 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  buildManifest,
+  compareVersions,
+  parseVersion,
+  readPublicKey,
+  releaseVersion,
+  verifySignature,
+} from "./release.mjs";
+
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const FIXTURES = join(HERE, "fixtures", "release");
+const SCRIPT = join(HERE, "release.mjs");
+
+// A signature of `tauri signer sign --app-version 0.0.1` (Tauri CLI 2.12.6), made
+// with a throwaway key whose private part was deleted.
+const fixture = {
+  data: readFileSync(join(FIXTURES, "Diffy_0.0.1_amd64.AppImage")),
+  signature: readFileSync(join(FIXTURES, "Diffy_0.0.1_amd64.AppImage.sig"), "utf8"),
+  publicKey: readFileSync(join(FIXTURES, "throwaway.pub"), "utf8"),
+};
+
+const b64 = (x) => Buffer.from(x).toString("base64");
+
+/** A minisign key pair in the text form of `tauri signer generate`. */
+function keyPair(keyId = Buffer.from("0123456789abcdef", "hex")) {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const raw = Buffer.from(publicKey.export({ format: "jwk" }).x, "base64url");
+  const line = b64(Buffer.concat([Buffer.from("Ed"), keyId, raw]));
+  const text = `untrusted comment: minisign public key: ${keyId.toString("hex").toUpperCase()}\n${line}\n`;
+  return { privateKey, keyId, publicKey: b64(text) };
+}
+
+/** A signature in the form that Tauri writes: base64 of the minisign text. */
+function signText(pair, data, trustedComment, { prehash = true } = {}) {
+  const message = prehash ? createHash("blake2b512").update(data).digest() : data;
+  const sig = sign(null, message, pair.privateKey);
+  const alg = Buffer.from(prehash ? "ED" : "Ed");
+  const global = sign(null, Buffer.concat([sig, Buffer.from(trustedComment)]), pair.privateKey);
+  const text = [
+    "untrusted comment: signature from tauri secret key",
+    b64(Buffer.concat([alg, pair.keyId, sig])),
+    `trusted comment: ${trustedComment}`,
+    b64(global),
+  ].join("\n");
+  return b64(text + "\n");
+}
+
+const comment = (version, file = "Diffy_0.0.2_amd64.AppImage") =>
+  `timestamp:1796832679\tfile:${file}${version === null ? "" : `\tversion:${version}`}`;
+
+// Versions
+
+test("a version is MAJOR.MINOR.PATCH with an optional pre-release part", () => {
+  assert.deepEqual(parseVersion("1.2.3"), { major: 1, minor: 2, patch: 3, pre: [] });
+  assert.deepEqual(parseVersion("0.1.0-rc.1"), { major: 0, minor: 1, patch: 0, pre: ["rc", "1"] });
+  for (const bad of ["1.2", "v1.2.3", "01.2.3", "1.2.3-", "1.2.3+build", "", "1.2.3-a..b"]) {
+    assert.throws(() => parseVersion(bad), /not a version/, bad);
+  }
+});
+
+test("versions compare by number, and a pre-release is lower than its release", () => {
+  const order = ["0.0.1", "0.0.2", "0.0.10", "0.1.0-alpha", "0.1.0-alpha.1", "0.1.0-alpha.beta", "0.1.0-rc.2", "0.1.0-rc.10", "0.1.0", "1.0.0"];
+  for (let i = 0; i + 1 < order.length; i++) {
+    assert.equal(compareVersions(order[i], order[i + 1]), -1, `${order[i]} < ${order[i + 1]}`);
+    assert.equal(compareVersions(order[i + 1], order[i]), 1, `${order[i + 1]} > ${order[i]}`);
+  }
+  assert.equal(compareVersions("0.1.0", "0.1.0"), 0);
+});
+
+const files = (cargo, tauri, pkg) => ({
+  cargoToml: `[workspace]\nmembers = []\n\n[workspace.package]\nversion = "${cargo}"\nedition = "2024"\n\n[workspace.dependencies]\nserde = { version = "1.0.0" }\n`,
+  tauriConf: JSON.stringify({ productName: "Diffy", version: tauri }),
+  packageJson: JSON.stringify({ name: "diffy-ui", version: pkg }),
+});
+
+test("the release version is the one version of Cargo.toml, tauri.conf.json and package.json", () => {
+  assert.deepEqual(releaseVersion({ ...files("0.0.2", "0.0.2", "0.0.2"), tags: ["v0.0.1", "channel-prerelease"] }), {
+    version: "0.0.2",
+    tag: "v0.0.2",
+    prerelease: true,
+  });
+  assert.throws(
+    () => releaseVersion({ ...files("0.0.2", "0.0.3", "0.0.2"), tags: [] }),
+    /Cargo.toml has 0.0.2, tauri.conf.json has 0.0.3, package.json has 0.0.2/,
+  );
+});
+
+test("a v0.0.x version or a pre-release part is on the pre-release channel, as updates.rs selects it", () => {
+  const channel = (v) => releaseVersion({ ...files(v, v, v), tags: [] }).prerelease;
+  assert.equal(channel("0.0.7"), true);
+  assert.equal(channel("0.1.0-rc.1"), true);
+  assert.equal(channel("0.1.0"), false);
+  assert.equal(channel("1.0.0"), false);
+});
+
+test("version 0.0.0 is a developer build and is refused, unless the dry run allows it", () => {
+  assert.throws(() => releaseVersion({ ...files("0.0.0", "0.0.0", "0.0.0"), tags: [] }), /0\.0\.0 is the developer version/);
+  assert.equal(releaseVersion({ ...files("0.0.0", "0.0.0", "0.0.0"), tags: ["v0.0.1"], allowDev: true }).version, "0.0.0");
+});
+
+test("a version that has a tag, or is not higher than each released version, is refused", () => {
+  assert.throws(() => releaseVersion({ ...files("0.0.2", "0.0.2", "0.0.2"), tags: ["v0.0.2"] }), /tag v0\.0\.2 exists/);
+  assert.throws(
+    () => releaseVersion({ ...files("0.0.2", "0.0.2", "0.0.2"), tags: ["v0.0.1", "v0.0.3"] }),
+    /0\.0\.2 is not higher than v0\.0\.3/,
+  );
+  assert.equal(releaseVersion({ ...files("0.0.2", "0.0.2", "0.0.2"), tags: ["v0.0.1", "channel-prerelease", "vnext"] }).tag, "v0.0.2");
+});
+
+// Signatures
+
+test("the public key is the minisign key in the text of tauri signer generate", () => {
+  const key = readPublicKey(fixture.publicKey);
+  assert.equal(key.keyId.length, 8);
+  assert.equal(key.key.length, 32);
+  assert.throws(() => readPublicKey(""), /public key/);
+  assert.throws(() => readPublicKey(b64("untrusted comment: x\nAAAA\n")), /public key/);
+});
+
+test("a signature of tauri signer sign verifies, and its trusted comment gives the file and the version", () => {
+  const fields = verifySignature({ publicKey: fixture.publicKey, signature: fixture.signature, data: fixture.data });
+  assert.equal(fields.file, "Diffy_0.0.1_amd64.AppImage");
+  assert.equal(fields.version, "0.0.1");
+});
+
+test("a signature without the prehash also verifies", () => {
+  const pair = keyPair();
+  const data = Buffer.from("small");
+  const fields = verifySignature({ publicKey: pair.publicKey, signature: signText(pair, data, comment("0.0.2"), { prehash: false }), data });
+  assert.equal(fields.version, "0.0.2");
+});
+
+test("a changed file, a changed trusted comment or another key fails the verification", () => {
+  const changed = Buffer.from(fixture.data);
+  changed[0] ^= 1;
+  assert.throws(() => verifySignature({ publicKey: fixture.publicKey, signature: fixture.signature, data: changed }), /does not match the file/);
+
+  const text = Buffer.from(fixture.signature, "base64").toString("utf8").replace("version:0.0.1", "version:0.0.9");
+  assert.throws(
+    () => verifySignature({ publicKey: fixture.publicKey, signature: b64(text), data: fixture.data }),
+    /trusted comment is not signed/,
+  );
+
+  const other = keyPair();
+  assert.throws(() => verifySignature({ publicKey: other.publicKey, signature: fixture.signature, data: fixture.data }), /key ID/);
+
+  // Same key ID, other key: the key ID alone does not prove the key.
+  const id = readPublicKey(fixture.publicKey).keyId;
+  const twin = keyPair(id);
+  assert.throws(() => verifySignature({ publicKey: twin.publicKey, signature: fixture.signature, data: fixture.data }), /does not match the file/);
+});
+
+// The manifest
+
+test("the manifest has the version, the date, and the URL and signature of the Linux AppImage", () => {
+  const m = buildManifest({
+    version: "0.0.1",
+    fileName: "Diffy_0.0.1_amd64.AppImage",
+    data: fixture.data,
+    signature: fixture.signature,
+    publicKey: fixture.publicKey,
+    url: "https://github.com/daniel-kindl/diffy/releases/download/v0.0.1/Diffy_0.0.1_amd64.AppImage",
+    notes: "Pre-release v0.0.1.",
+    pubDate: new Date("2026-12-09T10:00:00Z"),
+  });
+  assert.deepEqual(m, {
+    version: "0.0.1",
+    notes: "Pre-release v0.0.1.",
+    pub_date: "2026-12-09T10:00:00.000Z",
+    platforms: {
+      "linux-x86_64": {
+        signature: fixture.signature.trim(),
+        url: "https://github.com/daniel-kindl/diffy/releases/download/v0.0.1/Diffy_0.0.1_amd64.AppImage",
+      },
+    },
+  });
+});
+
+test("the manifest is refused when the signed version or file is not the release, or the version is missing (Q73)", () => {
+  const pair = keyPair();
+  const data = Buffer.from("app");
+  const base = { fileName: "Diffy_0.0.2_amd64.AppImage", data, publicKey: pair.publicKey, url: "https://example.invalid/a", notes: "", pubDate: new Date(0) };
+  assert.throws(() => buildManifest({ ...base, version: "0.0.2", signature: signText(pair, data, comment("0.0.1")) }), /signed for version 0\.0\.1, not 0\.0\.2/);
+  assert.throws(() => buildManifest({ ...base, version: "0.0.2", signature: signText(pair, data, comment(null)) }), /has no signed version/);
+  assert.throws(
+    () => buildManifest({ ...base, version: "0.0.2", signature: signText(pair, data, comment("0.0.2", "other.AppImage")) }),
+    /signed for the file other\.AppImage/,
+  );
+  assert.equal(buildManifest({ ...base, version: "0.0.2", signature: signText(pair, data, comment("0.0.2")) }).version, "0.0.2");
+});
+
+// The command
+
+function run(...args) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+}
+
+test("the version command prints the outputs for the workflow, and exits 1 on a refused version", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-"));
+  try {
+    const write = (v) => {
+      const f = files(v, v, v);
+      writeFileSync(join(dir, "Cargo.toml"), f.cargoToml);
+      writeFileSync(join(dir, "tauri.conf.json"), f.tauriConf);
+      writeFileSync(join(dir, "package.json"), f.packageJson);
+    };
+    writeFileSync(join(dir, "tags"), "v0.0.1\nchannel-prerelease\n");
+    const args = ["version", "--cargo", join(dir, "Cargo.toml"), "--tauri", join(dir, "tauri.conf.json"), "--package", join(dir, "package.json"), "--tags", join(dir, "tags")];
+
+    write("0.0.2");
+    let r = run(...args);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "version=0.0.2\ntag=v0.0.2\nprerelease=true\n");
+
+    write("0.0.0");
+    r = run(...args);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /0\.0\.0 is the developer version/);
+    assert.equal(run(...args, "--allow-dev").status, 0);
+
+    r = run("version");
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /usage/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the manifest command writes latest.json, and exits 1 with another public key", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-"));
+  try {
+    const out = join(dir, "latest.json");
+    const conf = (key) => {
+      writeFileSync(join(dir, "tauri.conf.json"), JSON.stringify({ plugins: { updater: { pubkey: key } } }));
+      return join(dir, "tauri.conf.json");
+    };
+    const args = (config) => [
+      "manifest",
+      "--version", "0.0.1",
+      "--file", join(FIXTURES, "Diffy_0.0.1_amd64.AppImage"),
+      "--sig", join(FIXTURES, "Diffy_0.0.1_amd64.AppImage.sig"),
+      "--config", config,
+      "--url", "https://example.invalid/Diffy_0.0.1_amd64.AppImage",
+      "--notes", "Pre-release v0.0.1.",
+      "--out", out,
+    ];
+
+    let r = run(...args(conf(fixture.publicKey.trim())));
+    assert.equal(r.status, 0, r.stderr);
+    const m = JSON.parse(readFileSync(out, "utf8"));
+    assert.equal(m.version, "0.0.1");
+    assert.equal(m.platforms["linux-x86_64"].signature, fixture.signature.trim());
+    assert.ok(!Number.isNaN(Date.parse(m.pub_date)));
+
+    rmSync(out);
+    r = run(...args(conf(keyPair().publicKey)));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /key ID/);
+    assert.throws(() => readFileSync(out), /ENOENT/, "no manifest on a failure");
+
+    r = run(...args(conf("")));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /public key/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
