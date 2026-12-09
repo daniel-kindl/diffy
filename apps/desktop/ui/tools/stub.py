@@ -28,6 +28,10 @@ def make_stub(theme=""):
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
     // The remote review is built, unless the address has ?local-only (Q96).
     list_app_features: { remote: !location.search.includes('local-only') },
+    // The update check (spec section 17). ?update shows an available update.
+    update_not_installed: null,
+    check_for_update: location.search.includes('update') ? { state: 'available', version: '0.0.3' } : { state: 'current' },
+    install_update: null,
     save_profile: null,
     list_instances: [
       { url: 'https://onedev.example', provider: 'onedev', version: '17.2.4', user: 'ada', signed_in: true, plain_http: false, old_version: false },

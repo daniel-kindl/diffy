@@ -1,0 +1,84 @@
+name: nsis
+
+# Builds the Windows x64 NSIS installer of the app (spec section 17, Q18) on a
+# push to main, by hand, or in a pull request that changes this file. It keeps
+# the installer as an artifact for 7 days, so the owner can test it on Windows.
+# It does not tag, release, publish or sign: no Authenticode (Q6) and no update
+# artifacts. The Tauri configuration has the bundle turned off, so the build
+# turns on the NSIS target for this run only.
+
+on:
+  # A pull request builds it only when it changes this workflow, as appimage.yml.
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/nsis.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/nsis.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nsis-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  nsis:
+    name: nsis (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Install the UI dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci
+
+      # The UI is built in its own step, so the build step clears the
+      # beforeBuildCommand and the page is not built twice.
+      - name: Build the UI
+        working-directory: apps/desktop/ui
+        run: npm run build
+
+      # The bundler downloads NSIS and its Tauri plugin and checks each one
+      # against a SHA-1 that is fixed in the bundler (tauri-bundler,
+      # src/bundle/windows/nsis/mod.rs). The installer is per user, the NSIS
+      # default, so it needs no administrator (map line 102).
+      - name: Build the NSIS installer
+        working-directory: apps/desktop
+        run: ui/node_modules/.bin/tauri build --bundles nsis --config '{"bundle":{"active":true,"targets":["nsis"]},"build":{"beforeBuildCommand":""}}'
+
+      - name: List the installer
+        run: ls -l target/release/bundle/nsis/
+
+      - name: Keep the installer as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diffy-nsis
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7

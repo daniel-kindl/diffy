@@ -21,8 +21,8 @@ These are known and accepted for v0.1.
 
 - **SmartScreen (Q6).** The Windows packages are not signed with Authenticode. Windows SmartScreen shows a warning when you run them. The owner decided not to apply for or pay for a certificate.
 - **Cancel time for a large file (Q66).** A cancel can take up to 450 ms when the open file is 50 MB or more. The target of 250 ms holds for each other cancel.
-- **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry. This applies once the updater exists, and it does not exist yet.
-- The Linux AppImage is not signed and has no updater.
+- **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
+- The Linux AppImage is not signed. It updates itself from v0.0.2 (Q36): install v0.0.1 by hand.
 - Two folders are not compared yet: the command line accepts them and the window opens empty.
 - Nobody has run the app on Windows, and nobody has checked it with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
 
