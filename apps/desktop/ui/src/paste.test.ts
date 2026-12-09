@@ -364,6 +364,7 @@ describe("cancel of a file open (#509)", () => {
     file(1).click();
     await slow.finish("old.rs");
     const reads = invoke.mock.calls.filter(([name]) => name === "current_comparison").length;
+    const drawn = render.mock.calls.length;
     await next.refuse("the file is gone");
     await vi.waitFor(() =>
       expect(invoke.mock.calls.filter(([name]) => name === "current_comparison").length).toBe(
@@ -372,6 +373,26 @@ describe("cancel of a file open (#509)", () => {
     );
     await vi.waitFor(() => expect(element("status").textContent).toContain("the file is gone"));
     expect(element("selected").textContent).toBe("Select a file.");
+    // What Rust holds now is drawn, under the error.
+    await vi.waitFor(() => expect(render.mock.calls.length).toBeGreaterThan(drawn));
+  });
+
+  it("ends the comparing state once after a replace (#518)", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    const next = deferOpen("next.rs");
+    file(1).click();
+    await slow.finish("old.rs");
+    await next.finish("next.rs");
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: next.rs"));
+    // A later change starts and ends the comparing state once. If the replace
+    // had started it twice, the status would stay "Comparing…" after it.
+    const finishSwap = deferComparison("swap_sides");
+    element("swap").click();
+    await finishSwap("swapped");
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(element("status").textContent).not.toBe("Comparing…");
+    expect(element("status").textContent).toContain("swapped");
   });
 
   it("turns the file rows off while a forwarded input waits", async () => {
