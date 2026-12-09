@@ -1,8 +1,8 @@
 //! In-app updates with the Tauri updater (spec section 17).
 //!
-//! - The updater checks the minisign signature with [`PUBLIC_KEY`] before it
-//!   writes a file (Q9, Q50). `tauri.conf.json` turns on `requireSignedVersion`
-//!   (Q73).
+//! - The updater checks the minisign signature with the public key of
+//!   `tauri.conf.json` (`plugins.updater.pubkey`) before it writes a file (Q9,
+//!   Q50). The same file turns on `requireSignedVersion` (Q73).
 //! - Rust selects the channel and its endpoint (Q50, Q72). The page cannot
 //!   select an endpoint.
 //! - Before an install, Diffy stores the target version. At the next start, an
@@ -15,13 +15,6 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::UpdaterExt;
-
-/// The minisign public key of the updater (Q9, Q36, Q52), as `tauri signer
-/// generate` writes it. The owner makes the key pair and puts the public key
-/// here before the v0.0.1 build. The private key is only in the `release`
-/// environment and an offline backup. While this is empty, the build does not
-/// check for updates.
-pub const PUBLIC_KEY: &str = "";
 
 /// The fixed tag of the GitHub pre-release that holds the `latest.json` of the
 /// pre-release channel (Q72).
@@ -143,16 +136,10 @@ impl Updates {
         self.not_installed.lock().ok().and_then(|s| s.clone())
     }
 
-    /// Check `url` with `public_key`, and keep a newer version for the install.
-    async fn check<R: Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        public_key: &str,
-        url: tauri::Url,
-    ) -> CheckResult {
+    /// Check `url`, and keep a newer version for the install.
+    async fn check<R: Runtime>(&self, app: &AppHandle<R>, url: tauri::Url) -> CheckResult {
         let built = app
             .updater_builder()
-            .pubkey(public_key)
             .timeout(CHECK_TIMEOUT)
             .endpoints(vec![url])
             .and_then(|b| b.build());
@@ -191,6 +178,21 @@ impl Updates {
     }
 }
 
+/// The minisign public key of the updater (Q9, Q36, Q52), from
+/// `plugins.updater.pubkey` of `tauri.conf.json`. The owner makes the key pair
+/// and puts the public key there before the v0.0.1 build: `tauri build` reads it
+/// there too. The private key is only in the `release` environment and an
+/// offline backup. While it is empty, the build does not check for updates.
+fn configured_key(plugins: &tauri::utils::config::PluginConfig) -> String {
+    plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|k| k.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
 fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_data_dir().ok()
 }
@@ -219,11 +221,12 @@ pub async fn check_for_update(
     app: AppHandle,
     updates: tauri::State<'_, Updates>,
 ) -> Result<CheckResult, String> {
-    match check_channel(&app.package_info().version, PUBLIC_KEY, self_updating()) {
+    let key = configured_key(&app.config().plugins);
+    match check_channel(&app.package_info().version, &key, self_updating()) {
         Err(reason) => Ok(CheckResult::Disabled {
             reason: reason.to_string(),
         }),
-        Ok(channel) => Ok(updates.check(&app, PUBLIC_KEY, endpoint(channel)).await),
+        Ok(channel) => Ok(updates.check(&app, endpoint(channel)).await),
     }
 }
 
@@ -314,17 +317,40 @@ mod tests {
         );
     }
 
+    fn conf() -> serde_json::Value {
+        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap()
+    }
+
     #[test]
     fn the_key_is_empty_or_a_minisign_public_key() {
         use base64::Engine;
-        if PUBLIC_KEY.is_empty() {
+        let key = conf()["plugins"]["updater"]["pubkey"]
+            .as_str()
+            .expect("the updater config has a pubkey")
+            .to_string();
+        if key.is_empty() {
             return;
         }
         let decoded = base64::engine::general_purpose::STANDARD
-            .decode(PUBLIC_KEY)
+            .decode(&key)
             .expect("the key is the base64 text of `tauri signer generate`");
         let text = String::from_utf8(decoded).unwrap();
         assert!(text.starts_with("untrusted comment: minisign public key"));
+    }
+
+    #[test]
+    fn the_key_is_read_from_the_updater_config() {
+        let mut plugins = tauri::utils::config::PluginConfig::default();
+        assert_eq!(configured_key(&plugins), "");
+        plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({ "pubkey": "a-key", "endpoints": [] }),
+        );
+        assert_eq!(configured_key(&plugins), "a-key");
+        plugins
+            .0
+            .insert("updater".into(), serde_json::json!({ "pubkey": 1 }));
+        assert_eq!(configured_key(&plugins), "");
     }
 
     #[test]
@@ -414,7 +440,7 @@ mod tests {
         // Port 9 on the loopback address: nothing answers, and nothing leaves
         // the machine.
         let url = tauri::Url::parse("https://127.0.0.1:9/latest.json").unwrap();
-        let result = tauri::async_runtime::block_on(updates.check(app.handle(), "k", url));
+        let result = tauri::async_runtime::block_on(updates.check(app.handle(), url));
         assert!(matches!(result, CheckResult::Failed { .. }), "{result:?}");
         assert!(updates.take_found().is_err());
     }
