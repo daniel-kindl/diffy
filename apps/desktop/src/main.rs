@@ -84,7 +84,8 @@ struct StartEnv {
     owd: Option<std::ffi::OsString>,
     /// True inside an AppImage (`APPIMAGE` is set).
     appimage: bool,
-    /// `PWD` of the shell that started the process.
+    /// `PWD`. In an AppImage, the bash `AppRun` sets it to the folder that it
+    /// started in, before the binary `AppRun` moves to `usr`.
     pwd: Option<std::ffi::OsString>,
 }
 
@@ -103,7 +104,8 @@ impl StartEnv {
 /// `AppRun` calls `chdir`), and WebKit finds its helper process by a path
 /// relative to that folder, so the process keeps it (Q75). The folder the
 /// person started in is `OWD` after a FUSE start. With extract-and-run there
-/// is no `OWD` (#521), but `chdir` leaves the `PWD` of the shell as it was.
+/// is no `OWD` (#521). But the bash `AppRun` sets `PWD` to the folder it
+/// started in, and the `chdir` of the binary `AppRun` leaves `PWD` as it was.
 fn start_folder(env: StartEnv, current: std::path::PathBuf) -> (std::path::PathBuf, bool) {
     if let Some(owd) = env.owd {
         return (owd.into(), true);
