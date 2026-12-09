@@ -105,6 +105,7 @@ import {
 } from "./publish";
 import { overviewText, type Overview } from "./overview";
 import { readFeatures, shownRemoteEntries } from "./features";
+import { INSTALLING, installFailedText, readCheck, updateView, type UpdateView } from "./updates";
 import { describeReviewFinding } from "./findingText";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
@@ -2772,6 +2773,59 @@ invoke<unknown>("list_app_features")
     for (const id of shownRemoteEntries(readFeatures(answer))) {
       document.getElementById(id)?.removeAttribute("hidden");
     }
+  });
+
+// ---- Updates (spec section 17) ----
+// Rust selects the channel, checks the signature and installs (Q50). The page
+// checks once at start and says something only when there is an update. The
+// user starts the install with the button.
+const updateStatus = document.getElementById("update-status");
+const updateCheck = document.getElementById("update-check") as HTMLButtonElement | null;
+const updateInstall = document.getElementById("update-install") as HTMLButtonElement | null;
+let updateNotInstalled: string | undefined;
+
+function showUpdate(view: UpdateView): void {
+  if (updateStatus) updateStatus.textContent = view.text;
+  if (updateInstall) updateInstall.hidden = !view.canInstall;
+}
+
+function checkForUpdate(manual: boolean): Promise<void> {
+  if (updateCheck) updateCheck.disabled = true;
+  if (manual && updateStatus) updateStatus.textContent = "Checking for updates.";
+  return invoke<unknown>("check_for_update")
+    .catch((e: unknown) => ({ state: "failed", message: String(e) }))
+    .then((answer) => {
+      showUpdate(updateView(readCheck(answer), manual, updateNotInstalled));
+      if (manual) updateNotInstalled = undefined;
+    })
+    .finally(() => {
+      if (updateCheck) updateCheck.disabled = false;
+    });
+}
+
+updateCheck?.addEventListener("click", () => {
+  void checkForUpdate(true);
+});
+
+updateInstall?.addEventListener("click", () => {
+  if (updateInstall) updateInstall.disabled = true;
+  if (updateCheck) updateCheck.disabled = true;
+  if (updateStatus) updateStatus.textContent = INSTALLING;
+  invoke("install_update")
+    .catch((e: unknown) => {
+      showUpdate({ text: installFailedText(String(e)), canInstall: false });
+    })
+    .finally(() => {
+      if (updateInstall) updateInstall.disabled = false;
+      if (updateCheck) updateCheck.disabled = false;
+    });
+});
+
+invoke<unknown>("update_not_installed")
+  .catch(() => null)
+  .then((target) => {
+    if (typeof target === "string") updateNotInstalled = target;
+    return checkForUpdate(false);
   });
 
 // ---- Publish findings to the pull request that is open (O-04) ----

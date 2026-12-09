@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01). A default build does not contain it. The signed packages and the updater are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01). A default build does not contain it. The updater is built, but it has no key yet, so no build checks for updates. The signed packages and the release workflow are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -60,7 +60,7 @@ In the file list, open **Compare revisions**, type a base and a head, and select
 
 ### View options
 
-The bar shows the frequent actions: **Open files**, **Paste text**, **Swap sides**, the view and the context. The other settings are behind three buttons at the end of the bar: **Options** (whitespace, CR, blank lines, changes in a line, context lines and the encoding of each side), **Sessions** and **Profile**. A button opens its panel with a click, Enter or Space. Escape or a click outside closes it. The status bar at the bottom shows the two sources, the live status and the session messages.
+The bar shows the frequent actions: **Open files**, **Paste text**, **Swap sides**, the view and the context. The other settings are behind three buttons at the end of the bar: **Options** (whitespace, CR, blank lines, changes in a line, context lines, the encoding of each side and **Check for updates**), **Sessions** and **Profile**. A button opens its panel with a click, Enter or Space. Escape or a click outside closes it. The status bar at the bottom shows the two sources, the live status, the session messages and the update messages.
 
 These settings change what the view shows. They never change the canonical diff, the anchors of a finding or a publication.
 
@@ -70,6 +70,10 @@ These settings change what the view shows. They never change the canonical diff,
 - **Context**: collapse the unchanged lines or show all. **Context lines** sets how many unchanged lines stay around a change (0 to 50, 3 by default).
 - **Profile**: save the settings under a name, apply them later and delete them. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
 - **Save session**: keep a comparison of two files, or a changed file of a repository with its review, and restore, rename or delete it later. A comparison of pasted text cannot be saved yet.
+
+### Updates
+
+Diffy checks for a newer version once at start, and again when you select **Options** > **Check for updates**. The check at start says something only when there is a newer version. Diffy never installs an update without your OK: select **Install and restart** in the status bar. Diffy downloads the update, checks its signature and the version that the signature names, and only then installs it (map decisions Q9, Q50 and Q73). On Linux, only the AppImage updates itself. A v0.0.x build uses the pre-release channel, and a release uses the stable channel (Q36, Q72). If an update did not install, Diffy says so at the next start (Q77).
 
 ### Files that Git filters, and submodules
 
@@ -179,7 +183,7 @@ Limits of the remote review:
 
   A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. The test has not been run with the app itself. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. That has not been tried.
 - **Open files** has tests for what happens after the files are chosen, but nobody has used the real file dialog in the app window yet. That means the GTK dialog in the AppImage and the dialog on Windows. A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
-- The AppImage is about 113 MB and is not signed. It has no updater and no release channel yet.
+- The AppImage is about 113 MB and is not signed. The updater has no key yet, and there is no release on a channel yet, so the app does not check for updates.
 - The window has been built and started on Linux only. The Windows build compiles and its tests run in CI, and nobody has run the app there. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
 - The live status still reads "Live" while a comparison of two revisions is shown, though the two commits do not change.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.

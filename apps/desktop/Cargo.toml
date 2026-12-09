@@ -22,6 +22,8 @@ serde_json = "1.0.154"
 encoding_rs = "0.8.44"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-dialog = "2.8.4"
+tauri-plugin-updater = "2.14.1"
+semver = "1.0.28"
 rusqlite = "0.43"
 
 [features]
@@ -32,6 +34,7 @@ remote = ["dep:diffy-providers", "dep:diffy-remote"]
 [dev-dependencies]
 tempfile = "3.27.0"
 keyring-core = "1.1.0"
+base64 = "0.23.1"
 # The mock runtime runs the watcher thread in a test without a window.
 tauri = { version = "2.12.7", features = ["test"] }
 
