@@ -104,7 +104,7 @@ Two runs of the same code on the reference host differed by 4.3 percent at most 
 
 ## Known limitation
 
-The owner accepts a cancel time of up to 450 ms for a file of 50 MB or more (Q66). The release notes list it as a known limitation. The canonical diff of the 50 MB file with 1,000 changes takes about 0.8 s (the table above). A 50 MB pair with a change in every 20 lines takes about 31 s (issue 475). The 250 ms target stays for each other cancel. The app has no cancel for the open of a file: the file buttons stay off until the open ends, which is about 32 s for that pair (the table above). Issue 153 tracks the decision.
+The app has no cancel for the open of a file yet. The owner decided on 2026-12-09 to say so in the release notes and to build the cancel for v0.1.0 (issue 509). Q66 accepted a cancel time of up to 450 ms for a file of 50 MB or more. The canonical diff of the 50 MB file with 1,000 changes takes about 0.8 s (the table above). A 50 MB pair with a change in every 20 lines takes about 31 s (issue 475). The 250 ms target stays for each other cancel. Today the file buttons stay off until the open ends, which is about 32 s for that pair (the table above).
 
 ## Not measured yet
 
