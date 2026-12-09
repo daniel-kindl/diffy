@@ -96,7 +96,7 @@ Before issue 469 was fixed, a start was slow in a repository with 24,000 small u
 
 ## CI comparison
 
-The workflow `.github/workflows/bench.yml` runs the canonical benchmark on a pull request that changes the diff crates, `Cargo.lock` or the comparison. It builds the base and the head on the same runner and runs them in turns: base, head, base, head. `scripts/local/bench-compare.mjs` compares the best median of each case. A case that is more than 25 percent and more than 2 ms slower than the base fails the job, and so does a case that the head lost. The job summary has the table. The runner is shared, so the job shows relative changes only (Q38, Q56). Check a regression on the reference host before you act on it. The job is not a required check.
+The workflow `.github/workflows/bench.yml` runs the canonical benchmark on a pull request that changes the diff crates, the root `Cargo.toml`, `Cargo.lock` or the comparison script. It builds the base and the head on the same runner and runs them in turns: base, head, base, head. `scripts/local/bench-compare.mjs` compares the best median of each case. A case that is more than 25 percent and more than 2 ms slower than the base fails the job, and so does a case that the head lost. The job summary has the table. The runner is shared, so the job shows relative changes only (Q38, Q56). Check a regression on the reference host before you act on it. The job is not a required check.
 
 Two runs of the same code on the reference host differed by 4.3 percent at most (the 1 MB case, 0.1 ms). Each run takes about 15 s.
 

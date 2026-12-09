@@ -1,5 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { compare, markdown, parseRun } from "./bench-compare.mjs";
 
 function line(name, median) {
@@ -75,4 +80,35 @@ test("the summary is a Markdown table with the outcome", () => {
   const ok = compare([parseRun(line("a", 100))], [parseRun(line("a", 100))]);
   assert.match(markdown(ok), /No case is more than 25 percent and 2 ms slower/);
   assert.match(markdown(ok), /\| a \| 100\.0 \| 100\.0 \| \+0\.0% \| ok \|/);
+});
+
+test("the command fails the job on a regression and passes when no case is slower", () => {
+  const script = fileURLToPath(new URL("./bench-compare.mjs", import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), "bench-compare-"));
+  try {
+    const file = (name, text) => {
+      const path = join(dir, name);
+      writeFileSync(path, text);
+      return path;
+    };
+    const base = file("base.txt", line("a", 100));
+    const same = file("same.txt", line("a", 101));
+    const slow = file("slow.txt", line("a", 200));
+    const empty = file("empty.txt", "no case here\n");
+    const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+
+    const ok = run("--base", base, "--head", same);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /\| a \|/);
+
+    const regression = run("--base", base, "--head", slow);
+    assert.equal(regression.status, 1);
+    assert.match(regression.stdout, /regression/);
+
+    assert.equal(run("--head", slow).status, 1, "usage");
+    assert.equal(run("--base", join(dir, "missing.txt"), "--head", slow).status, 1, "missing file");
+    assert.equal(run("--base", base, "--head", empty).status, 1, "side with no case");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
