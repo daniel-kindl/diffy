@@ -120,7 +120,11 @@ beforeEach(async () => {
     addEventListener: vi.fn(),
     getElementById: (id: string) => elements.get(id),
     querySelectorAll: (query: string) =>
-      query === "select[data-side]" ? [element("enc-left")] : [],
+      query === "select[data-side]"
+        ? [element("enc-left")]
+        : query === "#files button[data-path]"
+          ? element("files").children.map((row) => row.children[0])
+          : [],
     createElement: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn() },
   });
@@ -262,6 +266,170 @@ function forwardComparison() {
   if (!callback) throw Error("missing forward event listener");
   callback();
 }
+
+/** Hold the open of one repository file until the test finishes or fails it. */
+function deferOpen(path: string) {
+  const baseline = invoke.getMockImplementation();
+  let finish: (value: ReturnType<typeof comparison>) => void = () => {};
+  let refuse: (error: Error) => void = () => {};
+  const pending = new Promise<ReturnType<typeof comparison>>((resolve, reject) => {
+    finish = resolve;
+    refuse = reject;
+  });
+  invoke.mockImplementation((name, ...args) =>
+    name === "open_repository_file" && (args[0] as { path: string }).path === path
+      ? pending
+      : baseline?.(name, ...args),
+  );
+  return {
+    finish: async (label: string) => {
+      finish(comparison(label));
+      await pending.catch(() => undefined);
+    },
+    refuse: async (message: string) => {
+      refuse(Error(message));
+      await pending.catch(() => undefined);
+    },
+  };
+}
+
+describe("cancel of a file open (#509)", () => {
+  it("opens a file selected while another file opens, and drops the late result", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    expect(invoke).toHaveBeenCalledWith("open_repository_file", { path: "old.rs" });
+    expect(file(1).disabled).toBe(false);
+
+    file(1).click();
+    expect(invoke).toHaveBeenCalledWith("open_repository_file", { path: "next.rs" });
+    await vi.waitFor(() => expect(element("status").textContent).toContain("next.rs"));
+    expect(element("selected").textContent).toBe("Selected: next.rs");
+
+    await slow.finish("old.rs");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(element("status").textContent).toContain("next.rs");
+    expect(element("status").textContent).not.toContain("old.rs");
+    expect(element("selected").textContent).toBe("Selected: next.rs");
+    expect(element("paste-open").disabled).toBe(false);
+  });
+
+  it("does not report the refusal of an open that a later file replaced", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    file(1).click();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("next.rs"));
+
+    await slow.refuse("another comparison opened meanwhile");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(element("status").textContent).not.toContain("could not load");
+    expect(element("status").textContent).toContain("next.rs");
+  });
+
+  it("ignores a second select of the file that opens", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    file(0).click();
+    const opens = invoke.mock.calls.filter(([name]) => name === "open_repository_file");
+    expect(opens).toHaveLength(1);
+    await slow.finish("old.rs");
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
+  });
+
+  it("clears the selection while a file opens", async () => {
+    file(1).click();
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: next.rs"));
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    expect(element("selected").textContent).toBe("Select a file.");
+    await slow.finish("old.rs");
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
+  });
+
+  it("takes no select of a file while a forwarded input waits", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    forwardComparison();
+    const before = invoke.mock.calls.filter(([name]) => name === "open_repository_file").length;
+    file(1).click();
+    const after = invoke.mock.calls.filter(([name]) => name === "open_repository_file").length;
+    expect(after).toBe(before);
+    await slow.finish("old.rs");
+    await vi.waitFor(() => expect(element("status").textContent).toContain("initial"));
+  });
+
+  it("reads the comparison again when the newest open fails after a replace", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    const next = deferOpen("next.rs");
+    file(1).click();
+    await slow.finish("old.rs");
+    const reads = invoke.mock.calls.filter(([name]) => name === "current_comparison").length;
+    await next.refuse("the file is gone");
+    await vi.waitFor(() =>
+      expect(invoke.mock.calls.filter(([name]) => name === "current_comparison").length).toBe(
+        reads + 1,
+      ),
+    );
+    await vi.waitFor(() => expect(element("status").textContent).toContain("the file is gone"));
+    expect(element("selected").textContent).toBe("Select a file.");
+  });
+
+  it("turns the file rows off while a forwarded input waits", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    expect(file(1).disabled).toBe(false);
+    forwardComparison();
+    expect(file(1).disabled).toBe(true);
+    await slow.finish("old.rs");
+    await vi.waitFor(() => expect(file(1).disabled).toBe(false));
+  });
+
+  it("shows the error of a failed newest open at once", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    const next = deferOpen("next.rs");
+    file(1).click();
+    await slow.finish("old.rs");
+    const read = deferComparison("current_comparison");
+    await next.refuse("the file is gone");
+    await vi.waitFor(() => expect(element("status").textContent).toContain("the file is gone"));
+    await read("initial");
+    await vi.waitFor(() => expect(element("status").textContent).toContain("the file is gone"));
+  });
+
+  it("opens files one after another", async () => {
+    const first = deferOpen("old.rs");
+    file(0).click();
+    await first.finish("old.rs");
+    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
+    const second = deferOpen("next.rs");
+    file(1).click();
+    expect(element("paste-open").disabled).toBe(true);
+    expect(element("selected").textContent).toBe("Select a file.");
+    await second.finish("next.rs");
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: next.rs"));
+    expect(element("paste-open").disabled).toBe(false);
+    file(0).click();
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
+  });
+
+  it("keeps the other controls off until the last open ends", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    expect(element("paste-open").disabled).toBe(true);
+    expect(element("swap").disabled).toBe(true);
+
+    const next = deferOpen("next.rs");
+    file(1).click();
+    await slow.finish("old.rs");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(element("paste-open").disabled).toBe(true);
+
+    await next.finish("next.rs");
+    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
+    expect(element("swap").disabled).toBe(false);
+  });
+});
 
 describe("comparison ordering", () => {
   it("waits for the swap reply before opening a different repo file", async () => {

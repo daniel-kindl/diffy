@@ -20,7 +20,7 @@ v0.1 is local only (map decision Q96). It has no GitHub or OneDev features: no s
 These are known and accepted for v0.1.
 
 - **SmartScreen (Q6).** The Windows packages are not signed with Authenticode. Windows SmartScreen shows a warning when you run them. The owner decided not to apply for or pay for a certificate.
-- **No cancel while a large file opens (Q66).** While a file opens, you cannot select another file. A 50 MB file with many changes takes about 30 s to open on the reference host. A later version adds a cancel (#509).
+- **A replaced open still uses the CPU (Q66, Q92).** While a file opens, you can select another file, and Diffy shows it at once. The work of the first open is not stopped partway: a 50 MB file with many changes keeps one CPU core busy for about 30 s on the reference host, and Diffy then drops its result. At most two opens compute at once. If you select a third file while two large files still compute, Diffy shows "Comparing…" until one of them ends.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
 - Two folders are not compared yet: the command line accepts them and the window opens empty.

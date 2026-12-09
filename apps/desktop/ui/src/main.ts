@@ -570,7 +570,7 @@ function updateComparisonControls(): void {
   }
   updateReviewControls();
   for (const button of document.querySelectorAll<HTMLButtonElement>("#files button[data-path]")) {
-    button.disabled = comparisonChangePending;
+    button.disabled = fileRowsOff();
   }
   for (const select of encodingSelectors) {
     const side = last?.sides[select.dataset["side"] === "left" ? 0 : 1];
@@ -602,6 +602,7 @@ function endComparing(): void {
 function refreshComparison(): void {
   if (comparisonChangePending) {
     refreshAfterChange = true;
+    updateComparisonControls();
     return;
   }
   const revision = ++readRevision;
@@ -626,6 +627,83 @@ function changeComparison<T>(
   complete: () => void = () => {},
 ): void {
   if (comparisonChangePending) return;
+  beginComparisonChange();
+  change()
+    .then(accept)
+    .catch(reject)
+    .finally(() => {
+      endComparing();
+      endComparisonChange();
+      complete();
+    });
+}
+
+// The token of the newest open of a repository file, or 0 when none runs.
+// While a file opens, the person can select another file (#509): the new open
+// replaces the old one. Rust stores only the newest open, and the page drops
+// the reply of each older one, so only the newest open ends the change.
+let fileOpen = 0;
+let fileOpenTokens = 0;
+let fileOpenPath = "";
+// True when an open of the running chain replaced another open. Then an older
+// open may have stored its file in Rust before the newer select came.
+let fileOpenReplaced = false;
+
+/** The file rows are off during each change of the comparison, except a file
+ * open, which a new select replaces. A forwarded input that waits for the end
+ * of the open turns them off too, because it replaces the comparison. */
+function fileRowsOff(): boolean {
+  return comparisonChangePending && (fileOpen === 0 || refreshAfterChange);
+}
+
+function openRepositoryFile(path: string): void {
+  if (fileRowsOff()) return;
+  // A second select of the file that opens does not start the same work again.
+  if (fileOpen !== 0 && path === fileOpenPath) return;
+  const token = ++fileOpenTokens;
+  fileOpenPath = path;
+  fileOpenReplaced = fileOpen !== 0;
+  selectFile(undefined);
+  if (fileOpen === 0) beginComparisonChange();
+  fileOpen = token;
+  updateComparisonControls();
+  let failed: unknown;
+  let hasFailed = false;
+  invoke<Comparison | null>("open_repository_file", { path })
+    .then((c) => {
+      if (fileOpen !== token || !c || refreshAfterChange) return;
+      show(c);
+      selectFile(path);
+    })
+    .catch((e: unknown) => {
+      failed = e;
+      hasFailed = true;
+    })
+    .finally(() => {
+      if (fileOpen !== token) return;
+      fileOpen = 0;
+      const readAgain = hasFailed && fileOpenReplaced && !refreshAfterChange;
+      endComparing();
+      endComparisonChange();
+      if (!hasFailed) return;
+      fail(failed);
+      if (!readAgain) return;
+      // Show what Rust holds now, and the error again over it.
+      const revision = ++readRevision;
+      load()
+        .then((c) => {
+          if (revision === readRevision) show(c);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (revision === readRevision) fail(failed);
+        });
+    });
+}
+
+/** Start a change of the comparison: the controls that write go off until
+ * `endComparisonChange`. */
+function beginComparisonChange(): void {
   comparisonChangePending = true;
   // Any change of the comparison ends the pull request view: its own success
   // handler sets it again. Rust refuses a publish for a comparison that is not
@@ -636,14 +714,6 @@ function changeComparison<T>(
   readRevision++;
   updateComparisonControls();
   startComparing();
-  change()
-    .then(accept)
-    .catch(reject)
-    .finally(() => {
-      endComparing();
-      endComparisonChange();
-      complete();
-    });
 }
 
 /** End a change that set `comparisonChangePending`. A new input or a live
@@ -814,19 +884,8 @@ function fileButton(f: FileEntry, name: string): HTMLButtonElement {
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
   button.title = f.path;
-  button.disabled = comparisonChangePending;
-  button.addEventListener("click", () => {
-    if (comparisonChangePending) return;
-    selectFile(undefined);
-    changeComparison(
-      () => invoke<Comparison | null>("open_repository_file", { path: f.path }),
-      (c) => {
-        if (!c || refreshAfterChange) return;
-        show(c);
-        selectFile(f.path);
-      },
-    );
-  });
+  button.disabled = fileRowsOff();
+  button.addEventListener("click", () => openRepositoryFile(f.path));
   return button;
 }
 

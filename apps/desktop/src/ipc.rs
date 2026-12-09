@@ -421,6 +421,73 @@ pub enum Side {
 #[derive(Default)]
 pub struct Open(pub Mutex<Option<Session>>);
 
+/// The count of the opens of a repository file. A file that the person selects
+/// while another file opens replaces that open (#509): the older open still
+/// computes to its end, because a canonical diff is not stopped partway (Q92),
+/// but it stores nothing. At most `FILE_OPEN_PLACES` opens compute at once
+/// (bounded concurrency, spec section "Large input strategy"): a replaced open
+/// that waits for a place stops without work.
+#[derive(Default)]
+pub struct FileOpens {
+    count: AtomicU64,
+    computing: Mutex<usize>,
+    freed: std::sync::Condvar,
+}
+
+/// One replaced open and the newest open can compute at once.
+const FILE_OPEN_PLACES: usize = 2;
+
+/// A place to compute an open. Its drop frees the place, also after an error.
+pub(crate) struct FileOpenPlace<'a>(&'a FileOpens);
+
+impl Drop for FileOpenPlace<'_> {
+    fn drop(&mut self) {
+        let mut computing = self
+            .0
+            .computing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *computing -= 1;
+        self.0.freed.notify_all();
+    }
+}
+
+impl FileOpens {
+    /// Start an open, and give its place in the order of the opens.
+    pub(crate) fn start(&self) -> u64 {
+        self.count.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// True when an open started after the open at place `mine`.
+    pub(crate) fn superseded(&self, mine: u64) -> bool {
+        self.count.load(Ordering::SeqCst) != mine
+    }
+
+    /// Wait for a place to compute, or `None` when `superseded` becomes true
+    /// first. The wait checks again every 50 ms, because a tab switch tells
+    /// no one.
+    pub(crate) fn slot(&self, superseded: impl Fn() -> bool) -> Option<FileOpenPlace<'_>> {
+        let mut computing = self
+            .computing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if superseded() {
+                return None;
+            }
+            if *computing < FILE_OPEN_PLACES {
+                *computing += 1;
+                return Some(FileOpenPlace(self));
+            }
+            computing = self
+                .freed
+                .wait_timeout(computing, std::time::Duration::from_millis(50))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
 pub(crate) fn with_session<T>(
     state: &Open,
     f: impl FnOnce(&mut Session) -> Result<T, String>,
@@ -1245,14 +1312,19 @@ pub async fn open_repository_file(
     app: tauri::AppHandle,
     path: String,
 ) -> Result<Option<Comparison>, String> {
+    use tauri::Manager;
+    // Take the place in the order of the opens before the work starts, so the
+    // order follows the clicks.
+    let mine = app.state::<FileOpens>().start();
     off_main_thread(app, move |app| {
-        use tauri::Manager;
-        let superseded = crate::live::superseded_check(app);
+        let tab_switched = crate::live::superseded_check(app);
         open_repository_file_in(
             &app.state::<Repository>(),
             &app.state::<Open>(),
+            &app.state::<FileOpens>(),
+            mine,
             &path,
-            superseded,
+            tab_switched,
         )
     })
     .await
@@ -1263,9 +1335,16 @@ pub async fn open_repository_file(
 pub(crate) fn open_repository_file_in(
     repo: &Repository,
     open: &Open,
+    opens: &FileOpens,
+    mine: u64,
     path: &str,
-    superseded: impl Fn() -> bool,
+    tab_switched: impl Fn() -> bool,
 ) -> Result<Option<Comparison>, String> {
+    let superseded = || tab_switched() || opens.superseded(mine);
+    // A replaced open that waits for a place reads and computes nothing.
+    let Some(_place) = opens.slot(superseded) else {
+        return Err(SUPERSEDED.to_owned());
+    };
     let session = {
         let guard = repo
             .0
@@ -1277,10 +1356,17 @@ pub(crate) fn open_repository_file_in(
         }
     };
     let session = keep_whitespace(open, session)?;
+    // The read can take a while for a large file: check again before the diff.
+    if superseded() {
+        return Err(SUPERSEDED.to_owned());
+    }
     let comparison = session.comparison()?;
     store_unless_superseded(open, session, superseded)?;
     Ok(Some(comparison))
 }
+
+/// The error of an open that a newer open or a tab switch replaced.
+const SUPERSEDED: &str = "another comparison opened meanwhile";
 
 /// Store a newly opened session, unless another tab became the active one
 /// while its comparison was computed outside the lock (#475). Then the new
@@ -1297,7 +1383,7 @@ fn store_unless_superseded(
     // A tab switch makes the generation stale before it changes the session,
     // so the check under the lock sees each switch that came first.
     if superseded() {
-        return Err("another comparison opened meanwhile".to_owned());
+        return Err(SUPERSEDED.to_owned());
     }
     *guard = Some(session);
     Ok(())
@@ -1562,6 +1648,150 @@ mod tests {
         )
         .unwrap_err();
         assert!(!e.is_empty());
+    }
+
+    /// #509: a file that the person selects while another file opens replaces
+    /// that open. The older open is superseded and stores nothing.
+    #[test]
+    fn a_newer_file_open_supersedes_an_older_one() {
+        let opens = FileOpens::default();
+        let older = opens.start();
+        assert!(
+            !opens.superseded(older),
+            "an open that nothing replaced is current"
+        );
+        let newer = opens.start();
+        assert!(opens.superseded(older), "the older open is superseded");
+        assert!(!opens.superseded(newer), "the newest open stays current");
+
+        let l = Snapshot::new(Source::File("l".into()), b"new\n".to_vec());
+        let open = Open(std::sync::Mutex::new(Some(Session::new(l.clone(), l))));
+        let old = Snapshot::new(Source::File("o".into()), b"old\n".to_vec());
+        let e = store_unless_superseded(&open, Session::new(old.clone(), old), || {
+            opens.superseded(older)
+        })
+        .unwrap_err();
+        assert!(e.contains("another comparison"), "{e}");
+        let kept = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(kept.base, "new\n");
+    }
+
+    /// #514 review: at most two opens of a file compute at once. A superseded
+    /// open that waits for a place gets none.
+    #[test]
+    fn at_most_two_file_opens_compute_at_once() {
+        let opens = FileOpens::default();
+        let first = opens.start();
+        let second = opens.start();
+        let a = opens.slot(|| false).expect("a first place");
+        let b = opens.slot(|| false).expect("a second place");
+        assert!(opens.superseded(first));
+        // Both places are taken: a superseded open gets none and stops.
+        assert!(opens.slot(|| opens.superseded(first)).is_none());
+        drop(a);
+        // A current open gets the place that is now free.
+        let c = opens.slot(|| opens.superseded(second));
+        assert!(c.is_some());
+        drop((b, c));
+    }
+
+    /// #514 re-review: with both places taken, a third open waits, and gets a
+    /// place when one is freed. A waiter that is replaced meanwhile gets none.
+    #[test]
+    fn a_third_file_open_waits_for_a_place() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::Duration;
+        let opens = FileOpens::default();
+        let a = opens.slot(|| false).unwrap();
+        let b = opens.slot(|| false).unwrap();
+        let placed = AtomicBool::new(false);
+        let replaced = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                let place = opens.slot(|| false);
+                placed.store(true, Ordering::SeqCst);
+                place.is_some()
+            });
+            let gives_up = scope.spawn(|| opens.slot(|| replaced.load(Ordering::SeqCst)).is_none());
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(
+                !placed.load(Ordering::SeqCst),
+                "a third open waits while two compute"
+            );
+            replaced.store(true, Ordering::SeqCst);
+            assert!(
+                gives_up.join().unwrap(),
+                "a replaced waiter stops without a place"
+            );
+            assert!(!placed.load(Ordering::SeqCst));
+            drop(a);
+            assert!(waiter.join().unwrap(), "the waiter gets the freed place");
+        });
+        drop(b);
+    }
+
+    /// #514 review: the command checks the order of the opens. An open that a
+    /// later open replaced reads and computes nothing and stores nothing.
+    #[test]
+    fn a_replaced_file_open_computes_and_stores_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(root)
+                    .env("GIT_AUTHOR_NAME", "t")
+                    .env("GIT_AUTHOR_EMAIL", "t@t")
+                    .env("GIT_COMMITTER_NAME", "t")
+                    .env("GIT_COMMITTER_EMAIL", "t@t")
+                    .status()
+                    .unwrap()
+                    .success()
+            )
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        std::fs::write(root.join("a.txt"), "b\n").unwrap();
+        let repo = Repository::default();
+        *repo.0.lock().unwrap() = Some(RepoState::open(root).unwrap());
+        let l = Snapshot::new(Source::File("l".into()), b"kept\n".to_vec());
+        let open = Open(std::sync::Mutex::new(Some(Session::new(l.clone(), l))));
+        let opens = FileOpens::default();
+
+        let older = opens.start();
+        let _newer = opens.start();
+        let e =
+            open_repository_file_in(&repo, &open, &opens, older, "a.txt", || false).unwrap_err();
+        assert!(e.contains("another comparison"), "{e}");
+        let kept = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(kept.base, "kept\n");
+
+        let newest = opens.start();
+        let c = open_repository_file_in(&repo, &open, &opens, newest, "a.txt", || false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.head, "b\n");
+        // A tab switch still supersedes the newest open.
+        let last = opens.start();
+        let e = open_repository_file_in(&repo, &open, &opens, last, "a.txt", || true).unwrap_err();
+        assert!(e.contains("another comparison"), "{e}");
     }
 
     /// #475: an open computes outside the lock. A tab that another start opened
