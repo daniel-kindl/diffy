@@ -78,20 +78,63 @@ fn reexec_with_absolute_paths(args: &[String], cwd: &std::path::Path) {
     }
 }
 
+/// What the start folder depends on, read from the environment.
+struct StartEnv {
+    /// `OWD`, which the AppImage runtime sets when it mounts the image (FUSE).
+    owd: Option<std::ffi::OsString>,
+    /// True inside an AppImage (`APPIMAGE` is set).
+    appimage: bool,
+    /// `PWD`. In an AppImage, the bash `AppRun` sets it to the folder that it
+    /// started in, before the binary `AppRun` moves to `usr`.
+    pwd: Option<std::ffi::OsString>,
+}
+
+impl StartEnv {
+    fn read() -> Self {
+        StartEnv {
+            owd: std::env::var_os("OWD"),
+            appimage: std::env::var_os("APPIMAGE").is_some(),
+            pwd: std::env::var_os("PWD"),
+        }
+    }
+}
+
+/// The folder that relative paths resolve against, and whether to run again
+/// with absolute paths. An AppImage starts in its own `usr` folder (the
+/// `AppRun` calls `chdir`), and WebKit finds its helper process by a path
+/// relative to that folder, so the process keeps it (Q75). The folder the
+/// person started in is `OWD` after a FUSE start. With extract-and-run there
+/// is no `OWD` (#521). But the bash `AppRun` sets `PWD` to the folder it
+/// started in, and the `chdir` of the binary `AppRun` leaves `PWD` as it was.
+fn start_folder(env: StartEnv, current: std::path::PathBuf) -> (std::path::PathBuf, bool) {
+    // Only an absolute folder is used: a run again with "." would loop.
+    if let Some(owd) = env.owd.map(std::path::PathBuf::from)
+        && owd.is_absolute()
+    {
+        return (owd, true);
+    }
+    if env.appimage
+        && let Some(pwd) = env.pwd.map(std::path::PathBuf::from)
+        && pwd.is_absolute()
+        && pwd.is_dir()
+    {
+        return (pwd, true);
+    }
+    (current, false)
+}
+
 fn main() {
-    // An AppImage sets OWD to the folder it was started in. Relative paths
-    // resolve against it. The process does not change its working folder: the
-    // AppImage starts in its own `usr` folder, and WebKit finds its helper
-    // process by a path relative to that folder (Q75).
-    let cwd = std::env::var_os("OWD")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_default();
+    let (cwd, reexec) = start_folder(
+        StartEnv::read(),
+        std::env::current_dir().unwrap_or_default(),
+    );
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(unix)]
-    if std::env::var_os("OWD").is_some() {
+    if reexec {
         reexec_with_absolute_paths(&args, &cwd);
     }
+    #[cfg(not(unix))]
+    let _ = reexec;
     match cli::parse(&args, &cwd) {
         Ok(cli::Launch::Help) => println!("usage: diffy [<left> <right> | <repo-path>]"),
         Ok(cli::Launch::Version) => println!("diffy {}", env!("CARGO_PKG_VERSION")),
@@ -401,6 +444,62 @@ fn run_app(launch: cli::Launch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #521: the folder for relative paths. `OWD` first; in an AppImage
+    /// without `OWD` (extract-and-run), the `PWD` of the shell; else the
+    /// working folder. The flag says whether to run again with absolute paths.
+    #[test]
+    fn the_start_folder_falls_back_to_pwd_in_an_appimage() {
+        let d = tempfile::tempdir().unwrap();
+        let pwd = d.path().to_path_buf();
+        let usr = std::path::PathBuf::from("/tmp/appimage_extracted_x/usr");
+        let env = |owd: Option<&str>, appimage: bool, pwd: Option<&std::path::Path>| StartEnv {
+            owd: owd.map(Into::into),
+            appimage,
+            pwd: pwd.map(|p| p.as_os_str().to_owned()),
+        };
+        // A FUSE start: OWD wins. It is built from the temporary folder, so it
+        // is absolute on each system (a path like /home/u is not on Windows).
+        let owd = pwd.join("work");
+        let owd_text = owd.to_string_lossy().into_owned();
+        assert_eq!(
+            start_folder(env(Some(&owd_text), true, Some(&pwd)), usr.clone()),
+            (owd, true)
+        );
+        // Extract-and-run: no OWD, so the PWD of the shell.
+        assert_eq!(
+            start_folder(env(None, true, Some(&pwd)), usr.clone()),
+            (pwd.clone(), true)
+        );
+        // A PWD that is not an absolute folder is not used. "." is a folder,
+        // so only the absolute check refuses it; a re-exec with it would loop.
+        assert_eq!(
+            start_folder(
+                env(None, true, Some(std::path::Path::new("."))),
+                usr.clone()
+            ),
+            (usr.clone(), false)
+        );
+        // No PWD at all.
+        assert_eq!(
+            start_folder(env(None, true, None), usr.clone()),
+            (usr.clone(), false)
+        );
+        // A relative OWD is not used either: "." would loop the same way.
+        assert_eq!(
+            start_folder(env(Some("."), true, Some(&pwd)), usr.clone()),
+            (pwd.clone(), true)
+        );
+        assert_eq!(
+            start_folder(env(None, true, Some(&pwd.join("missing"))), usr.clone()),
+            (usr.clone(), false)
+        );
+        // Not an AppImage: the working folder, and PWD is never read.
+        assert_eq!(
+            start_folder(env(None, false, Some(&pwd)), usr.clone()),
+            (usr, false)
+        );
+    }
 
     #[test]
     fn files_are_read_into_a_session_before_startup_returns() {

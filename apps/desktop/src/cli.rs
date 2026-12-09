@@ -48,8 +48,9 @@ impl std::fmt::Display for CliError {
 impl std::error::Error for CliError {}
 
 /// Parse the arguments after the program name. `cwd` is the working folder
-/// of the process that was started: the `OWD` of an AppImage, or the folder
-/// that a second instance sends.
+/// of the process that was started: in an AppImage the start folder that
+/// `start_folder` in `main.rs` finds (`OWD`, or `PWD` after extract-and-run),
+/// or the folder that a second instance sends.
 pub fn parse(args: &[String], cwd: &Path) -> Result<Launch, CliError> {
     let mut paths = Vec::new();
     for a in args {
