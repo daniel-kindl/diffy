@@ -1,0 +1,299 @@
+name: release
+
+# Publishes one release with the Linux AppImage and the Windows NSIS installer
+# (#492; Q11, Q36, Q50, Q52, Q72, Q73).
+# The owner starts it by hand on main and approves the `release` environment.
+# A reviewed pull request sets the version in Cargo.toml, tauri.conf.json and
+# package.json before each release. This workflow only reads it.
+#
+# The build jobs (appimage.yml, nsis.yml) get no secret. Only the publish job
+# reads the minisign key, and it builds nothing: it signs both built files with
+# `tauri signer sign --app-version`, which is the same signing as `tauri build`
+# (sign_file of the Tauri CLI, which writes the version into the signature).
+# The installer has no Authenticode signature (Q6).
+#
+# The tag v<version> exists only after the checks pass. The ruleset
+# create-release-tags lets only deploy keys create a v* tag, and the repository
+# has one: the key of the `release` environment (secret RELEASE_DEPLOY_KEY). Do
+# not add another write deploy key. protect-release-tags stops each update and
+# deletion of a v* tag. So no one can push, move or delete a release tag; a new
+# one comes only from a run of this workflow that the `release` environment
+# approved. The approval does not tell the owner apart from an agent that uses
+# the owner's token: AGENTS.md forbids agents to start or approve a run.
+#
+# A v0.0.x version or a version with a pre-release part is a pre-release (Q36).
+# Its latest.json replaces the asset of the fixed-tag pre-release
+# `channel-prerelease` (Q72). A stable version has its latest.json on its own
+# release, which becomes the latest release.
+#
+# In a pull request that changes the release, the dry run signs both files with
+# a throwaway key, checks them and writes latest.json. It publishes nothing.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/appimage.yml"
+      - ".github/workflows/nsis.yml"
+      - "scripts/local/release.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# `shell: bash` runs each step with -e and pipefail: without it, a failed
+# command in a pipe does not fail the step.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Fails early, before the build, when the version cannot be released.
+  version:
+    name: version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      - name: Read and check the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' }}
+        run: |
+          gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' > "$RUNNER_TEMP/tags"
+          args=(version --cargo Cargo.toml --tauri apps/desktop/tauri.conf.json --package apps/desktop/ui/package.json
+            --package-lock apps/desktop/ui/package-lock.json --tags "$RUNNER_TEMP/tags")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node scripts/local/release.mjs "${args[@]}" > "$RUNNER_TEMP/version"
+          cat "$RUNNER_TEMP/version"
+          cat "$RUNNER_TEMP/version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/appimage.yml
+
+  build-windows:
+    needs: version
+    uses: ./.github/workflows/nsis.yml
+
+  dry-run:
+    name: dry run (ubuntu-22.04)
+    if: github.event_name == 'pull_request'
+    needs: [version, build, build-windows]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      # Only for the Tauri CLI. No install script runs.
+      - name: Install the UI dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci --ignore-scripts
+
+      - name: Download the AppImage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diffy-appimage
+          path: ${{ runner.temp }}/dist
+
+      - name: Download the Windows installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diffy-nsis
+          path: ${{ runner.temp }}/dist
+
+      # The key goes in as a string, as the secret does in the publish job, so
+      # that the dry run tests the same sign command.
+      - name: Sign both files with a throwaway key
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tauri=apps/desktop/ui/node_modules/.bin/tauri
+          "$tauri" signer generate --ci -w "$RUNNER_TEMP/throwaway.key" -p throwaway
+          for file in "Diffy_${VERSION}_amd64.AppImage" "Diffy_${VERSION}_x64-setup.exe"; do
+            TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway \
+              "$tauri" signer sign --app-version "$VERSION" "$RUNNER_TEMP/dist/$file"
+          done
+
+      - name: Check the signatures and write latest.json
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          manifest() {
+            node scripts/local/release.mjs manifest --version "$VERSION" \
+              --asset "linux-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_amd64.AppImage" \
+              --asset "windows-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_x64-setup.exe" "$@" \
+              --base-url "https://github.com/$REPO/releases/download/$TAG" --notes "Dry run." --out "$RUNNER_TEMP/latest.json"
+          }
+          manifest --pubkey-file "$RUNNER_TEMP/throwaway.key.pub"
+          cat "$RUNNER_TEMP/latest.json"
+          # The committed public key must refuse the throwaway signature: this
+          # is the check that stops a release signed with the wrong key.
+          rm "$RUNNER_TEMP/latest.json"
+          if manifest --config apps/desktop/tauri.conf.json; then
+            echo "::error::the committed public key accepted a signature of another key"
+            exit 1
+          fi
+
+  publish:
+    name: publish
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [version, build, build-windows]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No npm cache in the job that has the key.
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      # Only for the Tauri CLI. No install script runs.
+      - name: Install the UI dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci --ignore-scripts
+
+      - name: Download the AppImage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diffy-appimage
+          path: ${{ runner.temp }}/dist
+
+      - name: Download the Windows installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diffy-nsis
+          path: ${{ runner.temp }}/dist
+
+      # The environment approval can come long after the version job, so the
+      # tags are read again.
+      - name: Check the version again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' > "$RUNNER_TEMP/tags"
+          node scripts/local/release.mjs version --cargo Cargo.toml --tauri apps/desktop/tauri.conf.json \
+            --package apps/desktop/ui/package.json --package-lock apps/desktop/ui/package-lock.json \
+            --tags "$RUNNER_TEMP/tags" > "$RUNNER_TEMP/version"
+          grep -qx "version=$VERSION" "$RUNNER_TEMP/version"
+
+      - name: Sign both files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for file in "Diffy_${VERSION}_amd64.AppImage" "Diffy_${VERSION}_x64-setup.exe"; do
+            apps/desktop/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/dist/$file"
+          done
+
+      # Fails when the key of the secret is not the committed public key, so
+      # that no update goes out that the app refuses.
+      - name: Check the signatures and write latest.json
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          node scripts/local/release.mjs manifest --version "$VERSION" \
+            --asset "linux-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_amd64.AppImage" \
+            --asset "windows-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_x64-setup.exe" \
+            --config apps/desktop/tauri.conf.json --base-url "https://github.com/$REPO/releases/download/$TAG" \
+            --notes "Diffy $VERSION. See docs/release-notes.md." --out "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+
+      # If a later step fails after the tag exists, the owner finishes the
+      # release by hand from this artifact: the run cannot publish the same tag
+      # again. It has the two files, their signatures and latest.json.
+      - name: Keep the signed files and latest.json
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diffy-release-manifest
+          path: |
+            ${{ runner.temp }}/latest.json
+            ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      # Only the deploy key can create a v* tag (ruleset create-release-tags).
+      # The host key is the ed25519 key of github.com from the meta API.
+      - name: Push the release tag
+        env:
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          key="$RUNNER_TEMP/deploy_key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" > "$key")
+          printf '%s\n' "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+          git push "git@github.com:$REPO.git" "$GITHUB_SHA:refs/tags/$TAG"
+
+      # The release and its assets first, latest.json last, so that the
+      # manifest never names a file that is not there.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          linux="$RUNNER_TEMP/dist/Diffy_${VERSION}_amd64.AppImage"
+          windows="$RUNNER_TEMP/dist/Diffy_${VERSION}_x64-setup.exe"
+          files=("$linux" "$linux.sig" "$windows" "$windows.sig")
+          notes="Diffy $VERSION for Linux (AppImage) and Windows (installer). The installer has no Authenticode signature, so SmartScreen warns. The known limitations are in docs/release-notes.md."
+          if [ "$PRERELEASE" = "true" ]; then
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "Diffy $VERSION" \
+              --notes "$notes" --prerelease --latest=false
+            if ! gh release view channel-prerelease > /dev/null 2>&1; then
+              gh release create channel-prerelease --target "$GITHUB_SHA" --title "Pre-release channel" \
+                --notes "The update manifest of the pre-release channel (Q72). It is not a release of Diffy." \
+                --prerelease --latest=false
+            fi
+            gh release upload channel-prerelease "$RUNNER_TEMP/latest.json" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" "$RUNNER_TEMP/latest.json" --verify-tag \
+              --title "Diffy $VERSION" --notes "$notes" --latest
+          fi

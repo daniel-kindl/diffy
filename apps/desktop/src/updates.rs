@@ -179,10 +179,11 @@ impl Updates {
 }
 
 /// The minisign public key of the updater (Q9, Q36, Q52), from
-/// `plugins.updater.pubkey` of `tauri.conf.json`. The owner makes the key pair
-/// and puts the public key there before the v0.0.1 build: `tauri build` reads it
-/// there too. The private key is only in the `release` environment and an
-/// offline backup. While it is empty, the build does not check for updates.
+/// `plugins.updater.pubkey` of `tauri.conf.json`. The key is set (#500). The
+/// private key is in the secrets of the `release` environment, and the owner
+/// keeps an offline backup. The release workflow fails when the private key is
+/// not the pair of this key (`scripts/local/release.mjs`). A build with an empty
+/// key does not check for updates.
 fn configured_key(plugins: &tauri::utils::config::PluginConfig) -> String {
     plugins
         .0
@@ -335,7 +336,24 @@ mod tests {
             .decode(&key)
             .expect("the key is the base64 text of `tauri signer generate`");
         let text = String::from_utf8(decoded).unwrap();
-        assert!(text.starts_with("untrusted comment: minisign public key"));
+        let mut lines = text.lines();
+        assert!(
+            lines
+                .next()
+                .unwrap_or_default()
+                .starts_with("untrusted comment: minisign public key")
+        );
+        // The key line: the algorithm `Ed`, the 8 bytes of the key ID and the
+        // 32 bytes of the Ed25519 key.
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(lines.next().unwrap_or_default())
+            .expect("the key line is base64");
+        assert_eq!(key.len(), 42, "the key line has 42 bytes");
+        assert_eq!(
+            &key[..2],
+            b"Ed",
+            "the key line starts with the algorithm Ed"
+        );
     }
 
     #[test]

@@ -4,11 +4,11 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01). A default build does not contain it. The updater is built and has its public key, but there is no release yet, so no build finds an update. The signed packages and the release workflow are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01). A default build does not contain it. The updater is built and has its public key. The release workflow is built, for the Linux AppImage and the Windows installer, but it has not run, so there is no release yet. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
-There is nothing to install yet. The first pre-release is a Linux AppImage after milestone M1. See map decision Q11.
+There is nothing to install yet. Each release, the first pre-release too, has a Linux AppImage and a Windows installer. See map decision Q11.
 
 To build and run from source on Linux you need:
 
@@ -189,7 +189,7 @@ Limits of the remote review:
 
   A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. The test has not been run with the app itself. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. That has not been tried.
 - **Open files** has tests for what happens after the files are chosen, but nobody has used the real file dialog in the app window yet. That means the GTK dialog in the AppImage and the dialog on Windows. A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
-- The AppImage is about 113 MB and is not signed. The updater has its public key, but there is no release on a channel yet, so the app finds no update. A build from source has version 0.0.0 and does not check for updates.
+- The AppImage is about 113 MB and is not signed. There is no release on a channel yet, so **Check for updates** says that the check failed until the first pre-release exists. A build with version 0.0.0 is a developer build and does not check for updates.
 - The window has been built and started on Linux only. The Windows build compiles and its tests run in CI, and nobody has run the app there. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
 - The live status still reads "Live" while a comparison of two revisions is shown, though the two commits do not change.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.
@@ -202,6 +202,7 @@ Limits of the remote review:
 - Each change has one issue, one branch and one pull request. The pull request title is a conventional commit with 50 characters or fewer.
 - Pull requests merge with squash only, after each required check passes and a reviewer approves. [AGENTS.md](AGENTS.md) lists the required checks.
 - Report a vulnerability as [SECURITY.md](SECURITY.md) says.
+- Only the owner releases. A pull request sets the version in the root `Cargo.toml`, `apps/desktop/tauri.conf.json` and `apps/desktop/ui/package.json`, and updates `Cargo.lock` and `package-lock.json` (a build and `npm install` do it). After it merges, the owner starts the `release` workflow on `main` and approves the `release` environment. The workflow builds the Linux AppImage and the Windows installer, signs both with the minisign key of the environment, checks each signature and signed version against the public key in `tauri.conf.json`, and publishes one release with both. Its `latest.json` lists both platforms, so the AppImage and the installed Windows app update from the same release. A v0.0.x version is a pre-release, and its `latest.json` replaces the one of the `channel-prerelease` release (map decisions Q36 and Q72).
 - Only the owner records GitHub fixtures, by hand, never in CI: `GH_TOKEN=<token of a test account> node scripts/local/record-github-fixtures.mjs <api path> <name>`. The script sends only GET to api.github.com, refuses to run when `CI` is set, keeps only the allowed headers and removes token-like strings. Read each file before you commit it.
 
 ## License
