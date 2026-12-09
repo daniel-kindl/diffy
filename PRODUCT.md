@@ -32,7 +32,7 @@ Continuity: compare, inspect, record and revisit without losing context while th
 - Read only: no source editing, merging, staging, checkout, reset, commit, push, pull request closing or automatic approval.
 - No mandatory cloud account, no telemetry, no AI inference and no public plugin API.
 - A reviewed mark never claims that a file is correct.
-- Linux is the reference platform. Each release has the Linux AppImage and the Windows installer, from the same release run (map decision Q11).
+- Each release has the Linux AppImage and the Windows installer, from the same release run (map decision Q11).
 - The diff renderer is two read-only Monaco editors (ADR 0004).
 
 ## Brand Commitments
