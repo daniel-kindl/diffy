@@ -3,3 +3,8 @@ apps/desktop/gen/
 # The report of cargo-mutants.
 mutants.out/
 mutants.out.old/
+# The local files of the Impeccable design hook: the consent of one developer,
+# the cache and the pending queue. .impeccable/config.json is shared.
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+.impeccable/hook.pending.json

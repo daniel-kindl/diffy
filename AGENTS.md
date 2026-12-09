@@ -52,6 +52,7 @@ These limits apply to every task. A project rule cannot remove them.
   - Types and build: `npm run build`
   - Tests: `npm test`
   - Format: `npm run format`
+- The design records of the UI are `PRODUCT.md` and `.impeccable/surfaces/` (the Impeccable skill). `.impeccable/config.json` turns the Impeccable design hook on for the project. The hook runs only for a developer who has the Impeccable skill installed and has run `impeccable hooks on`, which wires it in their own agent settings. The local files of the hook are in `.gitignore`.
 - The user docs are `README.md` and `docs/release-notes.md`. The developer docs are `AGENTS.md`, the Contribute section of `README.md`, `CONTEXT.md` and `docs/benchmarks.md`. The project has no operator docs.
 - Run the repository checks locally with Node.js 26 from the repository root:
   - `node scripts/local/check-pr-body.mjs body.md`
