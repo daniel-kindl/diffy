@@ -5,7 +5,8 @@ name: nsis
 # the installer as an artifact for 7 days, so the owner can test it on Windows.
 # It does not tag, release, publish or sign: no Authenticode (Q6) and no update
 # artifacts. The Tauri configuration has the bundle turned off, so the build
-# turns on the NSIS target for this run only.
+# turns on the NSIS target for this run only. The release workflow calls it,
+# and signs the installer for the updater in its own job (release.yml).
 
 on:
   # A pull request builds it only when it changes this workflow, as appimage.yml.
@@ -22,12 +23,15 @@ on:
       - "Cargo.lock"
       - ".github/workflows/nsis.yml"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
+# In a call from release.yml, github.workflow is "release", so a release build
+# and the push build of the same commit do not cancel each other.
 concurrency:
-  group: nsis-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-nsis-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

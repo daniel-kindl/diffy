@@ -12,15 +12,17 @@
 // exists, or when it is not higher than each released version. CI checks
 // Cargo.lock with --locked.
 //
-//   node scripts/local/release.mjs manifest --version <v> --file <AppImage> --sig <AppImage.sig> \
-//     (--config apps/desktop/tauri.conf.json | --pubkey-file <file>) --url <download URL> \
+//   node scripts/local/release.mjs manifest --version <v> \
+//     --asset linux-x86_64=<AppImage> [--asset windows-x86_64=<setup.exe>] \
+//     (--config apps/desktop/tauri.conf.json | --pubkey-file <file>) --base-url <release download URL> \
 //     --notes <text> --out latest.json
 //
-// verifies the minisign signature of the AppImage with the public key, checks
-// that the signature is for this version and this file (Q73), and writes the
-// update manifest (Q50, Q72). It exits with 1, and writes nothing, on a
-// failure. The format of the manifest is the one that tauri-plugin-updater
-// 2.14.1 reads (`RemoteRelease` in src/updater.rs).
+// verifies the minisign signature of each file (the file next to it, with
+// `.sig`) with the public key, checks that each signature is for this version
+// and this file (Q73), and writes one update manifest for all platforms (Q50,
+// Q72). The URL of a file is <base-url>/<file name>. It exits with 1, and
+// writes nothing, when one file fails. The format of the manifest is the one
+// that tauri-plugin-updater 2.14.1 reads (`RemoteRelease` in src/updater.rs).
 
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -162,32 +164,46 @@ export function verifySignature({ publicKey, signature, data }) {
   );
 }
 
-/** The update manifest (latest.json) of one Linux AppImage, after the checks. */
-export function buildManifest({ version, fileName, data, signature, publicKey, url, notes, pubDate }) {
+function checkAsset(version, publicKey, { fileName, data, signature }) {
   const fields = verifySignature({ publicKey, signature, data });
   if (fields.version === undefined) throw new Error("the signature has no signed version (Q73)");
   if (fields.version !== version) throw new Error(`the file is signed for version ${fields.version}, not ${version} (Q73)`);
   if (fields.file !== fileName) throw new Error(`the signature is signed for the file ${fields.file}, not ${fileName}`);
-  return {
-    version,
-    notes,
-    pub_date: pubDate.toISOString(),
-    platforms: { "linux-x86_64": { signature: signature.trim(), url } },
-  };
 }
 
-function options(args, names, flags = []) {
-  const out = {};
+/**
+ * The update manifest (latest.json) of one release, after the checks. Each
+ * asset is the file of one updater target, for example `linux-x86_64` (the
+ * AppImage) or `windows-x86_64` (the NSIS installer).
+ */
+export function buildManifest({ version, publicKey, notes, pubDate, assets }) {
+  if (assets.length === 0) throw new Error("the manifest has no file");
+  const platforms = {};
+  for (const asset of assets) {
+    if (asset.target in platforms) throw new Error(`${asset.target} is in the manifest twice`);
+    try {
+      checkAsset(version, publicKey, asset);
+    } catch (e) {
+      throw new Error(`${asset.fileName}: ${e.message}`);
+    }
+    platforms[asset.target] = { signature: asset.signature.trim(), url: asset.url };
+  }
+  return { version, notes, pub_date: pubDate.toISOString(), platforms };
+}
+
+function options(args, names, flags = [], lists = []) {
+  const out = Object.fromEntries(lists.map((l) => [l, []]));
   for (let i = 0; i < args.length; i++) {
     const name = args[i].replace(/^--/, "");
     if (flags.includes(name)) out[name] = true;
+    else if (lists.includes(name) && i + 1 < args.length) out[name].push(args[++i]);
     else if (names.includes(name) && i + 1 < args.length) out[name] = args[++i];
     else throw new Error(`unknown argument ${args[i]}`);
   }
   return out;
 }
 
-const USAGE = "usage: release.mjs version --cargo F --tauri F --package F --package-lock F --tags F [--dry-run] | release.mjs manifest --version V --file F --sig F (--config F | --pubkey-file F) --url U --notes T --out F";
+const USAGE = "usage: release.mjs version --cargo F --tauri F --package F --package-lock F --tags F [--dry-run] | release.mjs manifest --version V --asset TARGET=F... (--config F | --pubkey-file F) --base-url U --notes T --out F";
 
 function main([command, ...args]) {
   if (command === "version") {
@@ -205,23 +221,27 @@ function main([command, ...args]) {
     return 0;
   }
   if (command === "manifest") {
-    const o = options(args, ["version", "file", "sig", "config", "pubkey-file", "url", "notes", "out"]);
-    if (!o.version || !o.file || !o.sig || !o.url || o.notes === undefined || !o.out || !(o.config || o["pubkey-file"])) {
+    const o = options(args, ["version", "config", "pubkey-file", "base-url", "notes", "out"], [], ["asset"]);
+    if (!o.version || o.asset.length === 0 || !o["base-url"] || o.notes === undefined || !o.out || !(o.config || o["pubkey-file"])) {
       throw new Error(USAGE);
     }
     const publicKey = o.config
       ? (JSON.parse(readFileSync(o.config, "utf8")).plugins?.updater?.pubkey ?? "")
       : readFileSync(o["pubkey-file"], "utf8");
-    const manifest = buildManifest({
-      version: o.version,
-      fileName: basename(o.file),
-      data: readFileSync(o.file),
-      signature: readFileSync(o.sig, "utf8"),
-      publicKey,
-      url: o.url,
-      notes: o.notes,
-      pubDate: new Date(),
+    const assets = o.asset.map((a) => {
+      const i = a.indexOf("=");
+      if (i <= 0) throw new Error(`--asset ${a} is not TARGET=FILE`);
+      const file = a.slice(i + 1);
+      const fileName = basename(file);
+      return {
+        target: a.slice(0, i),
+        fileName,
+        data: readFileSync(file),
+        signature: readFileSync(`${file}.sig`, "utf8"),
+        url: `${o["base-url"].replace(/\/+$/, "")}/${encodeURIComponent(fileName)}`,
+      };
     });
+    const manifest = buildManifest({ version: o.version, publicKey, notes: o.notes, pubDate: new Date(), assets });
     writeFileSync(o.out, JSON.stringify(manifest, null, 2) + "\n");
     return 0;
   }

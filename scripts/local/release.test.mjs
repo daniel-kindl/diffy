@@ -174,16 +174,21 @@ test("a changed file, a changed trusted comment or another key fails the verific
 
 // The manifest
 
-test("the manifest has the version, the date, and the URL and signature of the Linux AppImage", () => {
+const linux = {
+  target: "linux-x86_64",
+  fileName: "Diffy_0.0.1_amd64.AppImage",
+  data: fixture.data,
+  signature: fixture.signature,
+  url: "https://github.com/daniel-kindl/diffy/releases/download/v0.0.1/Diffy_0.0.1_amd64.AppImage",
+};
+
+test("the manifest has the version, the date, and the URL and signature of each platform", () => {
   const m = buildManifest({
     version: "0.0.1",
-    fileName: "Diffy_0.0.1_amd64.AppImage",
-    data: fixture.data,
-    signature: fixture.signature,
     publicKey: fixture.publicKey,
-    url: "https://github.com/daniel-kindl/diffy/releases/download/v0.0.1/Diffy_0.0.1_amd64.AppImage",
     notes: "Pre-release v0.0.1.",
     pubDate: new Date("2026-12-09T10:00:00Z"),
+    assets: [linux],
   });
   assert.deepEqual(m, {
     version: "0.0.1",
@@ -198,17 +203,48 @@ test("the manifest has the version, the date, and the URL and signature of the L
   });
 });
 
+test("one manifest has the Linux AppImage and the Windows installer of the same release", () => {
+  const pair = keyPair();
+  const asset = (target, fileName) => {
+    const data = Buffer.from(`the ${target} file`);
+    return { target, fileName, data, signature: signText(pair, data, comment("0.0.2", fileName)), url: `https://example.invalid/${fileName}` };
+  };
+  const m = buildManifest({
+    version: "0.0.2",
+    publicKey: pair.publicKey,
+    notes: "",
+    pubDate: new Date(0),
+    assets: [asset("linux-x86_64", "Diffy_0.0.2_amd64.AppImage"), asset("windows-x86_64", "Diffy_0.0.2_x64-setup.exe")],
+  });
+  assert.deepEqual(Object.keys(m.platforms), ["linux-x86_64", "windows-x86_64"]);
+  assert.equal(m.platforms["windows-x86_64"].url, "https://example.invalid/Diffy_0.0.2_x64-setup.exe");
+
+  const both = [asset("linux-x86_64", "Diffy_0.0.2_amd64.AppImage"), asset("windows-x86_64", "Diffy_0.0.2_x64-setup.exe")];
+  both[1].data = Buffer.from("changed");
+  assert.throws(
+    () => buildManifest({ version: "0.0.2", publicKey: pair.publicKey, notes: "", pubDate: new Date(0), assets: both }),
+    /Diffy_0\.0\.2_x64-setup\.exe: the signature does not match the file/,
+    "one bad platform refuses the whole manifest",
+  );
+  const twice = [asset("linux-x86_64", "Diffy_0.0.2_amd64.AppImage"), asset("linux-x86_64", "Diffy_0.0.2_amd64.AppImage")];
+  assert.throws(() => buildManifest({ version: "0.0.2", publicKey: pair.publicKey, notes: "", pubDate: new Date(0), assets: twice }), /linux-x86_64 is in the manifest twice/);
+  assert.throws(() => buildManifest({ version: "0.0.2", publicKey: pair.publicKey, notes: "", pubDate: new Date(0), assets: [] }), /no file/);
+});
+
 test("the manifest is refused when the signed version or file is not the release, or the version is missing (Q73)", () => {
   const pair = keyPair();
   const data = Buffer.from("app");
-  const base = { fileName: "Diffy_0.0.2_amd64.AppImage", data, publicKey: pair.publicKey, url: "https://example.invalid/a", notes: "", pubDate: new Date(0) };
-  assert.throws(() => buildManifest({ ...base, version: "0.0.2", signature: signText(pair, data, comment("0.0.1")) }), /signed for version 0\.0\.1, not 0\.0\.2/);
-  assert.throws(() => buildManifest({ ...base, version: "0.0.2", signature: signText(pair, data, comment(null)) }), /has no signed version/);
-  assert.throws(
-    () => buildManifest({ ...base, version: "0.0.2", signature: signText(pair, data, comment("0.0.2", "other.AppImage")) }),
-    /signed for the file other\.AppImage/,
-  );
-  assert.equal(buildManifest({ ...base, version: "0.0.2", signature: signText(pair, data, comment("0.0.2")) }).version, "0.0.2");
+  const make = (signature) => ({
+    version: "0.0.2",
+    publicKey: pair.publicKey,
+    notes: "",
+    pubDate: new Date(0),
+    assets: [{ target: "linux-x86_64", fileName: "Diffy_0.0.2_amd64.AppImage", data, signature, url: "https://example.invalid/a" }],
+  });
+  assert.throws(() => buildManifest(make(signText(pair, data, comment("0.0.1")))), /signed for version 0\.0\.1, not 0\.0\.2/);
+  assert.throws(() => buildManifest(make(signText(pair, data, comment(null)))), /has no signed version/);
+  assert.throws(() => buildManifest(make(signText(pair, data, comment("0.0.2", "other.AppImage")))), /signed for the file other\.AppImage/);
+  assert.equal(buildManifest(make(signText(pair, data, comment("0.0.2")))).version, "0.0.2");
 });
 
 // The command
@@ -260,10 +296,9 @@ test("the manifest command writes latest.json, and exits 1 with another public k
     const args = (config) => [
       "manifest",
       "--version", "0.0.1",
-      "--file", join(FIXTURES, "Diffy_0.0.1_amd64.AppImage"),
-      "--sig", join(FIXTURES, "Diffy_0.0.1_amd64.AppImage.sig"),
+      "--asset", `linux-x86_64=${join(FIXTURES, "Diffy_0.0.1_amd64.AppImage")}`,
       "--config", config,
-      "--url", "https://example.invalid/Diffy_0.0.1_amd64.AppImage",
+      "--base-url", "https://example.invalid/v0.0.1",
       "--notes", "Pre-release v0.0.1.",
       "--out", out,
     ];
@@ -272,7 +307,8 @@ test("the manifest command writes latest.json, and exits 1 with another public k
     assert.equal(r.status, 0, r.stderr);
     const m = JSON.parse(readFileSync(out, "utf8"));
     assert.equal(m.version, "0.0.1");
-    assert.equal(m.platforms["linux-x86_64"].signature, fixture.signature.trim());
+    assert.equal(m.platforms["linux-x86_64"].signature, fixture.signature.trim(), "the signature is the file next to the asset");
+    assert.equal(m.platforms["linux-x86_64"].url, "https://example.invalid/v0.0.1/Diffy_0.0.1_amd64.AppImage");
     assert.ok(!Number.isNaN(Date.parse(m.pub_date)));
 
     rmSync(out);

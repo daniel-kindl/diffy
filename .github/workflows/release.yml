@@ -1,14 +1,16 @@
 name: release
 
-# Publishes a release of the Linux AppImage (#492; Q11, Q36, Q50, Q52, Q72, Q73).
+# Publishes one release with the Linux AppImage and the Windows NSIS installer
+# (#492; Q11, Q36, Q50, Q52, Q72, Q73).
 # The owner starts it by hand on main and approves the `release` environment.
 # A reviewed pull request sets the version in Cargo.toml, tauri.conf.json and
 # package.json before each release. This workflow only reads it.
 #
-# The build job (appimage.yml) gets no secret. Only the publish job reads the
-# minisign key, and it builds nothing: it signs the built AppImage with
+# The build jobs (appimage.yml, nsis.yml) get no secret. Only the publish job
+# reads the minisign key, and it builds nothing: it signs both built files with
 # `tauri signer sign --app-version`, which is the same signing as `tauri build`
 # (sign_file of the Tauri CLI, which writes the version into the signature).
+# The installer has no Authenticode signature (Q6).
 #
 # The tag v<version> exists only after the checks pass. The ruleset
 # create-release-tags lets only the deploy key of the `release` environment
@@ -21,8 +23,8 @@ name: release
 # `channel-prerelease` (Q72). A stable version has its latest.json on its own
 # release, which becomes the latest release.
 #
-# In a pull request that changes the release, the dry run signs the AppImage
-# with a throwaway key, checks it and writes latest.json. It publishes nothing.
+# In a pull request that changes the release, the dry run signs both files with
+# a throwaway key, checks them and writes latest.json. It publishes nothing.
 
 on:
   pull_request:
@@ -85,10 +87,14 @@ jobs:
     needs: version
     uses: ./.github/workflows/appimage.yml
 
+  build-windows:
+    needs: version
+    uses: ./.github/workflows/nsis.yml
+
   dry-run:
     name: dry run (ubuntu-22.04)
     if: github.event_name == 'pull_request'
-    needs: [version, build]
+    needs: [version, build, build-windows]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -111,30 +117,38 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: diffy-appimage
-          path: ${{ runner.temp }}/appimage
+          path: ${{ runner.temp }}/dist
+
+      - name: Download the Windows installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diffy-nsis
+          path: ${{ runner.temp }}/dist
 
       # The key goes in as a string, as the secret does in the publish job, so
       # that the dry run tests the same sign command.
-      - name: Sign the AppImage with a throwaway key
+      - name: Sign both files with a throwaway key
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           tauri=apps/desktop/ui/node_modules/.bin/tauri
           "$tauri" signer generate --ci -w "$RUNNER_TEMP/throwaway.key" -p throwaway
-          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway \
-            "$tauri" signer sign --app-version "$VERSION" "$RUNNER_TEMP/appimage/Diffy_${VERSION}_amd64.AppImage"
+          for file in "Diffy_${VERSION}_amd64.AppImage" "Diffy_${VERSION}_x64-setup.exe"; do
+            TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway \
+              "$tauri" signer sign --app-version "$VERSION" "$RUNNER_TEMP/dist/$file"
+          done
 
-      - name: Check the signature and write latest.json
+      - name: Check the signatures and write latest.json
         env:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
-          name="Diffy_${VERSION}_amd64.AppImage"
           manifest() {
-            node scripts/local/release.mjs manifest --version "$VERSION" --file "$RUNNER_TEMP/appimage/$name" \
-              --sig "$RUNNER_TEMP/appimage/$name.sig" "$@" \
-              --url "https://github.com/$REPO/releases/download/$TAG/$name" --notes "Dry run." --out "$RUNNER_TEMP/latest.json"
+            node scripts/local/release.mjs manifest --version "$VERSION" \
+              --asset "linux-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_amd64.AppImage" \
+              --asset "windows-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_x64-setup.exe" "$@" \
+              --base-url "https://github.com/$REPO/releases/download/$TAG" --notes "Dry run." --out "$RUNNER_TEMP/latest.json"
           }
           manifest --pubkey-file "$RUNNER_TEMP/throwaway.key.pub"
           cat "$RUNNER_TEMP/latest.json"
@@ -149,7 +163,7 @@ jobs:
   publish:
     name: publish
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [version, build]
+    needs: [version, build, build-windows]
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     environment: release
@@ -176,7 +190,13 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: diffy-appimage
-          path: ${{ runner.temp }}/appimage
+          path: ${{ runner.temp }}/dist
+
+      - name: Download the Windows installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diffy-nsis
+          path: ${{ runner.temp }}/dist
 
       # The environment approval can come long after the version job, so the
       # tags are read again.
@@ -192,27 +212,28 @@ jobs:
             --tags "$RUNNER_TEMP/tags" > "$RUNNER_TEMP/version"
           grep -qx "version=$VERSION" "$RUNNER_TEMP/version"
 
-      - name: Sign the AppImage
+      - name: Sign both files
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          apps/desktop/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" \
-            "$RUNNER_TEMP/appimage/Diffy_${VERSION}_amd64.AppImage"
+          for file in "Diffy_${VERSION}_amd64.AppImage" "Diffy_${VERSION}_x64-setup.exe"; do
+            apps/desktop/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/dist/$file"
+          done
 
       # Fails when the key of the secret is not the committed public key, so
       # that no update goes out that the app refuses.
-      - name: Check the signature and write latest.json
+      - name: Check the signatures and write latest.json
         env:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
-          name="Diffy_${VERSION}_amd64.AppImage"
-          node scripts/local/release.mjs manifest --version "$VERSION" --file "$RUNNER_TEMP/appimage/$name" \
-            --sig "$RUNNER_TEMP/appimage/$name.sig" --config apps/desktop/tauri.conf.json \
-            --url "https://github.com/$REPO/releases/download/$TAG/$name" \
+          node scripts/local/release.mjs manifest --version "$VERSION" \
+            --asset "linux-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_amd64.AppImage" \
+            --asset "windows-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_x64-setup.exe" \
+            --config apps/desktop/tauri.conf.json --base-url "https://github.com/$REPO/releases/download/$TAG" \
             --notes "Diffy $VERSION. See docs/release-notes.md." --out "$RUNNER_TEMP/latest.json"
           cat "$RUNNER_TEMP/latest.json"
 
@@ -224,7 +245,7 @@ jobs:
           name: diffy-release-manifest
           path: |
             ${{ runner.temp }}/latest.json
-            ${{ runner.temp }}/appimage/*.sig
+            ${{ runner.temp }}/dist/*.sig
           if-no-files-found: error
           retention-days: 30
 
@@ -253,10 +274,12 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
-          app="$RUNNER_TEMP/appimage/Diffy_${VERSION}_amd64.AppImage"
-          notes="Diffy $VERSION. The known limitations are in docs/release-notes.md."
+          linux="$RUNNER_TEMP/dist/Diffy_${VERSION}_amd64.AppImage"
+          windows="$RUNNER_TEMP/dist/Diffy_${VERSION}_x64-setup.exe"
+          files=("$linux" "$linux.sig" "$windows" "$windows.sig")
+          notes="Diffy $VERSION for Linux (AppImage) and Windows (installer). The installer has no Authenticode signature, so SmartScreen warns. The known limitations are in docs/release-notes.md."
           if [ "$PRERELEASE" = "true" ]; then
-            gh release create "$TAG" "$app" "$app.sig" --verify-tag --title "Diffy $VERSION" \
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "Diffy $VERSION" \
               --notes "$notes" --prerelease --latest=false
             if ! gh release view channel-prerelease > /dev/null 2>&1; then
               gh release create channel-prerelease --target "$GITHUB_SHA" --title "Pre-release channel" \
@@ -265,6 +288,6 @@ jobs:
             fi
             gh release upload channel-prerelease "$RUNNER_TEMP/latest.json" --clobber
           else
-            gh release create "$TAG" "$app" "$app.sig" "$RUNNER_TEMP/latest.json" --verify-tag \
+            gh release create "$TAG" "${files[@]}" "$RUNNER_TEMP/latest.json" --verify-tag \
               --title "Diffy $VERSION" --notes "$notes" --latest
           fi
