@@ -52,13 +52,18 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/ui/package-lock.json
 
-      # The version is checked before any other step uses it. The script prints
+      # The run must start from main. The version is checked before any other
+      # step uses it. The script prints
       # `prerelease` or `stable`, and refuses 0.0.0 and anything that is not a
       # version. The public key must be set in tauri.conf.json (Q52), and the tag must be
       # new.
       - name: Check the version, the key and the tag
         id: check
         run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "A release runs only from main, not from $GITHUB_REF." >&2
+            exit 1
+          fi
           channel=$(node scripts/local/release-manifest.mjs channel "$VERSION")
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
           node scripts/local/release-manifest.mjs public-key apps/desktop/tauri.conf.json > "$RUNNER_TEMP/diffy.pub"
