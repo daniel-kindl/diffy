@@ -153,6 +153,38 @@ for (const [menu, ids] of Object.entries(MENUS)) {
   expect(!(await isOpen(menu)), `#${menu}: a click outside closes it`);
 }
 
+// Tab out of the last control closes the panel, so it cannot cover the control
+// that gets the focus (WCAG 2.4.11).
+await click(...Object.values(await centre("#options-menu > summary")));
+await evaluate(`document.getElementById('enc-right').focus()`);
+await key("Tab", "Tab", 9);
+const tabbed = await json(`document.activeElement && document.activeElement.id`);
+expect(
+  !(await isOpen("options-menu")),
+  `Tab out of the last control of Options closes it (the focus is on ${tabbed})`,
+);
+
+// A click on the panel itself, not on a control, keeps it open.
+await evaluate(`for (const d of document.querySelectorAll('details.menu')) d.open = false`);
+await click(...Object.values(await centre("#options-menu > summary")));
+const pad = await json(
+  `(() => { const r = document.querySelector('#options-menu > .menu-panel').getBoundingClientRect(); return { x: r.left + 4, y: r.top + 4 }; })()`,
+);
+await click(pad.x, pad.y);
+expect(await isOpen("options-menu"), "a click on the panel padding keeps Options open");
+await escape();
+
+// Escape with the focus outside an open panel closes it and leaves the focus.
+await evaluate(
+  `document.getElementById('search').focus(); document.getElementById('options-menu').open = true`,
+);
+await escape();
+const kept = await json(`document.activeElement && document.activeElement.id`);
+expect(
+  !(await isOpen("options-menu")) && kept === "search",
+  `Escape with the focus outside the panel closes it and the focus stays (focus: ${kept})`,
+);
+
 // Opening one closes the other.
 await click(...Object.values(await centre("#options-menu > summary")));
 await click(...Object.values(await centre("#sessions-menu > summary")));
