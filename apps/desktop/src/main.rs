@@ -458,10 +458,13 @@ mod tests {
             appimage,
             pwd: pwd.map(|p| p.as_os_str().to_owned()),
         };
-        // A FUSE start: OWD wins.
+        // A FUSE start: OWD wins. It is built from the temporary folder, so it
+        // is absolute on each system (a path like /home/u is not on Windows).
+        let owd = pwd.join("work");
+        let owd_text = owd.to_string_lossy().into_owned();
         assert_eq!(
-            start_folder(env(Some("/home/u/work"), true, Some(&pwd)), usr.clone()),
-            ("/home/u/work".into(), true)
+            start_folder(env(Some(&owd_text), true, Some(&pwd)), usr.clone()),
+            (owd, true)
         );
         // Extract-and-run: no OWD, so the PWD of the shell.
         assert_eq!(
