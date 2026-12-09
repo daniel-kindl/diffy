@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-diffy-comparison = { version = "0.0.0", path = "../diffy-comparison" }
+diffy-comparison = { path = "../diffy-comparison" }
 diffy-core = { path = "../diffy-core" }
 diffy-review = { path = "../diffy-review" }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
