@@ -105,7 +105,15 @@ test("the command fails the job on a regression and passes when no case is slowe
     assert.equal(regression.status, 1);
     assert.match(regression.stdout, /regression/);
 
-    assert.equal(run("--head", slow).status, 1, "usage");
+    const other = file("other.txt", line("b", 100));
+    const both = file("both.txt", [line("a", 100), line("b", 5)].join("\n"));
+    assert.equal(run("--base", base, "--head", other).status, 1, "a case that the head lost");
+    const added = run("--base", base, "--head", both);
+    assert.equal(added.status, 0, `a new case: ${added.stderr}`);
+
+    const usage = run("--head", slow);
+    assert.equal(usage.status, 1, "usage");
+    assert.match(usage.stderr, /usage/);
     assert.equal(run("--base", join(dir, "missing.txt"), "--head", slow).status, 1, "missing file");
     assert.equal(run("--base", base, "--head", empty).status, 1, "side with no case");
   } finally {
