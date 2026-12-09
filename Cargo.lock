@@ -964,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-comparison"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "diffy-core",
  "encoding_rs",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-core"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-desktop"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "base64 0.23.1",
  "diffy-comparison",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-git"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "diffy-core",
  "gix",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-providers"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "diffy-core",
  "diffy-review",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-remote"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "apple-native-keyring-store",
  "diffy-providers",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-review"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "diffy-comparison",
  "diffy-core",
@@ -1053,7 +1053,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-storage"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "diffy-comparison",
  "diffy-core",
