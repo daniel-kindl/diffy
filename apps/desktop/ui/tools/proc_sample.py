@@ -3,11 +3,14 @@
 Spec section 18 asks to record memory, CPU and stalls for the 50 MB stress
 input. This tool has two commands.
 
-    python3 tools/proc_sample.py pair <folder>
+    python3 tools/proc_sample.py pair <folder> [<lines> <step>]
 
 writes `left.txt` and `right.txt` to the folder: 715,000 unique lines (about 50
 MB each), with one changed line in every 20 lines (35,750 hunks). The lines
-come from a fixed seed, so every run makes the same pair.
+come from a fixed seed, so every run makes the same pair. With `<lines>` and
+`<step>`, the pair has that many lines and a changed line in every `<step>`
+lines: `14000 140` makes about 1 MB with 100 changes, `140000 140` about 10 MB
+with 1,000 changes.
 
     python3 tools/proc_sample.py run <seconds> <binary> <diffy arguments>
 
@@ -30,13 +33,13 @@ import tempfile
 import time
 
 
-def make_pair(folder):
+def make_pair(folder, count=715000, step=20):
     os.makedirs(folder, exist_ok=True)
     random.seed(7)
-    lines = [f"line {i:08d} {'x' * random.randint(20, 90)}\n" for i in range(715000)]
+    lines = [f"line {i:08d} {'x' * random.randint(20, 90)}\n" for i in range(count)]
     with open(os.path.join(folder, "left.txt"), "w") as f:
         f.writelines(lines)
-    for i in range(0, len(lines), 20):
+    for i in range(0, len(lines), step):
         lines[i] = lines[i].replace("line", "LINE", 1)
     with open(os.path.join(folder, "right.txt"), "w") as f:
         f.writelines(lines)
@@ -117,6 +120,8 @@ def run(seconds, binary, args):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "pair":
         make_pair(sys.argv[2])
+    elif len(sys.argv) == 5 and sys.argv[1] == "pair":
+        make_pair(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
     elif len(sys.argv) >= 4 and sys.argv[1] == "run":
         run(int(sys.argv[2]), sys.argv[3], sys.argv[4:])
     else:

@@ -58,7 +58,7 @@ All rows come from one run on 2026-12-01. The file cache was not controlled. The
 - The time is the canonical diff only. It does not include the file read or the page.
 - The CPU time is that of the thread over the 5 runs and the anchor mapping together, from the schedule statistics (Linux).
 - It is the same as the time on the clock within 1 percent. So the diff is single-threaded, bound by the CPU, and waits on nothing.
-- The CPU time of the renderer is not measured.
+- The CPU time of the renderer is in [CPU use of the renderer](#cpu-use-of-the-renderer).
 - The peak memory is the high-water mark of the process. It never goes down, so a row includes the earlier cases. The cases run from the smallest peak to the largest.
 
 The 1,000-file change list was timed with 10 runs. The p95 is the maximum of them. The three steps add up to about 20 ms (run on 2026-12-07, after issue 471).
@@ -102,11 +102,27 @@ The workflow `.github/workflows/bench.yml` runs the canonical benchmark on a pul
 
 Two runs of the same code on the reference host differed by 4.3 percent at most (the 1 MB case, 0.1 ms). Each run takes about 15 s.
 
+## CPU use of the renderer
+
+The renderer is the WebKit page process of the window. `python3 apps/desktop/ui/tools/proc_sample.py run <seconds> <binary> <left> <right>` starts the app with two files and its own data folder, and reads the CPU seconds of each thread of the app and of the WebKit processes each second from `/proc`. It lists a thread only when it used more than 0.05 CPU seconds in that second. Release build of `main` at d4b76fd, Fedora reference host, KDE Wayland, 2026-12-09, host load average 1 to 9.
+
+| Pair | Runs | CPU seconds of the renderer | Seconds with renderer work | Peak RSS of the renderer | Peak RSS of the app |
+|---|---|---|---|---|---|
+| 1 MB, 100 changed lines (`pair <folder> 14000 140`) | 3 | 0.83 to 1.30 | the first 1 or 2 seconds | 308 MB | 174 MB to 176 MB |
+| 10 MB, 1,000 changed lines (`pair <folder> 140000 140`) | 3 | 1.07 to 1.74 | the first 2 or 3 seconds | 391 MB to 407 MB | 231 MB to 243 MB |
+| 50 MB, a change in every 20 lines (`pair <folder>`) | 1 | 3.92 | second 1, seconds 31 to 33 and second 46 | 953 MB | 402 MB |
+
+- `python3 apps/desktop/ui/tools/proc_sample.py pair <folder> [<lines> <step>]` makes each pair: unique lines from a fixed seed, with one changed line in every `<step>` lines.
+- In each other second of the 15 s (1 MB and 10 MB) or 50 s (50 MB) samples, no thread of the renderer used more than 0.05 CPU seconds, so the idle window costs almost no CPU.
+- For the 50 MB pair, the renderer is idle while a worker thread of the app computes the comparison (seconds 2 to 30). It draws the result in seconds 31 to 33, with at most 1.79 CPU seconds in one second over its threads. A worker thread of the app is busy again from second 34, and the renderer draws once more in second 46 (0.23 CPU seconds).
+- The main thread of the app was never busy for more than 0.9 CPU seconds in a second in any run.
+- Not measured: the renderer while a person scrolls, and the renderer on Windows (WebView2).
+
 ## Known limitation
 
 The app has no cancel for the open of a file yet. The owner decided on 2026-12-09 to say so in the release notes and to build the cancel for v0.1.0 (issue 509). Q66 accepted a cancel time of up to 450 ms for a file of 50 MB or more. The canonical diff of the 50 MB file with 1,000 changes takes about 0.8 s (the table above). A 50 MB pair with a change in every 20 lines takes about 31 s (issue 475). The 250 ms target stays for each other cancel. Today the file buttons stay off until the open ends, which is about 32 s for that pair (the table above).
 
 ## Not measured yet
 
-- Memory beyond the peak, and the CPU use of the renderer. The CPU time of the canonical diff is in the table. The stalls of the renderer are measured for scrolling only (above), in Chromium and in WebKitGTK.
+- Memory beyond the peak. The stalls of the renderer are measured for scrolling only (above), in Chromium and in WebKitGTK. The CPU use of the renderer is measured for the open of a file and the idle window, not for scrolling.
 - The live refresh of option B on the Windows notebook, and the read IPC time (Q79, Q59). Only the owner can run these. The settled time against 500 ms is measured above, on Linux, without the window and in the window.
