@@ -58,8 +58,8 @@ jobs:
         working-directory: apps/desktop/ui
         run: npm ci
 
-      # The Tauri CLI runs in apps/desktop, where there is no package.json, so
-      # the UI is built in its own step and the beforeBuildCommand is cleared.
+      # The UI is built in its own step, so the build step clears the
+      # beforeBuildCommand and the page is not built twice.
       - name: Build the UI
         working-directory: apps/desktop/ui
         run: npm run build
