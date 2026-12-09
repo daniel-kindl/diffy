@@ -79,6 +79,21 @@ const focus = JSON.parse(
 })()`),
 );
 
+// An open disclosure panel (#482): its shadow is gone in forced colors, so its
+// border must show it.
+await evaluate(`document.getElementById('options-menu').open = true`);
+await sleep(300);
+const panel = JSON.parse(
+  await evaluate(String.raw`(() => {
+  const p = document.querySelector('#options-menu > .menu-panel'); const s = getComputedStyle(p);
+  const rgb = (c) => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c); return m ? [+m[1], +m[2], +m[3]] : null; };
+  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const [l1, l2] = [lum(rgb(s.borderTopColor)), lum(rgb(s.backgroundColor))].sort((a, b) => b - a);
+  return JSON.stringify({ style: s.borderTopStyle, width: parseFloat(s.borderTopWidth), ratio: (l1 + 0.05) / (l2 + 0.05) });
+})()`),
+);
+await evaluate(`document.getElementById('options-menu').open = false`);
+
 if (out) {
   const shot = await send("Page.captureScreenshot", { format: "png" });
   writeFileSync(out, Buffer.from(shot.data, "base64"));
@@ -128,6 +143,11 @@ expect(
 expect(
   focus.style !== "none" && focus.width >= 2 && focus.ratio >= 3,
   `the focus has an outline of ${focus.width}px with a contrast of ${focus.ratio.toFixed(1)}:1 (${focus.tag}#${focus.id})`,
+);
+
+expect(
+  panel.style !== "none" && panel.width >= 1 && panel.ratio >= 3,
+  `an open panel of the bar has a border with a contrast of ${panel.ratio.toFixed(1)}:1`,
 );
 
 page.close();

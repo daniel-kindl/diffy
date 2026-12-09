@@ -41,8 +41,9 @@ const shoot = async (page, name) => {
 const OVERFLOW = String.raw`(() => {
   const w = window.innerWidth;
   const page = document.documentElement.scrollWidth;
+  // checkVisibility: a closed disclosure keeps the boxes of its content, hidden.
   const out = [...document.querySelectorAll('button, input, select, summary, textarea, a[href]')]
-    .filter((e) => e.offsetParent !== null && !e.closest('dialog:not([open])') && !e.closest('.monaco-editor'))
+    .filter((e) => e.offsetParent !== null && e.checkVisibility() && !e.closest('dialog:not([open])') && !e.closest('.monaco-editor'))
     .map((e) => { const r = e.getBoundingClientRect(); return { id: e.id || e.textContent.trim().slice(0, 24) || e.tagName, left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) }; })
     .filter((r) => r.width > 0 && (r.right > w + 1 || r.left < -1));
   return JSON.stringify({ w, page, out: out.slice(0, 6), count: out.length });

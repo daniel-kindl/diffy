@@ -13,67 +13,91 @@
         <button id="tab-close" type="button">Close tab</button>
       </div>
       <h1 class="sr-only">Diffy</h1>
-      <label
-        >Base encoding
-        <select id="enc-left" data-side="left"></select
-      ></label>
-      <button id="swap" type="button">Swap sides</button>
       <button id="open-files" type="button">Open files</button>
       <button id="paste-open" type="button">Paste text</button>
+      <button id="swap" type="button">Swap sides</button>
+      <span class="bar-separator" aria-hidden="true"></span>
+      <button id="view-mode" type="button" aria-live="polite">View: side by side</button>
+      <button id="collapse-mode" type="button" aria-live="polite">Context: collapsed</button>
+      <button id="live-toggle" type="button" aria-live="polite" hidden>Pause live</button>
       <button id="servers-open" type="button" hidden>Servers</button>
       <button id="prs-open" type="button" hidden>Pull requests</button>
       <button id="publish-open" type="button" hidden>Publish findings</button>
       <button id="pr-check" type="button" hidden>Check for new commits</button>
       <button id="pr-open-new" type="button" hidden>Open new commits</button>
       <button id="pr-carry" type="button" hidden>Carry findings</button>
-      <button id="save-session" type="button">Save session</button>
-      <select id="sessions" aria-label="Saved sessions" disabled></select>
-      <button id="restore-session" type="button" disabled>Restore session</button>
-      <button id="rename-session" type="button" disabled>Rename session</button>
-      <button id="delete-session" type="button" disabled>Delete session</button>
-      <label
-        >Changes in a line
-        <select id="intraline-mode">
-          <option value="word">Words</option>
-          <option value="character">Characters</option>
-          <option value="off">Off</option>
-        </select></label
-      >
-      <label
-        >Profile
-        <select id="profile-select" aria-label="View profile">
-          <option value="">Default settings</option>
-        </select></label
-      >
-      <button id="profile-save" type="button">Save as profile</button>
-      <button id="profile-delete" type="button" disabled>Delete profile</button>
-      <label
-        >Whitespace
-        <select id="whitespace-mode">
-          <option value="exact">Exact</option>
-          <option value="trailing">Ignore trailing</option>
-          <option value="amount">Ignore amount</option>
-          <option value="all">Ignore all</option>
-        </select></label
-      >
-      <label><input id="ignore-cr" type="checkbox" /> Ignore CR at line end</label>
-      <label><input id="ignore-blank" type="checkbox" /> Ignore blank lines</label>
-      <button id="live-toggle" type="button" aria-live="polite" hidden>Pause live</button>
-      <button id="view-mode" type="button" aria-live="polite">View: side by side</button>
-      <button id="collapse-mode" type="button" aria-live="polite">Context: collapsed</button>
-      <label
-        >Context lines
-        <input id="context-lines" type="number" min="0" max="50" value="3" />
-      </label>
-      <button id="theme" type="button" aria-live="polite">Theme: system</button>
-      <label
-        >Head encoding
-        <select id="enc-right" data-side="right"></select
-      ></label>
-      <p id="status" class="status" role="status"></p>
-      <p id="caret-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
-      <p id="live-status" class="session-status" role="status" hidden></p>
-      <p id="session-status" class="session-status" role="status"></p>
+      <div class="bar-end">
+        <details id="options-menu" class="menu">
+          <summary>Options</summary>
+          <div class="menu-panel" role="group" aria-label="Comparison options">
+            <label
+              >Whitespace
+              <select id="whitespace-mode">
+                <option value="exact">Exact</option>
+                <option value="trailing">Ignore trailing</option>
+                <option value="amount">Ignore amount</option>
+                <option value="all">Ignore all</option>
+              </select></label
+            >
+            <label class="check"
+              ><input id="ignore-cr" type="checkbox" /> Ignore CR at line end</label
+            >
+            <label class="check"
+              ><input id="ignore-blank" type="checkbox" /> Ignore blank lines</label
+            >
+            <label
+              >Changes in a line
+              <select id="intraline-mode">
+                <option value="word">Words</option>
+                <option value="character">Characters</option>
+                <option value="off">Off</option>
+              </select></label
+            >
+            <label
+              >Context lines
+              <input id="context-lines" type="number" min="0" max="50" value="3" />
+            </label>
+            <hr />
+            <label
+              >Base encoding
+              <select id="enc-left" data-side="left"></select
+            ></label>
+            <label
+              >Head encoding
+              <select id="enc-right" data-side="right"></select
+            ></label>
+          </div>
+        </details>
+        <details id="sessions-menu" class="menu">
+          <summary>Sessions</summary>
+          <div class="menu-panel" role="group" aria-label="Sessions">
+            <button id="save-session" type="button">Save session</button>
+            <hr />
+            <select id="sessions" aria-label="Saved sessions" disabled></select>
+            <div class="menu-row">
+              <button id="restore-session" type="button" disabled>Restore session</button>
+              <button id="rename-session" type="button" disabled>Rename session</button>
+              <button id="delete-session" type="button" disabled>Delete session</button>
+            </div>
+          </div>
+        </details>
+        <details id="profile-menu" class="menu">
+          <summary>Profile</summary>
+          <div class="menu-panel" role="group" aria-label="View profiles">
+            <label
+              >Profile
+              <select id="profile-select" aria-label="View profile">
+                <option value="">Default settings</option>
+              </select></label
+            >
+            <div class="menu-row">
+              <button id="profile-save" type="button">Save as profile</button>
+              <button id="profile-delete" type="button" disabled>Delete profile</button>
+            </div>
+          </div>
+        </details>
+        <button id="theme" type="button" aria-live="polite">Theme: system</button>
+      </div>
     </header>
     <dialog id="profile-dialog" aria-labelledby="profile-title">
       <form method="dialog" id="profile-form">
@@ -349,6 +373,12 @@
       <section id="left" aria-label="Base"></section>
       <section id="right" aria-label="Head"></section>
     </div>
+    <footer class="statusbar">
+      <p id="status" class="status" role="status"></p>
+      <p id="caret-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+      <p id="live-status" class="session-status" role="status" hidden></p>
+      <p id="session-status" class="session-status" role="status"></p>
+    </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

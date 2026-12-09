@@ -20,7 +20,7 @@ body {
   line-height: var(--t-line);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
 ::selection {
   background: var(--s-selection);
@@ -134,6 +134,9 @@ dialog button[aria-disabled="true"] {
 
 .bar {
   grid-column: 1 / -1;
+  /* Above the editors, so an open disclosure covers them. */
+  position: relative;
+  z-index: 10;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
@@ -173,6 +176,16 @@ dialog button[aria-disabled="true"] {
   .tabs {
     padding-bottom: var(--space-1);
   }
+  /* The rows wrap, so a separator would end a row instead of parting groups. */
+  .bar-separator {
+    display: none;
+  }
+  /* The page scrolls, and the comparison keeps 80 percent of the window height
+     below a tall bar (a large text size), so nothing overlaps the status bar. */
+  body {
+    height: auto;
+    grid-template-rows: auto 80vh auto;
+  }
 }
 /* The tabs of the open comparisons (Q25): the active one is bold with a thick
    underline, so it does not rely on color alone. */
@@ -211,6 +224,123 @@ dialog button[aria-disabled="true"] {
   background: var(--c-button-bg);
   border-bottom: 3px solid var(--c-tab-active);
 }
+/* The primary bar: what a person does often. The rest is behind the three
+   disclosures at its end (#482). */
+.bar-separator {
+  align-self: stretch;
+  width: 1px;
+  margin: var(--space-1) var(--space-1);
+  background: var(--c-bar-separator);
+}
+.bar-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-inline-start: auto;
+}
+.bar summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  list-style: none;
+  color: var(--c-button-fg);
+  background: var(--c-button-bg);
+  border: 1px solid var(--c-button-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) ease-out;
+}
+.bar summary::-webkit-details-marker {
+  display: none;
+}
+/* The chevron is two borders of a square, so it follows the text color, also in
+   forced colors. It points down when closed and up when open. */
+.bar summary::after {
+  content: "";
+  width: 0.4em;
+  height: 0.4em;
+  margin-block-start: -0.2em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.bar details[open] > summary::after {
+  margin-block-start: 0.2em;
+  transform: rotate(-135deg);
+}
+.bar summary:hover,
+.bar details[open] > summary {
+  background: var(--c-button-hover-bg);
+}
+/* The panel opens below the bar, at its end, inside the window. */
+.menu-panel {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-1));
+  inset-inline-end: var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(16rem, 100%);
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: var(--space-3);
+  color: var(--c-dialog-fg);
+  background: var(--c-dialog-bg);
+  border: 1px solid var(--c-dialog-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+}
+.menu-panel label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  color: var(--c-dialog-fg);
+}
+.menu-panel label.check {
+  justify-content: flex-start;
+  gap: 0;
+}
+.menu-panel hr {
+  width: 100%;
+  margin: var(--space-1) 0;
+  border: 0;
+  border-top: 1px solid var(--s-separator);
+}
+.menu-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar summary {
+    transition: none;
+  }
+}
+
+/* The status bar at the bottom of the window: the source labels, the live
+   status and the session status. */
+.statusbar {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  align-items: center;
+  min-height: 1.75rem;
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--t-size-sm);
+  color: var(--c-muted);
+  background: var(--c-bar-bg);
+  border-top: 1px solid var(--c-bar-separator);
+}
 .status {
   margin: 0;
   flex: 1;
@@ -221,9 +351,18 @@ dialog button[aria-disabled="true"] {
   color: var(--c-muted);
 }
 .session-status {
-  /* A full line of its own that wraps, so a long message is not cut. */
+  /* It wraps, so a long message is not cut. */
   margin: 0;
-  flex: 1 0 100%;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+@media (max-width: 40rem) {
+  /* The status wraps on a line of its own instead of being cut. */
+  .status {
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 /* An empty status takes no space but stays in the accessibility tree: a screen
    reader announces a live region only when it knows the region before its text
