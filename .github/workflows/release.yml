@@ -11,7 +11,8 @@ name: release
 # - Each other version is a stable release, marked as the latest release, with
 #   its own latest.json (`/releases/latest/download/latest.json`).
 # - The run stops before it builds when the app has no public key, and before it
-#   publishes when the signature does not match that key (map line 122).
+#   publishes when the signature does not match that key (Q52, Q73).
+# - Only the three steps that call gh get the job token, which can write.
 
 on:
   workflow_dispatch:
@@ -38,7 +39,6 @@ jobs:
       contents: write
     env:
       VERSION: ${{ inputs.version }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,12 +53,13 @@ jobs:
           cache-dependency-path: apps/desktop/ui/package-lock.json
 
       # The run must start from main. The version is checked before any other
-      # step uses it. The script prints
-      # `prerelease` or `stable`, and refuses 0.0.0 and anything that is not a
-      # version. The public key must be set in tauri.conf.json (Q52), and the tag must be
-      # new.
+      # step uses it. The script prints `prerelease` or `stable`, and refuses
+      # 0.0.0 and anything that is not a version. The public key must be set in
+      # tauri.conf.json (Q52), and the tag must be new.
       - name: Check the version, the key and the tag
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "A release runs only from main, not from $GITHUB_REF." >&2
@@ -145,6 +146,7 @@ jobs:
       # The tag v<version> is made on the commit of this run.
       - name: Publish the release
         env:
+          GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ steps.check.outputs.channel }}
         run: |
           dir=target/release/bundle/appimage
@@ -162,6 +164,8 @@ jobs:
       # (Q72). It is made at the first pre-release, and stays a pre-release.
       - name: Update the pre-release channel
         if: steps.check.outputs.channel == 'prerelease'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view channel-prerelease --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create channel-prerelease --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

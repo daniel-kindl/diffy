@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01). A default build does not contain it. The updater is built, but it has no key yet, so no build checks for updates. The signed packages and the release workflow are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository also has GitHub and OneDev code for a later release. That code is described in [Remote review](#remote-review-not-in-v01). A default build does not contain it. The updater is built, but it has no key yet, so no build checks for updates. The release workflow for the signed Linux AppImage is built, but no release has run: it waits for the key and the owner's setup. Signed Windows packages are not built. The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 

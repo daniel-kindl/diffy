@@ -1,8 +1,10 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { channelOf, manifest, publicKeyFile, signedVersion } from "./release-manifest.mjs";
 
 // A signature in the shape of `tauri build`: the base64 text of a minisign
@@ -17,6 +19,16 @@ function sig(trusted) {
   ].join("\n");
   return Buffer.from(text).toString("base64");
 }
+
+const dirs = [];
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+after(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
 
 const SIG = sig("timestamp:1765263000\tfile:Diffy_0.0.1_amd64.AppImage\tversion:0.0.1");
 
@@ -82,7 +94,7 @@ test("a signature of another version or with no version is refused (Q73)", () =>
 });
 
 test("the public key file comes from the updater config of the app", () => {
-  const dir = mkdtempSync(join(tmpdir(), "diffy-key-"));
+  const dir = tempDir("diffy-key-");
   const keyText = "untrusted comment: minisign public key: ABCD\nRWQabc==\n";
   const key = Buffer.from(keyText).toString("base64");
   const conf = join(dir, "tauri.conf.json");
@@ -91,7 +103,7 @@ test("the public key file comes from the updater config of the app", () => {
 });
 
 test("an empty or a wrong key stops the release (Q52)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "diffy-key-"));
+  const dir = tempDir("diffy-key-");
   const conf = join(dir, "tauri.conf.json");
   for (const config of [{ plugins: { updater: { pubkey: "" } } }, { plugins: {} }, {}]) {
     writeFileSync(conf, JSON.stringify(config));
@@ -100,4 +112,36 @@ test("an empty or a wrong key stops the release (Q52)", () => {
   const hello = Buffer.from("hello").toString("base64");
   writeFileSync(conf, JSON.stringify({ plugins: { updater: { pubkey: hello } } }));
   assert.throws(() => publicKeyFile(conf), /minisign public key/);
+});
+
+test("the commands that the release workflow runs", () => {
+  const script = fileURLToPath(new URL("./release-manifest.mjs", import.meta.url));
+  const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  const dir = tempDir("diffy-cli-");
+
+  const channel = run("channel", "0.0.1");
+  assert.equal(channel.status, 0, channel.stderr);
+  assert.equal(channel.stdout, "prerelease\n");
+  assert.equal(run("channel", "0.0.0").status, 1);
+
+  const keyText = "untrusted comment: minisign public key: ABCD\nRWQabc==\n";
+  const conf = join(dir, "tauri.conf.json");
+  writeFileSync(conf, JSON.stringify({ plugins: { updater: { pubkey: Buffer.from(keyText).toString("base64") } } }));
+  const key = run("public-key", conf);
+  assert.equal(key.status, 0, key.stderr);
+  assert.equal(key.stdout, keyText);
+
+  const appimage = join(dir, "Diffy_0.0.1_amd64.AppImage");
+  writeFileSync(appimage, "app");
+  writeFileSync(`${appimage}.sig`, SIG);
+  const base = "https://github.com/daniel-kindl/diffy/releases/download/v0.0.1";
+  const out = run("manifest", "0.0.1", appimage, base);
+  assert.equal(out.status, 0, out.stderr);
+  const m = JSON.parse(out.stdout);
+  assert.equal(m.version, "0.0.1");
+  assert.equal(m.platforms["linux-x86_64-appimage"].url, `${base}/Diffy_0.0.1_amd64.AppImage`);
+  assert.equal(m.platforms["linux-x86_64-appimage"].signature, SIG);
+
+  assert.equal(run("manifest", "0.0.2", appimage, base).status, 1, "signature of another version");
+  assert.equal(run("nothing").status, 1, "usage");
 });
