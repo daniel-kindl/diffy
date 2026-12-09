@@ -148,7 +148,8 @@ for (const [menu, ids] of Object.entries(MENUS)) {
   const c = await centre(summary);
   await click(c.x, c.y);
   expect(await isOpen(menu), `#${menu}: a click opens it`);
-  const outside = await centre("#right");
+  // The left editor: no panel covers it, also the long Options panel.
+  const outside = await centre("#left");
   await click(outside.x, outside.y);
   expect(!(await isOpen(menu)), `#${menu}: a click outside closes it`);
 }
@@ -156,7 +157,7 @@ for (const [menu, ids] of Object.entries(MENUS)) {
 // Tab out of the last control closes the panel, so it cannot cover the control
 // that gets the focus (WCAG 2.4.11).
 await click(...Object.values(await centre("#options-menu > summary")));
-await evaluate(`document.getElementById('enc-right').focus()`);
+await evaluate(`document.getElementById('update-check').focus()`);
 await key("Tab", "Tab", 9);
 const tabbed = await json(`document.activeElement && document.activeElement.id`);
 expect(

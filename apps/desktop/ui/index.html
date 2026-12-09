@@ -66,6 +66,8 @@
               >Head encoding
               <select id="enc-right" data-side="right"></select
             ></label>
+            <hr />
+            <button id="update-check" type="button">Check for updates</button>
           </div>
         </details>
         <details id="sessions-menu" class="menu">
@@ -378,6 +380,8 @@
       <p id="caret-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="live-status" class="session-status" role="status" hidden></p>
       <p id="session-status" class="session-status" role="status"></p>
+      <p id="update-status" class="session-status" role="status"></p>
+      <button id="update-install" type="button" hidden>Install and restart</button>
     </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
