@@ -1,0 +1,168 @@
+name: release
+
+# Builds a signed Linux AppImage release and its update manifest (Q9, Q11, Q36,
+# Q72). Only the owner starts it, by hand, and approves the `release`
+# environment, which holds the two signing secrets (Q52). A push or a pull
+# request never starts it.
+#
+# - A v0.0.x version or a version with a pre-release part is a pre-release. Its
+#   latest.json replaces the asset of the fixed-tag release `channel-prerelease`,
+#   which stays a pre-release and never becomes the latest release (Q72).
+# - Each other version is a stable release, marked as the latest release, with
+#   its own latest.json (`/releases/latest/download/latest.json`).
+# - The run stops before it builds when the app has no public key, and before it
+#   publishes when the signature does not match that key (map line 122).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to release, without a v, for example 0.0.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+
+      # The version is checked before any other step uses it. The script prints
+      # `prerelease` or `stable`, and refuses 0.0.0 and anything that is not a
+      # version. The public key must be set in tauri.conf.json (Q52), and the tag must be
+      # new.
+      - name: Check the version, the key and the tag
+        id: check
+        run: |
+          channel=$(node scripts/local/release-manifest.mjs channel "$VERSION")
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          node scripts/local/release-manifest.mjs public-key apps/desktop/tauri.conf.json > "$RUNNER_TEMP/diffy.pub"
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "The release v$VERSION exists already." >&2
+            exit 1
+          fi
+
+      - name: Install the packages that the Tauri build and the check need
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config libfuse2 file xdg-utils minisign
+
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Install the UI dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci
+
+      # The same tools and hashes as appimage.yml. A tool whose file changes
+      # upstream fails this step, and the release does not run.
+      - name: Put the bundler tools in its cache, checked by SHA-256
+        env:
+          APPRUN_SHA256: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
+          LINUXDEPLOY_SHA256: 36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
+          APPIMAGE_PLUGIN_SHA256: 31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098
+        run: |
+          CACHE="$HOME/.cache/tauri"
+          mkdir -p "$CACHE"
+          fetch() { curl -fsSL --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum --check --strict; }
+          fetch "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64" "$CACHE/AppRun-x86_64" "$APPRUN_SHA256"
+          fetch "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage" "$CACHE/linuxdeploy-plugin-appimage.AppImage" "$APPIMAGE_PLUGIN_SHA256"
+          fetch "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage" "$CACHE/linuxdeploy-07333c6-x86_64.AppImage" "$LINUXDEPLOY_SHA256"
+          dd if=/dev/zero of="$CACHE/linuxdeploy-07333c6-x86_64.AppImage" bs=1 count=3 seek=8 conv=notrunc
+          chmod +x "$CACHE"/AppRun-x86_64 "$CACHE"/linuxdeploy-plugin-appimage.AppImage "$CACHE"/linuxdeploy-07333c6-x86_64.AppImage
+
+      - name: Build the UI
+        working-directory: apps/desktop/ui
+        run: npm run build
+
+      # The version comes from the input, and the update artifacts are on for
+      # this run only: tauri.conf.json keeps them off, so appimage.yml builds
+      # without the secrets. `tauri build` signs the AppImage and writes the
+      # version into the signature (Q73).
+      - name: Build and sign the AppImage
+        working-directory: apps/desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          config=$(jq -cn --arg v "$VERSION" '{version: $v, bundle: {active: true, targets: ["appimage"], createUpdaterArtifacts: true}, build: {beforeBuildCommand: ""}}')
+          ui/node_modules/.bin/tauri build --bundles appimage --config "$config"
+
+      - name: Check that the build used the pinned tools
+        run: |
+          cd "$HOME/.cache/tauri"
+          printf '%s\n' \
+            "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  AppRun-x86_64" \
+            "bd9521cd5ff3ca351fecb78cd9b236a4e37b3621014ac05cac0c2d767ffa0474  linuxdeploy-07333c6-x86_64.AppImage" \
+            "31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098  linuxdeploy-plugin-appimage.AppImage" \
+            | sha256sum --check --strict
+
+      # The installed apps accept only a signature of the key that they contain.
+      # So the signature is checked with the public key of the app, with
+      # minisign, before anything is published. The manifest script also checks
+      # that the signature names this version (Q73).
+      - name: Check the signature and write latest.json
+        run: |
+          dir=target/release/bundle/appimage
+          appimage="$dir/Diffy_${VERSION}_amd64.AppImage"
+          base64 -d "$appimage.sig" > "$RUNNER_TEMP/diffy.minisig"
+          minisign -V -p "$RUNNER_TEMP/diffy.pub" -m "$appimage" -x "$RUNNER_TEMP/diffy.minisig"
+          node scripts/local/release-manifest.mjs manifest "$VERSION" "$appimage" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" > "$dir/latest.json"
+          cat "$dir/latest.json"
+
+      # The tag v<version> is made on the commit of this run.
+      - name: Publish the release
+        env:
+          CHANNEL: ${{ steps.check.outputs.channel }}
+        run: |
+          dir=target/release/bundle/appimage
+          appimage="$dir/Diffy_${VERSION}_amd64.AppImage"
+          if [ "$CHANNEL" = prerelease ]; then
+            kind=(--prerelease --latest=false)
+          else
+            kind=(--latest)
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Diffy $VERSION" --notes-file docs/release-notes.md "${kind[@]}" \
+            "$appimage" "$appimage.sig" "$dir/latest.json"
+
+      # The pre-release channel reads latest.json from one fixed-tag release
+      # (Q72). It is made at the first pre-release, and stays a pre-release.
+      - name: Update the pre-release channel
+        if: steps.check.outputs.channel == 'prerelease'
+        run: |
+          if ! gh release view channel-prerelease --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create channel-prerelease --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Pre-release channel" --prerelease --latest=false \
+              --notes "The update manifest of the Diffy pre-release channel (map decision Q72). Install a release, not this."
+          fi
+          gh release upload channel-prerelease --repo "$GITHUB_REPOSITORY" --clobber \
+            target/release/bundle/appimage/latest.json
+          gh release edit channel-prerelease --repo "$GITHUB_REPOSITORY" --prerelease --latest=false
