@@ -23,9 +23,12 @@ name: release
 # the owner's token: AGENTS.md forbids agents to start or approve a run.
 #
 # A v0.0.x version or a version with a pre-release part is a pre-release (Q36).
-# Its latest.json replaces the asset of the fixed-tag pre-release
-# `channel-prerelease` (Q72). A stable version has its latest.json on its own
-# release, which becomes the latest release.
+# A stable version has its latest.json on its own release, which becomes the
+# latest release (the stable channel). Each release, stable or not, also
+# replaces the latest.json of the fixed-tag pre-release `channel-prerelease`
+# (Q72), so that an app on the pre-release channel gets the newest version.
+# The version check makes each release higher than the one before, so the
+# channel never goes back.
 #
 # In a pull request that changes the release, the dry run signs both files with
 # a throwaway key, checks them and writes latest.json. It publishes nothing.
@@ -288,13 +291,14 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             gh release create "$TAG" "${files[@]}" --verify-tag --title "Diffy $VERSION" \
               --notes "$notes" --prerelease --latest=false
-            if ! gh release view channel-prerelease > /dev/null 2>&1; then
-              gh release create channel-prerelease --target "$GITHUB_SHA" --title "Pre-release channel" \
-                --notes "The update manifest of the pre-release channel (Q72). It is not a release of Diffy." \
-                --prerelease --latest=false
-            fi
-            gh release upload channel-prerelease "$RUNNER_TEMP/latest.json" --clobber
           else
             gh release create "$TAG" "${files[@]}" "$RUNNER_TEMP/latest.json" --verify-tag \
               --title "Diffy $VERSION" --notes "$notes" --latest
           fi
+          # Each release, stable or not, moves the pre-release channel to it.
+          if ! gh release view channel-prerelease > /dev/null 2>&1; then
+            gh release create channel-prerelease --target "$GITHUB_SHA" --title "Pre-release channel" \
+              --notes "The update manifest of the pre-release channel (Q72). It is not a release of Diffy." \
+              --prerelease --latest=false
+          fi
+          gh release upload channel-prerelease "$RUNNER_TEMP/latest.json" --clobber
