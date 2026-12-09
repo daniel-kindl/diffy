@@ -1,0 +1,79 @@
+name: bench
+
+# Compares the canonical benchmark of a pull request with its base (F-07, #116).
+# Both run on the same runner, in turns (base, head, base, head), and the best
+# median of each case is compared. A shared runner shows relative changes only;
+# the reference results come from the Fedora host (Q38, Q56). The job fails when
+# a case is more than 25 percent and 2 ms slower than the base. It is not a
+# required check.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "crates/diffy-comparison/**"
+      - "crates/diffy-core/**"
+      - "crates/gix-imara-diff/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/local/bench-compare.mjs"
+      - ".github/workflows/bench.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: bench (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: base
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      # Each side builds in its own folder, so the two binaries do not mix.
+      - name: Build both benchmarks
+        run: |
+          (cd base && cargo bench -p diffy-comparison --bench canonical --locked --no-run)
+          (cd head && cargo bench -p diffy-comparison --bench canonical --locked --no-run)
+
+      - name: Run base, head, base, head
+        run: |
+          for round in 1 2; do
+            for side in base head; do
+              (cd "$side" && cargo bench -p diffy-comparison --bench canonical --locked) > "$RUNNER_TEMP/$side-$round.jsonl"
+              cat "$RUNNER_TEMP/$side-$round.jsonl"
+            done
+          done
+
+      # The script of the head compares, so a change to it is tested here.
+      - name: Compare
+        run: |
+          code=0
+          node head/scripts/local/bench-compare.mjs \
+            --base "$RUNNER_TEMP/base-1.jsonl" "$RUNNER_TEMP/base-2.jsonl" \
+            --head "$RUNNER_TEMP/head-1.jsonl" "$RUNNER_TEMP/head-2.jsonl" > "$RUNNER_TEMP/summary.md" || code=$?
+          cat "$RUNNER_TEMP/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$code"
