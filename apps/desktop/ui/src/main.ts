@@ -570,7 +570,7 @@ function updateComparisonControls(): void {
   }
   updateReviewControls();
   for (const button of document.querySelectorAll<HTMLButtonElement>("#files button[data-path]")) {
-    button.disabled = comparisonChangePending && fileOpen === 0;
+    button.disabled = fileRowsOff();
   }
   for (const select of encodingSelectors) {
     const side = last?.sides[select.dataset["side"] === "left" ? 0 : 1];
@@ -602,6 +602,7 @@ function endComparing(): void {
 function refreshComparison(): void {
   if (comparisonChangePending) {
     refreshAfterChange = true;
+    updateComparisonControls();
     return;
   }
   const revision = ++readRevision;
@@ -648,10 +649,15 @@ let fileOpenPath = "";
 // open may have stored its file in Rust before the newer select came.
 let fileOpenReplaced = false;
 
+/** The file rows are off during each change of the comparison, except a file
+ * open, which a new select replaces. A forwarded input that waits for the end
+ * of the open turns them off too, because it replaces the comparison. */
+function fileRowsOff(): boolean {
+  return comparisonChangePending && (fileOpen === 0 || refreshAfterChange);
+}
+
 function openRepositoryFile(path: string): void {
-  if (comparisonChangePending && fileOpen === 0) return;
-  // A forwarded input waits for this change, and it replaces the comparison.
-  if (refreshAfterChange) return;
+  if (fileRowsOff()) return;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
   const token = ++fileOpenTokens;
@@ -680,11 +686,9 @@ function openRepositoryFile(path: string): void {
       endComparing();
       endComparisonChange();
       if (!hasFailed) return;
-      if (!readAgain) {
-        fail(failed);
-        return;
-      }
-      // Show what Rust holds now, then the error over it.
+      fail(failed);
+      if (!readAgain) return;
+      // Show what Rust holds now, and the error again over it.
       const revision = ++readRevision;
       load()
         .then((c) => {
@@ -880,7 +884,7 @@ function fileButton(f: FileEntry, name: string): HTMLButtonElement {
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
   button.title = f.path;
-  button.disabled = comparisonChangePending && fileOpen === 0;
+  button.disabled = fileRowsOff();
   button.addEventListener("click", () => openRepositoryFile(f.path));
   return button;
 }

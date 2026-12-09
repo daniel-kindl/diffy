@@ -1702,6 +1702,41 @@ mod tests {
         drop((b, c));
     }
 
+    /// #514 re-review: with both places taken, a third open waits, and gets a
+    /// place when one is freed. A waiter that is replaced meanwhile gets none.
+    #[test]
+    fn a_third_file_open_waits_for_a_place() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::Duration;
+        let opens = FileOpens::default();
+        let a = opens.slot(|| false).unwrap();
+        let b = opens.slot(|| false).unwrap();
+        let placed = AtomicBool::new(false);
+        let replaced = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                let place = opens.slot(|| false);
+                placed.store(true, Ordering::SeqCst);
+                place.is_some()
+            });
+            let gives_up = scope.spawn(|| opens.slot(|| replaced.load(Ordering::SeqCst)).is_none());
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(
+                !placed.load(Ordering::SeqCst),
+                "a third open waits while two compute"
+            );
+            replaced.store(true, Ordering::SeqCst);
+            assert!(
+                gives_up.join().unwrap(),
+                "a replaced waiter stops without a place"
+            );
+            assert!(!placed.load(Ordering::SeqCst));
+            drop(a);
+            assert!(waiter.join().unwrap(), "the waiter gets the freed place");
+        });
+        drop(b);
+    }
+
     /// #514 review: the command checks the order of the opens. An open that a
     /// later open replaced reads and computes nothing and stores nothing.
     #[test]

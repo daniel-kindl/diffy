@@ -374,6 +374,45 @@ describe("cancel of a file open (#509)", () => {
     expect(element("selected").textContent).toBe("Select a file.");
   });
 
+  it("turns the file rows off while a forwarded input waits", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    expect(file(1).disabled).toBe(false);
+    forwardComparison();
+    expect(file(1).disabled).toBe(true);
+    await slow.finish("old.rs");
+    await vi.waitFor(() => expect(file(1).disabled).toBe(false));
+  });
+
+  it("shows the error of a failed newest open at once", async () => {
+    const slow = deferOpen("old.rs");
+    file(0).click();
+    const next = deferOpen("next.rs");
+    file(1).click();
+    await slow.finish("old.rs");
+    const read = deferComparison("current_comparison");
+    await next.refuse("the file is gone");
+    await vi.waitFor(() => expect(element("status").textContent).toContain("the file is gone"));
+    await read("initial");
+    await vi.waitFor(() => expect(element("status").textContent).toContain("the file is gone"));
+  });
+
+  it("opens files one after another", async () => {
+    const first = deferOpen("old.rs");
+    file(0).click();
+    await first.finish("old.rs");
+    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
+    const second = deferOpen("next.rs");
+    file(1).click();
+    expect(element("paste-open").disabled).toBe(true);
+    expect(element("selected").textContent).toBe("Select a file.");
+    await second.finish("next.rs");
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: next.rs"));
+    expect(element("paste-open").disabled).toBe(false);
+    file(0).click();
+    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
+  });
+
   it("keeps the other controls off until the last open ends", async () => {
     const slow = deferOpen("old.rs");
     file(0).click();
