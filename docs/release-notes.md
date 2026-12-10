@@ -1,6 +1,6 @@
 # Release notes
 
-These are the notes for v0.1.0, the first stable release, and the v0.0.x pre-releases before it. v0.0.1 is the first pre-release, from 2026-12-10. Each pre-release has a Linux AppImage and a Windows installer (see map decision Q11).
+These are the notes for v0.1.0, the first stable release, and the v0.0.x pre-releases before it. v0.0.1 is the first pre-release, from 2026-12-10. Each release has a Linux AppImage and a Windows installer (see map decision Q11).
 
 ## What it does
 
@@ -11,6 +11,8 @@ These are the notes for v0.1.0, the first stable release, and the v0.0.x pre-rel
 - Watches the repository and refreshes. You can pause it.
 - Saves and restores sessions (of two files, and of a changed file of a repository) and named view profiles.
 - Keeps the window responsive while it computes a long comparison, for example of two 50 MB files. The status says **Comparing…** until the result is shown.
+- Keeps its data in one folder: the app data folder of the system, or a `diffy-data` folder next to the app (portable mode).
+- Writes a log, `diffy.log`, in its data folder. The log holds no file content and stays on your computer.
 - Has an About page (**Options** > **About Diffy**) with the version and build, the update channel, the data paths and **Copy details** for a bug report.
 - Has a Settings dialog (**Options** > **Settings**, or Ctrl+,) for the theme, the view, the update check and the log level. Diffy keeps the settings in `diffy.toml` in its data folder.
 - Reads only. It does not change a file or a repository.
