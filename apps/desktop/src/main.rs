@@ -1,3 +1,4 @@
+mod about;
 mod cli;
 mod data;
 mod files;
@@ -266,6 +267,9 @@ fn run_app(launch: cli::Launch) {
         // calls that the window may not make: `confirm` then gives a Promise,
         // which is true. So the page must not use them.
         .plugin(tauri_plugin_dialog::init())
+        // The page cannot call the opener: the capability does not allow it.
+        // Rust opens only the fixed targets of the About page (A-04).
+        .plugin(tauri_plugin_opener::init())
         // Rust checks and installs the updates (Q50). The window has no
         // updater permission.
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -338,6 +342,9 @@ fn run_app(launch: cli::Launch) {
         })
         .invoke_handler(tauri::generate_handler![
             data::data_folder,
+            about::about,
+            about::open_place,
+            about::open_link,
             settings::get_settings,
             settings::change_settings,
             settings::import_browser_settings,

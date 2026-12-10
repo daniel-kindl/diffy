@@ -81,6 +81,17 @@ These settings change what the view shows. They never change the canonical diff 
 
 Diffy checks for a newer version once at start, and again when you select **Options** > **Check for updates**. The check at start says something only when there is a newer version. Diffy never installs an update without your OK: select **Install and restart** in the status bar. Diffy downloads the update, checks its signature and the version that the signature names, and only then installs it (map decisions Q9, Q50 and Q73). On Linux, only the AppImage updates itself. A v0.0.x build uses the pre-release channel, and a release uses the stable channel (Q36, Q72). If the download breaks off or the signature does not match, Diffy keeps the installed version and shows the error in the status bar. On Linux, an AppImage that does not install is also put back. On Windows, the installer runs after Diffy closes, so the installer shows its own error. If an update did not install, Diffy says so at the next start (Q77).
 
+### About
+
+Select **Options** > **About Diffy** to see:
+
+- The version, the build commit, the build date, and whether this is a release build or a local build.
+- The license (MIT OR Apache-2.0) and links to the repository, the release notes, the issue tracker, the license and the third-party notices. The notices link goes to the dependency graph of the repository on GitHub. Each link opens in your browser.
+- The update channel, with **Check for updates**.
+- The data mode and the paths of the data folder, the database, `diffy.toml` and the log. **Show** opens the folder in the file manager and selects the file when it exists.
+
+**Copy details** copies the version, the build, the system and the paths as text for a bug report. It holds no file content. A path can contain your user name.
+
 ### Data folder
 
 Diffy keeps its database (`diffy.db`), the copy of the database before a migration, its [settings](#settings) (`diffy.toml`), the state of an update and its [log](#log) in one data folder. Diffy never uploads them.

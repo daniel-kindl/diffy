@@ -65,6 +65,7 @@
               Settings
             </button>
             <button id="update-check" type="button">Check for updates</button>
+            <button id="about-open" type="button">About Diffy</button>
           </div>
         </details>
         <details id="sessions-menu" class="menu">
@@ -212,6 +213,146 @@
         <p id="settings-dialog-status" role="status"></p>
         <div class="settings-actions">
           <button type="submit" id="settings-close" value="close">Close</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="about" class="settings about" aria-labelledby="about-title">
+      <form method="dialog">
+        <div class="settings-head">
+          <h2 id="about-title">Diffy</h2>
+          <p class="settings-note">
+            A local-first diff viewer and code review workbench. It works without Git, an account,
+            internet access or an AI service.
+          </p>
+        </div>
+        <section class="settings-section" aria-labelledby="about-build-title">
+          <h3 id="about-build-title">Build</h3>
+          <dl class="about-facts">
+            <div>
+              <dt>Version</dt>
+              <dd id="about-version"></dd>
+            </div>
+            <div>
+              <dt>Build</dt>
+              <dd id="about-kind"></dd>
+            </div>
+            <div>
+              <dt>Commit</dt>
+              <dd id="about-commit" class="settings-path"></dd>
+            </div>
+            <div>
+              <dt>Built on</dt>
+              <dd id="about-date"></dd>
+            </div>
+            <div>
+              <dt>System</dt>
+              <dd id="about-os"></dd>
+            </div>
+            <div>
+              <dt>License</dt>
+              <dd>MIT OR Apache-2.0</dd>
+            </div>
+          </dl>
+        </section>
+        <section class="settings-section" aria-labelledby="about-updates-title">
+          <div class="settings-section-head">
+            <h3 id="about-updates-title">Updates</h3>
+            <button type="button" id="about-update-check">Check for updates</button>
+          </div>
+          <p id="about-channel" class="about-line"></p>
+          <p id="about-update-status" class="about-line" role="status"></p>
+          <button type="button" id="about-update-install" hidden>Install and restart</button>
+        </section>
+        <section class="settings-section" aria-labelledby="about-data-title">
+          <h3 id="about-data-title">Data</h3>
+          <p id="about-data-mode" class="about-line"></p>
+          <dl class="about-paths" id="about-paths">
+            <div class="about-path-row">
+              <dt>Folder</dt>
+              <dd>
+                <span id="about-path-folder" class="settings-path"></span>
+                <button
+                  type="button"
+                  class="about-show"
+                  data-place="folder"
+                  aria-label="Show the data folder in the file manager"
+                >
+                  Show
+                </button>
+              </dd>
+            </div>
+            <div class="about-path-row">
+              <dt>Database</dt>
+              <dd>
+                <span id="about-path-database" class="settings-path"></span>
+                <button
+                  type="button"
+                  class="about-show"
+                  data-place="database"
+                  aria-label="Show the database in the file manager"
+                >
+                  Show
+                </button>
+              </dd>
+            </div>
+            <div class="about-path-row">
+              <dt>Settings</dt>
+              <dd>
+                <span id="about-path-settings" class="settings-path"></span>
+                <button
+                  type="button"
+                  class="about-show"
+                  data-place="settings"
+                  aria-label="Show the settings file in the file manager"
+                >
+                  Show
+                </button>
+              </dd>
+            </div>
+            <div class="about-path-row">
+              <dt>Log</dt>
+              <dd>
+                <span id="about-path-log" class="settings-path"></span>
+                <button
+                  type="button"
+                  class="about-show"
+                  data-place="log"
+                  aria-label="Show the log in the file manager"
+                >
+                  Show
+                </button>
+              </dd>
+            </div>
+          </dl>
+          <p id="about-data-error" class="settings-error" role="alert"></p>
+        </section>
+        <section class="settings-section" aria-labelledby="about-links-title">
+          <h3 id="about-links-title">Links</h3>
+          <ul class="about-links">
+            <li>
+              <button type="button" class="about-link" data-link="repository">Repository</button>
+            </li>
+            <li>
+              <button type="button" class="about-link" data-link="release_notes">
+                Release notes
+              </button>
+            </li>
+            <li>
+              <button type="button" class="about-link" data-link="issues">Report an issue</button>
+            </li>
+            <li><button type="button" class="about-link" data-link="license">License</button></li>
+            <li>
+              <button type="button" class="about-link" data-link="notices">
+                Third-party notices
+              </button>
+            </li>
+          </ul>
+          <p class="settings-hint about-hint">Each link opens in your browser.</p>
+        </section>
+        <p id="about-status" role="status"></p>
+        <div class="settings-actions">
+          <button type="button" id="about-copy">Copy details</button>
+          <button type="submit" id="about-close" value="close">Close</button>
         </div>
       </form>
     </dialog>
