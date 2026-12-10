@@ -9,7 +9,7 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - Each case prints one JSON line.
 - The line has the median, the 95th percentile and the maximum time of the canonical diff.
 - The percentile uses the nearest rank. With 5 runs it is the maximum.
-- It also has the time of the anchor mapping (one run) and the number of hunks and mapped anchors.
+- It also has the number of hunks.
 - It ends with the peak resident memory (`VmHWM`, Linux only).
 - The change list of 1,000 files has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_`.
 - It builds a repository with 1,000 files in 50 folders and changes each file.
@@ -47,16 +47,16 @@ The host has an AMD Ryzen 5 3600 and runs in the `rust-dev` container. The build
 
 All rows come from one run on 2026-12-01. The file cache was not controlled. The 10,000 changed lines case took 1,282 ms in an earlier run. That is 4 percent less than now. Read a figure as correct to a few percent.
 
-| Case | Hunks | Canonical diff (median, p95) | Anchor mapping | Peak memory | CPU time of the case |
-|---|---|---|---|---|---|
-| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 6.5 ms | 9 MiB | 18 ms (clock 18 ms) |
-| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 1,374 ms | 59 MiB | 8,064 ms (clock 8,107 ms) |
-| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 207 ms | 95 MiB | 958 ms (clock 962 ms) |
-| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 1,171 ms | 412 MiB | 5,163 ms (clock 5,192 ms) |
+| Case | Hunks | Canonical diff (median, p95) | Peak memory | CPU time of the case |
+|---|---|---|---|---|
+| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 9 MiB | 18 ms (clock 18 ms) |
+| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 59 MiB | 8,064 ms (clock 8,107 ms) |
+| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 95 MiB | 958 ms (clock 962 ms) |
+| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 412 MiB | 5,163 ms (clock 5,192 ms) |
 
 - With 5 runs the p95 is the maximum of the runs.
 - The time is the canonical diff only. It does not include the file read or the page.
-- The CPU time is that of the thread over the 5 runs and the anchor mapping together, from the schedule statistics (Linux).
+- The CPU time is that of the thread over the 5 runs, from the schedule statistics (Linux).
 - It is the same as the time on the clock within 1 percent. So the diff is single-threaded, bound by the CPU, and waits on nothing.
 - The CPU time of the renderer is in [CPU use of the renderer](#cpu-use-of-the-renderer).
 - The peak memory is the high-water mark of the process. It never goes down, so a row includes the earlier cases. The cases run from the smallest peak to the largest.
@@ -98,7 +98,7 @@ Before issue 469 was fixed, a start was slow in a repository with 24,000 small u
 
 ## CI comparison
 
-The workflow `.github/workflows/bench.yml` runs the canonical benchmark on a pull request that changes the diff crates, the root `Cargo.toml`, `Cargo.lock` or the comparison script. It builds the base and the head on the same runner and runs them in turns: base, head, base, head. `scripts/local/bench-compare.mjs` compares the best median of each case. A case that is more than 25 percent and more than 2 ms slower than the base fails the job, and so does a case that the head lost. The job summary has the table. The runner is shared, so the job shows relative changes only (Q38, Q56). Check a regression on the reference host before you act on it. The job is not a required check. Because of the 2 ms floor, a case under 8 ms fails only when it is more than 2 ms slower: the 1 MB case (about 1.4 ms on the runner) fails at about 3.4 ms. The job compares the canonical diff time only, not the anchor map time.
+The workflow `.github/workflows/bench.yml` runs the canonical benchmark on a pull request that changes the diff crates, the root `Cargo.toml`, `Cargo.lock` or the comparison script. It builds the base and the head on the same runner and runs them in turns: base, head, base, head. `scripts/local/bench-compare.mjs` compares the best median of each case. A case that is more than 25 percent and more than 2 ms slower than the base fails the job, and so does a case that the head lost. The job summary has the table. The runner is shared, so the job shows relative changes only (Q38, Q56). Check a regression on the reference host before you act on it. The job is not a required check. Because of the 2 ms floor, a case under 8 ms fails only when it is more than 2 ms slower: the 1 MB case (about 1.4 ms on the runner) fails at about 3.4 ms. The job compares the canonical diff time only.
 
 Two runs of the same code on the reference host differed by 4.3 percent at most (the 1 MB case, 0.1 ms). Each run takes about 15 s.
 
@@ -107,7 +107,7 @@ Two runs of the same code on the reference host differed by 4.3 percent at most 
 The renderer is the WebKit page process of the window. `python3 apps/desktop/ui/tools/proc_sample.py run <seconds> <binary> <left> <right>` starts the app with two files and its own data folder, and reads the CPU seconds of each thread of the app and of the WebKit processes each second from `/proc`. It lists a thread only when it used more than 0.05 CPU seconds in that second, so each sum is a lower bound. Release build of `main` at d4b76fd, Fedora reference host, KDE Wayland, 2026-12-09, host load average 1 to 9.
 
 | Pair | Runs | CPU seconds of the renderer (at least) | Seconds with renderer work | Peak RSS of the renderer | Peak RSS of the app |
-|---|---|---|---|---|---|
+|---|---|---|---|---|
 | 1 MB, 100 changed lines (`pair <folder> 14000 140`) | 3 | 0.83 to 1.30 | the first 1 or 2 seconds | 308 MB | 174 MB to 176 MB |
 | 10 MB, 1,000 changed lines (`pair <folder> 140000 140`) | 3 | 1.07 to 1.74 | the first 2 or 3 seconds | 391 MB to 407 MB | 231 MB to 243 MB |
 | 50 MB, a change in every 20 lines (`pair <folder>`) | 1 | 3.92 | second 1, seconds 31 to 33 and second 46 | 953 MB | 402 MB |

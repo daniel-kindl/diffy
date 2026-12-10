@@ -15,7 +15,7 @@ The differences between a base snapshot and a head snapshot, under one compariso
 _Avoid_: Compare, diff result
 
 **Canonical diff**:
-The diff that gives the canonical hunks. For the same input and the same options, its hunks match `git diff --histogram`. Anchors and checkpoints use it. A view can show another diff.
+The diff that gives the canonical hunks. For the same input and the same options, its hunks match `git diff --histogram`. A view can show another diff.
 _Avoid_: Real diff, Git diff
 
 **Comparison profile**:
@@ -45,9 +45,9 @@ A note of the reviewer on a range of lines in one file of one revision, with a s
 _Avoid_: Annotation, issue, remark
 
 **Anchor**:
-The range of lines that a finding points to, in one file of one revision, in canonical hunk coordinates. The anchor mapping moves it to a later revision or makes the finding outdated.
+The range of lines that a finding points to, in one file of one revision, in canonical hunk coordinates. The anchor keeps the text of those lines, so Diffy can tell when that text is gone.
 _Avoid_: Location, pin
 
 **Outdated finding**:
-A finding whose anchor Diffy cannot map to the current revision without ambiguity. It keeps its original anchor. The person must confirm a new one.
+A finding whose anchored text is no longer in the file. It keeps its original anchor.
 _Avoid_: Stale finding, orphaned finding

@@ -504,10 +504,12 @@ Each milestone has a plan-work plan in its plan issue. Each task issue is a sub-
   - [F-01: Set up the solution boundaries](https://github.com/daniel-kindl/diffy/issues/109) (#109)
   - [F-02: Add CI and the engineering standards](https://github.com/daniel-kindl/diffy/issues/110) (#110)
   - [M0: Build the canonical diff and anchor core](https://github.com/daniel-kindl/diffy/issues/111) (#111)
+    - Note 2026-12-10: the anchor mapping of Q45 had callers only in the removed remote review (ADR 0007), so it was removed. The local check of an outdated finding uses the anchored text.
   - [F-03: Add the Tauri shell and the renderer](https://github.com/daniel-kindl/diffy/issues/112) (#112)
   - [F-04: Add the design system tokens](https://github.com/daniel-kindl/diffy/issues/113) (#113)
   - [F-05: Add the SQLite storage](https://github.com/daniel-kindl/diffy/issues/114) (#114)
   - [F-06: Add structured logging](https://github.com/daniel-kindl/diffy/issues/115) (#115)
+    - Note 2026-12-10: the app never started this logging, so the crate `diffy-core` that held it was removed. A later change adds logging where the app needs it.
   - [F-07: Add the benchmarks](https://github.com/daniel-kindl/diffy/issues/116) (#116)
 - [M1 plan: Universal comparison](https://github.com/daniel-kindl/diffy/issues/105) (#105):
   - [C-01: Add the input and comparison contracts](https://github.com/daniel-kindl/diffy/issues/117) (#117)

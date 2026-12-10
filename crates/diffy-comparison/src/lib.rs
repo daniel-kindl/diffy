@@ -3,7 +3,6 @@
 //! A [`Snapshot`] holds the raw bytes of one input at one moment. It has no
 //! method that changes the bytes.
 
-pub mod anchor;
 pub mod canonical;
 pub mod profile;
 pub mod text;

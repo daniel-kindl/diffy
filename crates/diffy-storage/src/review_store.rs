@@ -280,8 +280,11 @@ mod tests {
             "x".into(),
         );
         s.set_resolved(f, true);
-        s.create_checkpoint();
-        s
+        // A checkpoint of the reviewed files, built directly.
+        let mut parts = s.to_parts();
+        let files = parts.files.clone();
+        parts.checkpoints.push(Checkpoint { number: 1, files });
+        ReviewSession::from_parts(parts)
     }
 
     #[test]

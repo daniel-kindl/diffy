@@ -217,18 +217,10 @@ pub struct Finding {
     pub resolved: bool,
 }
 
-/// An edit to the reviewer's own fields. It cannot name the source or the anchor.
-#[derive(Clone, Debug, Default)]
-pub struct FindingEdit {
-    pub severity: Option<Severity>,
-    pub category: Option<Category>,
-    pub notes: Option<String>,
-}
-
 impl Anchor {
     /// The text of the anchored lines in `content` (0-based lines, end exclusive),
     /// to keep with the finding. A line is kept without its line ending, as the
-    /// anchor mapping compares it (Q64). `None` when the range is not inside the
+    /// text check compares it (Q64). `None` when the range is not inside the
     /// file, the file is not text, or the text is longer than the limit.
     pub fn text_of(content: &[u8], lines: &std::ops::Range<u32>) -> Option<String> {
         if lines.is_empty() || content.contains(&0) {
@@ -272,25 +264,6 @@ impl Anchor {
         let wanted: Vec<&[u8]> = text.split('\n').map(str::as_bytes).collect();
         Some(lines.len() >= wanted.len() && lines.windows(wanted.len()).any(|w| w == wanted))
     }
-
-    /// Move the anchor to a later revision with the M0 mapping (Q45). The
-    /// result is `None` (outdated) when any line of the range is outdated or
-    /// the mapped lines are not one consecutive range. The anchor is not
-    /// changed: a finding keeps its original position.
-    pub fn map_to(&self, old: &[u8], new: &[u8]) -> Option<std::ops::Range<u32>> {
-        if self.lines.is_empty() {
-            return None;
-        }
-        let map = diffy_comparison::anchor::map_anchors(old, new);
-        let mut mapped = Vec::new();
-        for l in self.lines.clone() {
-            mapped.push((*map.get(l as usize)?)? as u32);
-        }
-        mapped
-            .windows(2)
-            .all(|w| w[1] == w[0] + 1)
-            .then(|| mapped[0]..mapped[mapped.len() - 1] + 1)
-    }
 }
 
 /// A recorded point: the content of each file the person had reviewed.
@@ -298,34 +271,6 @@ impl Anchor {
 pub struct Checkpoint {
     pub number: u32,
     pub files: BTreeMap<String, ContentId>,
-}
-
-impl ReviewSession {
-    /// The explicit action that creates a checkpoint (Q30). It records the
-    /// files that are reviewed now. Nothing creates one by itself.
-    pub fn create_checkpoint(&mut self) -> &Checkpoint {
-        let number = self.review.checkpoints.len() as u32 + 1;
-        let files = self.review.files.clone();
-        self.review.checkpoints.push(Checkpoint { number, files });
-        &self.review.checkpoints[number as usize - 1]
-    }
-
-    pub fn last_checkpoint(&self) -> Option<&Checkpoint> {
-        self.review.checkpoints.last()
-    }
-
-    /// The files that need a re-review since the last checkpoint: each file
-    /// whose current content differs from the checkpoint, or that the
-    /// checkpoint does not have. A file with the same content keeps its status.
-    /// With no checkpoint, each file needs review.
-    pub fn files_to_re_review(&self, current: &BTreeMap<String, ContentId>) -> Vec<String> {
-        let reviewed = self.last_checkpoint().map(|c| &c.files);
-        current
-            .iter()
-            .filter(|(path, id)| reviewed.and_then(|r| r.get(*path)) != Some(*id))
-            .map(|(path, _)| path.clone())
-            .collect()
-    }
 }
 
 impl ReviewSession {
@@ -386,22 +331,6 @@ impl ReviewSession {
             resolved: false,
         });
         id
-    }
-
-    pub fn edit_finding(&mut self, id: FindingId, edit: FindingEdit) -> bool {
-        let Some(f) = self.review.findings.iter_mut().find(|f| f.id == id) else {
-            return false;
-        };
-        if let Some(v) = edit.severity {
-            f.severity = v;
-        }
-        if let Some(v) = edit.category {
-            f.category = v;
-        }
-        if let Some(v) = edit.notes {
-            f.notes = v;
-        }
-        true
     }
 
     pub fn findings(&self) -> &[Finding] {
@@ -471,87 +400,6 @@ mod tests {
             lines: 3..5,
             text: None,
         }
-    }
-
-    #[test]
-    fn findings_get_stable_ids_that_survive_edits_and_deletes_of_others() {
-        let mut s = session();
-        let a = s.add_finding(anchor(), Severity::Major, Category::Security, "x".into());
-        let b = s.add_finding(anchor(), Severity::Nit, Category::Style, "y".into());
-        assert_ne!(a, b);
-        assert!(s.edit_finding(
-            a,
-            FindingEdit {
-                notes: Some("z".into()),
-                ..Default::default()
-            }
-        ));
-        assert_eq!(s.findings()[0].id, a);
-        assert_eq!(s.findings()[0].notes, "z");
-        assert_eq!(s.findings()[0].severity, Severity::Major);
-        assert!(!s.edit_finding(FindingId(99), FindingEdit::default()));
-    }
-
-    #[test]
-    fn editing_a_finding_keeps_its_anchor_and_the_source() {
-        let mut s = session();
-        let source = s.source().clone();
-        let id = s.add_finding(
-            anchor(),
-            Severity::Blocker,
-            Category::Correctness,
-            "n".into(),
-        );
-        s.edit_finding(
-            id,
-            FindingEdit {
-                severity: Some(Severity::Minor),
-                category: Some(Category::Docs),
-                notes: None,
-            },
-        );
-        assert_eq!(s.findings()[0].anchor, anchor());
-        assert_eq!(s.source(), &source);
-    }
-
-    #[test]
-    fn an_anchor_maps_to_a_later_revision_or_is_outdated() {
-        let old = b"a\nb\nc\nd\n";
-        let a = Anchor {
-            path: "f".into(),
-            revision: "r1".into(),
-            lines: 1..3,
-            text: None,
-        };
-        assert_eq!(a.map_to(old, b"x\na\nb\nc\nd\n"), Some(2..4));
-        assert_eq!(a.map_to(old, b"a\nB\nc\nd\n"), None);
-        assert_eq!(a.lines, 1..3, "the original anchor does not change");
-    }
-
-    #[test]
-    fn a_checkpoint_keeps_unchanged_files_and_flags_changed_ones() {
-        let mut s = session();
-        let current: BTreeMap<String, ContentId> =
-            [("a.rs".to_owned(), id("a1")), ("b.rs".to_owned(), id("b1"))].into();
-        assert_eq!(s.files_to_re_review(&current), vec!["a.rs", "b.rs"]);
-        s.mark_reviewed("a.rs", id("a1"));
-        s.mark_reviewed("b.rs", id("b1"));
-        assert_eq!(s.create_checkpoint().number, 1);
-        assert!(s.files_to_re_review(&current).is_empty());
-        let later: BTreeMap<String, ContentId> = [
-            ("a.rs".to_owned(), id("a1")),
-            ("b.rs".to_owned(), id("b2")),
-            ("c.rs".to_owned(), id("c1")),
-        ]
-        .into();
-        assert_eq!(s.files_to_re_review(&later), vec!["b.rs", "c.rs"]);
-    }
-
-    #[test]
-    fn no_checkpoint_exists_until_the_user_creates_one() {
-        let mut s = session();
-        s.mark_reviewed("a.rs", id("a1"));
-        assert!(s.last_checkpoint().is_none());
     }
 
     #[test]

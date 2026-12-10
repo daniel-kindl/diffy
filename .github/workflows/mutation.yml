@@ -5,9 +5,8 @@ name: mutation
 # missed mutant: the run reports it and keeps the report, and it does not fail the
 # job, because the first runs will find many. It does not tag, release or publish.
 # A pull request that changes this file runs one small shard (1 of 40, 15 mutants),
-# as a smoke test of the whole path. The full run is 565 mutants. The shard took
-# about 2 seconds for each mutant, so the full run is expected to take about 20
-# minutes. It is not cut into shards: each shard would install the tool again.
+# as a smoke test of the whole path. The full run is not cut into shards: each
+# shard would install the tool again.
 
 on:
   schedule:

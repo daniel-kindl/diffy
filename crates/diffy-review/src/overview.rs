@@ -19,8 +19,8 @@ pub struct Overview {
 }
 
 /// Summarize a session. `current` maps each changed file to its current
-/// content identity. `is_outdated` tells whether a finding's anchor no longer
-/// maps (the caller uses `Anchor::map_to`).
+/// content identity. `is_outdated` tells whether the text of a finding's anchor
+/// is gone (the caller uses `Anchor::text_in_lines`).
 pub fn overview(
     session: &ReviewSession,
     current: &BTreeMap<String, ContentId>,
