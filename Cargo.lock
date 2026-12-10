@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-comparison"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "encoding_rs",
  "gix-imara-diff 0.3.4",
@@ -903,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-desktop"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "base64 0.23.1",
  "diffy-comparison",
@@ -925,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-git"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "gix",
  "ignore",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-review"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "diffy-comparison",
  "globset",
@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "diffy-storage"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "diffy-comparison",
  "diffy-review",
