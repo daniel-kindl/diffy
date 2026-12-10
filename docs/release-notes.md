@@ -52,3 +52,4 @@ These manual checks did not run. They are best effort (map decision Q100), and t
 - The Settings and About dialogs in the real app window (#564, #565). The page and the stub backend were checked in WebKitGTK.
 - **Show** and the links of the About page in a real file manager and browser (#565).
 - A portable `diffy-data` folder and the log file in a real run of the AppImage and the Windows app (#562, #543).
+- A hand-edited `diffy.toml`, and the move of the settings that the web view kept, in a real run of the app (#563).
