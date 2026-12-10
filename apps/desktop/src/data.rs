@@ -7,7 +7,8 @@
 //!   uses that folder. Next to the app means the folder of the AppImage file,
 //!   or the folder of the executable.
 //! - If the portable folder cannot be written, Diffy does not use the app data
-//!   folder in its place. It keeps no data for the run and tells the person.
+//!   folder in its place. It saves no sessions, reviews or profiles for the run
+//!   and tells the person.
 //!
 //! The folder is selected once, at start.
 
@@ -61,17 +62,17 @@ pub fn select(app_folder: Option<&Path>, app_data: Option<PathBuf>) -> Result<Fo
                 path: dir,
             }),
             Err(e) => Err(format!(
-                "The portable data folder {} cannot be written ({e}). Diffy keeps no data in this run.",
+                "The portable data folder {} cannot be written ({e}). Diffy saves no sessions, reviews or profiles in this run.",
                 dir.display()
             )),
         };
     }
     let dir = app_data.ok_or_else(|| {
-        "Diffy has no app data folder. Diffy keeps no data in this run.".to_string()
+        "Diffy has no app data folder. Diffy saves no sessions, reviews or profiles in this run.".to_string()
     })?;
     std::fs::create_dir_all(&dir).map_err(|e| {
         format!(
-            "Diffy cannot create its data folder {} ({e}). Diffy keeps no data in this run.",
+            "Diffy cannot create its data folder {} ({e}). Diffy saves no sessions, reviews or profiles in this run.",
             dir.display()
         )
     })?;
@@ -206,7 +207,7 @@ mod tests {
         let app_data = root.path().join("app-data");
         let message = select(Some(root.path()), Some(app_data.clone())).unwrap_err();
         assert!(message.contains(PORTABLE_DIR), "{message}");
-        assert!(message.contains("keeps no data"), "{message}");
+        assert!(message.contains("saves no sessions"), "{message}");
         // No silent fall back to the app data folder.
         assert!(!app_data.exists());
     }
@@ -215,7 +216,7 @@ mod tests {
     fn no_app_data_folder_keeps_no_data_and_says_why() {
         let root = tempfile::tempdir().unwrap();
         let message = select(Some(root.path()), None).unwrap_err();
-        assert!(message.contains("keeps no data"), "{message}");
+        assert!(message.contains("saves no sessions"), "{message}");
         // An app data folder that cannot be made: a file is in its place.
         let blocked = root.path().join("file");
         std::fs::write(&blocked, b"").unwrap();

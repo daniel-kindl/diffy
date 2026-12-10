@@ -277,8 +277,10 @@ fn run_app(launch: cli::Launch) {
         .manage(live::Live::default())
         .setup(move |app| {
             use tauri::Manager;
-            // Select the data folder first, before anything that stores a file,
-            // and before a second instance can forward its input.
+            // Select the data folder first, before anything in `setup` stores a
+            // file. The single instance plugin starts before `setup`, so input
+            // that a second instance forwards before this line gets no database:
+            // its tab works, but its review state is not saved.
             app.manage(data::init(app.handle()));
             // Read the inputs into snapshots now (Q74). A bad input is an error.
             let start = match startup_for(launch) {

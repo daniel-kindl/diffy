@@ -10,7 +10,7 @@ Diffy has pre-releases only. The [release notes](docs/release-notes.md) say what
 
 ### Added
 
-- Portable mode: when a folder named `diffy-data` is next to the app, Diffy keeps its data there (#562). If Diffy cannot write to that folder, it says so in the status bar and keeps no data for the run.
+- Portable mode: when a folder named `diffy-data` is next to the app, Diffy keeps its database and its update state there (#562). If Diffy cannot write to that folder, it says so in the status bar and saves no sessions, reviews or profiles for the run.
 
 ## [0.0.3] - 2026-12-10
 

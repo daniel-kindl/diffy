@@ -2056,7 +2056,7 @@ updateInstall?.addEventListener("click", () => {
     });
 });
 
-// The data folder of this run (A-01). Without one, Diffy keeps no data, and
+// The data folder of this run (A-01). Without one, Diffy saves no sessions, reviews or profiles, and
 // the status bar says why.
 const dataStatus = document.getElementById("data-status");
 invoke<unknown>("data_folder")
