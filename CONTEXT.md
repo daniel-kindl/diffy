@@ -25,7 +25,7 @@ _Avoid_: Preset, settings
 ### Review
 
 **Review session**:
-The local review of one repository against one baseline. It holds the findings, the file review states and the checkpoints.
+The local review of one repository against one baseline. It holds the findings and the file review states. Its storage also keeps checkpoints.
 _Avoid_: Review job, session
 
 **Baseline**:
@@ -33,11 +33,11 @@ The revision that a review session compares against. Examples are HEAD, a commit
 _Avoid_: Reference point, target
 
 **Checkpoint**:
-A recorded point in a review session at which the person marks what is reviewed. A later re-review starts from the last checkpoint.
+A recorded point in a review session at which the person marks what is reviewed. The storage keeps checkpoints, but the app does not create one yet.
 _Avoid_: Save point, milestone
 
 **File review state**:
-Whether a person has reviewed one file at its current content, as of a checkpoint. A change of the content makes the file need re-review.
+Whether a person has reviewed one file at its current content. A change of the content makes the file need re-review.
 _Avoid_: Viewed flag, seen
 
 **Finding**:

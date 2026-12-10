@@ -107,7 +107,7 @@ Two runs of the same code on the reference host differed by 4.3 percent at most 
 The renderer is the WebKit page process of the window. `python3 apps/desktop/ui/tools/proc_sample.py run <seconds> <binary> <left> <right>` starts the app with two files and its own data folder, and reads the CPU seconds of each thread of the app and of the WebKit processes each second from `/proc`. It lists a thread only when it used more than 0.05 CPU seconds in that second, so each sum is a lower bound. Release build of `main` at d4b76fd, Fedora reference host, KDE Wayland, 2026-12-09, host load average 1 to 9.
 
 | Pair | Runs | CPU seconds of the renderer (at least) | Seconds with renderer work | Peak RSS of the renderer | Peak RSS of the app |
-|---|---|---|---|---|
+|---|---|---|---|---|---|
 | 1 MB, 100 changed lines (`pair <folder> 14000 140`) | 3 | 0.83 to 1.30 | the first 1 or 2 seconds | 308 MB | 174 MB to 176 MB |
 | 10 MB, 1,000 changed lines (`pair <folder> 140000 140`) | 3 | 1.07 to 1.74 | the first 2 or 3 seconds | 391 MB to 407 MB | 231 MB to 243 MB |
 | 50 MB, a change in every 20 lines (`pair <folder>`) | 1 | 3.92 | second 1, seconds 31 to 33 and second 46 | 953 MB | 402 MB |
