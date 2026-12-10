@@ -1,12 +1,12 @@
-//! Storage of review sessions (R-03 to R-05). A session is saved as a whole in
+//! Storage of review sessions (R-03 and R-04). A session is saved as a whole in
 //! one transaction, so a failed save leaves the old one. Findings keep their
 //! original anchor. No credential is stored.
 
 use crate::StorageError;
 use diffy_comparison::ContentId;
 use diffy_review::{
-    Anchor, Baseline, Category, Checkpoint, Finding, FindingId, RepositoryId, ReviewSession,
-    SessionParts, Severity, SourceState,
+    Anchor, Baseline, Category, Finding, FindingId, RepositoryId, ReviewSession, SessionParts,
+    Severity, SourceState,
 };
 use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
@@ -124,18 +124,6 @@ pub fn save(conn: &mut Connection, session: &ReviewSession) -> Result<(), Storag
             ],
         )?;
     }
-    for c in &p.checkpoints {
-        tx.execute(
-            "INSERT INTO checkpoints VALUES (?1, ?2)",
-            params![sid, c.number],
-        )?;
-        for (path, id) in &c.files {
-            tx.execute(
-                "INSERT INTO checkpoint_files VALUES (?1, ?2, ?3, ?4)",
-                params![sid, c.number, path, id.to_hex()],
-            )?;
-        }
-    }
     tx.commit()?;
     Ok(())
 }
@@ -208,25 +196,6 @@ pub fn load(
             resolved,
         });
     }
-    let mut checkpoints = Vec::new();
-    let mut stmt =
-        conn.prepare("SELECT number FROM checkpoints WHERE session_id = ?1 ORDER BY number")?;
-    let numbers: Vec<u32> = stmt
-        .query_map([sid], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
-    for number in numbers {
-        let mut files = BTreeMap::new();
-        let mut stmt = conn.prepare(
-            "SELECT path, content_id FROM checkpoint_files WHERE session_id = ?1 AND number = ?2",
-        )?;
-        for r in stmt.query_map(params![sid, number], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })? {
-            let (path, hex) = r?;
-            files.insert(path, content(&hex)?);
-        }
-        checkpoints.push(Checkpoint { number, files });
-    }
     Ok(Some(ReviewSession::from_parts(SessionParts {
         repository: repository.clone(),
         baseline: baseline_from(kind, value.to_owned()).ok_or_else(|| corrupt("baseline"))?,
@@ -234,7 +203,6 @@ pub fn load(
         files,
         findings,
         next_finding_id: next_id as u64,
-        checkpoints,
     })))
 }
 
@@ -280,15 +248,11 @@ mod tests {
             "x".into(),
         );
         s.set_resolved(f, true);
-        // A checkpoint of the reviewed files, built directly.
-        let mut parts = s.to_parts();
-        let files = parts.files.clone();
-        parts.checkpoints.push(Checkpoint { number: 1, files });
-        ReviewSession::from_parts(parts)
+        s
     }
 
     #[test]
-    fn a_session_round_trips_with_findings_files_and_checkpoints() {
+    fn a_session_round_trips_with_findings_and_files() {
         let d = tempfile::tempdir().unwrap();
         let mut conn = crate::open(&d.path().join("db")).unwrap();
         let s = session();

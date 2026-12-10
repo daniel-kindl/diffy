@@ -20,6 +20,7 @@ The last commit that has the code is `9f6e247`. If a later release needs remote 
 ## Consequences
 
 - Migrations 5 to 8 of the SQLite schema stay unchanged. Their tables stay in the database and no code uses them.
+  - Update 2026-12-10 (#544): migration 9 drops these tables and the column `findings.carried_from`. The copy that Diffy writes before the migration keeps them.
 - The app no longer reads or writes the column `findings.carried_from`. A finding that an earlier remote build carried loads as a plain finding. The next save of its review clears the column.
 - An earlier remote build can write entries in the OS keyring. The app does not remove them. The owner can remove them by hand.
 - A future remote feature starts from the history or from a new design. ADR 0003 and ADR 0006 stay as a record of the old design.

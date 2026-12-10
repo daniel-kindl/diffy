@@ -44,7 +44,6 @@ pub struct ReviewState {
     files: BTreeMap<String, ContentId>,
     findings: Vec<Finding>,
     next_id: u64,
-    checkpoints: Vec<Checkpoint>,
 }
 
 impl ReviewState {
@@ -72,7 +71,6 @@ pub struct SessionParts {
     pub files: BTreeMap<String, ContentId>,
     pub findings: Vec<Finding>,
     pub next_finding_id: u64,
-    pub checkpoints: Vec<Checkpoint>,
 }
 
 impl ReviewSession {
@@ -85,7 +83,6 @@ impl ReviewSession {
                 files: p.files,
                 findings: p.findings,
                 next_id: p.next_finding_id,
-                checkpoints: p.checkpoints,
             },
         }
     }
@@ -98,7 +95,6 @@ impl ReviewSession {
             files: self.review.files.clone(),
             findings: self.review.findings.clone(),
             next_finding_id: self.review.next_id,
-            checkpoints: self.review.checkpoints.clone(),
         }
     }
 
@@ -264,13 +260,6 @@ impl Anchor {
         let wanted: Vec<&[u8]> = text.split('\n').map(str::as_bytes).collect();
         Some(lines.len() >= wanted.len() && lines.windows(wanted.len()).any(|w| w == wanted))
     }
-}
-
-/// A recorded point: the content of each file the person had reviewed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Checkpoint {
-    pub number: u32,
-    pub files: BTreeMap<String, ContentId>,
 }
 
 impl ReviewSession {

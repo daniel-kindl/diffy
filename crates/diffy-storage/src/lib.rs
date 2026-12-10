@@ -73,10 +73,8 @@ const MIGRATION_SQL: &[&str] = &[
     // is gone. A finding from before this migration has NULL and keeps the check
     // by the length of the file. The column is added; nothing else changes.
     "ALTER TABLE findings ADD COLUMN anchor_text TEXT;",
-    // 5 to 8 came from a remote review feature that is removed. Their tables
-    // (`remote_instances`, `pull_request_reviews`, `github_accounts`) and the
-    // column `findings.carried_from` stay in the schema, unused. A released
-    // migration never changes.
+    // 5 to 8 came from a remote review feature that is removed (ADR 0007).
+    // Migration 9 drops what they added. A released migration never changes.
     // 5: the remote instances that the person added (O-01, Q86): one row for
     // each instance URL. The token is not here: it is in the OS credential
     // store, under the URL.
@@ -117,6 +115,16 @@ const MIGRATION_SQL: &[&str] = &[
         selected INTEGER NOT NULL
     ) STRICT;
     CREATE UNIQUE INDEX github_accounts_one_selected ON github_accounts (selected) WHERE selected = 1;",
+    // 9: drop what no code uses (#544): the tables of the removed remote review
+    // (migrations 5, 7 and 8) and the column of migration 6 (ADR 0007), and the
+    // checkpoint tables of migration 3, because re-review is dropped (Q99).
+    // The copy from before the migration keeps the dropped data.
+    "DROP TABLE checkpoint_files;
+    DROP TABLE checkpoints;
+    DROP TABLE remote_instances;
+    DROP TABLE pull_request_reviews;
+    DROP TABLE github_accounts;
+    ALTER TABLE findings DROP COLUMN carried_from;",
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -333,174 +341,176 @@ mod tests {
         assert_eq!((notes.as_str(), text), ("old", None));
     }
 
-    #[test]
-    fn the_instances_table_is_added_and_a_version_four_database_keeps_its_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("diffy.db");
-        // A database of version 4 (before the instances) with one finding.
-        {
-            let mut c = Connection::open(&path).unwrap();
-            migrations().to_version(&mut c, 4).unwrap();
-            c.execute(
-                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
-                 VALUES ('/r', 'head', '', 'abc', 1)",
-                [],
+    /// Each `table.column` of a database, in table and column order.
+    fn columns(c: &Connection) -> Vec<String> {
+        let mut stmt = c
+            .prepare(
+                "SELECT m.name || '.' || p.name FROM sqlite_master m, pragma_table_info(m.name) p
+                 WHERE m.type = 'table' ORDER BY m.name, p.cid",
             )
             .unwrap();
-            c.execute(
-                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'abc', 1, 2, 'major', 'security', 'old', 0, NULL)",
-                [],
-            )
-            .unwrap();
-        }
-        let conn = open(&path).unwrap();
-        assert_eq!(version(&conn), MIGRATION_SQL.len() as u32);
-        assert!(
-            backup_path(&path, 4).exists(),
-            "a copy is made before the migration"
-        );
-        let notes: String = conn
-            .query_row("SELECT notes FROM findings", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(notes, "old");
-        let instances: i64 = conn
-            .query_row("SELECT COUNT(*) FROM remote_instances", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(instances, 0);
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
     }
 
-    #[test]
-    fn the_carried_from_column_is_added_and_an_older_finding_keeps_null() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("diffy.db");
-        // A database of version 5 (before the carried findings) with one finding.
-        {
-            let mut c = Connection::open(&path).unwrap();
-            migrations().to_version(&mut c, 5).unwrap();
-            c.execute(
-                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
-                 VALUES ('/r', 'head', '', 'abc', 1)",
-                [],
-            )
-            .unwrap();
-            c.execute(
-                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'abc', 1, 2, 'major', 'security', 'old', 0, 'x')",
-                [],
-            )
-            .unwrap();
+    /// The rows of the kept tables, as text. Only the columns that each
+    /// version from 3 has are read, so a row compares across versions.
+    fn kept_rows(c: &Connection, version: u32) -> Vec<String> {
+        let mut queries = vec!["SELECT quote(key) || quote(value) FROM app_meta ORDER BY key"];
+        if version >= 2 {
+            queries.push(
+                "SELECT quote(id) || quote(name) || quote(left_source) || quote(left_content_id)
+                 || quote(right_source) || quote(right_content_id) || quote(profile_json)
+                 || quote(baseline) || quote(navigation_json) FROM comparison_sessions ORDER BY id",
+            );
         }
-        let conn = open(&path).unwrap();
-        assert_eq!(version(&conn), MIGRATION_SQL.len() as u32);
-        assert!(
-            backup_path(&path, 5).exists(),
-            "a copy is made before the migration"
-        );
-        let (notes, text, from): (String, Option<String>, Option<String>) = conn
-            .query_row(
-                "SELECT notes, anchor_text, carried_from FROM findings",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .unwrap();
-        assert_eq!(
-            (notes.as_str(), text.as_deref(), from),
-            ("old", Some("x"), None)
-        );
+        if version >= 3 {
+            queries.extend([
+                "SELECT quote(id) || quote(repository) || quote(baseline_kind) || quote(baseline_value)
+                 || quote(head_revision) || quote(next_finding_id) FROM review_sessions ORDER BY id",
+                "SELECT quote(session_id) || quote(path) || quote(content_id) FROM review_files
+                 ORDER BY session_id, path",
+                "SELECT quote(session_id) || quote(id) || quote(path) || quote(revision)
+                 || quote(line_start) || quote(line_end) || quote(severity) || quote(category)
+                 || quote(notes) || quote(resolved) FROM findings ORDER BY session_id, id",
+            ]);
+        }
+        let mut rows = Vec::new();
+        for q in queries {
+            let mut stmt = c.prepare(q).unwrap();
+            rows.extend(
+                stmt.query_map([], |r| r.get::<_, String>(0))
+                    .unwrap()
+                    .map(Result::unwrap),
+            );
+        }
+        rows
     }
 
-    #[test]
-    fn the_pull_request_reviews_table_is_added_after_a_v6_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("diffy.db");
-        // A database of version 6 (before the pull request links) with one finding.
-        {
-            let mut c = Connection::open(&path).unwrap();
-            migrations().to_version(&mut c, 6).unwrap();
-            c.execute(
-                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
-                 VALUES ('/r@b..h', 'head', '', 'h', 1)",
-                [],
-            )
-            .unwrap();
-            c.execute(
-                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'h', 1, 2, 'major', 'security', 'old', 0, NULL, NULL)",
-                [],
-            )
-            .unwrap();
-        }
-        let conn = open(&path).unwrap();
-        assert_eq!(version(&conn), MIGRATION_SQL.len() as u32);
-        assert!(
-            backup_path(&path, 6).exists(),
-            "a copy is made before the migration"
-        );
-        let notes: String = conn
-            .query_row("SELECT notes FROM findings", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(notes, "old");
-        conn.execute(
-            "INSERT INTO pull_request_reviews VALUES ('https://h.example', 'p', 1, '/r', 'b', 'h', NULL, NULL)",
+    /// Put one row in each kept table that the database of `version` has.
+    fn fill_kept(c: &Connection, version: u32) {
+        c.execute(
+            "INSERT INTO app_meta VALUES ('view_profile:p', '{\"whitespace\":\"Exact\"}')",
             [],
         )
         .unwrap();
-        // The table is STRICT: a number that is not an integer is refused.
-        assert!(
-            conn.execute(
-                "INSERT INTO pull_request_reviews VALUES ('u', 'p', 'x', '/r', 'b', 'h', NULL, NULL)",
-                [],
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn migration_8_keeps_older_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("diffy.db");
-        // A database of version 7 (before the GitHub accounts) with a finding
-        // and a OneDev instance.
-        {
-            let mut c = Connection::open(&path).unwrap();
-            migrations().to_version(&mut c, 7).unwrap();
+        if version >= 2 {
             c.execute(
-                "INSERT INTO review_sessions (repository, baseline_kind, baseline_value, head_revision, next_finding_id)
-                 VALUES ('/r', 'head', '', 'h', 1)",
-                [],
-            )
-            .unwrap();
-            c.execute(
-                "INSERT INTO findings VALUES (1, 0, 'a.txt', 'h', 1, 2, 'major', 'security', 'old', 0, NULL, NULL)",
-                [],
-            )
-            .unwrap();
-            c.execute(
-                "INSERT INTO remote_instances VALUES ('https://h.example', 'onedev', '17', 'ada', 1, 0)",
+                "INSERT INTO comparison_sessions VALUES (1, 'n', 'file:/l', 'aa', 'file:/r', 'bb', '{}', 'head', '{}')",
                 [],
             )
             .unwrap();
         }
+        if version >= 3 {
+            c.execute_batch(
+                "INSERT INTO review_sessions VALUES (1, '/r', 'head', '', 'h', 2);
+                 INSERT INTO review_files VALUES (1, 'a.txt', 'cc');
+                 INSERT INTO findings (session_id, id, path, revision, line_start, line_end, severity, category, notes, resolved)
+                 VALUES (1, 1, 'a.txt', 'h', 1, 2, 'major', 'security', 'note', 0);",
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_database_at_each_older_version_keeps_its_data() {
+        let latest = MIGRATION_SQL.len() as u32;
+        for v in 1..latest {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("diffy.db");
+            let before = {
+                let mut c = Connection::open(&path).unwrap();
+                migrations().to_version(&mut c, v as usize).unwrap();
+                fill_kept(&c, v);
+                kept_rows(&c, v)
+            };
+            let conn = open(&path).unwrap();
+            assert_eq!(version(&conn), latest, "from version {v}");
+            assert_eq!(kept_rows(&conn, v), before, "from version {v}");
+            assert!(backup_path(&path, v).exists(), "a copy of version {v}");
+        }
+    }
+
+    #[test]
+    fn migration_9_drops_only_the_unused_tables_and_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diffy.db");
+        // A database of version 8 with a row in each table, the unused ones too.
+        let before = {
+            let mut c = Connection::open(&path).unwrap();
+            migrations().to_version(&mut c, 8).unwrap();
+            fill_kept(&c, 8);
+            c.execute_batch(
+                "UPDATE findings SET anchor_text = 'a line', carried_from = 'r#1';
+                 INSERT INTO checkpoints VALUES (1, 1);
+                 INSERT INTO checkpoint_files VALUES (1, 1, 'a.txt', 'cc');
+                 INSERT INTO remote_instances VALUES ('https://h.example', 'onedev', '17', 'ada', 1, 0);
+                 INSERT INTO pull_request_reviews VALUES ('https://h.example', 'p', 1, '/r', 'b', 'h', NULL, NULL);
+                 INSERT INTO github_accounts VALUES (7, 'ada', 1, 1);",
+            )
+            .unwrap();
+            kept_rows(&c, 8)
+        };
         let conn = open(&path).unwrap();
-        assert_eq!(version(&conn), 8);
-        assert!(
-            backup_path(&path, 7).exists(),
-            "a copy is made before the migration"
+        assert_eq!(version(&conn), 9);
+        assert_eq!(
+            columns(&conn),
+            [
+                "app_meta.key",
+                "app_meta.value",
+                "comparison_sessions.id",
+                "comparison_sessions.name",
+                "comparison_sessions.left_source",
+                "comparison_sessions.left_content_id",
+                "comparison_sessions.right_source",
+                "comparison_sessions.right_content_id",
+                "comparison_sessions.profile_json",
+                "comparison_sessions.baseline",
+                "comparison_sessions.navigation_json",
+                "findings.session_id",
+                "findings.id",
+                "findings.path",
+                "findings.revision",
+                "findings.line_start",
+                "findings.line_end",
+                "findings.severity",
+                "findings.category",
+                "findings.notes",
+                "findings.resolved",
+                "findings.anchor_text",
+                "review_files.session_id",
+                "review_files.path",
+                "review_files.content_id",
+                "review_sessions.id",
+                "review_sessions.repository",
+                "review_sessions.baseline_kind",
+                "review_sessions.baseline_value",
+                "review_sessions.head_revision",
+                "review_sessions.next_finding_id",
+            ]
         );
-        let notes: String = conn
-            .query_row("SELECT notes FROM findings", [], |r| r.get(0))
+        // Each kept row is the same, the anchored text too.
+        assert_eq!(kept_rows(&conn, 9), before);
+        let text: String = conn
+            .query_row("SELECT anchor_text FROM findings", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(notes, "old");
-        let instances: i64 = conn
-            .query_row("SELECT COUNT(*) FROM remote_instances", [], |r| r.get(0))
+        assert_eq!(text, "a line");
+        // No index of a dropped table stays.
+        let indexes: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex_%'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
-        assert_eq!(instances, 1);
-        let accounts: i64 = conn
+        assert_eq!(indexes, 0);
+        // The copy from before the migration still has the dropped data.
+        let copy = Connection::open(backup_path(&path, 8)).unwrap();
+        let accounts: i64 = copy
             .query_row("SELECT COUNT(*) FROM github_accounts", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(accounts, 0);
-        // The table is STRICT: a user ID that is not an integer is refused.
-        assert!(
-            conn.execute("INSERT INTO github_accounts VALUES ('x', 'l', 1, 0)", [],)
-                .is_err()
-        );
+        assert_eq!((version(&copy), accounts), (8, 1));
     }
 }
