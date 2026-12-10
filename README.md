@@ -79,7 +79,7 @@ These settings change what the view shows. They never change the canonical diff 
 
 ### Updates
 
-Diffy checks for a newer version once at start, and again when you select **Options** > **Check for updates**. The check at start says something only when there is a newer version. Diffy never installs an update without your OK: select **Install and restart** in the status bar. Diffy downloads the update, checks its signature and the version that the signature names, and only then installs it (map decisions Q9, Q50 and Q73). On Linux, only the AppImage updates itself. A v0.0.x build uses the pre-release channel, and a release uses the stable channel (Q36, Q72). If an update did not install, Diffy says so at the next start (Q77).
+Diffy checks for a newer version once at start, and again when you select **Options** > **Check for updates**. The check at start says something only when there is a newer version. Diffy never installs an update without your OK: select **Install and restart** in the status bar. Diffy downloads the update, checks its signature and the version that the signature names, and only then installs it (map decisions Q9, Q50 and Q73). On Linux, only the AppImage updates itself. A v0.0.x build uses the pre-release channel, and a release uses the stable channel (Q36, Q72). If the download breaks off, the signature does not match, or the install fails, Diffy keeps the installed version and shows the error in the status bar. If an update did not install, Diffy says so at the next start (Q77).
 
 ### Files that Git filters, and submodules
 
