@@ -36,6 +36,15 @@ import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
 import { opensSettings } from "./keys";
 import {
+  channelText,
+  detailsText,
+  kindText,
+  modeText,
+  readAbout,
+  shortCommit,
+  type AboutView,
+} from "./about";
+import {
   SECTION_NAMES,
   dataFolderText,
   parseContextLines,
@@ -2068,6 +2077,11 @@ let updateNotInstalled: string | undefined;
 function showUpdate(view: UpdateView): void {
   if (updateStatus) updateStatus.textContent = view.text;
   if (updateInstall) updateInstall.hidden = !view.canInstall;
+  // The About page shows the same check (A-04).
+  const aboutStatus = document.getElementById("about-update-status");
+  if (aboutStatus) aboutStatus.textContent = view.text;
+  const aboutInstall = document.getElementById("about-update-install");
+  if (aboutInstall) aboutInstall.hidden = !view.canInstall;
 }
 
 function checkForUpdate(manual: boolean): Promise<void> {
@@ -2347,3 +2361,86 @@ invoke<unknown>("update_not_installed")
     if (typeof target === "string") updateNotInstalled = target;
     return checkForUpdate(false);
   });
+
+// The About page (A-04): the build, the update channel and the data paths.
+// The page names a place or a link; Rust holds the path or the URL.
+const aboutDialog = document.getElementById("about") as HTMLDialogElement | null;
+let aboutView: AboutView | undefined;
+
+function setText(id: string, value: string): void {
+  const node = document.getElementById(id);
+  if (node) node.textContent = value;
+}
+
+function sayInAbout(value: string): void {
+  setText("about-status", value);
+}
+
+function fillAbout(view: AboutView): void {
+  setText("about-version", view.version);
+  setText("about-kind", kindText(view.kind));
+  setText("about-commit", shortCommit(view.commit));
+  setText("about-date", view.date);
+  setText("about-os", `${view.os} ${view.arch}`);
+  setText("about-channel", channelText(view));
+  const check = document.getElementById("about-update-check") as HTMLButtonElement | null;
+  if (check) check.disabled = view.channel === undefined;
+  const paths = document.getElementById("about-paths");
+  if (paths) paths.hidden = view.paths === undefined;
+  setText("about-data-error", view.paths ? "" : (view.pathsError ?? ""));
+  setText("about-data-mode", view.paths ? modeText(view.paths.mode) : "");
+  if (view.paths) {
+    setText("about-path-folder", view.paths.folder);
+    setText("about-path-database", view.paths.database);
+    setText("about-path-settings", view.paths.settings);
+    setText("about-path-log", view.paths.log);
+  }
+}
+
+function openAbout(): void {
+  if (!aboutDialog || aboutDialog.open) return;
+  const options = document.getElementById("options-menu") as HTMLDetailsElement | null;
+  if (options) options.open = false;
+  sayInAbout("");
+  setText("about-update-status", updateStatus?.textContent ?? "");
+  invoke<unknown>("about")
+    .then(readAbout, () => undefined)
+    .then((view) => {
+      aboutView = view;
+      if (view) fillAbout(view);
+      else sayInAbout("Diffy could not read the details of this build.");
+    });
+  aboutDialog.showModal();
+}
+
+document.getElementById("about-open")?.addEventListener("click", openAbout);
+document.getElementById("about-update-check")?.addEventListener("click", () => {
+  void checkForUpdate(true);
+});
+document.getElementById("about-update-install")?.addEventListener("click", () => {
+  updateInstall?.click();
+});
+for (const button of document.querySelectorAll<HTMLButtonElement>(".about-show")) {
+  button.addEventListener("click", () => {
+    sayInAbout("");
+    invoke("open_place", { place: button.dataset.place }).catch((e: unknown) =>
+      sayInAbout(String(e)),
+    );
+  });
+}
+for (const button of document.querySelectorAll<HTMLButtonElement>(".about-link")) {
+  button.addEventListener("click", () => {
+    sayInAbout("");
+    invoke("open_link", { link: button.dataset.link }).catch((e: unknown) => sayInAbout(String(e)));
+  });
+}
+document.getElementById("about-copy")?.addEventListener("click", () => {
+  if (!aboutView) {
+    sayInAbout("The details are not loaded yet.");
+    return;
+  }
+  navigator.clipboard.writeText(detailsText(aboutView)).then(
+    () => sayInAbout("Copied the details to the clipboard. They hold no file content."),
+    (e: unknown) => sayInAbout(`The details were not copied: ${String(e)}`),
+  );
+});

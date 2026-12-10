@@ -11,6 +11,7 @@ These are the notes for the v0.0.x pre-releases. v0.0.1 is the first, from 2026-
 - Watches the repository and refreshes. You can pause it.
 - Saves and restores sessions (of two files, and of a changed file of a repository) and named view profiles.
 - Keeps the window responsive while it computes a long comparison, for example of two 50 MB files. The status says **Comparing…** until the result is shown.
+- Has an About page (**Options** > **About Diffy**) with the version and build, the update channel, the data paths and **Copy details** for a bug report.
 - Has a Settings dialog (**Options** > **Settings**, or Ctrl+,) for the theme, the view, the update check and the log level. Diffy keeps the settings in `diffy.toml` in its data folder.
 - Reads only. It does not change a file or a repository.
 

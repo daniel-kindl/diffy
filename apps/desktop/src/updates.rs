@@ -236,6 +236,18 @@ pub fn update_not_installed(updates: tauri::State<'_, Updates>) -> Option<String
     updates.not_installed()
 }
 
+/// The channel of this running build, or why it does not check (A-04).
+pub fn channel_of<R: Runtime>(
+    app: &AppHandle<R>,
+    version: &semver::Version,
+) -> Result<Channel, &'static str> {
+    check_channel(
+        version,
+        &configured_key(&app.config().plugins),
+        self_updating(),
+    )
+}
+
 /// Ask the channel of this build for a newer version. It never installs.
 #[tauri::command]
 pub async fn check_for_update(
@@ -248,8 +260,7 @@ pub async fn check_for_update(
     if let Some(skipped) = skipped_at_start(manual, check_at_start(&app)) {
         return Ok(skipped);
     }
-    let key = configured_key(&app.config().plugins);
-    match check_channel(&app.package_info().version, &key, self_updating()) {
+    match channel_of(&app, &app.package_info().version) {
         Err(reason) => Ok(CheckResult::Disabled {
             reason: reason.to_string(),
         }),

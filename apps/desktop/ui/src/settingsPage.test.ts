@@ -77,6 +77,47 @@ function element(id: string): FixtureElement {
 let radios: FixtureElement[] = [];
 let resets: FixtureElement[] = [];
 let layouts: FixtureElement[] = [];
+let shows: FixtureElement[] = [];
+let links: FixtureElement[] = [];
+let writeText = vi.fn();
+const ABOUT_IDS = [
+  "about",
+  "about-open",
+  "about-version",
+  "about-kind",
+  "about-commit",
+  "about-date",
+  "about-os",
+  "about-channel",
+  "about-paths",
+  "about-data-mode",
+  "about-data-error",
+  "about-path-folder",
+  "about-path-database",
+  "about-path-settings",
+  "about-path-log",
+  "about-status",
+  "about-copy",
+  "about-update-check",
+  "about-update-status",
+];
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const ABOUT = {
+  build: { version: "0.1.0", commit: COMMIT, date: "2026-12-10", kind: "local" },
+  os: "windows",
+  arch: "x86_64",
+  channel: "prerelease",
+  channel_note: null,
+  data: {
+    Ok: {
+      mode: "portable",
+      folder: "C:\\Apps\\diffy-data",
+      database: "C:\\Apps\\diffy-data\\diffy.db",
+      settings: "C:\\Apps\\diffy-data\\diffy.toml",
+      log: "C:\\Apps\\diffy-data\\diffy.log",
+    },
+  },
+};
 let root = { removeAttribute: vi.fn(), setAttribute: vi.fn() };
 let keydown: ((e: KeyboardEvent) => void) | undefined;
 // change_settings refuses a change that has this key, as Rust refuses a
@@ -118,6 +159,19 @@ async function start(stored: Record<string, string>, kept: boolean) {
     return radio;
   });
   keydown = undefined;
+  for (const id of ABOUT_IDS) element(id);
+  shows = ["folder", "database", "settings", "log"].map((place) => {
+    const button = new FixtureElement();
+    button.dataset = { place };
+    return button;
+  });
+  links = ["repository", "release_notes", "issues", "license", "notices"].map((link) => {
+    const button = new FixtureElement();
+    button.dataset = { link };
+    return button;
+  });
+  writeText = vi.fn(async () => undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
   radios = ["system", "light", "dark"].map((value) => {
     const radio = new FixtureElement("", value);
     radio.name = "settings-theme";
@@ -150,7 +204,11 @@ async function start(stored: Record<string, string>, kept: boolean) {
           ? layouts
           : query === ".settings-reset"
             ? resets
-            : [],
+            : query === ".about-show"
+              ? shows
+              : query === ".about-link"
+                ? links
+                : [],
     createElement: () => new FixtureElement(),
     documentElement: root,
   });
@@ -177,6 +235,8 @@ async function start(stored: Record<string, string>, kept: boolean) {
         return { tabs: [] };
       case "list_profiles":
         return [{ name: "strict" }];
+      case "about":
+        return ABOUT;
       case "data_folder":
         return { mode: "portable", path: "/apps/diffy-data" };
       default:
@@ -415,5 +475,47 @@ describe("settings dialog", () => {
     await vi.waitFor(() => expect(root.removeAttribute).toHaveBeenCalledWith("data-theme"));
     expect(radios.find((radio) => radio.checked)?.value).toBe("system");
     now.mockRestore();
+  });
+});
+
+describe("about page", () => {
+  it("shows the build, the channel and the data paths", async () => {
+    await start({}, true);
+    element("about-open").click();
+    expect(element("about").open).toBe(true);
+    await vi.waitFor(() => expect(element("about-version").textContent).toBe("0.1.0"));
+    expect(element("about-kind").textContent).toBe("Local build, not a release");
+    expect(element("about-commit").textContent).toBe("0123456789ab");
+    expect(element("about-date").textContent).toBe("2026-12-10");
+    expect(element("about-os").textContent).toBe("windows x86_64");
+    expect(element("about-channel").textContent).toBe("Pre-release channel");
+    expect(element("about-data-mode").textContent).toContain("Portable");
+    expect(element("about-path-log").textContent).toBe("C:\\Apps\\diffy-data\\diffy.log");
+    expect(element("about-paths").hidden).toBe(false);
+  });
+
+  it("opens only a fixed place or link", async () => {
+    await start({}, true);
+    element("about-open").click();
+    (shows[3] as FixtureElement).click();
+    expect(invoke).toHaveBeenCalledWith("open_place", { place: "log" });
+    (links[2] as FixtureElement).click();
+    expect(invoke).toHaveBeenCalledWith("open_link", { link: "issues" });
+  });
+
+  it("copies the details for a bug report", async () => {
+    await start({}, true);
+    element("about-open").click();
+    await vi.waitFor(() => expect(element("about-version").textContent).toBe("0.1.0"));
+    element("about-copy").click();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0]?.[0] as string;
+    expect(copied).toContain("Diffy 0.1.0\n");
+    expect(copied).toContain(`Build: local, commit ${COMMIT}, 2026-12-10`);
+    expect(copied).toContain("System: windows x86_64");
+    expect(copied).toContain("Log: C:\\Apps\\diffy-data\\diffy.log");
+    await vi.waitFor(() =>
+      expect(element("about-status").textContent).toContain("Copied the details"),
+    );
   });
 });

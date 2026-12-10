@@ -750,6 +750,74 @@ dialog label.settings-field > select {
 .settings-actions button {
   margin: 0;
 }
+/* About (A-04): the same frame as Settings. The facts and the paths are
+   two-column lists; the paths are mono, as they are data. */
+.settings-actions {
+  gap: var(--space-2);
+}
+.about-facts,
+.about-paths {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0 0;
+}
+.about-facts > div,
+.about-paths > div {
+  display: contents;
+}
+.about-facts dt,
+.about-paths dt {
+  color: var(--c-muted);
+}
+.about-facts dd,
+.about-paths dd {
+  margin: 0;
+  min-inline-size: 0;
+}
+.about-facts dd.settings-path {
+  font-size: var(--t-size-md);
+}
+.about-paths dd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.about-paths dt {
+  padding-top: 2px;
+}
+dialog.about button.about-show {
+  flex: none;
+  margin: 0;
+}
+.about-line {
+  margin: var(--space-2) 0 0;
+}
+.about-line:empty {
+  display: none;
+}
+dialog.about #about-update-install {
+  margin: var(--space-2) 0 0;
+}
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+dialog.about .about-links button {
+  margin: 0;
+}
+.about-hint {
+  margin-top: 0;
+}
+#about-status {
+  margin: var(--space-2) 0 0;
+}
+
 @media (forced-colors: active) {
   .settings-error,
   dialog.settings button.settings-reset[aria-pressed="true"] {

@@ -10,6 +10,7 @@ Diffy has pre-releases only. The [release notes](docs/release-notes.md) say what
 
 ### Added
 
+- An About page: **Options** > **About Diffy** (#565). It shows the version, the build commit and date, the license, the update channel and the data paths, opens a folder or a project link with a fixed target, and copies the details for a bug report.
 - A Settings dialog: **Options** > **Settings**, or Ctrl+, (#564). It has the Appearance, View and App sections, saves each change at once, and resets a section after a second press.
 - A settings file, `diffy.toml`, in the data folder (#563). It holds the theme, the view and the context lines at start, the changes in a line, the generated-file patterns, the update check at start and the log level. The values that the web view kept move into it once.
 - A log file, `diffy.log`, in the data folder, with a size limit of 2 MiB (#543). It records no file content and masks tokens.

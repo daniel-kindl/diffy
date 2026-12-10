@@ -34,6 +34,10 @@ def make_stub(theme=""):
     get_settings: { settings: { theme: '""" + (theme or "system") + """', view: 'side_by_side', context_lines: 3, intraline: 'word', generated_globs: [], check_updates: true, log_level: 'info' }, warnings: [] },
     change_settings: { settings: { theme: 'system', view: 'side_by_side', context_lines: 3, intraline: 'word', generated_globs: [], check_updates: true, log_level: 'info' }, warnings: [] },
     import_browser_settings: true,
+    // The About page (A-04).
+    about: { build: { version: '0.1.0', commit: '0123456789abcdef0123456789abcdef01234567', date: '2026-12-10', kind: 'local' }, os: 'linux', arch: 'x86_64', channel: 'prerelease', channel_note: null, data: { Ok: { mode: 'app_data', folder: '/home/a/.local/share/dev.diffy.app', database: '/home/a/.local/share/dev.diffy.app/diffy.db', settings: '/home/a/.local/share/dev.diffy.app/diffy.toml', log: '/home/a/.local/share/dev.diffy.app/diffy.log' } } },
+    open_place: null,
+    open_link: null,
     check_for_update: location.search.includes('update') ? { state: 'available', version: '0.0.3' } : { state: 'current' },
     install_update: null,
     save_profile: null,
