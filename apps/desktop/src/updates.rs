@@ -242,17 +242,24 @@ pub async fn install_update(
 ) -> Result<(), String> {
     let update = updates.take_found()?;
     let dir = data_dir(&app).ok_or_else(|| "Diffy has no data folder.".to_string())?;
-    store_pending(&dir, &update.version).map_err(|e| e.to_string())?;
-    match update.download_and_install(|_, _| {}, || {}).await {
-        Ok(()) => app.restart(),
-        Err(e) => {
-            // The updater changed nothing (Q55), so there is nothing to report
-            // at the next start.
-            clear_pending(&dir);
+    install(&dir, &update).await?;
+    app.restart()
+}
+
+/// Store the target version in `dir`, then download, check and install the
+/// update. A failure changes nothing: the updater checks the signature before
+/// it writes a file, and an AppImage that does not install is put back (Q50,
+/// Q55). So the target is forgotten, and the next start reports nothing.
+async fn install(dir: &Path, update: &tauri_plugin_updater::Update) -> Result<(), String> {
+    store_pending(dir, &update.version).map_err(|e| format!("The update did not start: {e}"))?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| {
+            clear_pending(dir);
             eprintln!("diffy: update to {} failed: {e}", update.version);
-            Err(format!("The update did not install: {e}"))
-        }
-    }
+            format!("The update did not install: {e}")
+        })
 }
 
 #[cfg(test)]
@@ -461,6 +468,214 @@ mod tests {
         let result = tauri::async_runtime::block_on(updates.check(app.handle(), url));
         assert!(matches!(result, CheckResult::Failed { .. }), "{result:?}");
         assert!(updates.take_found().is_err());
+    }
+
+    // Recovery of an install (spec section 17, Q55). The tests sign their
+    // packages with a throwaway key, made with the same CLI command as the
+    // release workflow:
+    //   tauri signer generate --ci -p '' -w test.key
+    //   tauri signer sign -f test.key -p '' --app-version 99.0.0 <package>
+    // Only the public key and the signatures are here. The private key is not
+    // kept.
+
+    /// The public key of the throwaway test key.
+    const TEST_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlBMkExQzI4OENGMzE3RTQKUldUa0YvT01LQndxbWxFQzhhMjRUY052WTdQemdPc0h1dmROUnUrZkY4OEFuNmh2WGt6ZkxWdVQK";
+
+    /// The signature of `elf_package()` for version 99.0.0.
+    const ELF_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUa0YvT01LQndxbXRuMHEyOGdyTHlTMXNpdzJEeERZY0gxeTdMSmROcXk4SnFvZUtYaFFXWE9GRGFjMFl5YXJ1dnlvd0ZlR1A5S2I0NThyTmFwQVdRRVBPNjhqaDF0OXdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODk5NDgzCWZpbGU6ZWxmLmJpbgl2ZXJzaW9uOjk5LjAuMApxd2ZLZVVVUXRwcXkyZUgvQTZWeC8zOWo5TEtMM1h6dlFneEgrSkZteDNJdkttYUh6OGViYTFzTVNHZzVUUlpHS2NvKzQzM3pqNFZBS0hYUy9YWm1CUT09Cg==";
+
+    /// The signature of `NOT_AN_APPIMAGE` for version 99.0.0.
+    const NOT_AN_APPIMAGE_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUa0YvT01LQndxbW5mM3RTNjVJK2RtOWJXUlZqZkRUNmdCV0JLc0NPN2UvVCtQRE9CT3pvbGk1ZDhodGlSaXVtRlU4QVlyV0tqd3pjdm5sUEd4N1RUYWF2RWVWbkxPV3dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODk5NDg0CWZpbGU6bm90ZWxmLmJpbgl2ZXJzaW9uOjk5LjAuMApzZHpoSFdZaTZKQmpjV3lSVllpa09zSzFtbHhsTnVEVVIxWmRxdWhhS1lzQStEaFQ5OENVQjJVNGpJMEFSbkt4ZlpiVVg1a0NZeWNQMDArQm80NmRBZz09Cg==";
+
+    /// A package that is signed, but that is not an AppImage.
+    #[cfg(target_os = "linux")]
+    const NOT_AN_APPIMAGE: &[u8] = b"not an AppImage";
+
+    /// The installed app that an update replaces.
+    const INSTALLED: &[u8] = b"\x7fELF installed app";
+
+    /// The smallest package that the updater takes as an AppImage: an ELF header.
+    fn elf_package() -> Vec<u8> {
+        let mut p = b"\x7fELF new AppImage".to_vec();
+        p.resize(64, 0);
+        p
+    }
+
+    /// An HTTP answer with the whole body.
+    fn ok(body: &[u8]) -> Vec<u8> {
+        let mut r = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        r.extend_from_slice(body);
+        r
+    }
+
+    /// A server on the loopback address that gives `answer` to each request,
+    /// then closes the connection. It returns the package URL and the count of
+    /// requests. Nothing leaves the machine.
+    fn serve(answer: Vec<u8>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/package", listener.local_addr().unwrap());
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                counted.fetch_add(1, Ordering::SeqCst);
+                // Read the request head before the answer.
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = s.write_all(&answer);
+            }
+        });
+        (url, hits)
+    }
+
+    /// An update to 99.0.0 from `url`, signed with `signature`. It installs to
+    /// `exe` and checks with the test key.
+    fn test_update(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        exe: &Path,
+        url: &str,
+        signature: &str,
+    ) -> tauri_plugin_updater::Update {
+        let updater = app
+            .handle()
+            .updater_builder()
+            .pubkey(TEST_KEY)
+            .executable_path(exe)
+            .target("test-target")
+            .no_proxy()
+            // Nothing answers on port 9 of the loopback address.
+            .endpoints(vec![
+                tauri::Url::parse("https://127.0.0.1:9/latest.json").unwrap(),
+            ])
+            .unwrap()
+            .build()
+            .unwrap();
+        // The app always checks before an install (`take_found`). The check
+        // also sets up TLS for the download, so the test checks first too.
+        let _ = tauri::async_runtime::block_on(updater.check());
+        updater
+            .restore_update(serde_json::json!({
+                "version": "99.0.0",
+                "platforms": { "test-target": { "url": url, "signature": signature } }
+            }))
+            .unwrap()
+            .expect("99.0.0 is newer than the mock app")
+    }
+
+    /// A data folder and an installed app, in one temporary folder.
+    fn installed() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let exe = root.path().join("app.AppImage");
+        std::fs::write(&exe, INSTALLED).unwrap();
+        (root, data, exe)
+    }
+
+    /// After a failed install, the app is as it was and no target is stored,
+    /// so the next start reports nothing.
+    fn assert_unchanged(data: &Path, exe: &Path) {
+        assert_eq!(std::fs::read(exe).unwrap(), INSTALLED);
+        assert!(!data.join(PENDING_FILE).exists());
+        assert_eq!(take_failed_update(data, &v("0.0.0")), None);
+    }
+
+    #[test]
+    fn a_download_that_breaks_off_installs_nothing() {
+        let app = app_with_updater();
+        let (_root, data, exe) = installed();
+        // The server announces 1,000 bytes, sends 10 and closes.
+        let mut answer =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n".to_vec();
+        answer.extend_from_slice(&elf_package()[..10]);
+        let (url, hits) = serve(answer);
+        let update = test_update(&app, &exe, &url, ELF_SIGNATURE);
+        let result = tauri::async_runtime::block_on(install(&data, &update));
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_unchanged(&data, &exe);
+    }
+
+    #[test]
+    fn a_package_with_a_wrong_signature_installs_nothing() {
+        let app = app_with_updater();
+        let (_root, data, exe) = installed();
+        // A whole package, but the signature is of another package.
+        let (url, hits) = serve(ok(&elf_package()));
+        let update = test_update(&app, &exe, &url, NOT_AN_APPIMAGE_SIGNATURE);
+        let message = tauri::async_runtime::block_on(install(&data, &update)).unwrap_err();
+        assert!(
+            message.starts_with("The update did not install: "),
+            "{message}"
+        );
+        assert!(message.to_lowercase().contains("signature"), "{message}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_unchanged(&data, &exe);
+    }
+
+    #[test]
+    fn a_data_folder_that_cannot_be_written_stops_the_update_before_the_download() {
+        let app = app_with_updater();
+        let (root, _data, exe) = installed();
+        // A file where the data folder must be: no folder and no file can be
+        // made in it, on each system.
+        let data = root.path().join("not-a-folder");
+        std::fs::write(&data, b"").unwrap();
+        let (url, hits) = serve(ok(&elf_package()));
+        let update = test_update(&app, &exe, &url, ELF_SIGNATURE);
+        let message = tauri::async_runtime::block_on(install(&data, &update)).unwrap_err();
+        assert!(
+            message.starts_with("The update did not start: "),
+            "{message}"
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(std::fs::read(&exe).unwrap(), INSTALLED);
+    }
+
+    // On Windows a signed package would start the real NSIS installer and end
+    // the test process, so the install itself is tested on Linux only. Q77
+    // covers a failed install on Windows.
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_failed_install_keeps_the_old_app() {
+        let app = app_with_updater();
+        let (_root, data, exe) = installed();
+        // The signature is correct, but the package is not an AppImage.
+        let (url, _hits) = serve(ok(NOT_AN_APPIMAGE));
+        let update = test_update(&app, &exe, &url, NOT_AN_APPIMAGE_SIGNATURE);
+        assert!(tauri::async_runtime::block_on(install(&data, &update)).is_err());
+        assert_unchanged(&data, &exe);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_signed_appimage_installs_and_keeps_the_target_for_the_next_start() {
+        let app = app_with_updater();
+        let (_root, data, exe) = installed();
+        let (url, _hits) = serve(ok(&elf_package()));
+        let update = test_update(&app, &exe, &url, ELF_SIGNATURE);
+        tauri::async_runtime::block_on(install(&data, &update)).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), elf_package());
+        // The target stays stored for the next start (Q77).
+        assert_eq!(
+            std::fs::read_to_string(data.join(PENDING_FILE)).unwrap(),
+            "99.0.0"
+        );
+        // The new version starts and finds its own version: nothing to report.
+        assert_eq!(take_failed_update(&data, &v("99.0.0")), None);
     }
 
     #[test]
