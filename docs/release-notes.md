@@ -38,3 +38,5 @@ The manual checks are best effort (map decision Q100), and they do not block the
 - Manual QA on the Windows notebook (Q10).
 - The accessibility check with Orca on Fedora and NVDA on Windows (Q37).
 - Windows High Contrast.
+- The performance measurements on the Windows notebook (Q59, Q79).
+- The CLI and `git difftool` on Windows, and the focus of the window after a second start on KDE Wayland (#125).
