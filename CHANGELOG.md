@@ -10,6 +10,7 @@ Diffy has pre-releases only. The [release notes](docs/release-notes.md) say what
 
 ### Added
 
+- A settings file, `diffy.toml`, in the data folder (#563). It holds the theme, the view and the context lines at start, the changes in a line, the generated-file patterns, the update check at start and the log level. The values that the web view kept move into it once.
 - A log file, `diffy.log`, in the data folder, with a size limit of 2 MiB (#543). It records no file content and masks tokens.
 - Portable mode: when a folder named `diffy-data` is next to the app, Diffy keeps its database and its update state there (#562). If Diffy cannot write to that folder, it says so in the status bar and saves no sessions, reviews or profiles for the run.
 

@@ -1,0 +1,818 @@
+//! The settings file `diffy.toml` in the data folder (A-02, #563).
+//!
+//! - A missing file means the defaults. Diffy writes the file only when a
+//!   setting changes.
+//! - A file that is not valid TOML, or a value that is not valid, does not
+//!   stop the app: Diffy uses the default for that value and keeps a warning
+//!   that names it. It does not write the file until a setting changes. A file
+//!   that is not valid TOML is then kept as `diffy.toml.invalid` (or
+//!   `diffy.toml.invalid.2`, and so on, so an older copy stays). A file that
+//!   cannot be read is never written: a change then lasts for the run only.
+//! - A write is atomic: a temporary file, then a rename.
+//! - A key that Diffy does not know stays in the file, with its comments, so
+//!   the setting of a newer version is not lost.
+//!
+//! Sessions, reviews and named view profiles stay in the database.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use toml_edit::{DocumentMut, Item, Table, value};
+
+/// The name of the settings file in the data folder.
+pub const FILE_NAME: &str = "diffy.toml";
+
+/// The settings of Diffy, with their defaults.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Settings {
+    /// `system`, `light` or `dark`.
+    pub theme: String,
+    /// The view at start: `side_by_side` or `unified`.
+    pub view: String,
+    /// The unchanged lines around a change when unchanged runs fold, 0 to 50.
+    pub context_lines: u32,
+    /// The marks inside a changed line: `off`, `word` or `character`.
+    pub intraline: String,
+    /// The patterns of generated files, one glob each.
+    pub generated_globs: Vec<String>,
+    /// Check for a newer version at start.
+    pub check_updates: bool,
+    /// `error`, `warn`, `info`, `debug` or `trace`.
+    pub log_level: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "system".into(),
+            view: "side_by_side".into(),
+            context_lines: 3,
+            intraline: "word".into(),
+            generated_globs: Vec::new(),
+            check_updates: true,
+            log_level: "info".into(),
+        }
+    }
+}
+
+const THEMES: &[&str] = &["system", "light", "dark"];
+const VIEWS: &[&str] = &["side_by_side", "unified"];
+const INTRALINE: &[&str] = &["off", "word", "character"];
+const LOG_LEVELS: &[&str] = &["error", "warn", "info", "debug", "trace"];
+const MAX_CONTEXT_LINES: u32 = 50;
+
+/// One setting: its table and key in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Key {
+    Theme,
+    View,
+    ContextLines,
+    Intraline,
+    GeneratedGlobs,
+    CheckUpdates,
+    LogLevel,
+}
+
+impl Key {
+    const ALL: [Key; 7] = [
+        Key::Theme,
+        Key::View,
+        Key::ContextLines,
+        Key::Intraline,
+        Key::GeneratedGlobs,
+        Key::CheckUpdates,
+        Key::LogLevel,
+    ];
+
+    fn path(self) -> (&'static str, &'static str) {
+        match self {
+            Key::Theme => ("appearance", "theme"),
+            Key::View => ("view", "mode"),
+            Key::ContextLines => ("view", "context_lines"),
+            Key::Intraline => ("view", "intraline"),
+            Key::GeneratedGlobs => ("view", "generated_globs"),
+            Key::CheckUpdates => ("app", "check_updates"),
+            Key::LogLevel => ("app", "log_level"),
+        }
+    }
+
+    fn name(self) -> String {
+        let (table, key) = self.path();
+        format!("{table}.{key}")
+    }
+}
+
+fn one_of(v: &toml_edit::Value, allowed: &[&str]) -> Option<String> {
+    v.as_str()
+        .filter(|s| allowed.contains(s))
+        .map(str::to_owned)
+}
+
+/// Read one value of the file into `settings`. `false` when it is not valid.
+fn read_value(settings: &mut Settings, key: Key, v: &toml_edit::Value) -> bool {
+    match key {
+        Key::Theme => one_of(v, THEMES).map(|s| settings.theme = s).is_some(),
+        Key::View => one_of(v, VIEWS).map(|s| settings.view = s).is_some(),
+        Key::Intraline => one_of(v, INTRALINE)
+            .map(|s| settings.intraline = s)
+            .is_some(),
+        Key::LogLevel => one_of(v, LOG_LEVELS)
+            .map(|s| settings.log_level = s)
+            .is_some(),
+        Key::ContextLines => v
+            .as_integer()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n <= MAX_CONTEXT_LINES)
+            .map(|n| settings.context_lines = n)
+            .is_some(),
+        Key::CheckUpdates => v.as_bool().map(|b| settings.check_updates = b).is_some(),
+        Key::GeneratedGlobs => v
+            .as_array()
+            .and_then(|a| {
+                a.iter()
+                    .map(|g| g.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .map(|g| settings.generated_globs = g)
+            .is_some(),
+    }
+}
+
+/// The value of one setting for the file.
+fn file_value(settings: &Settings, key: Key) -> Item {
+    match key {
+        Key::Theme => value(settings.theme.as_str()),
+        Key::View => value(settings.view.as_str()),
+        Key::Intraline => value(settings.intraline.as_str()),
+        Key::LogLevel => value(settings.log_level.as_str()),
+        Key::ContextLines => value(i64::from(settings.context_lines)),
+        Key::CheckUpdates => value(settings.check_updates),
+        Key::GeneratedGlobs => {
+            let mut a = toml_edit::Array::new();
+            for g in &settings.generated_globs {
+                a.push(g.as_str());
+            }
+            value(a)
+        }
+    }
+}
+
+/// Read the settings of `text`: the settings, the parsed document, and a
+/// warning for each value that is not valid.
+fn parse(text: &str) -> (Settings, Option<DocumentMut>, Vec<String>) {
+    let mut settings = Settings::default();
+    let doc = match text.parse::<DocumentMut>() {
+        Ok(doc) => doc,
+        Err(e) => {
+            let reason = e.to_string().lines().next().unwrap_or_default().to_owned();
+            return (
+                settings,
+                None,
+                vec![format!(
+                    "{FILE_NAME} is not valid TOML ({reason}). Diffy uses the default settings."
+                )],
+            );
+        }
+    };
+    let mut warnings = Vec::new();
+    for key in Key::ALL {
+        let (table, name) = key.path();
+        let Some(item) = doc.get(table).and_then(|t| t.get(name)) else {
+            continue;
+        };
+        let valid = item
+            .as_value()
+            .is_some_and(|v| read_value(&mut settings, key, v));
+        if !valid {
+            warnings.push(format!(
+                "{FILE_NAME}: the value of {} is not valid. Diffy uses the default.",
+                key.name()
+            ));
+        }
+    }
+    (settings, Some(doc), warnings)
+}
+
+/// A change of the settings from the page. A field that is `None` stays.
+#[derive(Debug, Default, Deserialize)]
+pub struct Change {
+    pub theme: Option<String>,
+    pub view: Option<String>,
+    pub context_lines: Option<u32>,
+    pub intraline: Option<String>,
+    pub generated_globs: Option<Vec<String>>,
+    pub check_updates: Option<bool>,
+    pub log_level: Option<String>,
+}
+
+impl Change {
+    /// Apply the change to `settings`. It returns the keys that changed, or the
+    /// error of the first value that is not valid; then nothing changes.
+    fn apply(self, settings: &mut Settings) -> Result<Vec<Key>, String> {
+        fn check(name: &str, value: &str, allowed: &[&str]) -> Result<(), String> {
+            if allowed.contains(&value) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{name} must be one of: {}. It is \"{value}\".",
+                    allowed.join(", ")
+                ))
+            }
+        }
+        let mut next = settings.clone();
+        let mut keys = Vec::new();
+        if let Some(v) = self.theme {
+            check("The theme", &v, THEMES)?;
+            next.theme = v;
+            keys.push(Key::Theme);
+        }
+        if let Some(v) = self.view {
+            check("The view", &v, VIEWS)?;
+            next.view = v;
+            keys.push(Key::View);
+        }
+        if let Some(v) = self.intraline {
+            check("The intraline mode", &v, INTRALINE)?;
+            next.intraline = v;
+            keys.push(Key::Intraline);
+        }
+        if let Some(v) = self.log_level {
+            check("The log level", &v, LOG_LEVELS)?;
+            next.log_level = v;
+            keys.push(Key::LogLevel);
+        }
+        if let Some(v) = self.context_lines {
+            if v > MAX_CONTEXT_LINES {
+                return Err(format!(
+                    "The context lines must be 0 to {MAX_CONTEXT_LINES}. It is {v}."
+                ));
+            }
+            next.context_lines = v;
+            keys.push(Key::ContextLines);
+        }
+        if let Some(v) = self.check_updates {
+            next.check_updates = v;
+            keys.push(Key::CheckUpdates);
+        }
+        if let Some(v) = self.generated_globs {
+            next.generated_globs = v
+                .into_iter()
+                .map(|g| g.trim().to_owned())
+                .filter(|g| !g.is_empty())
+                .collect();
+            keys.push(Key::GeneratedGlobs);
+        }
+        *settings = next;
+        Ok(keys)
+    }
+}
+
+/// The settings of this run, and where they are kept.
+#[derive(Debug)]
+pub struct Store {
+    /// The settings file, or `None` when the run has no data folder.
+    path: Option<PathBuf>,
+    /// The file as it was read, or `None` when it is missing or not valid TOML.
+    doc: Option<DocumentMut>,
+    /// The file exists, but it is not valid TOML.
+    invalid: bool,
+    /// The file exists, but it cannot be read. Diffy never writes it.
+    unreadable: bool,
+    settings: Settings,
+    warnings: Vec<String>,
+}
+
+/// What the page gets: the settings and the warnings about the file.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct View {
+    pub settings: Settings,
+    pub warnings: Vec<String>,
+}
+
+impl Store {
+    /// Read the settings file in `dir`. A missing folder means the defaults.
+    pub fn load(dir: Option<&Path>) -> Self {
+        let path = dir.map(|d| d.join(FILE_NAME));
+        let mut unreadable = false;
+        let (settings, doc, warnings, invalid) = match path.as_deref().map(std::fs::read) {
+            None => (Settings::default(), None, Vec::new(), false),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                (Settings::default(), None, Vec::new(), false)
+            }
+            Some(Err(e)) => {
+                unreadable = true;
+                (
+                    Settings::default(),
+                    None,
+                    vec![format!(
+                        "{FILE_NAME} cannot be read ({e}). Diffy uses the default settings and does not change the file."
+                    )],
+                    false,
+                )
+            }
+            Some(Ok(bytes)) => {
+                let (settings, doc, warnings) = parse(&String::from_utf8_lossy(&bytes));
+                let invalid = doc.is_none();
+                (settings, doc, warnings, invalid)
+            }
+        };
+        Self {
+            path,
+            doc,
+            invalid,
+            unreadable,
+            settings,
+            warnings,
+        }
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    pub fn view(&self) -> View {
+        View {
+            settings: self.settings.clone(),
+            warnings: self.warnings.clone(),
+        }
+    }
+
+    /// Apply `change` and write the file. A value that is not valid changes
+    /// nothing. Without a data folder the change lasts for this run only.
+    pub fn change(&mut self, change: Change) -> Result<View, String> {
+        let mut settings = self.settings.clone();
+        let keys = change.apply(&mut settings)?;
+        if keys.is_empty() {
+            return Ok(self.view());
+        }
+        self.settings = settings;
+        let names: Vec<String> = keys.iter().map(|k| k.name()).collect();
+        self.warnings
+            .retain(|w| !names.iter().any(|n| w.contains(&format!(" {n} "))));
+        self.write(&keys)?;
+        Ok(self.view())
+    }
+
+    /// The values that the page kept in its browser storage before this file
+    /// existed. A value that the file already has wins. It returns `true`
+    /// when the values are now kept, so the page can forget its copy.
+    pub fn import(&mut self, old: Change) -> Result<bool, String> {
+        // The person did not change a setting: a file that is not valid or
+        // cannot be read stays as it is, and the page keeps its copy.
+        if self.invalid || self.unreadable {
+            return Ok(false);
+        }
+        let has = |key: Key| {
+            let (table, name) = key.path();
+            self.doc
+                .as_ref()
+                .and_then(|d| d.get(table))
+                .and_then(|t| t.get(name))
+                .is_some()
+        };
+        let change = Change {
+            theme: old
+                .theme
+                .filter(|v| THEMES.contains(&v.as_str()) && !has(Key::Theme)),
+            intraline: old
+                .intraline
+                .filter(|v| INTRALINE.contains(&v.as_str()) && !has(Key::Intraline)),
+            generated_globs: old.generated_globs.filter(|_| !has(Key::GeneratedGlobs)),
+            ..Change::default()
+        };
+        self.change(change)?;
+        Ok(self.path.is_some())
+    }
+
+    /// Write the changed `keys` into the document, then the document to the
+    /// file, atomically. Other keys and comments of the file stay.
+    fn write(&mut self, keys: &[Key]) -> Result<(), String> {
+        let Some(path) = self.path.clone() else {
+            return Ok(());
+        };
+        if self.unreadable {
+            return Err(format!(
+                "{FILE_NAME} cannot be read, so Diffy does not change it. The change lasts until Diffy closes."
+            ));
+        }
+        if self.invalid {
+            // Keep the file that was not valid, so no text of the person is
+            // lost. An older kept copy stays too.
+            let kept = (1..)
+                .map(|n| {
+                    let suffix = if n == 1 {
+                        String::new()
+                    } else {
+                        format!(".{n}")
+                    };
+                    path.with_file_name(format!("{FILE_NAME}.invalid{suffix}"))
+                })
+                .find(|p| !p.exists())
+                .unwrap_or_else(|| path.with_file_name(format!("{FILE_NAME}.invalid")));
+            std::fs::rename(&path, &kept)
+                .map_err(|e| format!("{FILE_NAME} was not changed: {e}"))?;
+            self.invalid = false;
+            self.warnings.retain(|w| !w.contains("is not valid TOML"));
+            self.warnings.push(format!(
+                "The {FILE_NAME} that was not valid TOML is kept as {}.",
+                kept.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
+        let doc = self.doc.get_or_insert_with(DocumentMut::new);
+        for key in keys {
+            let (table, name) = key.path();
+            let entry = doc
+                .entry(table)
+                .or_insert_with(|| Item::Table(Table::new()));
+            if entry.as_table_like().is_none() {
+                // A value in the place of the table: replace it.
+                *entry = Item::Table(Table::new());
+            }
+            if let Some(table) = entry.as_table_like_mut() {
+                table.insert(name, file_value(&self.settings, *key));
+            }
+        }
+        write_atomic(&path, doc.to_string().as_bytes())
+            .map_err(|e| format!("{FILE_NAME} was not saved: {e}"))
+    }
+}
+
+/// Write `bytes` to a temporary file next to `path`, then rename it.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_file_name(format!("{FILE_NAME}.tmp"));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// The settings of this run.
+pub struct State(pub Mutex<Store>);
+
+/// The log level of a setting, for `logging::init`.
+pub fn log_level(name: &str) -> tracing::level_filters::LevelFilter {
+    use tracing::level_filters::LevelFilter;
+    match name {
+        "error" => LevelFilter::ERROR,
+        "warn" => LevelFilter::WARN,
+        "debug" => LevelFilter::DEBUG,
+        "trace" => LevelFilter::TRACE,
+        _ => LevelFilter::INFO,
+    }
+}
+
+#[tauri::command]
+pub fn get_settings(state: tauri::State<'_, State>) -> Result<View, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    Ok(store.view())
+}
+
+#[tauri::command]
+pub fn change_settings(state: tauri::State<'_, State>, change: Change) -> Result<View, String> {
+    let mut store = state.0.lock().map_err(|e| e.to_string())?;
+    store.change(change).inspect_err(|e| tracing::warn!("{e}"))
+}
+
+#[tauri::command]
+pub fn import_browser_settings(
+    state: tauri::State<'_, State>,
+    old: Change,
+) -> Result<bool, String> {
+    let mut store = state.0.lock().map_err(|e| e.to_string())?;
+    let kept = store.import(old)?;
+    if kept {
+        tracing::info!("the settings of the browser storage moved to {FILE_NAME}");
+    }
+    Ok(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(text: &str) -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(FILE_NAME), text).unwrap();
+        let store = Store::load(Some(dir.path()));
+        (dir, store)
+    }
+
+    fn read(dir: &tempfile::TempDir) -> String {
+        std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap()
+    }
+
+    #[test]
+    fn a_missing_file_means_the_defaults_and_no_file_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path()));
+        assert_eq!(store.settings(), &Settings::default());
+        assert!(store.warnings().is_empty());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        // Without a data folder too.
+        let none = Store::load(None);
+        assert_eq!(none.settings(), &Settings::default());
+    }
+
+    #[test]
+    fn a_full_file_is_read() {
+        let (_dir, store) = load(
+            r#"
+[appearance]
+theme = "dark"
+
+[view]
+mode = "unified"
+context_lines = 0
+intraline = "character"
+generated_globs = ["dist/**", "*.min.js"]
+
+[app]
+check_updates = false
+log_level = "debug"
+"#,
+        );
+        assert!(store.warnings().is_empty(), "{:?}", store.warnings());
+        assert_eq!(
+            store.settings(),
+            &Settings {
+                theme: "dark".into(),
+                view: "unified".into(),
+                context_lines: 0,
+                intraline: "character".into(),
+                generated_globs: vec!["dist/**".into(), "*.min.js".into()],
+                check_updates: false,
+                log_level: "debug".into(),
+            }
+        );
+        assert_eq!(
+            log_level(&store.settings().log_level),
+            tracing::level_filters::LevelFilter::DEBUG
+        );
+    }
+
+    #[test]
+    fn a_value_that_is_not_valid_uses_its_default_and_is_named() {
+        let (dir, store) = load(
+            "[appearance]\ntheme = \"blue\"\n[view]\ncontext_lines = 99\nintraline = \"off\"\ngenerated_globs = [1]\n[app]\ncheck_updates = \"yes\"\n",
+        );
+        let d = Settings::default();
+        assert_eq!(store.settings().theme, d.theme);
+        assert_eq!(store.settings().context_lines, d.context_lines);
+        assert_eq!(store.settings().generated_globs, d.generated_globs);
+        assert!(store.settings().check_updates);
+        // A valid value next to them is still read.
+        assert_eq!(store.settings().intraline, "off");
+        let w = store.warnings().join("\n");
+        for name in [
+            "appearance.theme",
+            "view.context_lines",
+            "view.generated_globs",
+            "app.check_updates",
+        ] {
+            assert!(w.contains(name), "{name} in {w}");
+        }
+        assert_eq!(store.warnings().len(), 4);
+        // The file is not written.
+        assert!(read(&dir).contains("\"blue\""));
+    }
+
+    #[test]
+    fn a_file_that_is_not_toml_uses_the_defaults_and_is_kept() {
+        let (dir, mut store) = load("theme = = dark\n");
+        assert_eq!(store.settings(), &Settings::default());
+        assert!(
+            store.warnings()[0].contains("not valid TOML"),
+            "{:?}",
+            store.warnings()
+        );
+        assert_eq!(read(&dir), "theme = = dark\n", "not written at load");
+        // A change writes a new file and keeps the old text.
+        store
+            .change(Change {
+                theme: Some("light".into()),
+                ..Change::default()
+            })
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("diffy.toml.invalid")).unwrap(),
+            "theme = = dark\n"
+        );
+        assert_eq!(Store::load(Some(dir.path())).settings().theme, "light");
+    }
+
+    #[test]
+    fn a_change_keeps_unknown_keys_and_comments_and_clears_its_warning() {
+        let (dir, mut store) = load(
+            "# my settings\n[appearance]\ntheme = \"blue\" # a typo\nfont = \"Iosevka\"\n\n[future]\nkey = 1\n",
+        );
+        assert_eq!(store.warnings().len(), 1);
+        let view = store
+            .change(Change {
+                theme: Some("dark".into()),
+                context_lines: Some(5),
+                ..Change::default()
+            })
+            .unwrap();
+        assert!(view.warnings.is_empty(), "{:?}", view.warnings);
+        let text = read(&dir);
+        for kept in ["# my settings", "font = \"Iosevka\"", "[future]", "key = 1"] {
+            assert!(text.contains(kept), "{kept} in {text}");
+        }
+        let again = Store::load(Some(dir.path()));
+        assert_eq!(again.settings().theme, "dark");
+        assert_eq!(again.settings().context_lines, 5);
+        assert!(again.warnings().is_empty());
+        // No temporary file stays.
+        assert!(!dir.path().join("diffy.toml.tmp").exists());
+    }
+
+    #[test]
+    fn a_value_that_is_not_valid_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(Some(dir.path()));
+        for bad in [
+            Change {
+                theme: Some("dark".into()),
+                view: Some("tabs".into()),
+                ..Change::default()
+            },
+            Change {
+                context_lines: Some(51),
+                ..Change::default()
+            },
+            Change {
+                log_level: Some("loud".into()),
+                ..Change::default()
+            },
+        ] {
+            assert!(store.change(bad).is_err());
+        }
+        assert_eq!(store.settings(), &Settings::default());
+        assert!(!dir.path().join(FILE_NAME).exists());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in the place of the file: each read fails, on each system.
+        std::fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
+        let mut store = Store::load(Some(dir.path()));
+        assert_eq!(store.settings(), &Settings::default());
+        assert!(
+            store.warnings()[0].contains("cannot be read"),
+            "{:?}",
+            store.warnings()
+        );
+        assert!(
+            !store
+                .import(Change {
+                    theme: Some("dark".into()),
+                    ..Change::default()
+                })
+                .unwrap(),
+            "the page keeps its copy"
+        );
+        let err = store
+            .change(Change {
+                theme: Some("light".into()),
+                ..Change::default()
+            })
+            .unwrap_err();
+        assert!(err.contains("does not change it"), "{err}");
+        assert_eq!(store.settings().theme, "light", "for this run");
+        assert!(dir.path().join(FILE_NAME).is_dir());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn the_import_at_start_leaves_a_file_that_is_not_toml() {
+        let (dir, mut store) = load("theme = = dark\n");
+        let kept = store
+            .import(Change {
+                theme: Some("dark".into()),
+                ..Change::default()
+            })
+            .unwrap();
+        assert!(!kept);
+        assert_eq!(read(&dir), "theme = = dark\n");
+        assert!(!dir.path().join("diffy.toml.invalid").exists());
+    }
+
+    #[test]
+    fn an_older_kept_copy_stays() {
+        let (dir, mut store) = load("second = = 2\n");
+        std::fs::write(dir.path().join("diffy.toml.invalid"), "first = = 1\n").unwrap();
+        let view = store
+            .change(Change {
+                theme: Some("dark".into()),
+                ..Change::default()
+            })
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("diffy.toml.invalid")).unwrap(),
+            "first = = 1\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("diffy.toml.invalid.2")).unwrap(),
+            "second = = 2\n"
+        );
+        // The old warning is gone, and the new one names the copy.
+        assert_eq!(view.warnings.len(), 1, "{:?}", view.warnings);
+        assert!(
+            view.warnings[0].contains("diffy.toml.invalid.2"),
+            "{:?}",
+            view.warnings
+        );
+    }
+
+    #[test]
+    fn the_write_is_atomic() {
+        let (dir, mut store) = load("[view]\nmode = \"unified\"\n");
+        // A folder in the place of the temporary file: the write fails, and the
+        // file keeps its old text.
+        std::fs::create_dir(dir.path().join("diffy.toml.tmp")).unwrap();
+        let err = store
+            .change(Change {
+                view: Some("side_by_side".into()),
+                ..Change::default()
+            })
+            .unwrap_err();
+        assert!(err.contains("was not saved"), "{err}");
+        assert_eq!(read(&dir), "[view]\nmode = \"unified\"\n");
+    }
+
+    #[test]
+    fn the_browser_values_move_once_and_the_file_wins() {
+        let (dir, mut store) = load("[appearance]\ntheme = \"light\"\n");
+        let kept = store
+            .import(Change {
+                theme: Some("dark".into()),
+                intraline: Some("character".into()),
+                generated_globs: Some(vec!["dist/**".into(), "  ".into()]),
+                ..Change::default()
+            })
+            .unwrap();
+        assert!(kept);
+        let again = Store::load(Some(dir.path()));
+        assert_eq!(again.settings().theme, "light", "the file wins");
+        assert_eq!(again.settings().intraline, "character");
+        assert_eq!(
+            again.settings().generated_globs,
+            vec!["dist/**".to_string()]
+        );
+        // A value that is not valid in the browser storage is dropped.
+        let mut fresh = Store::load(Some(tempfile::tempdir().unwrap().path()));
+        assert!(
+            fresh
+                .import(Change {
+                    theme: Some("blue".into()),
+                    ..Change::default()
+                })
+                .unwrap()
+        );
+        assert_eq!(fresh.settings().theme, "system");
+        // Without a data folder the page keeps its copy.
+        let mut none = Store::load(None);
+        assert!(
+            !none
+                .import(Change {
+                    theme: Some("dark".into()),
+                    ..Change::default()
+                })
+                .unwrap()
+        );
+        assert_eq!(none.settings().theme, "dark", "for this run");
+    }
+
+    #[test]
+    fn a_value_in_the_place_of_a_table_is_replaced() {
+        let (dir, mut store) = load("view = 3\n");
+        assert_eq!(
+            store.warnings().len(),
+            0,
+            "an unknown shape is not a setting"
+        );
+        store
+            .change(Change {
+                view: Some("unified".into()),
+                ..Change::default()
+            })
+            .unwrap();
+        assert_eq!(Store::load(Some(dir.path())).settings().view, "unified");
+    }
+
+    #[test]
+    fn the_page_gets_the_settings_and_the_warnings() {
+        let view = Store::load(None).view();
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["settings"]["view"], "side_by_side");
+        assert_eq!(json["settings"]["context_lines"], 3);
+        assert_eq!(json["settings"]["generated_globs"], serde_json::json!([]));
+        assert_eq!(json["warnings"], serde_json::json!([]));
+    }
+}

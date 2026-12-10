@@ -7,11 +7,6 @@ export function parseGlobs(text: string): string[] {
     .filter((line) => line !== "");
 }
 
-/** The stored text, or an empty text when the storage gave nothing usable. */
-export function storedGlobs(value: string | null): string {
-  return typeof value === "string" ? value : "";
-}
-
 /** The start of each error of Rust about the patterns (ipc.rs GLOB_ERROR_PREFIX). */
 const GLOB_ERROR_PREFIX = "Generated file patterns: ";
 

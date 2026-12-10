@@ -9,7 +9,7 @@ import {
   showUnified,
   type GoToResult,
 } from "./editor";
-import { nextPreference, parsePreference, resolveTheme, type ThemePreference } from "./theme";
+import { nextPreference, resolveTheme, type ThemePreference } from "./theme";
 import { LEGACY_ENCODINGS } from "./encodings";
 import {
   hunksKey,
@@ -33,7 +33,14 @@ import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
 import { rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
-import { isGlobError, parseGlobs, storedGlobs } from "./globs";
+import { isGlobError, parseGlobs } from "./globs";
+import {
+  BROWSER_KEYS,
+  DEFAULT_SETTINGS,
+  browserSettings,
+  readSettingsView,
+  type Settings,
+} from "./settings";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { setUpMenus } from "./menus";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
@@ -219,8 +226,9 @@ function show(c: Comparison): void {
   }
 }
 
-// The browser storage can fail (it is blocked or full). A read then gives null,
-// so the default stays, and a write is dropped, so the choice lasts for this run only.
+// Older versions kept some settings in the browser storage. They move into
+// diffy.toml once (A-02). The storage can fail (it is blocked): a read then
+// gives null, and nothing moves.
 function readPref(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
@@ -229,19 +237,33 @@ function readPref(key: string): string | null {
   }
 }
 
-function writePref(key: string, value: string): void {
+function removePref(key: string): void {
   try {
-    window.localStorage.setItem(key, value);
+    window.localStorage.removeItem(key);
   } catch {
-    // Kept for this run only.
+    // Nothing to remove.
   }
 }
 
+// The settings are in diffy.toml, and Rust writes the file (A-02). A change
+// that Rust refuses, or a file that cannot be written, shows in the status bar.
+const settingsStatus = document.getElementById("settings-status");
+function showSettingsMessage(text: string): void {
+  if (!settingsStatus) return;
+  settingsStatus.textContent = text;
+  settingsStatus.hidden = text === "";
+}
+
+function saveSetting(change: Partial<Settings>): void {
+  invoke<unknown>("change_settings", { change })
+    .then((answer) => showSettingsMessage(readSettingsView(answer).warnings.join(" ")))
+    .catch((e: unknown) => showSettingsMessage(String(e)));
+}
+
 // The marks inside a changed line (C-04). Rust finds them for the open
-// comparison. The mode is kept in the browser storage when it works.
-const INTRALINE_KEY = "diffy.intraline";
+// comparison. The mode is a setting (A-02).
 const intralineSelect = document.getElementById("intraline-mode") as HTMLSelectElement | null;
-let intralineMode: IntralineMode = parseMode(readPref(INTRALINE_KEY));
+let intralineMode: IntralineMode = DEFAULT_SETTINGS.intraline;
 if (intralineSelect) intralineSelect.value = intralineMode;
 let intralineRequest = 0;
 
@@ -266,7 +288,7 @@ function showIntraline(): void {
 intralineSelect?.addEventListener("change", () => {
   markCustom();
   intralineMode = parseMode(intralineSelect.value);
-  writePref(INTRALINE_KEY, intralineMode);
+  saveSetting({ intraline: intralineMode });
   showIntraline();
 });
 
@@ -973,11 +995,9 @@ function refreshOverview(): void {
     });
 }
 
-// The patterns of the user are kept in the browser storage when it works.
-const GLOBS_KEY = "diffy.generatedGlobs";
+// The patterns of the user are a setting (A-02).
 const globsInput = document.getElementById("globs") as HTMLTextAreaElement | null;
 const globsStatus = document.getElementById("globs-status");
-if (globsInput) globsInput.value = storedGlobs(readPref(GLOBS_KEY));
 
 // Only the newest answer is shown: a slow older one must not replace it or
 // clear a newer pattern error.
@@ -1027,26 +1047,23 @@ generated?.addEventListener("change", () => {
 statusFilter?.addEventListener("change", () => refreshListing(false));
 reviewedFilter?.addEventListener("change", () => refreshListing(false));
 // The list follows the box while the user types, after a short pause. The
-// text is kept at once, so a crash does not lose it.
+// patterns are saved after the same pause.
 let globsTimer: number | undefined;
 globsInput?.addEventListener("input", () => {
   globsTypedByHand = true;
   markCustom();
-  writePref(GLOBS_KEY, globsInput.value);
   window.clearTimeout(globsTimer);
-  globsTimer = window.setTimeout(() => refreshListing(false), 400);
+  globsTimer = window.setTimeout(() => {
+    saveSetting({ generated_globs: parseGlobs(globsInput.value) });
+    refreshListing(false);
+  }, 400);
 });
 refreshListing();
 
 // The theme follows the system until the user cycles the control. The choice
-// is kept in the browser storage when it works, and the app runs without it.
-const THEME_KEY = "diffy.theme";
+// is a setting (A-02).
 const themeButton = document.getElementById("theme");
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
-
-function storedPreference(): ThemePreference {
-  return parsePreference(readPref(THEME_KEY));
-}
 
 function applyTheme(pref: ThemePreference): void {
   const root = document.documentElement;
@@ -1063,12 +1080,12 @@ function applyTheme(pref: ThemePreference): void {
   if (themeButton) themeButton.textContent = `Theme: ${pref}`;
 }
 
-let preference = storedPreference();
+let preference: ThemePreference = DEFAULT_SETTINGS.theme;
 applyTheme(preference);
 systemDark.addEventListener("change", () => applyTheme(preference));
 themeButton?.addEventListener("click", () => {
   preference = nextPreference(preference);
-  writePref(THEME_KEY, preference);
+  saveSetting({ theme: preference });
   applyTheme(preference);
 });
 
@@ -1624,11 +1641,15 @@ contextInput?.addEventListener("change", () => {
 let globsTypedByHand = false;
 function setGeneratedSettings(show: boolean, globs: readonly string[]): void {
   if (generated) generated.checked = show;
+  // A pattern that the person typed just before is not saved after this:
+  // the box now shows the patterns of the profile or the session.
+  window.clearTimeout(globsTimer);
   const keep = globs.length === 0 && globsTypedByHand;
   if (globsInput && !keep) {
     globsTypedByHand = false;
+    // The patterns of a profile or a session belong to it: they are not saved
+    // as a setting, as for the intraline mode.
     globsInput.value = globs.join("\n");
-    writePref(GLOBS_KEY, globsInput.value);
   }
   refreshListing(false);
 }
@@ -1920,7 +1941,7 @@ profileSelect?.addEventListener("change", () => {
     () => invoke<Applied>("apply_profile", { name }),
     (a) => {
       // The intraline mode of a profile is a setting of that profile: it is not
-      // written to the browser storage, as for a restored session.
+      // saved in diffy.toml, as for a restored session.
       intralineMode = parseMode(a.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(a.collapse, false);
@@ -2027,7 +2048,7 @@ function showUpdate(view: UpdateView): void {
 function checkForUpdate(manual: boolean): Promise<void> {
   if (updateCheck) updateCheck.disabled = true;
   if (manual && updateStatus) updateStatus.textContent = "Checking for updates.";
-  return invoke<unknown>("check_for_update")
+  return invoke<unknown>("check_for_update", { manual })
     .catch((e: unknown) => ({ state: "failed", message: String(e) }))
     .then((answer) => {
       showUpdate(updateView(readCheck(answer), manual, updateNotInstalled));
@@ -2069,6 +2090,32 @@ invoke<unknown>("data_folder")
     dataStatus.textContent = text;
     dataStatus.hidden = text === "";
   });
+
+// The settings of diffy.toml (A-02). The values that an older version kept in
+// the browser storage move into the file first, once: the storage forgets them
+// only when Rust kept them. Then the controls take the settings.
+async function loadSettings(): Promise<void> {
+  const old = browserSettings(readPref);
+  if (old) {
+    const kept = await invoke<unknown>("import_browser_settings", { old }).catch(() => false);
+    if (kept === true) for (const key of Object.values(BROWSER_KEYS)) removePref(key);
+  }
+  const view = readSettingsView(await invoke<unknown>("get_settings").catch(() => null));
+  const s = view.settings;
+  preference = s.theme;
+  applyTheme(preference);
+  intralineMode = s.intraline;
+  if (intralineSelect) intralineSelect.value = intralineMode;
+  showIntraline();
+  if (globsInput && !globsTypedByHand) {
+    globsInput.value = s.generated_globs.join("\n");
+    refreshListing(false);
+  }
+  setViewMode(s.view === "unified");
+  setContextLines(s.context_lines);
+  showSettingsMessage(view.warnings.join(" "));
+}
+void loadSettings();
 
 invoke<unknown>("update_not_installed")
   .catch(() => null)

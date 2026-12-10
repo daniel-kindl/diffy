@@ -198,6 +198,21 @@ fn configured_key(plugins: &tauri::utils::config::PluginConfig) -> String {
         .to_string()
 }
 
+/// The answer of a check at start when the setting turns it off, or `None`
+/// when the check runs. A check that the person starts always runs.
+fn skipped_at_start(manual: bool, at_start_on: bool) -> Option<CheckResult> {
+    (!manual && !at_start_on).then(|| CheckResult::Disabled {
+        reason: "The update check at start is off.".into(),
+    })
+}
+
+/// The setting "check for updates at start". On when there are no settings.
+fn check_at_start<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<crate::settings::State>()
+        .and_then(|s| s.0.lock().ok().map(|s| s.settings().check_updates))
+        .unwrap_or(true)
+}
+
 /// The data folder of this run (A-01).
 fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     crate::data::dir(app)
@@ -226,7 +241,13 @@ pub fn update_not_installed(updates: tauri::State<'_, Updates>) -> Option<String
 pub async fn check_for_update(
     app: AppHandle,
     updates: tauri::State<'_, Updates>,
+    manual: bool,
 ) -> Result<CheckResult, String> {
+    // The check at start follows the setting (A-02). A check that the person
+    // starts always runs.
+    if let Some(skipped) = skipped_at_start(manual, check_at_start(&app)) {
+        return Ok(skipped);
+    }
     let key = configured_key(&app.config().plugins);
     match check_channel(&app.package_info().version, &key, self_updating()) {
         Err(reason) => Ok(CheckResult::Disabled {
@@ -274,6 +295,30 @@ async fn install(dir: &Path, update: &tauri_plugin_updater::Update) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_check_at_start_follows_the_setting() {
+        assert!(skipped_at_start(false, false).is_some());
+        assert_eq!(skipped_at_start(true, false), None, "a manual check runs");
+        assert_eq!(skipped_at_start(false, true), None);
+        assert_eq!(skipped_at_start(true, true), None);
+    }
+
+    #[test]
+    fn the_check_at_start_follows_the_setting() {
+        let app = tauri::test::mock_app();
+        assert!(check_at_start(app.handle()), "on without settings");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(crate::settings::FILE_NAME),
+            "[app]\ncheck_updates = false\n",
+        )
+        .unwrap();
+        app.manage(crate::settings::State(Mutex::new(
+            crate::settings::Store::load(Some(dir.path())),
+        )));
+        assert!(!check_at_start(app.handle()));
+    }
 
     /// A-01: the update file of Q77 is read from the selected data folder,
     /// here a portable folder.
