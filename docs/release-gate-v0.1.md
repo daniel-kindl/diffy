@@ -56,13 +56,13 @@ Each requirement has an issue. Each issue except #156 was closed after its pull 
 | Item of section 20 | Result | Evidence |
 |---|---|---|
 | All P0 requirements pass | Pass | L-01 to L-05 pass. Each other requirement of v0.1 passes. |
-| No source writes | Pass | `reading_does_not_change_the_repository_or_run_a_filter` in `crates/diffy-git/tests/fixtures.rs` (Linux). The window has no file system permission (`apps/desktop/capabilities/main.json`). Diffy writes only to its data folder (A-01, #562): the database, its copy before a migration, the update file and the log (#543). The one exception is an update after **Install and restart**: the updater replaces the AppImage, or on Windows writes and starts the installer. |
+| No source writes | Pass | `reading_does_not_change_the_repository_or_run_a_filter` in `crates/diffy-git/tests/fixtures.rs` (Linux). The window has no file system permission (`apps/desktop/capabilities/main.json`). Diffy writes only to its data folder (A-01, #562): the database, its copy before a migration, the settings (`diffy.toml`, #563), the update file and the log (#543). The one exception is an update after **Install and restart**: the updater replaces the AppImage, or on Windows writes and starts the installer. |
 | No unprompted uploads | Pass | The only network client is the updater (`cargo tree -i reqwest`). It reads `latest.json` from GitHub at start and downloads an update only after **Install and restart**. The page can connect only to the app (`connect-src` in `tauri.conf.json`). |
 | No lost drafts or incorrect anchor publication | Pass | v0.1 publishes nothing (ADR 0007). Local findings: a failed save keeps the old session (`a_failed_save_keeps_the_old_session`), and saved findings come back after a restart (`findings_are_saved_and_survive_a_restart` in `apps/desktop/src/review.rs`). The live refresh does not write the review storage. |
 | Supported provider workflows verified | Not applicable | v0.1 has no provider (Q96, ADR 0007). |
 | Signed update artifacts and recovery tested | Pass | Each release has minisign signatures that the release workflow checks. The owner's app updated from v0.0.1 to v0.0.2, then to v0.0.3 with migration 9 (#141). The recovery tests are in #560. |
 | Performance results documented | Pass | `docs/benchmarks.md`, #153 |
-| Accessibility and visual QA completed | Pass in CI | axe-core in the `ui` job. The manual checks are best effort (Q100) and are listed below. |
+| Accessibility and visual QA completed | Pass in CI | axe-core in the `ui` job. The manual checks are best effort (Q100) and are listed in the [release notes](release-notes.md#not-checked). |
 | Known limitations disclosed | Pass | [Known limitations](release-notes.md#known-limitations) in the release notes |
 
 ## Not checked

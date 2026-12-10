@@ -4,9 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-Diffy has pre-releases only. The [release notes](docs/release-notes.md) say what each pre-release does and its known limitations.
+v0.1.0 is the first stable release. The versions before it were pre-releases. The [release notes](docs/release-notes.md) say what Diffy does and its known limitations.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-10
+
+The first stable release. It checks the stable channel for updates (Q72). An installed v0.0.x pre-release updates itself to it.
 
 ### Added
 
