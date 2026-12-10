@@ -289,6 +289,8 @@ mod tests {
             build_kind(release, yes, Some("refs/heads/x"), dispatch),
             "ci"
         );
+        // A run on main that a person did not start by hand.
+        assert_eq!(build_kind(release, yes, main, Some("push")), "ci");
         // The AppImage build on a push to main is not a release.
         let appimage = Some("daniel-kindl/diffy/.github/workflows/appimage.yml@refs/heads/main");
         assert_eq!(build_kind(appimage, yes, main, Some("push")), "ci");
@@ -300,6 +302,7 @@ mod tests {
         use super::build_info::civil_date;
         assert_eq!(civil_date(0), "1970-01-01");
         assert_eq!(civil_date(11_016), "2000-02-29");
+        assert_eq!(civil_date(20_543), "2026-03-31");
         assert_eq!(civil_date(20_797), "2026-12-10");
         assert_eq!(civil_date(20_819), "2027-01-01");
     }

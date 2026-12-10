@@ -1,6 +1,6 @@
 # Release notes
 
-These are the notes for the v0.0.x pre-releases. v0.0.1 is the first, from 2026-12-10. Each pre-release has a Linux AppImage and a Windows installer (see map decision Q11).
+These are the notes for v0.1.0, the first stable release, and the v0.0.x pre-releases before it. v0.0.1 is the first pre-release, from 2026-12-10. Each pre-release has a Linux AppImage and a Windows installer (see map decision Q11).
 
 ## What it does
 
@@ -40,7 +40,7 @@ These manual checks did not run. They are best effort (map decision Q100), and t
 - Manual QA on the Windows notebook (Q10).
 - Orca on Fedora and NVDA on Windows (Q37).
 - Windows High Contrast.
-- The page in WebView2, the engine of the Windows app, in the real window.
+- The page in WebView2, the engine of the Windows app, in the real window (Q58).
 - Typing with fcitx5 as the KWin virtual keyboard on Fedora (Q57, Q78).
 - The performance measurements on the Windows notebook (Q59, Q79).
 - Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK (`docs/benchmarks.md`).
