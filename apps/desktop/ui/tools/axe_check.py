@@ -60,6 +60,10 @@ def check(theme, state, setup, done):
         # that has to arrive before axe looks at the page).
         code = AXE + """
 ;(async () => { try {
+  // The page takes the theme from the settings (A-02): check that it shows
+  // the theme of this run, so a run never checks the other theme by mistake.
+  const shown = document.documentElement.getAttribute('data-theme');
+  if (shown !== '""" + theme + """') throw new Error('the page shows the theme ' + shown + ', not """ + theme + """');
 """ + setup + """
   const r = await axe.run(document, { resultTypes: ['violations', 'incomplete'] });
   const slim = (list) => list.map(v => ({ id: v.id, impact: v.impact, help: v.help,

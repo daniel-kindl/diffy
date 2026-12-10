@@ -9,6 +9,7 @@ mod profiles;
 mod review;
 mod revisions;
 mod sessions;
+mod settings;
 mod tabs;
 mod updates;
 
@@ -285,7 +286,9 @@ fn run_app(launch: cli::Launch) {
             let data = data::init(app.handle());
             // The log starts as soon as its folder is known (H-01).
             let dir = data.0.as_ref().ok().map(|f| f.path.as_path());
-            logging::init(dir, tracing::level_filters::LevelFilter::INFO);
+            // The settings come before the log, which takes its level (A-02).
+            let store = settings::Store::load(dir);
+            logging::init(dir, settings::log_level(&store.settings().log_level));
             match &data.0 {
                 Ok(folder) => tracing::info!(
                     version = %app.package_info().version,
@@ -298,6 +301,10 @@ fn run_app(launch: cli::Launch) {
                     tracing::error!("{e}");
                 }
             }
+            for warning in store.warnings() {
+                tracing::warn!("{warning}");
+            }
+            app.manage(settings::State(std::sync::Mutex::new(store)));
             app.manage(data);
             // Read the inputs into snapshots now (Q74). A bad input is an error.
             let start = match startup_for(launch) {
@@ -331,6 +338,9 @@ fn run_app(launch: cli::Launch) {
         })
         .invoke_handler(tauri::generate_handler![
             data::data_folder,
+            settings::get_settings,
+            settings::change_settings,
+            settings::import_browser_settings,
             updates::check_for_update,
             updates::install_update,
             updates::update_not_installed,

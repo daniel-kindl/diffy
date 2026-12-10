@@ -1,0 +1,84 @@
+// The settings of Diffy (A-02). Rust keeps them in `diffy.toml` in the data
+// folder. The page asks for them at start, and sends each change.
+
+import { parseGlobs } from "./globs";
+import { parseMode, type IntralineMode } from "./intraline";
+import { parsePreference, type ThemePreference } from "./theme";
+
+export interface Settings {
+  theme: ThemePreference;
+  view: "side_by_side" | "unified";
+  context_lines: number;
+  intraline: IntralineMode;
+  generated_globs: string[];
+  check_updates: boolean;
+  log_level: string;
+}
+
+export interface SettingsView {
+  settings: Settings;
+  warnings: string[];
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: "system",
+  view: "side_by_side",
+  context_lines: 3,
+  intraline: "word",
+  generated_globs: [],
+  check_updates: true,
+  log_level: "info",
+};
+
+/** The answer of `get_settings` or `change_settings`. A value that is not
+ * valid gets its default, so the page never stops on a bad answer. */
+export function readSettingsView(value: unknown): SettingsView {
+  const v = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const s = (typeof v.settings === "object" && v.settings !== null ? v.settings : {}) as Record<
+    string,
+    unknown
+  >;
+  const d = DEFAULT_SETTINGS;
+  const text = (x: unknown): string | null => (typeof x === "string" ? x : null);
+  const context = typeof s.context_lines === "number" ? s.context_lines : d.context_lines;
+  return {
+    settings: {
+      theme: parsePreference(text(s.theme)),
+      view: s.view === "unified" ? "unified" : "side_by_side",
+      context_lines:
+        Number.isInteger(context) && context >= 0 && context <= 50 ? context : d.context_lines,
+      intraline: parseMode(text(s.intraline)),
+      generated_globs: Array.isArray(s.generated_globs)
+        ? s.generated_globs.filter((g): g is string => typeof g === "string")
+        : d.generated_globs,
+      check_updates: typeof s.check_updates === "boolean" ? s.check_updates : d.check_updates,
+      log_level: text(s.log_level) ?? d.log_level,
+    },
+    warnings: Array.isArray(v.warnings)
+      ? v.warnings.filter((w): w is string => typeof w === "string")
+      : [],
+  };
+}
+
+/** The keys of the browser storage that older versions used for the settings. */
+export const BROWSER_KEYS = {
+  theme: "diffy.theme",
+  intraline: "diffy.intraline",
+  globs: "diffy.generatedGlobs",
+} as const;
+
+/** The settings that an older version kept in the browser storage, for the
+ * move into `diffy.toml`, or `undefined` when there are none. */
+export function browserSettings(
+  read: (key: string) => string | null,
+): { theme?: string; intraline?: string; generated_globs?: string[] } | undefined {
+  const theme = read(BROWSER_KEYS.theme);
+  const intraline = read(BROWSER_KEYS.intraline);
+  const globs = read(BROWSER_KEYS.globs);
+  if (theme === null && intraline === null && globs === null) return undefined;
+  return {
+    ...(theme === null ? {} : { theme }),
+    ...(intraline === null ? {} : { intraline }),
+    ...(globs === null ? {} : { generated_globs: parseGlobs(globs) }),
+  };
+}

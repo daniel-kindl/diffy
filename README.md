@@ -83,20 +83,47 @@ Diffy checks for a newer version once at start, and again when you select **Opti
 
 ### Data folder
 
-Diffy keeps its database (`diffy.db`), the copy of the database before a migration, the state of an update and its [log](#log) in one data folder. Diffy never uploads them.
+Diffy keeps its database (`diffy.db`), the copy of the database before a migration, its [settings](#settings) (`diffy.toml`), the state of an update and its [log](#log) in one data folder. Diffy never uploads them.
 
 - By default, the data folder is the app data folder of the system: `~/.local/share/dev.diffy.app` on Linux, and `%APPDATA%\dev.diffy.app` on Windows.
-- Portable mode: make a folder named `diffy-data` next to the app, then start Diffy. On Linux, put it next to the AppImage file. On Windows, put it next to `diffy-desktop.exe`, for example in `%LOCALAPPDATA%\Diffy`. Diffy then keeps its database, its update state and its log in that folder. It does not copy the data of the app data folder.
+- Portable mode: make a folder named `diffy-data` next to the app, then start Diffy. On Linux, put it next to the AppImage file. On Windows, put it next to `diffy-desktop.exe`, for example in `%LOCALAPPDATA%\Diffy`. Diffy then keeps its database, its settings, its update state and its log in that folder. It does not copy the data of the app data folder.
 - An update keeps the `diffy-data` folder. The AppImage update replaces only the AppImage file, and the Windows installer removes only its own files.
 - If Diffy cannot write to the `diffy-data` folder, it shows the reason in the status bar and saves no sessions, reviews or profiles until the next start. It does not use the app data folder in its place (Q101).
-- Two things stay outside the data folder for now. The theme, the intraline mode and the generated-file patterns are in the storage of the web view, until they move to a settings file (#563). The web view keeps its own files in the app data folder of the system, also in portable mode (on Windows, in `%LOCALAPPDATA%\dev.diffy.app`).
+- The web view keeps its own files in the app data folder of the system, also in portable mode (on Windows, in `%LOCALAPPDATA%\dev.diffy.app`).
+
+### Settings
+
+Diffy keeps its settings in `diffy.toml` in its data folder. You can edit the file by hand while Diffy is closed. Diffy reads it at start. A missing file or a missing key means the default.
+
+```toml
+[appearance]
+theme = "system"            # system, light or dark
+
+[view]
+mode = "side_by_side"       # side_by_side or unified: the view at start
+context_lines = 3           # 0 to 50: the unchanged lines around a change
+intraline = "word"          # off, word or character: the changes in a line
+generated_globs = []        # patterns of generated files, for example ["dist/**"]
+
+[app]
+check_updates = true        # check for a newer version at start
+log_level = "info"          # error, warn, info, debug or trace
+```
+
+- Diffy writes the file only when you change a setting: the theme button, **Changes in a line** or the generated-file patterns. It writes a temporary file and then renames it, so a crash does not leave half a file.
+- A key that Diffy does not know, and each comment, stays in the file.
+- A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid`.
+- The view and the context lines in the bar change the open comparison only. The file sets them for a new start.
+- **Check for updates** always runs when you select it, also when `check_updates` is off.
+- Saved sessions, reviews and view profiles stay in the database.
+- Older versions kept the theme, the changes in a line and the patterns in the storage of the web view. The first start of this version moves them into `diffy.toml`. A value that the file already has wins.
 
 ### Log
 
 Diffy writes a log to `diffy.log` in its data folder (see [Data folder](#data-folder)). It also writes the same lines to the terminal. The log stays on your computer: Diffy never uploads it.
 
 - The log records the start and the stop, the update checks, a database migration, an operation that failed, and an error of the live refresh. It records no line of a file and no file content. A line that looks like a token or a sensitive header is masked as `[redacted]`.
-- The level is info.
+- The level is `log_level` in [`diffy.toml`](#settings). The default is info.
 - At 1 MiB, the file moves to `diffy.log.1`, which replaces the older copy. So the log takes at most 2 MiB.
 - If Diffy has no data folder, it writes the log to the terminal only.
 

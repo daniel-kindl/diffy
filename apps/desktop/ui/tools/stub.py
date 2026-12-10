@@ -30,6 +30,10 @@ def make_stub(theme=""):
     update_not_installed: null,
     // The data folder of the run (A-01).
     data_folder: { mode: 'app_data', path: '/home/a/.local/share/dev.diffy.app' },
+    // The settings of diffy.toml (A-02).
+    get_settings: { settings: { theme: '""" + (theme or "system") + """', view: 'side_by_side', context_lines: 3, intraline: 'word', generated_globs: [], check_updates: true, log_level: 'info' }, warnings: [] },
+    change_settings: { settings: { theme: 'system', view: 'side_by_side', context_lines: 3, intraline: 'word', generated_globs: [], check_updates: true, log_level: 'info' }, warnings: [] },
+    import_browser_settings: true,
     check_for_update: location.search.includes('update') ? { state: 'available', version: '0.0.3' } : { state: 'current' },
     install_update: null,
     save_profile: null,
@@ -150,6 +154,5 @@ def make_stub(theme=""):
     },
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
-  """ + ("try { localStorage.setItem('diffy.theme','%s'); } catch (e) {}" % theme if theme else "") + """
 })();
 """

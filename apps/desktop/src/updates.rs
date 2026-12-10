@@ -198,6 +198,13 @@ fn configured_key(plugins: &tauri::utils::config::PluginConfig) -> String {
         .to_string()
 }
 
+/// The setting "check for updates at start". On when there are no settings.
+fn check_at_start<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<crate::settings::State>()
+        .and_then(|s| s.0.lock().ok().map(|s| s.settings().check_updates))
+        .unwrap_or(true)
+}
+
 /// The data folder of this run (A-01).
 fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     crate::data::dir(app)
@@ -226,7 +233,15 @@ pub fn update_not_installed(updates: tauri::State<'_, Updates>) -> Option<String
 pub async fn check_for_update(
     app: AppHandle,
     updates: tauri::State<'_, Updates>,
+    manual: bool,
 ) -> Result<CheckResult, String> {
+    // The check at start follows the setting (A-02). A check that the person
+    // starts always runs.
+    if !manual && !check_at_start(&app) {
+        return Ok(CheckResult::Disabled {
+            reason: "The update check at start is off.".into(),
+        });
+    }
     let key = configured_key(&app.config().plugins);
     match check_channel(&app.package_info().version, &key, self_updating()) {
         Err(reason) => Ok(CheckResult::Disabled {
@@ -277,6 +292,22 @@ mod tests {
 
     /// A-01: the update file of Q77 is read from the selected data folder,
     /// here a portable folder.
+    #[test]
+    fn the_check_at_start_follows_the_setting() {
+        let app = tauri::test::mock_app();
+        assert!(check_at_start(app.handle()), "on without settings");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(crate::settings::FILE_NAME),
+            "[app]\ncheck_updates = false\n",
+        )
+        .unwrap();
+        app.manage(crate::settings::State(Mutex::new(
+            crate::settings::Store::load(Some(dir.path())),
+        )));
+        assert!(!check_at_start(app.handle()));
+    }
+
     #[test]
     fn the_update_file_is_in_the_selected_data_folder() {
         let folder = tempfile::tempdir().unwrap();

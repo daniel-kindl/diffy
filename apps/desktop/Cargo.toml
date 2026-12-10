@@ -23,6 +23,7 @@ tauri-plugin-updater = "2.14.1"
 semver = "1.0.28"
 rusqlite = "0.43"
 tracing = "0.1.44"
+toml_edit = "0.25.21"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "registry"] }
 
 [dev-dependencies]
