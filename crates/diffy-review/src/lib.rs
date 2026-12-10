@@ -257,7 +257,7 @@ impl Anchor {
         (!out.trim().is_empty()).then_some(out)
     }
 
-    /// Does the text that the finding was made on still occur in `current`, as
+    /// Does the text that the finding was made on still occur in the file, as
     /// those lines one after the other, at any place? `None` when the finding
     /// kept no text. A line is compared without its line ending (Q64). A text
     /// that is found elsewhere has moved, so the anchor is not outdated.
@@ -265,12 +265,8 @@ impl Anchor {
     /// The text is found by its lines, not by its place, so a short text such as
     /// `}` that occurs elsewhere keeps the anchor "not outdated" even if the
     /// anchored copy was edited. That is a known limit of the check.
-    pub fn text_still_in(&self, current: &[u8]) -> Option<bool> {
-        self.text_in_lines(&lines_of(current))
-    }
-
-    /// The same as `text_still_in` for a file that is already split into lines
-    /// with `lines_of`, so one file is split once for all its findings.
+    /// The same check for a file that is already split into lines with
+    /// `lines_of`, so one file is split once for all its findings.
     pub fn text_in_lines(&self, lines: &[&[u8]]) -> Option<bool> {
         let text = self.text.as_ref()?;
         let wanted: Vec<&[u8]> = text.split('\n').map(str::as_bytes).collect();
@@ -607,18 +603,27 @@ mod tests {
         };
         let a = anchor(Some("two\nthree"));
         // The same place, lower, in CRLF text, and a last line with no line end.
-        assert_eq!(a.text_still_in(b"one\ntwo\nthree\nfour\n"), Some(true));
-        assert_eq!(a.text_still_in(b"x\ny\nz\none\ntwo\nthree\n"), Some(true));
-        assert_eq!(a.text_still_in(b"two\r\nthree\r\n"), Some(true));
-        assert_eq!(a.text_still_in(b"one\ntwo\nthree"), Some(true));
+        assert_eq!(
+            a.text_in_lines(&lines_of(b"one\ntwo\nthree\nfour\n")),
+            Some(true)
+        );
+        assert_eq!(
+            a.text_in_lines(&lines_of(b"x\ny\nz\none\ntwo\nthree\n")),
+            Some(true)
+        );
+        assert_eq!(a.text_in_lines(&lines_of(b"two\r\nthree\r\n")), Some(true));
+        assert_eq!(a.text_in_lines(&lines_of(b"one\ntwo\nthree")), Some(true));
         // One line changed, the lines apart, in another order, and too short.
-        assert_eq!(a.text_still_in(b"one\ntwo\nTHREE\n"), Some(false));
-        assert_eq!(a.text_still_in(b"two\nx\nthree\n"), Some(false));
-        assert_eq!(a.text_still_in(b"three\ntwo\n"), Some(false));
-        assert_eq!(a.text_still_in(b"two\n"), Some(false));
-        assert_eq!(a.text_still_in(b""), Some(false));
+        assert_eq!(
+            a.text_in_lines(&lines_of(b"one\ntwo\nTHREE\n")),
+            Some(false)
+        );
+        assert_eq!(a.text_in_lines(&lines_of(b"two\nx\nthree\n")), Some(false));
+        assert_eq!(a.text_in_lines(&lines_of(b"three\ntwo\n")), Some(false));
+        assert_eq!(a.text_in_lines(&lines_of(b"two\n")), Some(false));
+        assert_eq!(a.text_in_lines(&lines_of(b"")), Some(false));
         // No text kept: the answer is not known.
-        assert_eq!(anchor(None).text_still_in(b"two\nthree\n"), None);
+        assert_eq!(anchor(None).text_in_lines(&lines_of(b"two\nthree\n")), None);
     }
 
     #[test]
@@ -638,11 +643,14 @@ mod tests {
             lines: 1..2,
             text: Some("}".into()),
         };
-        assert_eq!(a.text_still_in(b"fn a() {\n    changed\n}\n"), Some(true));
+        assert_eq!(
+            a.text_in_lines(&lines_of(b"fn a() {\n    changed\n}\n")),
+            Some(true)
+        );
         // A file that became binary no longer holds the text.
-        assert_eq!(a.text_still_in(b"\0\x01\x02"), Some(false));
+        assert_eq!(a.text_in_lines(&lines_of(b"\0\x01\x02")), Some(false));
         // A file split once gives the same answer for each finding.
         let lines = lines_of(b"x\n}\n");
-        assert_eq!(a.text_in_lines(&lines), a.text_still_in(b"x\n}\n"));
+        assert_eq!(a.text_in_lines(&lines), Some(true));
     }
 }

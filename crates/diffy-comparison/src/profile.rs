@@ -78,11 +78,6 @@ impl Profile {
             Whitespace::All => s.chars().filter(|c| !c.is_whitespace()).collect(),
         }
     }
-
-    /// Is a line hidden because it is blank and the profile ignores blanks?
-    pub fn hides_blank(&self, line: &str) -> bool {
-        self.ignore_blank_lines && line.trim().is_empty()
-    }
 }
 
 /// The changed ranges inside one changed line pair, as byte ranges of

@@ -6,7 +6,6 @@
 //! No file content is read to decide that a file is generated.
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -125,28 +124,6 @@ pub fn list<'a>(files: &'a [ChangedFile], rules: &GeneratedRules, filter: &Filte
     }
 }
 
-/// A path hierarchy node.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Node {
-    pub dirs: BTreeMap<String, Node>,
-    pub files: Vec<String>,
-}
-
-/// Build the folder tree of the visible files.
-pub fn tree(listing: &Listing<'_>) -> Node {
-    let mut root = Node::default();
-    for f in &listing.visible {
-        let mut parts: Vec<&str> = f.path.split('/').collect();
-        let name = parts.pop().unwrap_or_default().to_owned();
-        let mut node = &mut root;
-        for d in parts {
-            node = node.dirs.entry(d.to_owned()).or_default();
-        }
-        node.files.push(name);
-    }
-    root
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,17 +217,6 @@ mod tests {
             ..Filter::default()
         });
         assert_eq!((c.total, c.visible, c.hidden), (4, 0, 4));
-    }
-
-    #[test]
-    fn the_tree_follows_the_path_hierarchy() {
-        let rules = GeneratedRules::new(&[]).unwrap();
-        let fs = files();
-        let l = list(&fs, &rules, &Filter::default());
-        let t = tree(&l);
-        assert_eq!(t.dirs["src"].files, vec!["lib.rs", "main.rs"]);
-        assert_eq!(t.dirs["docs"].files, vec!["a.md"]);
-        assert!(t.files.is_empty(), "Cargo.lock is hidden as generated");
     }
 
     #[test]
