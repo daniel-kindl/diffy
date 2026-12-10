@@ -296,8 +296,6 @@ async fn install(dir: &Path, update: &tauri_plugin_updater::Update) -> Result<()
 mod tests {
     use super::*;
 
-    /// A-01: the update file of Q77 is read from the selected data folder,
-    /// here a portable folder.
     #[test]
     fn only_the_check_at_start_follows_the_setting() {
         assert!(skipped_at_start(false, false).is_some());
@@ -322,6 +320,8 @@ mod tests {
         assert!(!check_at_start(app.handle()));
     }
 
+    /// A-01: the update file of Q77 is read from the selected data folder,
+    /// here a portable folder.
     #[test]
     fn the_update_file_is_in_the_selected_data_folder() {
         let folder = tempfile::tempdir().unwrap();

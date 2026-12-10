@@ -1641,6 +1641,9 @@ contextInput?.addEventListener("change", () => {
 let globsTypedByHand = false;
 function setGeneratedSettings(show: boolean, globs: readonly string[]): void {
   if (generated) generated.checked = show;
+  // A pattern that the person typed just before is not saved after this:
+  // the box now shows the patterns of the profile or the session.
+  window.clearTimeout(globsTimer);
   const keep = globs.length === 0 && globsTypedByHand;
   if (globsInput && !keep) {
     globsTypedByHand = false;
