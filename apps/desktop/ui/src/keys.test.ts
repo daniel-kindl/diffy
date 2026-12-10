@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionFor, type KeyInfo } from "./keys";
+import { actionFor, type KeyInfo, opensSettings } from "./keys";
 
 const k = (key: string, mods: Partial<KeyInfo> = {}): KeyInfo => ({
   key,
@@ -29,5 +29,27 @@ describe("actionFor", () => {
     ["Ctrl+Shift+f", k("f", { ctrlKey: true, shiftKey: true }), undefined],
   ])("%s", (_name, info, action) => {
     expect(actionFor(info)).toBe(action);
+  });
+});
+
+describe("settings shortcut", () => {
+  const key = (
+    k: string,
+    mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }>,
+  ) => ({
+    key: k,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...mods,
+  });
+  it("opens the settings with Ctrl+, or Cmd+, only", () => {
+    expect(opensSettings(key(",", { ctrlKey: true }))).toBe(true);
+    expect(opensSettings(key(",", { metaKey: true }))).toBe(true);
+    expect(opensSettings(key(",", {}))).toBe(false);
+    expect(opensSettings(key(",", { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(opensSettings(key(",", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(opensSettings(key(".", { ctrlKey: true }))).toBe(false);
   });
 });
