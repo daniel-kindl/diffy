@@ -216,7 +216,7 @@ describe("settings dialog", () => {
   it("saves a field at once", async () => {
     await start({}, true);
     element("settings-open").click();
-    const dark = radios[2];
+    const dark = radios[2] as FixtureElement;
     dark.checked = true;
     dark.dispatchEvent(new Event("change"));
     expect(invoke).toHaveBeenCalledWith("change_settings", { change: { theme: "dark" } });
@@ -242,17 +242,18 @@ describe("settings dialog", () => {
   it("resets a section only after a second press", async () => {
     await start({}, true);
     element("settings-open").click();
+    const view = resets[1] as FixtureElement;
     const now = vi.spyOn(performance, "now");
     now.mockReturnValue(1000);
-    resets[1].click();
-    expect(resets[1].attributes["aria-pressed"]).toBe("true");
+    view.click();
+    expect(view.attributes["aria-pressed"]).toBe("true");
     expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
     now.mockReturnValue(2000);
-    resets[1].click();
+    view.click();
     expect(invoke).toHaveBeenCalledWith("change_settings", {
       change: { view: "side_by_side", context_lines: 3, intraline: "word", generated_globs: [] },
     });
-    expect(resets[1].attributes["aria-pressed"]).toBe("false");
+    expect(view.attributes["aria-pressed"]).toBe("false");
     now.mockRestore();
   });
 });
