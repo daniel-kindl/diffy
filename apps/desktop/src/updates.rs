@@ -488,6 +488,7 @@ mod tests {
     const NOT_AN_APPIMAGE_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUa0YvT01LQndxbW5mM3RTNjVJK2RtOWJXUlZqZkRUNmdCV0JLc0NPN2UvVCtQRE9CT3pvbGk1ZDhodGlSaXVtRlU4QVlyV0tqd3pjdm5sUEd4N1RUYWF2RWVWbkxPV3dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODk5NDg0CWZpbGU6bm90ZWxmLmJpbgl2ZXJzaW9uOjk5LjAuMApzZHpoSFdZaTZKQmpjV3lSVllpa09zSzFtbHhsTnVEVVIxWmRxdWhhS1lzQStEaFQ5OENVQjJVNGpJMEFSbkt4ZlpiVVg1a0NZeWNQMDArQm80NmRBZz09Cg==";
 
     /// A package that is signed, but that is not an AppImage.
+    #[cfg(target_os = "linux")]
     const NOT_AN_APPIMAGE: &[u8] = b"not an AppImage";
 
     /// The installed app that an update replaces.
@@ -615,6 +616,10 @@ mod tests {
         let (url, hits) = serve(ok(&elf_package()));
         let update = test_update(&app, &exe, &url, NOT_AN_APPIMAGE_SIGNATURE);
         let message = tauri::async_runtime::block_on(install(&data, &update)).unwrap_err();
+        assert!(
+            message.starts_with("The update did not install: "),
+            "{message}"
+        );
         assert!(message.to_lowercase().contains("signature"), "{message}");
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_unchanged(&data, &exe);
@@ -630,7 +635,11 @@ mod tests {
         std::fs::write(&data, b"").unwrap();
         let (url, hits) = serve(ok(&elf_package()));
         let update = test_update(&app, &exe, &url, ELF_SIGNATURE);
-        assert!(tauri::async_runtime::block_on(install(&data, &update)).is_err());
+        let message = tauri::async_runtime::block_on(install(&data, &update)).unwrap_err();
+        assert!(
+            message.starts_with("The update did not start: "),
+            "{message}"
+        );
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(std::fs::read(&exe).unwrap(), INSTALLED);
     }
