@@ -1,6 +1,6 @@
 // The filters of the changed-file list (R-02). The page sends a value, and Rust
 // checks it: an empty value means no filter.
-export const STATUSES = ["added", "modified", "deleted", "renamed"] as const;
+const STATUSES = ["added", "modified", "deleted", "renamed"] as const;
 
 /** The status to send, or null for all. An unknown value is no filter. */
 export function parseStatus(value: string): (typeof STATUSES)[number] | null {

@@ -1,6 +1,6 @@
 // The line of one finding in the findings list. Pure, so it is tested without a page.
 
-export interface ReviewFindingText {
+interface ReviewFindingText {
   path: string;
   start_line: number;
   end_line: number;

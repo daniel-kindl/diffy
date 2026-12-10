@@ -5,7 +5,7 @@
 import { DEFAULT_CONTEXT, splitLines } from "./unified";
 import type { Hunk } from "./hunks";
 
-export interface Marker {
+interface Marker {
   /** The 1-based row of the marker in both editors. */
   line: number;
   /** The index of the unchanged run, to expand it. */
@@ -14,7 +14,7 @@ export interface Marker {
   hidden: { base: number; head: number; count: number };
 }
 
-export interface Collapsed {
+interface Collapsed {
   base: string;
   head: string;
   /** The hunks in the rows of the collapsed texts. */

@@ -6,7 +6,7 @@ export interface Hunk {
   ignored?: boolean;
 }
 
-export type ChangeKind = "added" | "removed" | "modified";
+type ChangeKind = "added" | "removed" | "modified";
 
 export interface LineDecoration {
   /** 1-based, as Monaco numbers lines. */
@@ -43,6 +43,17 @@ export function decorations(hunks: readonly Hunk[]): {
   return { left, right };
 }
 
+/** The next or previous start in the sorted `starts`, wrapping around. */
+export function nextStart(
+  starts: readonly number[],
+  current: number,
+  direction: 1 | -1,
+): number | undefined {
+  if (starts.length === 0) return undefined;
+  if (direction === 1) return starts.find((s) => s > current) ?? starts[0];
+  return [...starts].reverse().find((s) => s < current) ?? starts[starts.length - 1];
+}
+
 /** The line to scroll to for the next or previous hunk, wrapping around. */
 export function nextHunkLine(
   hunks: readonly Hunk[],
@@ -50,14 +61,10 @@ export function nextHunkLine(
   direction: 1 | -1,
 ): number | undefined {
   const starts = hunks.filter((h) => !h.ignored).map((h) => h.head.start + 1);
-  if (starts.length === 0) return undefined;
-  if (direction === 1) {
-    return starts.find((s) => s > currentHeadLine) ?? starts[0];
-  }
-  return [...starts].reverse().find((s) => s < currentHeadLine) ?? starts[starts.length - 1];
+  return nextStart(starts, currentHeadLine, direction);
 }
 
-export interface Gap {
+interface Gap {
   /** The editor that needs blank space: the side with fewer lines in the hunk. */
   side: "base" | "head";
   /** The 1-based line after which the blank space goes. 0 is above the first line. */

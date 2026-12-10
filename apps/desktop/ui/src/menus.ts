@@ -29,7 +29,6 @@ export function setUpMenus(doc: Document = document): void {
 
   doc.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    // Escape in a dialog closes the dialog only.
     if (e.target instanceof Element && e.target.closest("dialog")) return;
     const menu = menus.find((m) => m.open);
     if (!menu) return;

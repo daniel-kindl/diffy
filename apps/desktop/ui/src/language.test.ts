@@ -12,10 +12,7 @@ describe("languageOf", () => {
     expect(languageOf("docker/Dockerfile")).toBe("dockerfile");
   });
 
-  it("shows an unknown language, a dotfile and no extension as plain text", () => {
-    expect(languageOf("notes.xyz")).toBe(PLAIN_TEXT);
-    expect(languageOf(".gitignore")).toBe(PLAIN_TEXT);
-    expect(languageOf("LICENSE")).toBe(PLAIN_TEXT);
-    expect(languageOf("")).toBe(PLAIN_TEXT);
+  it.each(["notes.xyz", ".gitignore", "LICENSE", ""])("shows %j as plain text", (path) => {
+    expect(languageOf(path)).toBe(PLAIN_TEXT);
   });
 });

@@ -17,6 +17,7 @@ import {
   decorations,
   gaps,
   nextHunkLine,
+  nextStart,
   type Hunk,
   type LineDecoration,
 } from "./hunks";
@@ -30,7 +31,6 @@ import {
   changeStarts,
   collapseUnchanged,
   lineLabel,
-  nextStart,
   unifiedLines,
 } from "./unified";
 
@@ -51,7 +51,7 @@ export function onGoToLine(handler: (side: "left" | "right") => void): void {
   goToLineHandler = handler;
 }
 
-export const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
+const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
 
 function create(
   el: HTMLElement,
@@ -170,7 +170,7 @@ export function setEditorTheme(dark: boolean): boolean {
   return applied;
 }
 
-export interface ComparisonView {
+interface ComparisonView {
   left: monaco.editor.IStandaloneCodeEditor;
   right: monaco.editor.IStandaloneCodeEditor;
   /** The scroll position of the head side. */
@@ -189,6 +189,26 @@ export interface ComparisonView {
   /** Put the cursor on a line without moving the focus or the scroll. */
   setCursor(cursor: Cursor): void;
   dispose(): void;
+}
+
+/**
+ * The action of a key that the page handles, or undefined. The event is taken:
+ * the capture phase and stopPropagation keep Monaco from also acting on it (it
+ * binds F3 to find next and Alt+Up and Alt+Down to its own commands).
+ */
+function takeKey(e: KeyboardEvent): ReturnType<typeof actionFor> {
+  const action = actionFor(e);
+  if (!action) return undefined;
+  // Monaco finds on its own when an editor has the focus (and keeps the focus in
+  // the find widget); the page finds only for a focus outside the editors.
+  if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor"))
+    return undefined;
+  // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
+  // F3 for its own next match.
+  if (!pageOwnsKey(e)) return undefined;
+  e.preventDefault();
+  e.stopPropagation();
+  return action;
 }
 
 /** Does the page handle this key, or does a modal dialog or Monaco's find widget own it? */
@@ -384,18 +404,8 @@ function buildEditors(
   left.onDidFocusEditorText(() => (active = left));
   right.onDidFocusEditorText(() => (active = right));
   const onKey = (e: KeyboardEvent) => {
-    const action = actionFor(e);
+    const action = takeKey(e);
     if (!action) return;
-    // Monaco finds on its own when an editor has the focus (and keeps the focus in
-    // the find widget); the page finds only for a focus outside the editors.
-    if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor")) return;
-    // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
-    // F3 for its own next match.
-    if (!pageOwnsKey(e)) return;
-    // The capture phase and stopPropagation keep Monaco from also acting on the
-    // key: it binds F3 to find next and Alt+Up and Alt+Down to its own commands.
-    e.preventDefault();
-    e.stopPropagation();
     switch (action) {
       case "nextChange":
       case "previousChange": {
@@ -538,7 +548,7 @@ function buildEditors(
   };
 }
 
-export interface UnifiedView {
+interface UnifiedView {
   editor: monaco.editor.IStandaloneCodeEditor;
   scrollTop(): number;
   setScrollTop(top: number): void;
@@ -595,18 +605,8 @@ export function showUnified(
   const collection = editor.createDecorationsCollection(decorations);
   const starts = changeStarts(lines);
   const onKey = (e: KeyboardEvent) => {
-    const action = actionFor(e);
+    const action = takeKey(e);
     if (!action) return;
-    // Monaco finds on its own when an editor has the focus (and keeps the focus in
-    // the find widget); the page finds only for a focus outside the editors.
-    if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor")) return;
-    // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
-    // F3 for its own next match.
-    if (!pageOwnsKey(e)) return;
-    // The capture phase and stopPropagation keep Monaco from also acting on the
-    // key: it binds F3 to find next and Alt+Up and Alt+Down to its own commands.
-    e.preventDefault();
-    e.stopPropagation();
     switch (action) {
       case "nextChange":
       case "previousChange": {

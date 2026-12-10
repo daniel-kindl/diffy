@@ -2,7 +2,7 @@
 // without a browser. Tab is never bound: Monaco's tab focus mode (Q58) and the
 // browser keep Tab for moving focus, so there is no keyboard trap.
 
-export type Action = "nextChange" | "previousChange" | "find" | "goToLine" | "switchSide";
+type Action = "nextChange" | "previousChange" | "find" | "goToLine" | "switchSide";
 
 export interface KeyInfo {
   key: string;

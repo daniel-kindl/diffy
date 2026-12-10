@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Hunk } from "./hunks";
-import {
-  changeStarts,
-  collapseUnchanged,
-  lineLabel,
-  nextStart,
-  splitLines,
-  unifiedLines,
-} from "./unified";
+import { nextStart, type Hunk } from "./hunks";
+import { changeStarts, collapseUnchanged, lineLabel, splitLines, unifiedLines } from "./unified";
 
 describe("splitLines", () => {
   it("ignores the final newline and keeps empty lines", () => {

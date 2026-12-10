@@ -32,7 +32,7 @@ import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
 import { rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
-import { errorText, isGlobError, parseGlobs, storedGlobs } from "./globs";
+import { isGlobError, parseGlobs, storedGlobs } from "./globs";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { setUpMenus } from "./menus";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
@@ -218,16 +218,29 @@ function show(c: Comparison): void {
   }
 }
 
+// The browser storage can fail (it is blocked or full). A read then gives null,
+// so the default stays, and a write is dropped, so the choice lasts for this run only.
+function readPref(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writePref(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Kept for this run only.
+  }
+}
+
 // The marks inside a changed line (C-04). Rust finds them for the open
 // comparison. The mode is kept in the browser storage when it works.
 const INTRALINE_KEY = "diffy.intraline";
 const intralineSelect = document.getElementById("intraline-mode") as HTMLSelectElement | null;
-let intralineMode: IntralineMode = "word";
-try {
-  intralineMode = parseMode(window.localStorage.getItem(INTRALINE_KEY));
-} catch {
-  // The default stays.
-}
+let intralineMode: IntralineMode = parseMode(readPref(INTRALINE_KEY));
 if (intralineSelect) intralineSelect.value = intralineMode;
 let intralineRequest = 0;
 
@@ -252,11 +265,7 @@ function showIntraline(): void {
 intralineSelect?.addEventListener("change", () => {
   markCustom();
   intralineMode = parseMode(intralineSelect.value);
-  try {
-    window.localStorage.setItem(INTRALINE_KEY, intralineMode);
-  } catch {
-    // The choice then lasts for this run only.
-  }
+  writePref(INTRALINE_KEY, intralineMode);
   showIntraline();
 });
 
@@ -967,11 +976,7 @@ function refreshOverview(): void {
 const GLOBS_KEY = "diffy.generatedGlobs";
 const globsInput = document.getElementById("globs") as HTMLTextAreaElement | null;
 const globsStatus = document.getElementById("globs-status");
-try {
-  if (globsInput) globsInput.value = storedGlobs(window.localStorage.getItem(GLOBS_KEY));
-} catch {
-  // The patterns then last for this run only.
-}
+if (globsInput) globsInput.value = storedGlobs(readPref(GLOBS_KEY));
 
 // Only the newest answer is shown: a slow older one must not replace it or
 // clear a newer pattern error.
@@ -1000,7 +1005,7 @@ function refreshListing(overview = true): void {
     })
     .catch((e: unknown) => {
       if (request !== listingRequest) return;
-      const message = errorText(e);
+      const message = String(e);
       // A bad pattern keeps the last list and says which pattern to fix.
       // Another error is shown as any other error.
       if (isGlobError(message)) setGlobsMessage(message);
@@ -1026,11 +1031,7 @@ let globsTimer: number | undefined;
 globsInput?.addEventListener("input", () => {
   globsTypedByHand = true;
   markCustom();
-  try {
-    window.localStorage.setItem(GLOBS_KEY, globsInput.value);
-  } catch {
-    // The patterns then last for this run only.
-  }
+  writePref(GLOBS_KEY, globsInput.value);
   window.clearTimeout(globsTimer);
   globsTimer = window.setTimeout(() => refreshListing(false), 400);
 });
@@ -1043,11 +1044,7 @@ const themeButton = document.getElementById("theme");
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function storedPreference(): ThemePreference {
-  try {
-    return parsePreference(window.localStorage.getItem(THEME_KEY));
-  } catch {
-    return "system";
-  }
+  return parsePreference(readPref(THEME_KEY));
 }
 
 function applyTheme(pref: ThemePreference): void {
@@ -1070,11 +1067,7 @@ applyTheme(preference);
 systemDark.addEventListener("change", () => applyTheme(preference));
 themeButton?.addEventListener("click", () => {
   preference = nextPreference(preference);
-  try {
-    window.localStorage.setItem(THEME_KEY, preference);
-  } catch {
-    // The choice then lasts for this run only.
-  }
+  writePref(THEME_KEY, preference);
   applyTheme(preference);
 });
 
@@ -1634,11 +1627,7 @@ function setGeneratedSettings(show: boolean, globs: readonly string[]): void {
   if (globsInput && !keep) {
     globsTypedByHand = false;
     globsInput.value = globs.join("\n");
-    try {
-      window.localStorage.setItem(GLOBS_KEY, globsInput.value);
-    } catch {
-      // The patterns stay on the page for this run.
-    }
+    writePref(GLOBS_KEY, globsInput.value);
   }
   refreshListing(false);
 }

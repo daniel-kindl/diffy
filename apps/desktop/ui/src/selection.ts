@@ -12,7 +12,7 @@ export interface SelectionRange {
   endColumn: number;
 }
 
-export interface Pos {
+interface Pos {
   row: number;
   column: number;
 }
