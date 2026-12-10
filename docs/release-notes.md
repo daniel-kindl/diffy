@@ -24,7 +24,6 @@ These are known and accepted for the pre-releases and for v0.1.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
 - Two folders are not compared yet: the command line accepts them and the window opens empty.
-- **No log file.** Diffy writes its errors to the terminal (stderr) only. H-01 (#543) adds logging.
 - **A console window on Windows.** When you start Diffy on Windows, a console window opens next to the app window.
 - Nobody has done the manual QA on Windows, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
 

@@ -125,7 +125,7 @@ impl Updates {
     fn note_failed(&self, dir: Option<&Path>, running: &semver::Version) {
         let failed = dir.and_then(|d| take_failed_update(d, running));
         if let Some(target) = &failed {
-            eprintln!("diffy: the update to {target} did not install");
+            tracing::warn!(target_version = %target, "the last update did not install");
         }
         if let Ok(mut slot) = self.not_installed.lock() {
             *slot = failed;
@@ -150,6 +150,7 @@ impl Updates {
         match result {
             Ok(Some(mut update)) => {
                 update.timeout = Some(DOWNLOAD_TIMEOUT);
+                tracing::info!(version = %update.version, "update check: a newer version is available");
                 let answer = CheckResult::Available {
                     version: update.version.clone(),
                 };
@@ -158,9 +159,12 @@ impl Updates {
                 }
                 answer
             }
-            Ok(None) => CheckResult::Current,
+            Ok(None) => {
+                tracing::info!("update check: Diffy is up to date");
+                CheckResult::Current
+            }
             Err(e) => {
-                eprintln!("diffy: update check failed: {e}");
+                tracing::warn!("the update check failed: {e}");
                 CheckResult::Failed {
                     message: e.to_string(),
                 }
@@ -252,13 +256,17 @@ pub async fn install_update(
 /// it writes a file, and an AppImage that does not install is put back (Q50,
 /// Q55). So the target is forgotten, and the next start reports nothing.
 async fn install(dir: &Path, update: &tauri_plugin_updater::Update) -> Result<(), String> {
-    store_pending(dir, &update.version).map_err(|e| format!("The update did not start: {e}"))?;
+    store_pending(dir, &update.version).map_err(|e| {
+        tracing::error!("the update did not start: {e}");
+        format!("The update did not start: {e}")
+    })?;
+    tracing::info!(version = %update.version, "update install started");
     update
         .download_and_install(|_, _| {}, || {})
         .await
         .map_err(|e| {
             clear_pending(dir);
-            eprintln!("diffy: update to {} failed: {e}", update.version);
+            tracing::error!(version = %update.version, "the update did not install: {e}");
             format!("The update did not install: {e}")
         })
 }

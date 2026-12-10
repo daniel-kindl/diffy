@@ -45,7 +45,7 @@ Each requirement has an issue. Each issue except #156 was closed after its pull 
 | L-04 View state on refresh | #139 | Pass | #228, #244, #280, #334 |
 | L-05 Pause, resume and status | #140 | Pass | #284 |
 | F-01 to F-05, F-07 | #109, #110, #112, #113, #114, #116 | Pass | The CI gates of `rust.yml` and `ui.yml`, and the benchmark of `bench.yml` |
-| F-06 Structured logging | #115 | Not met | #531 removed the unused logging code. Diffy writes errors to stderr only. H-01 (#543) adds logging. This is a known limitation. |
+| F-06 Structured logging | #115, #543 | Pass | Added by H-01 (#543), after this page was first checked. `apps/desktop/src/logging.rs` writes `diffy.log` in the data folder, with a size limit, and masks tokens and sensitive headers. Tests: `the_log_file_holds_no_token_and_no_sensitive_header`, `a_failed_comparison_is_logged_without_file_content`, `a_full_log_file_moves_to_the_older_copy`. |
 | D-01 Performance | #153 | Pass on Linux | `docs/benchmarks.md`. Windows is not checked. |
 | D-02 Accessibility and visual QA | #154 | Pass in CI | axe-core in both themes in the `ui` job. Contrast in `tokens.test.ts`. The manual checks are not checked. |
 | D-03 Signed packages and updates | #155 | Pass | v0.0.1 to v0.0.3, #141, #560 |
@@ -55,7 +55,7 @@ Each requirement has an issue. Each issue except #156 was closed after its pull 
 
 | Item of section 20 | Result | Evidence |
 |---|---|---|
-| All P0 requirements pass | Pass | L-01 to L-05 pass. Each other requirement of v0.1 passes, except F-06, which is a known limitation. |
+| All P0 requirements pass | Pass | L-01 to L-05 pass. Each other requirement of v0.1 passes. |
 | No source writes | Pass | `reading_does_not_change_the_repository_or_run_a_filter` in `crates/diffy-git/tests/fixtures.rs` (Linux). The window has no file system permission (`apps/desktop/capabilities/main.json`). Diffy writes only to its app data folder: the database, its copy before a migration, and the update file. The one exception is an update after **Install and restart**: the updater replaces the AppImage, or on Windows writes and starts the installer. |
 | No unprompted uploads | Pass | The only network client is the updater (`cargo tree -i reqwest`). It reads `latest.json` from GitHub at start and downloads an update only after **Install and restart**. The page can connect only to the app (`connect-src` in `tauri.conf.json`). |
 | No lost drafts or incorrect anchor publication | Pass | v0.1 publishes nothing (ADR 0007). Local findings: a failed save keeps the old session (`a_failed_save_keeps_the_old_session`), and saved findings come back after a restart (`findings_are_saved_and_survive_a_restart` in `apps/desktop/src/review.rs`). The live refresh does not write the review storage. |

@@ -4,6 +4,7 @@ mod files;
 mod intraline;
 mod ipc;
 mod live;
+mod logging;
 mod profiles;
 mod review;
 mod revisions;
@@ -185,17 +186,17 @@ fn forward_in<R: tauri::Runtime>(
     let launch = match cli::parse(&args, std::path::Path::new(cwd)) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("diffy: {e}");
+            tracing::error!("the input of a second diffy was refused: {e}");
             return;
         }
     };
     match startup_for(launch) {
         Ok(start) => {
             if let Err(e) = open_start(app, start, db) {
-                eprintln!("diffy: {e}");
+                tracing::error!("the input of a second diffy did not open: {e}");
             }
         }
-        Err(e) => eprintln!("diffy: {e}"),
+        Err(e) => tracing::error!("the input of a second diffy did not open: {e}"),
     }
 }
 
@@ -281,12 +282,28 @@ fn run_app(launch: cli::Launch) {
             // file. The single instance plugin starts before `setup`, so input
             // that a second instance forwards before this line gets no database:
             // its tab works, but its review state is not saved.
-            app.manage(data::init(app.handle()));
+            let data = data::init(app.handle());
+            // The log starts as soon as its folder is known (H-01).
+            let dir = data.0.as_ref().ok().map(|f| f.path.as_path());
+            logging::init(dir, tracing::level_filters::LevelFilter::INFO);
+            match &data.0 {
+                Ok(folder) => tracing::info!(
+                    version = %app.package_info().version,
+                    os = std::env::consts::OS,
+                    data_mode = ?folder.mode,
+                    "Diffy started"
+                ),
+                Err(e) => {
+                    tracing::info!(version = %app.package_info().version, "Diffy started");
+                    tracing::error!("{e}");
+                }
+            }
+            app.manage(data);
             // Read the inputs into snapshots now (Q74). A bad input is an error.
             let start = match startup_for(launch) {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("diffy: {e}");
+                    tracing::error!("{e}");
                     std::process::exit(1);
                 }
             };
@@ -356,8 +373,13 @@ fn run_app(launch: cli::Launch) {
             review::resolve_finding,
             review::findings_markdown
         ])
-        .run(tauri::generate_context!())
-        .expect("the Diffy window failed to start");
+        .build(tauri::generate_context!())
+        .expect("the Diffy window failed to start")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                tracing::info!("Diffy stopped");
+            }
+        });
 }
 
 #[cfg(test)]

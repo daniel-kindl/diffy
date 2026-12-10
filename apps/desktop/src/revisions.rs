@@ -243,7 +243,7 @@ pub(crate) async fn switch<T: Send + 'static>(
     + Send
     + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let repository = app.state::<Repository>();
         let open = app.state::<Open>();
         let root = root_of(&repository.0)?;
@@ -255,7 +255,10 @@ pub(crate) async fn switch<T: Send + 'static>(
         result
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    crate::ipc::log_failure(&result);
+    result
 }
 
 #[tauri::command]
