@@ -381,6 +381,9 @@ mod tests {
         let mut s = session();
         let source = s.source().clone();
         s.mark_reviewed("a.rs", id("v1"));
+        let a = s.add_finding(anchor(), Severity::Major, Category::Security, "x".into());
+        let b = s.add_finding(anchor(), Severity::Nit, Category::Style, "y".into());
+        assert_ne!(a, b, "each finding gets its own ID");
         assert_eq!(s.source(), &source);
     }
 
