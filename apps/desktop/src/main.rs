@@ -1,4 +1,5 @@
 mod cli;
+mod data;
 mod files;
 mod intraline;
 mod ipc;
@@ -138,41 +139,23 @@ struct Startup {
     repository: Option<ipc::RepoState>,
 }
 
-/// Give a repository the review database in the app data folder.
-fn attach_db(app: &tauri::AppHandle, repo: &mut ipc::RepoState) {
+/// Give a repository the review database in the data folder (A-01).
+fn attach_db<R: tauri::Runtime>(app: &tauri::AppHandle<R>, repo: &mut ipc::RepoState) {
     repo.db = review_db(app);
 }
 
-/// The path of the database in the app data folder, which is created if needed.
-fn review_db(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    use tauri::Manager;
-    match app.path().app_data_dir() {
-        Ok(dir) => {
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                eprintln!("diffy: cannot create {}: {e}", dir.display());
-                return None;
-            }
-            Some(dir.join("diffy.db"))
-        }
-        Err(e) => {
-            eprintln!("diffy: no app data folder: {e}");
-            None
-        }
-    }
+/// The path of the database in the data folder (A-01), or `None` when this
+/// run has no data folder.
+fn review_db<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBuf> {
+    data::dir(app).map(|dir| dir.join("diffy.db"))
 }
 
 /// Tell the saved sessions where the database is. Without a data folder the
 /// session controls report the reason.
-fn set_session_db(app: &tauri::AppHandle) {
+fn set_session_db<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
-    let Ok(dir) = app.path().app_data_dir() else {
-        return;
-    };
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
     if let Ok(mut db) = app.state::<sessions::Db>().0.lock() {
-        *db = Some(dir.join("diffy.db"));
+        *db = review_db(app);
     }
 }
 
@@ -294,6 +277,11 @@ fn run_app(launch: cli::Launch) {
         .manage(live::Live::default())
         .setup(move |app| {
             use tauri::Manager;
+            // Select the data folder first, before anything in `setup` stores a
+            // file. The single instance plugin starts before `setup`, so input
+            // that a second instance forwards before this line gets no database:
+            // its tab works, but its review state is not saved.
+            app.manage(data::init(app.handle()));
             // Read the inputs into snapshots now (Q74). A bad input is an error.
             let start = match startup_for(launch) {
                 Ok(s) => s,
@@ -325,6 +313,7 @@ fn run_app(launch: cli::Launch) {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            data::data_folder,
             updates::check_for_update,
             updates::install_update,
             updates::update_not_installed,
@@ -375,6 +364,44 @@ fn run_app(launch: cli::Launch) {
 mod tests {
     use super::*;
     use crate::testutil::git;
+
+    /// A-01: the database of the sessions and of the reviews is in the
+    /// selected data folder, here a portable folder, and there is none when
+    /// the run has no data folder.
+    #[test]
+    fn the_database_is_in_the_selected_data_folder() {
+        use tauri::Manager;
+        let folder = tempfile::tempdir().unwrap();
+        let portable = folder.path().join(data::PORTABLE_DIR);
+        let app = tauri::test::mock_app();
+        app.manage(sessions::Db::default());
+        app.manage(data::Data(Ok(data::Folder {
+            mode: data::Mode::Portable,
+            path: portable.clone(),
+        })));
+        set_session_db(app.handle());
+        let db = portable.join("diffy.db");
+        assert_eq!(
+            *app.state::<sessions::Db>().0.lock().unwrap(),
+            Some(db.clone())
+        );
+        let mut repo = ipc::RepoState {
+            review_key: 0,
+            root: folder.path().to_path_buf(),
+            files: Vec::new(),
+            db: None,
+            revisions: None,
+        };
+        attach_db(app.handle(), &mut repo);
+        assert_eq!(repo.db, Some(db));
+
+        let none = tauri::test::mock_app();
+        none.manage(sessions::Db::default());
+        none.manage(data::Data(Err("no folder".into())));
+        set_session_db(none.handle());
+        assert_eq!(*none.state::<sessions::Db>().0.lock().unwrap(), None);
+        assert_eq!(review_db(none.handle()), None);
+    }
 
     /// #521: the folder for relative paths. `OWD` first; in an AppImage
     /// without `OWD` (extract-and-run), the `PWD` of the shell; else the

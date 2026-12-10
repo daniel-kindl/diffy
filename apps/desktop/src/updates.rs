@@ -194,8 +194,9 @@ fn configured_key(plugins: &tauri::utils::config::PluginConfig) -> String {
         .to_string()
 }
 
+/// The data folder of this run (A-01).
 fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    app.path().app_data_dir().ok()
+    crate::data::dir(app)
 }
 
 /// Only the AppImage replaces itself on Linux. Windows uses the NSIS installer.
@@ -265,6 +266,36 @@ async fn install(dir: &Path, update: &tauri_plugin_updater::Update) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A-01: the update file of Q77 is read from the selected data folder,
+    /// here a portable folder.
+    #[test]
+    fn the_update_file_is_in_the_selected_data_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let portable = folder.path().join(crate::data::PORTABLE_DIR);
+        let app = tauri::test::mock_app();
+        app.manage(Updates::default());
+        app.manage(crate::data::Data(Ok(crate::data::Folder {
+            mode: crate::data::Mode::Portable,
+            path: portable.clone(),
+        })));
+        assert_eq!(data_dir(app.handle()), Some(portable.clone()));
+        store_pending(&portable, "99.0.0").unwrap();
+        note_failed_update(app.handle());
+        assert_eq!(
+            app.state::<Updates>().not_installed().as_deref(),
+            Some("99.0.0")
+        );
+        assert!(
+            !portable.join(PENDING_FILE).exists(),
+            "the file is read once"
+        );
+
+        // Without a data folder, there is no update file.
+        let none = tauri::test::mock_app();
+        none.manage(crate::data::Data(Err("no folder".into())));
+        assert_eq!(data_dir(none.handle()), None);
+    }
 
     fn v(s: &str) -> semver::Version {
         semver::Version::parse(s).unwrap()
