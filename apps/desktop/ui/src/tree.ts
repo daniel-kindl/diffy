@@ -1,7 +1,7 @@
 // The changed files as a folder tree (R-02). It is built from the paths that
 // Rust listed, so it never names a file that the listing did not. The input
 // must be in path order, and the tree keeps that order.
-export interface TreeFile<T> {
+interface TreeFile<T> {
   /** The last part of the path. */
   name: string;
   item: T;

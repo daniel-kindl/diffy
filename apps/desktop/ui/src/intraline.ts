@@ -8,7 +8,7 @@ export interface LineMarks {
   ranges: [number, number][];
 }
 
-export interface RowMark {
+interface RowMark {
   /** 1-based row in the editor. */
   row: number;
   /** 0-based start and end offsets in the row. */

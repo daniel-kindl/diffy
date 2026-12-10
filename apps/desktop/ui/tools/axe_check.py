@@ -1,6 +1,6 @@
 """Run axe-core on the page in WebKit and print the accessibility violations.
 
-It uses the stub backend of stub.py, like screenshot.py, so it checks the page
+It uses the stub backend of stub.py, so it checks the page
 (its markup, its styles and its Monaco editors) and not the Rust commands. The
 page is checked in the light and in the dark theme. axe-core is the version in
 package.json (a dev dependency).
@@ -11,9 +11,6 @@ Needs PyGObject with GTK 3 and WebKit2 4.1, and a display (X11 or XWayland).
     npm run build
     (cd dist && python3 -m http.server 8765 --bind 127.0.0.1) &
     DISPLAY=:0 GDK_BACKEND=x11 python3 tools/axe_check.py http://127.0.0.1:8765/
-
-To check a late stylesheet (issue 403), run it against tools/slow_server.py
-instead of http.server: the page must still pass.
 
 It prints each violation with its impact and its elements, and exits with 1
 when a violation of any impact is found, otherwise 0. A rule that axe cannot
@@ -42,16 +39,6 @@ STATES = [
     ("rename dialog", "document.getElementById('rename').showModal();"),
     ("paste dialog", "document.getElementById('paste').showModal();"),
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
-    ("servers dialog", "document.getElementById('servers-open').click();"),
-    ("github sign-in code shown", "window.__delay = { finish_github_sign_in: 600000 }; document.getElementById('servers-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('github-sign-in').click(); await new Promise((r) => setTimeout(r, 800));"),
-    ("pull requests dialog", "document.getElementById('prs-open').click();"),
-    ("pull requests listed", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-server').value = 'https://onedev.example'; document.getElementById('prs-server').dispatchEvent(new Event('change')); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800));"),
-    ("publish dialog", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-server').value = 'https://onedev.example'; document.getElementById('prs-server').dispatchEvent(new Event('change')); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-list').querySelector('button').click(); await new Promise((r) => setTimeout(r, 1500)); document.getElementById('publish-open').click(); await new Promise((r) => setTimeout(r, 800));"),
-    ("publish results", "document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-server').value = 'https://onedev.example'; document.getElementById('prs-server').dispatchEvent(new Event('change')); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-list').querySelector('button').click(); await new Promise((r) => setTimeout(r, 1500)); document.getElementById('publish-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('publish-send').click(); await new Promise((r) => setTimeout(r, 800));"),
-    ("github discussions shown", "const until = async (f) => { const end = Date.now() + 10000; while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 50)); }; window.__parsedGithub = true; document.getElementById('prs-open').click(); await until(() => document.getElementById('prs').open); document.getElementById('prs-address').value = 'https://github.com/octo-org/app/pull/12'; document.getElementById('prs-url-form').requestSubmit(); await until(() => document.querySelector('#discussions-list button[data-action=\"reply\"]')); const reply = document.querySelector('#discussions-list button[data-action=\"reply\"]'); reply.click(); await until(() => reply.textContent.startsWith('Press again'));"),
-    ("onedev discussions shown", "const until = async (f) => { const end = Date.now() + 10000; while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 50)); }; document.getElementById('prs-open').click(); await until(() => document.getElementById('prs').open); document.getElementById('prs-address').value = 'https://onedev.example/team/app/~pulls/5'; document.getElementById('prs-url-form').requestSubmit(); await until(() => document.querySelector('#discussions-list li[data-id=\"10\"]'));"),
-    ("github review dialog", "const until = async (f) => { const end = Date.now() + 10000; while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 50)); }; window.__parsedGithub = true; document.getElementById('prs-open').click(); await until(() => document.getElementById('prs').open); document.getElementById('prs-address').value = 'https://github.com/octo-org/app/pull/12'; document.getElementById('prs-url-form').requestSubmit(); await until(() => !document.getElementById('publish-open').hidden && !document.getElementById('prs').open); document.getElementById('publish-open').click(); await until(() => document.querySelector('#publish-events input[value=approve]')); document.querySelector('#publish-events input[value=approve]').click(); document.getElementById('publish-send').click(); await until(() => document.getElementById('publish-send').textContent.startsWith('Press again'));"),
-    ("publish not a reviewer", "window.__notReviewer = true; document.getElementById('prs-open').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-server').value = 'https://onedev.example'; document.getElementById('prs-server').dispatchEvent(new Event('change')); document.getElementById('prs-project').value = 'team/app'; document.getElementById('prs-list-button').click(); await new Promise((r) => setTimeout(r, 800)); document.getElementById('prs-list').querySelector('button').click(); await new Promise((r) => setTimeout(r, 1500)); document.getElementById('publish-open').click(); await new Promise((r) => setTimeout(r, 800));"),
 ]
 all_results = {}
 exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails

@@ -23,7 +23,7 @@ export interface FolderRow extends RowBase {
   open: boolean;
 }
 
-export interface FileRow<T> extends RowBase {
+interface FileRow<T> extends RowBase {
   kind: "file";
   item: T;
 }

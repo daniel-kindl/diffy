@@ -9,7 +9,7 @@ This page documents the benchmark method of requirement F-07 (issue 116).
 - Each case prints one JSON line.
 - The line has the median, the 95th percentile and the maximum time of the canonical diff.
 - The percentile uses the nearest rank. With 5 runs it is the maximum.
-- It also has the time of the anchor mapping (one run) and the number of hunks and mapped anchors.
+- It also has the number of hunks.
 - It ends with the peak resident memory (`VmHWM`, Linux only).
 - The change list of 1,000 files has its own timing: `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_`.
 - It builds a repository with 1,000 files in 50 folders and changes each file.
@@ -47,16 +47,16 @@ The host has an AMD Ryzen 5 3600 and runs in the `rust-dev` container. The build
 
 All rows come from one run on 2026-12-01. The file cache was not controlled. The 10,000 changed lines case took 1,282 ms in an earlier run. That is 4 percent less than now. Read a figure as correct to a few percent.
 
-| Case | Hunks | Canonical diff (median, p95) | Anchor mapping | Peak memory | CPU time of the case |
-|---|---|---|---|---|---|
-| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 6.5 ms | 9 MiB | 18 ms (clock 18 ms) |
-| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 1,374 ms | 59 MiB | 8,064 ms (clock 8,107 ms) |
-| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 207 ms | 95 MiB | 958 ms (clock 962 ms) |
-| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 1,171 ms | 412 MiB | 5,163 ms (clock 5,192 ms) |
+| Case | Hunks | Canonical diff (median, p95) | Peak memory | CPU time of the case |
+|---|---|---|---|---|
+| 1 MB, 100 changes | 100 | 2.3 ms, 2.4 ms | 9 MiB | 18 ms (clock 18 ms) |
+| 100,000 lines, 10,000 changed lines | 10,000 | 1,339 ms, 1,358 ms | 59 MiB | 8,064 ms (clock 8,107 ms) |
+| 10 MB, 1,000 changes | 1,000 | 152 ms, 154 ms | 95 MiB | 958 ms (clock 962 ms) |
+| 50 MB, 1,000 changes | 1,000 | 795 ms, 800 ms | 412 MiB | 5,163 ms (clock 5,192 ms) |
 
 - With 5 runs the p95 is the maximum of the runs.
 - The time is the canonical diff only. It does not include the file read or the page.
-- The CPU time is that of the thread over the 5 runs and the anchor mapping together, from the schedule statistics (Linux).
+- The CPU time is that of the thread over the 5 runs, from the schedule statistics (Linux).
 - It is the same as the time on the clock within 1 percent. So the diff is single-threaded, bound by the CPU, and waits on nothing.
 - The CPU time of the renderer is in [CPU use of the renderer](#cpu-use-of-the-renderer).
 - The peak memory is the high-water mark of the process. It never goes down, so a row includes the earlier cases. The cases run from the smallest peak to the largest.
@@ -79,7 +79,7 @@ The listing step and the overview are short because the test marks no file as re
 | 10 MB diff, p95 under 3 s | 154 ms | Met |
 | 1,000-file change list, p95 under 3 s | 17.7 ms, 1.9 ms and 0.7 ms for the three steps | Met |
 | 50 MB stress input and 10,000 changed lines (record memory and time) | 800 ms and 412 MiB; 1,358 ms and 59 MiB. The 50 MB pair with a changed line in every 20 lines (35,750 hunks, `proc_sample.py pair`): the comparison takes 31.3 s (`perf_comparison_of_a_pair`; read 0.2 s, JSON of 104 MB 0.1 s). In the app window (`proc_sample.py run 45`, one run, after issue 475): the main thread of the app is never busy. A worker thread computes the comparison from second 2 to second 35. A read of the page through AT-SPI every 2 s (one run of 90 s) shows "Comparing…" in the status until second 31 and the file labels from second 44, and each read answers in about 0.04 s, 1.3 s once while the page draws the result. Then the page process draws for about 2 s, and a worker thread of the app is busy again until the end of the sample. Peak RSS: the app 412 MB, the WebKit page process 1,021 MB. Before issue 475 (`run 45` and `run 50`), the main thread was busy from second 2 to second 32 or 33, so the window did not answer for about 31 s. `git diff --no-index --histogram` takes 146 s on the same pair | Recorded; the window answers during the comparison (issue 475) |
-| Cold launch, p95 under 2 s | Until the comparison tab shows, before Monaco draws the diff: two files 1,112 ms (median 714 ms, 20 runs); the first start with no data folder 1,319 ms (median 928 ms, 10 runs); a clone of this repository with two changed files 681 ms (median 672 ms, 20 runs). The app is in the AT-SPI tree after 98 ms to 177 ms (p95). Linux release build with the default features (no `remote`), real window, 2026-12-07. A clone with 24,000 untracked files: 1,039 ms (median 977 ms, 10 runs), after issue 469 (below). Not measured on Windows. | Met on Linux |
+| Cold launch, p95 under 2 s | Until the comparison tab shows, before Monaco draws the diff: two files 1,112 ms (median 714 ms, 20 runs); the first start with no data folder 1,319 ms (median 928 ms, 10 runs); a clone of this repository with two changed files 681 ms (median 672 ms, 20 runs). The app is in the AT-SPI tree after 98 ms to 177 ms (p95). Linux release build, real window, 2026-12-07. A clone with 24,000 untracked files: 1,039 ms (median 977 ms, 10 runs), after issue 469 (below). Not measured on Windows. | Met on Linux |
 | 60 FPS normal scrolling | 60 FPS, a median frame of 16.7 ms and no frame over 33 ms, while real wheel input scrolls a comparison of 20,000 lines for 4 s, in headless Chromium (the engine of WebView2) with CPU drawing and the stub backend. In a WebKitGTK 2.54.2 window on the KDE Wayland session (`scroll_webkit.py`, 3 runs of 4 s, 2026-12-07, host load about 4 from other work): 59.5 to 59.9 FPS, a median frame of 16 ms to 17 ms, a 95th percentile of 18 ms to 19 ms, and a longest frame of 27 ms to 46 ms (one frame over 33 ms in 3 runs). Not measured in the app itself or on Windows. The prototype measured it on Windows and Fedora (Q54, Q59) | Met in Chromium and in WebKitGTK |
 | Cancel acknowledgement under 250 ms | The cancel of a live refresh job, on 1,000 changed files and one changed file of 50 MB that is open: median 84 ms, 95th percentile 208 ms and maximum 215 ms over 38 cancels (the job runs 273 ms when it is not cancelled). The open of a file is replaced when the person selects another file (issue 509): with the 50 MB pair of `proc_sample.py pair` as `big.txt`, a click on `small.txt` 2 s into the open ("Comparing…" in the status in 5 of 5 runs) showed `small.txt` after a median of 87 ms, 143 ms and 133 ms in three series of 5 runs, and at most 165 ms (`window_time.py switch`, Linux release builds of issue 509, 2026-12-09, host load average 2 to 7). A build without the limit of two opens gave a median of 132 ms in the same hour as the last two series, so the host, not the limit, explains the spread. Before issue 509 the click did nothing, and the page showed `big.txt` after about 32 s. The canonical diff of the older open is not stopped partway (Q92): it runs to its end, and its result is dropped | Met for the refresh and for the switch away from an open. The canonical diff itself is not stopped |
 | Typical settled live refresh under 500 ms | 302 ms median and maximum over 10 runs, on Linux, for one changed file in a small repository, with the real watcher thread and no window. The 300 ms of quiet are most of it; the rest is the event, the refresh and a 10 ms poll. The refresh of a change list of 1,000 files is not measured with the watcher (its open, list and overview steps take about 20 ms in the benchmark above). In the real window (`window_time.py live`, 20 runs, Linux release build of `main` at 575e9da, 2026-12-09, host load under 0.1), for one changed file of 200 lines in a small repository, until the Head editor shows the change: median 410 ms, maximum 420 ms | Met on Linux, also in the window |
@@ -98,7 +98,7 @@ Before issue 469 was fixed, a start was slow in a repository with 24,000 small u
 
 ## CI comparison
 
-The workflow `.github/workflows/bench.yml` runs the canonical benchmark on a pull request that changes the diff crates, the root `Cargo.toml`, `Cargo.lock` or the comparison script. It builds the base and the head on the same runner and runs them in turns: base, head, base, head. `scripts/local/bench-compare.mjs` compares the best median of each case. A case that is more than 25 percent and more than 2 ms slower than the base fails the job, and so does a case that the head lost. The job summary has the table. The runner is shared, so the job shows relative changes only (Q38, Q56). Check a regression on the reference host before you act on it. The job is not a required check. Because of the 2 ms floor, a case under 8 ms fails only when it is more than 2 ms slower: the 1 MB case (about 1.4 ms on the runner) fails at about 3.4 ms. The job compares the canonical diff time only, not the anchor map time.
+The workflow `.github/workflows/bench.yml` runs the canonical benchmark on a pull request that changes the diff crates, the root `Cargo.toml`, `Cargo.lock` or the comparison script. It builds the base and the head on the same runner and runs them in turns: base, head, base, head. `scripts/local/bench-compare.mjs` compares the best median of each case. A case that is more than 25 percent and more than 2 ms slower than the base fails the job, and so does a case that the head lost. The job summary has the table. The runner is shared, so the job shows relative changes only (Q38, Q56). Check a regression on the reference host before you act on it. The job is not a required check. Because of the 2 ms floor, a case under 8 ms fails only when it is more than 2 ms slower: the 1 MB case (about 1.4 ms on the runner) fails at about 3.4 ms. The job compares the canonical diff time only.
 
 Two runs of the same code on the reference host differed by 4.3 percent at most (the 1 MB case, 0.1 ms). Each run takes about 15 s.
 

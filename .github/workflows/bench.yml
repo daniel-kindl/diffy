@@ -12,7 +12,6 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - "crates/diffy-comparison/**"
-      - "crates/diffy-core/**"
       - "crates/gix-imara-diff/**"
       - "Cargo.toml"
       - "Cargo.lock"

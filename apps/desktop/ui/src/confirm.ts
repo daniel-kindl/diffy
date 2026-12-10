@@ -4,7 +4,7 @@
 // click) is ignored, so one gesture cannot both arm and confirm.
 export const MIN_CONFIRM_DELAY_MS = 300;
 
-export type Press = "arm" | "confirm" | "ignore";
+type Press = "arm" | "confirm" | "ignore";
 
 export class Confirm {
   private armed: number | undefined;

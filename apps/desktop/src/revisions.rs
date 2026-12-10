@@ -292,24 +292,9 @@ pub async fn compare_worktree(app: tauri::AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::ipc::Session;
+    use crate::testutil::git;
     use diffy_comparison::{Snapshot, Source};
     use std::fs;
-    use std::path::Path;
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "git {args:?}");
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    }
 
     /// Three commits: the second changes a file, adds one and renames one; the
     /// worktree then has an uncommitted change.

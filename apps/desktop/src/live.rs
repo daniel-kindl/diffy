@@ -387,22 +387,8 @@ pub async fn set_live_paused(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::git;
     use diffy_comparison::profile::Whitespace;
-
-    fn git(dir: &std::path::Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "git {args:?}");
-    }
 
     /// A refresh that is never cancelled, as a plain result.
     fn refresh(repo: &Mutex<Option<RepoState>>, open: &Open) -> bool {
@@ -411,10 +397,7 @@ mod tests {
 
     fn repo_with_a_change() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
-        git(d.path(), &["init", "-q", "-b", "main"]);
-        std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
-        git(d.path(), &["add", "."]);
-        git(d.path(), &["commit", "-q", "-m", "first"]);
+        crate::testutil::init_with_a_txt(d.path(), "one\n", "first");
         std::fs::write(d.path().join("a.txt"), "two\n").unwrap();
         d
     }
@@ -751,10 +734,7 @@ mod tests {
 
         fn clean_repo() -> tempfile::TempDir {
             let d = tempfile::tempdir().unwrap();
-            git(d.path(), &["init", "-q", "-b", "main"]);
-            std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
-            git(d.path(), &["add", "."]);
-            git(d.path(), &["commit", "-q", "-m", "first"]);
+            crate::testutil::init_with_a_txt(d.path(), "one\n", "first");
             d
         }
 

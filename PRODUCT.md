@@ -23,12 +23,12 @@ Continuity: compare, inspect, record and revisit without losing context while th
 ## Operating Context
 
 - A desktop window next to an editor, a terminal or an agent session. The person switches to Diffy often and for short reviews.
-- Inputs: two files, pasted text, a local Git repository (worktree, index, commits, branches), and later GitHub and OneDev pull requests.
+- Inputs: two files, pasted text, a local Git repository (worktree, index, commits, branches).
 - Live mode refreshes the open comparison while files change, and keeps the last coherent comparison.
 
 ## Capabilities and Constraints
 
-- v0.1 is local only (map decision Q96). The GitHub and OneDev review is behind the Cargo feature `remote` and is not in v0.1.
+- v0.1 is local only (map decision Q96). It has no GitHub or OneDev review.
 - Read only: no source editing, merging, staging, checkout, reset, commit, push, pull request closing or automatic approval.
 - No mandatory cloud account, no telemetry, no AI inference and no public plugin API.
 - A reviewed mark never claims that a file is correct.

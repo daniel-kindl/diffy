@@ -20,12 +20,6 @@
       <button id="view-mode" type="button" aria-live="polite">View: side by side</button>
       <button id="collapse-mode" type="button" aria-live="polite">Context: collapsed</button>
       <button id="live-toggle" type="button" aria-live="polite" hidden>Pause live</button>
-      <button id="servers-open" type="button" hidden>Servers</button>
-      <button id="prs-open" type="button" hidden>Pull requests</button>
-      <button id="publish-open" type="button" hidden>Publish findings</button>
-      <button id="pr-check" type="button" hidden>Check for new commits</button>
-      <button id="pr-open-new" type="button" hidden>Open new commits</button>
-      <button id="pr-carry" type="button" hidden>Carry findings</button>
       <div class="bar-end">
         <details id="options-menu" class="menu">
           <summary>Options</summary>
@@ -144,110 +138,6 @@
         <button type="button" id="paste-cancel">Cancel</button>
       </form>
     </dialog>
-    <dialog id="servers" aria-labelledby="servers-title">
-      <h2 id="servers-title">Servers</h2>
-      <ul id="servers-list" aria-label="Added servers"></ul>
-      <p id="servers-empty" hidden>No server is added yet.</p>
-      <section id="github" aria-labelledby="github-title">
-        <h3 id="github-title">GitHub</h3>
-        <ul id="github-list" aria-label="GitHub accounts"></ul>
-        <p id="github-empty" hidden>No GitHub account is signed in yet.</p>
-        <button type="button" id="github-sign-in">Sign in to GitHub</button>
-        <div id="github-code" hidden>
-          <p>
-            In your browser, open <span id="github-url"></span> and type this code.
-            <span id="github-expiry"></span>
-          </p>
-          <p>
-            <code id="github-user-code" tabindex="-1"></code>
-            <button type="button" id="github-copy">Copy code</button>
-            <button type="button" id="github-cancel">Cancel sign-in</button>
-          </p>
-        </div>
-        <p id="github-status" role="status"></p>
-      </section>
-      <form id="servers-form">
-        <h3>Add a OneDev server</h3>
-        <label
-          >Address
-          <input
-            id="servers-url"
-            type="text"
-            inputmode="url"
-            autocomplete="off"
-            placeholder="https://onedev.example.com"
-        /></label>
-        <label>Access token <input id="servers-token" type="password" autocomplete="off" /></label>
-        <label
-          ><input id="servers-http" type="checkbox" /> I accept that a plain http address sends the
-          token in clear text</label
-        >
-        <p id="servers-status" role="status"></p>
-        <button type="submit" id="servers-add">Add server</button>
-        <button type="button" id="servers-close">Close</button>
-      </form>
-    </dialog>
-    <dialog id="prs" aria-labelledby="prs-title">
-      <h2 id="prs-title">Pull requests</h2>
-      <form id="prs-url-form">
-        <label
-          >Pull request address
-          <input
-            id="prs-address"
-            type="text"
-            autocomplete="off"
-            size="50"
-            placeholder="A GitHub or OneDev pull request address"
-        /></label>
-        <button type="submit" id="prs-url-open">Open address</button>
-      </form>
-      <form id="prs-form">
-        <label
-          >Server
-          <select id="prs-server"></select
-        ></label>
-        <label
-          >Project or repository
-          <input id="prs-project" type="text" autocomplete="off" placeholder="owner/repository"
-        /></label>
-        <label><input id="prs-open-only" type="checkbox" checked /> Open pull requests only</label>
-        <p id="prs-status" role="status"></p>
-        <button type="submit" id="prs-list-button">List pull requests</button>
-        <button type="button" id="prs-prev" disabled>Previous page</button>
-        <button type="button" id="prs-next" disabled>Next page</button>
-        <button type="button" id="prs-close">Close</button>
-      </form>
-      <ul id="prs-list" aria-label="Pull requests"></ul>
-    </dialog>
-    <dialog id="publish" aria-labelledby="publish-title">
-      <h2 id="publish-title">Publish findings</h2>
-      <p id="publish-target"></p>
-      <section id="publish-review" aria-labelledby="publish-review-title">
-        <h3 id="publish-review-title">Review of the pull request</h3>
-        <p id="publish-review-state"></p>
-        <button type="button" id="publish-approve" hidden>Approve</button>
-        <button type="button" id="publish-request" hidden>Request changes</button>
-        <p id="publish-review-status" role="status"></p>
-      </section>
-      <form id="publish-form">
-        <fieldset id="publish-event" hidden>
-          <legend>Event of the review</legend>
-          <div id="publish-events"></div>
-          <p id="publish-event-note"></p>
-        </fieldset>
-        <fieldset>
-          <legend>Findings to publish</legend>
-          <ul id="publish-list"></ul>
-        </fieldset>
-        <p id="publish-skipped"></p>
-        <p id="publish-choice" role="status"></p>
-        <p id="publish-status" role="status"></p>
-        <button type="button" id="publish-send" disabled>Publish</button>
-        <button type="button" id="publish-check" hidden>Check GitHub</button>
-        <button type="button" id="publish-close">Close</button>
-      </form>
-      <ul id="publish-results" aria-label="Results"></ul>
-    </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
       <details id="revisions">
         <summary>Compare revisions</summary>
@@ -362,12 +252,6 @@
           ></textarea>
         </div>
         <p id="review-status" role="status"></p>
-      </section>
-      <section id="discussions" aria-labelledby="discussions-title" hidden>
-        <h2 id="discussions-title">Discussions</h2>
-        <button id="discussions-refresh" type="button">Refresh discussions</button>
-        <p id="discussions-status" role="status"></p>
-        <div id="discussions-list"></div>
       </section>
     </nav>
     <div id="unified" class="unified" hidden role="main" aria-label="Unified comparison"></div>

@@ -8,7 +8,7 @@ use crate::intraline::parse_mode;
 use crate::ipc::{
     Comparison, Open, Session, change_and_compute, clean_globs, parse_whitespace, whitespace_label,
 };
-use crate::sessions::{Db, clean_name, db_path, mode_label};
+use crate::sessions::{Db, clean_name, connect, db_path, mode_label};
 use diffy_comparison::profile::Profile;
 use diffy_storage::profiles;
 use serde::{Deserialize, Serialize};
@@ -64,10 +64,6 @@ pub struct Applied {
     pub context_lines: u32,
     pub show_generated: bool,
     pub generated_globs: Vec<String>,
-}
-
-fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
-    diffy_storage::open(db).map_err(|e| e.to_string())
 }
 
 fn dto(p: &Profile) -> ProfileDto {

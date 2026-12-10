@@ -17,6 +17,7 @@ import {
   decorations,
   gaps,
   nextHunkLine,
+  nextStart,
   type Hunk,
   type LineDecoration,
 } from "./hunks";
@@ -24,14 +25,12 @@ import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
-import type { LineMark } from "./discussions";
 import type { Cursor } from "./viewMemory";
 import {
   DEFAULT_CONTEXT,
   changeStarts,
   collapseUnchanged,
   lineLabel,
-  nextStart,
   unifiedLines,
 } from "./unified";
 
@@ -52,7 +51,7 @@ export function onGoToLine(handler: (side: "left" | "right") => void): void {
   goToLineHandler = handler;
 }
 
-export const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
+const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
 
 function create(
   el: HTMLElement,
@@ -106,34 +105,6 @@ function markDecorations(
     range: new monaco.Range(m.row, m.start + 1, m.row, m.end + 1),
     options: {
       inlineClassName: side === "base" ? "diffy-intra-removed" : "diffy-intra-added",
-    } satisfies monaco.editor.IModelDecorationOptions,
-  }));
-}
-
-/**
- * The marks of the discussions (G-03): the line numbers of the lines that a
- * discussion is on. A bold underlined number, so the mark does not rely on
- * color and does not cover the change mark in the gutter. The list in the
- * review panel is the accessible way to them.
- */
-function discussionDecorations(
-  marks: readonly LineMark[],
-  side: "base" | "head",
-  rowOfLine: (line: number) => number | undefined,
-): monaco.editor.IModelDeltaDecoration[] {
-  const rows = new Set<number>();
-  for (const m of marks) {
-    if (m.side !== side) continue;
-    for (let line = m.start; line <= m.end; line++) {
-      const row = rowOfLine(line);
-      if (row !== undefined) rows.add(row);
-    }
-  }
-  return [...rows].map((row) => ({
-    range: new monaco.Range(row, 1, row, 1),
-    options: {
-      isWholeLine: true,
-      lineNumberClassName: "diffy-discussion",
     } satisfies monaco.editor.IModelDecorationOptions,
   }));
 }
@@ -199,7 +170,7 @@ export function setEditorTheme(dark: boolean): boolean {
   return applied;
 }
 
-export interface ComparisonView {
+interface ComparisonView {
   left: monaco.editor.IStandaloneCodeEditor;
   right: monaco.editor.IStandaloneCodeEditor;
   /** The scroll position of the head side. */
@@ -207,8 +178,6 @@ export interface ComparisonView {
   setScrollTop(top: number): void;
   /** Mark the changed words or characters inside the changed lines. */
   setIntraline(marks: readonly LineMarks[]): void;
-  /** Mark the lines that a discussion is on. */
-  setDiscussionMarks(marks: readonly LineMark[]): void;
   /** Go to a line by its shown number. A folded run that hides it is opened. */
   goToLine(side: "left" | "right", line: number): GoToResult;
   /** What a refresh must keep: the expanded runs and the cursor line. */
@@ -220,6 +189,26 @@ export interface ComparisonView {
   /** Put the cursor on a line without moving the focus or the scroll. */
   setCursor(cursor: Cursor): void;
   dispose(): void;
+}
+
+/**
+ * The action of a key that the page handles, or undefined. The event is taken:
+ * the capture phase and stopPropagation keep Monaco from also acting on it (it
+ * binds F3 to find next and Alt+Up and Alt+Down to its own commands).
+ */
+function takeKey(e: KeyboardEvent): ReturnType<typeof actionFor> {
+  const action = actionFor(e);
+  if (!action) return undefined;
+  // Monaco finds on its own when an editor has the focus (and keeps the focus in
+  // the find widget); the page finds only for a focus outside the editors.
+  if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor"))
+    return undefined;
+  // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
+  // F3 for its own next match.
+  if (!pageOwnsKey(e)) return undefined;
+  e.preventDefault();
+  e.stopPropagation();
+  return action;
 }
 
 /** Does the page handle this key, or does a modal dialog or Monaco's find widget own it? */
@@ -262,7 +251,6 @@ export function showComparison(
 ): ComparisonView {
   const expanded = new Set<number>(initialExpanded);
   let marks: readonly LineMarks[] = [];
-  let discussionMarks: readonly LineMark[] = [];
   let lastCollapsed: ReturnType<typeof collapseSideBySide> | undefined;
   let current = build();
   function rebuild(run: number): void {
@@ -298,7 +286,6 @@ export function showComparison(
       hunks,
     );
     view.setIntraline(marks);
-    view.setDiscussionMarks(discussionMarks);
     return view;
   }
   return {
@@ -313,10 +300,6 @@ export function showComparison(
     setIntraline: (m: readonly LineMarks[]) => {
       marks = m;
       current.setIntraline(m);
-    },
-    setDiscussionMarks: (m: readonly LineMark[]) => {
-      discussionMarks = m;
-      current.setDiscussionMarks(m);
     },
     goToLine(side: "left" | "right", line: number): GoToResult {
       const first = current.goToLine(side, line);
@@ -421,18 +404,8 @@ function buildEditors(
   left.onDidFocusEditorText(() => (active = left));
   right.onDidFocusEditorText(() => (active = right));
   const onKey = (e: KeyboardEvent) => {
-    const action = actionFor(e);
+    const action = takeKey(e);
     if (!action) return;
-    // Monaco finds on its own when an editor has the focus (and keeps the focus in
-    // the find widget); the page finds only for a focus outside the editors.
-    if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor")) return;
-    // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
-    // F3 for its own next match.
-    if (!pageOwnsKey(e)) return;
-    // The capture phase and stopPropagation keep Monaco from also acting on the
-    // key: it binds F3 to find next and Alt+Up and Alt+Down to its own commands.
-    e.preventDefault();
-    e.stopPropagation();
     switch (action) {
       case "nextChange":
       case "previousChange": {
@@ -478,8 +451,6 @@ function buildEditors(
   right.onDidFocusEditorText(() => announce("head", right.getPosition()?.lineNumber ?? 1));
   const intraLeft = left.createDecorationsCollection();
   const intraRight = right.createDecorationsCollection();
-  const talkLeft = left.createDecorationsCollection();
-  const talkRight = right.createDecorationsCollection();
   return {
     left,
     right,
@@ -491,10 +462,6 @@ function buildEditors(
     setIntraline(marks: readonly LineMarks[]) {
       intraLeft.set(markDecorations(marks, "base", baseNumbers));
       intraRight.set(markDecorations(marks, "head", headNumbers));
-    },
-    setDiscussionMarks(marks: readonly LineMark[]) {
-      talkLeft.set(discussionDecorations(marks, "base", (l) => rowOf(baseNumbers, l)));
-      talkRight.set(discussionDecorations(marks, "head", (l) => rowOf(headNumbers, l)));
     },
     state() {
       // The cursor of the editor that has the focus, as a line of its side. A
@@ -566,8 +533,6 @@ function buildEditors(
     dispose() {
       intraLeft.clear();
       intraRight.clear();
-      talkLeft.clear();
-      talkRight.clear();
       document.removeEventListener("keydown", onKey, true);
       // A pending announcement belongs to the view that goes away.
       clearTimeout(caretTimer);
@@ -583,13 +548,11 @@ function buildEditors(
   };
 }
 
-export interface UnifiedView {
+interface UnifiedView {
   editor: monaco.editor.IStandaloneCodeEditor;
   scrollTop(): number;
   setScrollTop(top: number): void;
   setIntraline(marks: readonly LineMarks[]): void;
-  /** Mark the lines that a discussion is on. */
-  setDiscussionMarks(marks: readonly LineMark[]): void;
   /** Go to a head line number. Only the head side has numbers in this view. */
   goToLine(side: "left" | "right", line: number): GoToResult;
   state(): { expanded: number[]; cursor: Cursor | null };
@@ -642,18 +605,8 @@ export function showUnified(
   const collection = editor.createDecorationsCollection(decorations);
   const starts = changeStarts(lines);
   const onKey = (e: KeyboardEvent) => {
-    const action = actionFor(e);
+    const action = takeKey(e);
     if (!action) return;
-    // Monaco finds on its own when an editor has the focus (and keeps the focus in
-    // the find widget); the page finds only for a focus outside the editors.
-    if (action === "find" && (e.target as Element | null)?.closest?.(".monaco-editor")) return;
-    // A modal dialog owns the keys while it is open, and Monaco's find widget keeps
-    // F3 for its own next match.
-    if (!pageOwnsKey(e)) return;
-    // The capture phase and stopPropagation keep Monaco from also acting on the
-    // key: it binds F3 to find next and Alt+Up and Alt+Down to its own commands.
-    e.preventDefault();
-    e.stopPropagation();
     switch (action) {
       case "nextChange":
       case "previousChange": {
@@ -699,15 +652,6 @@ export function showUnified(
   });
   editor.onDidFocusEditorText(() => announceRow(editor.getPosition()?.lineNumber ?? 1));
   const intra = editor.createDecorationsCollection();
-  const talk = editor.createDecorationsCollection();
-  // A removed row is a base line only; a head line is on an unchanged or added row.
-  const unifiedRow = (side: "base" | "head", line: number): number | undefined => {
-    const i = lines.findIndex((l) =>
-      side === "head" ? l.head === line : l.base === line && l.head == null,
-    );
-    const j = i >= 0 || side === "head" ? i : lines.findIndex((l) => l.base === line);
-    return j < 0 ? undefined : j + 1;
-  };
   return {
     editor,
     scrollTop: () => editor.getScrollTop(),
@@ -797,15 +741,8 @@ export function showUnified(
         ),
       ]);
     },
-    setDiscussionMarks(marks: readonly LineMark[]) {
-      talk.set([
-        ...discussionDecorations(marks, "base", (l) => unifiedRow("base", l)),
-        ...discussionDecorations(marks, "head", (l) => unifiedRow("head", l)),
-      ]);
-    },
     dispose() {
       intra.clear();
-      talk.clear();
       document.removeEventListener("keydown", onKey, true);
       // A pending announcement belongs to the view that goes away.
       clearTimeout(caretTimer);

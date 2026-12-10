@@ -13,7 +13,7 @@ These are the draft notes for the first pre-release. Nothing is released yet. Th
 - Keeps the window responsive while it computes a long comparison, for example of two 50 MB files. The status says **Comparing…** until the result is shown.
 - Reads only. It does not change a file or a repository.
 
-v0.1 is local only (map decision Q96). It has no GitHub or OneDev features: no sign-in, no servers, no pull requests, no discussions and no publishing. That code is in the repository for a later release, and a v0.1 build does not contain it.
+v0.1 is local only (map decision Q96). It has no GitHub or OneDev features: no sign-in, no servers, no pull requests, no discussions and no publishing. The code was removed from the repository (ADR 0007).
 
 ## Known limitations
 

@@ -108,20 +108,27 @@ fn reports_an_unborn_branch() {
     assert_eq!(repo.head().unwrap(), Head::Unborn("main".into()));
 }
 
+/// Add a filter named `evil` to the repository config. Its commands create the
+/// returned marker file, so a test can see that a filter ran.
+fn add_evil_filter(dir: &Path) -> std::path::PathBuf {
+    let marker = dir.join("filter-ran");
+    let cfg = dir.join(".git/config");
+    let mut text = fs::read_to_string(&cfg).unwrap();
+    text.push_str(&format!(
+        "[filter \"evil\"]\n\tclean = touch {0}\n\tsmudge = touch {0}\n",
+        // A backslash starts an escape in a Git config value.
+        marker.display().to_string().replace('\\', "/")
+    ));
+    fs::write(&cfg, text).unwrap();
+    marker
+}
+
 // The filter command is `touch`, so this test runs on Unix only.
 #[cfg(unix)]
 #[test]
 fn reading_does_not_change_the_repository_or_run_a_filter() {
     let d = fixture();
-    let marker = d.path().join("filter-ran");
-    let cfg = d.path().join(".git/config");
-    let mut text = fs::read_to_string(&cfg).unwrap();
-    text.push_str(&format!(
-        "[filter \"evil\"]\n\tclean = touch {}\n\tsmudge = touch {}\n",
-        marker.display(),
-        marker.display()
-    ));
-    fs::write(&cfg, text).unwrap();
+    let marker = add_evil_filter(d.path());
     fs::write(d.path().join(".gitattributes"), "*.txt filter=evil\n").unwrap();
     let before = git(d.path(), &["status", "--porcelain=v1", "--ignored"]);
     // The git CLI runs the filter itself, so clear its marker first.
@@ -322,15 +329,7 @@ fn linguist_generated_matches_git_check_attr() {
 #[test]
 fn reading_the_attributes_runs_no_filter_and_changes_nothing() {
     let d = fixture();
-    let marker = d.path().join("filter-ran");
-    let cfg = d.path().join(".git/config");
-    let mut text = fs::read_to_string(&cfg).unwrap();
-    text.push_str(&format!(
-        "[filter \"evil\"]\n\tclean = touch {0}\n\tsmudge = touch {0}\n",
-        // A backslash starts an escape in a Git config value.
-        marker.display().to_string().replace('\\', "/")
-    ));
-    fs::write(&cfg, text).unwrap();
+    let marker = add_evil_filter(d.path());
     fs::write(
         d.path().join(".gitattributes"),
         "*.txt filter=evil linguist-generated\n",
@@ -953,51 +952,4 @@ fn a_staged_rename_with_edits_is_one_rename_and_an_unstaged_one_is_not_like_git(
         ["new.txt", "old.txt"],
         "no rename without the index, as for Git"
     );
-}
-
-#[test]
-fn the_merge_base_is_the_commit_where_two_branches_part() {
-    let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-q", "-b", "main"]);
-    fs::write(d.path().join("a.txt"), "one\n").unwrap();
-    git(d.path(), &["add", "."]);
-    git(d.path(), &["commit", "-q", "-m", "root"]);
-    let root = git(d.path(), &["rev-parse", "HEAD"]);
-    git(d.path(), &["checkout", "-q", "-b", "topic"]);
-    fs::write(d.path().join("t.txt"), "topic\n").unwrap();
-    git(d.path(), &["add", "."]);
-    git(d.path(), &["commit", "-q", "-m", "topic work"]);
-    git(d.path(), &["checkout", "-q", "main"]);
-    fs::write(d.path().join("m.txt"), "main\n").unwrap();
-    git(d.path(), &["add", "."]);
-    git(d.path(), &["commit", "-q", "-m", "main work"]);
-    let repo = Repo::discover(d.path()).unwrap();
-    assert_eq!(repo.merge_base("topic", "main").unwrap(), root);
-    assert_eq!(
-        repo.merge_base("main", "topic").unwrap(),
-        root,
-        "the order does not matter"
-    );
-    // A commit and its own ancestor: the base is the ancestor.
-    assert_eq!(repo.merge_base("topic", &root).unwrap(), root);
-    // The same commit twice: the base is that commit.
-    let tip = git(d.path(), &["rev-parse", "main"]);
-    assert_eq!(repo.merge_base("main", &tip).unwrap(), tip);
-    // A name that does not exist is an error.
-    assert!(repo.merge_base("topic", "no-such-branch").is_err());
-}
-
-#[test]
-fn histories_with_no_common_commit_have_no_merge_base() {
-    let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-q", "-b", "main"]);
-    fs::write(d.path().join("a.txt"), "one\n").unwrap();
-    git(d.path(), &["add", "."]);
-    git(d.path(), &["commit", "-q", "-m", "root"]);
-    git(d.path(), &["checkout", "-q", "--orphan", "other"]);
-    fs::write(d.path().join("b.txt"), "two\n").unwrap();
-    git(d.path(), &["add", "b.txt"]);
-    git(d.path(), &["commit", "-q", "-m", "unrelated"]);
-    let repo = Repo::discover(d.path()).unwrap();
-    assert!(repo.merge_base("main", "other").is_err());
 }

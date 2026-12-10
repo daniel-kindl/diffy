@@ -11,31 +11,23 @@ const k = (key: string, mods: Partial<KeyInfo> = {}): KeyInfo => ({
 });
 
 describe("actionFor", () => {
-  it("moves between changes", () => {
-    expect(actionFor(k("F3"))).toBe("nextChange");
-    expect(actionFor(k("F3", { shiftKey: true }))).toBe("previousChange");
-    expect(actionFor(k("ArrowDown", { altKey: true }))).toBe("nextChange");
-    expect(actionFor(k("ArrowUp", { altKey: true }))).toBe("previousChange");
-  });
-
-  it("opens find and go to line with Ctrl or Cmd", () => {
-    expect(actionFor(k("f", { ctrlKey: true }))).toBe("find");
-    expect(actionFor(k("G", { metaKey: true }))).toBe("goToLine");
-  });
-
-  it("switches the side with F6", () => {
-    expect(actionFor(k("F6"))).toBe("switchSide");
-  });
-
-  it("never binds Tab, so there is no keyboard trap", () => {
-    for (const mods of [{}, { shiftKey: true }, { ctrlKey: true }, { altKey: true }]) {
-      expect(actionFor(k("Tab", mods))).toBeUndefined();
-    }
-  });
-
-  it("ignores plain letters and unknown combinations", () => {
-    expect(actionFor(k("f"))).toBeUndefined();
-    expect(actionFor(k("ArrowDown"))).toBeUndefined();
-    expect(actionFor(k("f", { ctrlKey: true, shiftKey: true }))).toBeUndefined();
+  it.each([
+    ["F3", k("F3"), "nextChange"],
+    ["Shift+F3", k("F3", { shiftKey: true }), "previousChange"],
+    ["Alt+Down", k("ArrowDown", { altKey: true }), "nextChange"],
+    ["Alt+Up", k("ArrowUp", { altKey: true }), "previousChange"],
+    ["Ctrl+f", k("f", { ctrlKey: true }), "find"],
+    ["Cmd+G", k("G", { metaKey: true }), "goToLine"],
+    ["F6", k("F6"), "switchSide"],
+    // Tab is never bound, so there is no keyboard trap.
+    ["Tab", k("Tab"), undefined],
+    ["Shift+Tab", k("Tab", { shiftKey: true }), undefined],
+    ["Ctrl+Tab", k("Tab", { ctrlKey: true }), undefined],
+    ["Alt+Tab", k("Tab", { altKey: true }), undefined],
+    ["a plain letter", k("f"), undefined],
+    ["a plain arrow", k("ArrowDown"), undefined],
+    ["Ctrl+Shift+f", k("f", { ctrlKey: true, shiftKey: true }), undefined],
+  ])("%s", (_name, info, action) => {
+    expect(actionFor(info)).toBe(action);
   });
 });

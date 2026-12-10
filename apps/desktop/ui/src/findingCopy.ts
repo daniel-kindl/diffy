@@ -1,4 +1,4 @@
-export type FindingCopyResult =
+type FindingCopyResult =
   | { kind: "empty"; message: string }
   | { kind: "copied"; message: string }
   | { kind: "manual"; markdown: string };

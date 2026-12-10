@@ -1,31 +1,17 @@
 mod cli;
-#[cfg(feature = "remote")]
-mod discussions;
-mod features;
 mod files;
-#[cfg(feature = "remote")]
-mod github;
-#[cfg(feature = "remote")]
-mod github_limits;
-#[cfg(feature = "remote")]
-mod github_publish;
-#[cfg(feature = "remote")]
-mod github_pulls;
 mod intraline;
 mod ipc;
 mod live;
 mod profiles;
-#[cfg(feature = "remote")]
-mod publish;
-#[cfg(feature = "remote")]
-mod remote;
 mod review;
 mod revisions;
 mod sessions;
-#[cfg(feature = "remote")]
-mod sync;
 mod tabs;
 mod updates;
+
+#[cfg(test)]
+mod testutil;
 
 /// Turn a launch request into the state to show. It reads the inputs into
 /// snapshots, so the caller can return at once (Q74).
@@ -282,11 +268,6 @@ fn open_start<R: tauri::Runtime>(
 
 fn run_app(launch: cli::Launch) {
     let builder = tauri::Builder::default();
-    // The state of the remote review (Q96: not in a default build).
-    #[cfg(feature = "remote")]
-    let builder = builder
-        .manage(github::SignIn::default())
-        .manage(discussions::Discussions::default());
     builder
         // The single instance plugin comes first (Tauri documentation). A
         // second instance forwards its arguments and exits here, before `setup`,
@@ -344,7 +325,6 @@ fn run_app(launch: cli::Launch) {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            features::list_app_features,
             updates::check_for_update,
             updates::install_update,
             updates::update_not_installed,
@@ -357,56 +337,6 @@ fn run_app(launch: cli::Launch) {
             profiles::save_profile,
             profiles::delete_profile,
             profiles::apply_profile,
-            #[cfg(feature = "remote")]
-            github::start_github_sign_in,
-            #[cfg(feature = "remote")]
-            github::finish_github_sign_in,
-            #[cfg(feature = "remote")]
-            github::cancel_github_sign_in,
-            #[cfg(feature = "remote")]
-            github::list_github_accounts,
-            #[cfg(feature = "remote")]
-            github::select_github_account,
-            #[cfg(feature = "remote")]
-            github::remove_github_account,
-            #[cfg(feature = "remote")]
-            github::check_github_account,
-            #[cfg(feature = "remote")]
-            remote::list_instances,
-            #[cfg(feature = "remote")]
-            remote::add_onedev_instance,
-            #[cfg(feature = "remote")]
-            remote::remove_instance,
-            #[cfg(feature = "remote")]
-            remote::list_pull_requests,
-            #[cfg(feature = "remote")]
-            remote::parse_pull_request_url,
-            #[cfg(feature = "remote")]
-            remote::pull_request_revisions,
-            #[cfg(feature = "remote")]
-            discussions::pull_request_discussions,
-            #[cfg(feature = "remote")]
-            discussions::reply_to_discussion,
-            #[cfg(feature = "remote")]
-            discussions::set_discussion_resolved,
-            #[cfg(feature = "remote")]
-            github_publish::preview_github_review,
-            #[cfg(feature = "remote")]
-            github_publish::publish_github_review,
-            #[cfg(feature = "remote")]
-            github_publish::reconcile_github_review,
-            #[cfg(feature = "remote")]
-            publish::preview_onedev_publication,
-            #[cfg(feature = "remote")]
-            publish::publish_to_onedev,
-            #[cfg(feature = "remote")]
-            publish::review_onedev_pull_request,
-            #[cfg(feature = "remote")]
-            sync::open_new_commits,
-            #[cfg(feature = "remote")]
-            sync::pull_request_carry_offer,
-            #[cfg(feature = "remote")]
-            sync::carry_last_review,
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,
@@ -444,6 +374,7 @@ fn run_app(launch: cli::Launch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::git;
 
     /// #521: the folder for relative paths. `OWD` first; in an AppImage
     /// without `OWD` (extract-and-run), the `PWD` of the shell; else the
@@ -609,22 +540,6 @@ mod tests {
             n
         }
 
-        fn git(dir: &std::path::Path, args: &[&str]) {
-            let ok = std::process::Command::new("git")
-                .args(args)
-                .current_dir(dir)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .status()
-                .unwrap()
-                .success();
-            assert!(ok, "git {args:?}");
-        }
-
         #[test]
         fn a_forwarded_file_pair_opens_in_its_own_tab_and_the_same_pair_selects_it() {
             let d = tempfile::tempdir().unwrap();
@@ -719,10 +634,7 @@ mod tests {
         #[test]
         fn what_git_difftool_passes_opens_in_a_tab_of_the_running_instance() {
             let d = tempfile::tempdir().unwrap();
-            git(d.path(), &["init", "-q", "-b", "main"]);
-            std::fs::write(d.path().join("a.txt"), "one\ntwo\n").unwrap();
-            git(d.path(), &["add", "."]);
-            git(d.path(), &["commit", "-q", "-m", "first"]);
+            crate::testutil::init_with_a_txt(d.path(), "one\ntwo\n", "first");
             std::fs::write(d.path().join("a.txt"), "one\nTWO\n").unwrap();
             let out = d.path().join("seen");
             std::fs::create_dir(&out).unwrap();

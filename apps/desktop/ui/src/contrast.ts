@@ -5,7 +5,7 @@ function channel(v: number): number {
   return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 }
 
-export function luminance(hex: string): number {
+function luminance(hex: string): number {
   const m = /^#([0-9a-f]{6})$/i.exec(hex);
   if (!m?.[1]) throw new Error(`not a #rrggbb color: ${hex}`);
   const n = parseInt(m[1], 16);

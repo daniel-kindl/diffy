@@ -73,6 +73,10 @@ const MIGRATION_SQL: &[&str] = &[
     // is gone. A finding from before this migration has NULL and keeps the check
     // by the length of the file. The column is added; nothing else changes.
     "ALTER TABLE findings ADD COLUMN anchor_text TEXT;",
+    // 5 to 8 came from a remote review feature that is removed. Their tables
+    // (`remote_instances`, `pull_request_reviews`, `github_accounts`) and the
+    // column `findings.carried_from` stay in the schema, unused. A released
+    // migration never changes.
     // 5: the remote instances that the person added (O-01, Q86): one row for
     // each instance URL. The token is not here: it is in the OS credential
     // store, under the URL.
@@ -184,11 +188,7 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
     Ok(conn)
 }
 
-pub mod github_accounts;
-pub mod instances;
 pub mod profiles;
-pub mod publications;
-pub mod pull_request_links;
 pub mod review_store;
 pub mod sessions;
 
@@ -363,7 +363,10 @@ mod tests {
             .query_row("SELECT notes FROM findings", [], |r| r.get(0))
             .unwrap();
         assert_eq!(notes, "old");
-        assert!(crate::instances::list(&conn).unwrap().is_empty());
+        let instances: i64 = conn
+            .query_row("SELECT COUNT(*) FROM remote_instances", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(instances, 0);
     }
 
     #[test]
@@ -425,7 +428,7 @@ mod tests {
             )
             .unwrap();
         }
-        let mut conn = open(&path).unwrap();
+        let conn = open(&path).unwrap();
         assert_eq!(version(&conn), MIGRATION_SQL.len() as u32);
         assert!(
             backup_path(&path, 6).exists(),
@@ -435,18 +438,11 @@ mod tests {
             .query_row("SELECT notes FROM findings", [], |r| r.get(0))
             .unwrap();
         assert_eq!(notes, "old");
-        let key = crate::pull_request_links::PullRequestKey {
-            url: "https://h.example".into(),
-            project: "p".into(),
-            number: 1,
-            root: "/r".into(),
-        };
-        assert_eq!(crate::pull_request_links::get(&conn, &key).unwrap(), None);
-        let pair = crate::pull_request_links::Pair {
-            base: "b".into(),
-            head: "h".into(),
-        };
-        crate::pull_request_links::record_opened(&mut conn, &key, &pair).unwrap();
+        conn.execute(
+            "INSERT INTO pull_request_reviews VALUES ('https://h.example', 'p', 1, '/r', 'b', 'h', NULL, NULL)",
+            [],
+        )
+        .unwrap();
         // The table is STRICT: a number that is not an integer is refused.
         assert!(
             conn.execute(
@@ -483,7 +479,7 @@ mod tests {
             )
             .unwrap();
         }
-        let mut conn = open(&path).unwrap();
+        let conn = open(&path).unwrap();
         assert_eq!(version(&conn), 8);
         assert!(
             backup_path(&path, 7).exists(),
@@ -493,9 +489,14 @@ mod tests {
             .query_row("SELECT notes FROM findings", [], |r| r.get(0))
             .unwrap();
         assert_eq!(notes, "old");
-        assert_eq!(crate::instances::list(&conn).unwrap().len(), 1);
-        assert!(crate::github_accounts::list(&conn).unwrap().is_empty());
-        crate::github_accounts::sign_in(&mut conn, 1, "ada").unwrap();
+        let instances: i64 = conn
+            .query_row("SELECT COUNT(*) FROM remote_instances", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(instances, 1);
+        let accounts: i64 = conn
+            .query_row("SELECT COUNT(*) FROM github_accounts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(accounts, 0);
         // The table is STRICT: a user ID that is not an integer is refused.
         assert!(
             conn.execute("INSERT INTO github_accounts VALUES ('x', 'l', 1, 0)", [],)

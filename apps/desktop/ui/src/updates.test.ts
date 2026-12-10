@@ -8,10 +8,6 @@ describe("update check answer", () => {
       state: "available",
       version: "0.0.3",
     });
-    expect(readCheck({ state: "available", version: "0.0.3" })).toEqual({
-      state: "available",
-      version: "0.0.3",
-    });
     expect(readCheck({ state: "disabled", reason: "No key." })).toEqual({
       state: "disabled",
       reason: "No key.",

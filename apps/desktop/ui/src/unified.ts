@@ -3,9 +3,9 @@
 // side-by-side view, so the views never disagree.
 import type { Hunk } from "./hunks";
 
-export type UnifiedKind = "context" | "removed" | "added" | "collapsed";
+type UnifiedKind = "context" | "removed" | "added" | "collapsed";
 
-export interface UnifiedLine {
+interface UnifiedLine {
   kind: UnifiedKind;
   text: string;
   /** 1-based line numbers in the base and in the head. */
@@ -76,17 +76,6 @@ export function changeStarts(lines: readonly UnifiedLine[]): number[] {
     if (changed(l.kind) && (i === 0 || !changed(lines[i - 1]?.kind))) starts.push(i + 1);
   });
   return starts;
-}
-
-/** The next or previous change start, wrapping around. */
-export function nextStart(
-  starts: readonly number[],
-  current: number,
-  direction: 1 | -1,
-): number | undefined {
-  if (starts.length === 0) return undefined;
-  if (direction === 1) return starts.find((s) => s > current) ?? starts[0];
-  return [...starts].reverse().find((s) => s < current) ?? starts[starts.length - 1];
 }
 
 /** The most unchanged lines that stay visible around a change. Q82 default. */

@@ -2,7 +2,7 @@
 // checks the signature (Q50). The page only shows the result and asks the user
 // before an install.
 
-export type UpdateCheck =
+type UpdateCheck =
   | { state: "current" }
   | { state: "available"; version: string }
   | { state: "disabled"; reason: string }

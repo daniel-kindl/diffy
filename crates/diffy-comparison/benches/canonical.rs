@@ -1,4 +1,4 @@
-//! Benchmark of the canonical diff and the anchor mapping (F-07).
+//! Benchmark of the canonical diff (F-07).
 //!
 //! Run: `cargo bench -p diffy-comparison --bench canonical`
 //!
@@ -8,7 +8,6 @@
 //! thread, which runs the diff alone). The inputs are deterministic, so two runs compare. The reference
 //! hardware is the Fedora host. A run elsewhere shows relative changes only.
 
-use diffy_comparison::anchor::map_anchors;
 use diffy_comparison::canonical::canonical_hunks;
 use std::time::Instant;
 
@@ -79,10 +78,7 @@ fn run(name: &str, base: &[String], head: &[String], runs: usize) {
         hunks = canonical_hunks(&b, &h).len();
         times.push(t.elapsed().as_secs_f64() * 1000.0);
     }
-    let t = Instant::now();
-    let mapped = map_anchors(&b, &h).iter().filter(|m| m.is_some()).count();
-    let map_ms = t.elapsed().as_secs_f64() * 1000.0;
-    // The CPU time and the time on the clock of the runs and the mapping together.
+    // The CPU time and the time on the clock of the runs.
     let (cpu_total, wall_total) = (
         cpu_ms() - cpu_before,
         wall_before.elapsed().as_secs_f64() * 1000.0,
@@ -91,7 +87,7 @@ fn run(name: &str, base: &[String], head: &[String], runs: usize) {
     // The 95th percentile by the nearest rank. With 5 runs it is the maximum.
     let p95 = times[(times.len() * 95).div_ceil(100).max(1) - 1];
     println!(
-        "{{\"case\":\"{name}\",\"bytes\":{},\"lines\":{},\"hunks\":{hunks},\"canonical_ms_median\":{:.1},\"canonical_ms_p95\":{p95:.1},\"canonical_ms_max\":{:.1},\"anchor_map_ms\":{map_ms:.1},\"anchors_mapped\":{mapped},\"cpu_ms\":{cpu_total:.0},\"wall_ms\":{wall_total:.0},\"peak_rss_kib\":{}}}",
+        "{{\"case\":\"{name}\",\"bytes\":{},\"lines\":{},\"hunks\":{hunks},\"canonical_ms_median\":{:.1},\"canonical_ms_p95\":{p95:.1},\"canonical_ms_max\":{:.1},\"cpu_ms\":{cpu_total:.0},\"wall_ms\":{wall_total:.0},\"peak_rss_kib\":{}}}",
         b.len(),
         base.len(),
         times[times.len() / 2],

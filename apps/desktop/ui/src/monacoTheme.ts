@@ -60,7 +60,7 @@ const BASE_DARK: Record<string, string> = {
 
 export const MIN_CONTRAST = 4.5;
 
-export interface ThemeData {
+interface ThemeData {
   base: "vs" | "vs-dark";
   inherit: false;
   rules: { token: string; foreground?: string; fontStyle?: string }[];
@@ -70,7 +70,7 @@ export interface ThemeData {
 const strip = (hex: string) => hex.replace("#", "");
 
 /** The colors of the change marks in the minimap. They are not text. */
-export interface ChangeMarks {
+interface ChangeMarks {
   added: string;
   removed: string;
   modified: string;
