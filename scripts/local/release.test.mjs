@@ -364,6 +364,7 @@ function runPublish({ prerelease, channelExists = false, uploadFailures = 0 }) {
     [ "$n" -ge "$UPLOAD_FAILURES" ] || { echo "HTTP 502" >&2; return 1; }
   fi
 }
+sleep() { echo "sleep $*" >> "$LOG"; }
 `;
     const r = spawnSync("bash", ["-eo", "pipefail", "-c", stub + publishStep()], {
       encoding: "utf8",
@@ -373,7 +374,6 @@ function runPublish({ prerelease, channelExists = false, uploadFailures = 0 }) {
         COUNT: join(dir, "count"),
         CHANNEL_EXISTS: channelExists ? "1" : "0",
         UPLOAD_FAILURES: String(uploadFailures),
-        UPLOAD_RETRY_SECONDS: "0",
         RUNNER_TEMP: "/T",
         GITHUB_SHA: "abc",
         VERSION: version,
@@ -420,6 +420,8 @@ test("a failed upload of latest.json is tried again", bashOnly, () => {
   const r = runPublish({ prerelease: true, channelExists: true, uploadFailures: 2 });
   assert.equal(r.status, 0);
   assert.equal(uploads(r.calls).length, 3);
+  const waits = r.calls.filter((c) => c.startsWith("sleep"));
+  assert.deepEqual(waits, ["sleep 15", "sleep 15"], "a wait of 15 s before each new try");
 });
 
 test("after the last try, the step fails and names the artifact to upload by hand", bashOnly, () => {
@@ -427,4 +429,5 @@ test("after the last try, the step fails and names the artifact to upload by han
   assert.notEqual(r.status, 0);
   assert.equal(uploads(r.calls).length, 3);
   assert.match(r.stdout, /::error::.*diffy-release-manifest/);
+  assert.equal(r.calls.at(-1), "gh release upload channel-prerelease /T/latest.json --clobber", "no wait after the last try");
 });
