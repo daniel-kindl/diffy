@@ -521,9 +521,23 @@ pub(crate) async fn off_main_thread<T: Send + 'static>(
     app: tauri::AppHandle,
     work: impl FnOnce(&tauri::AppHandle) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(move || work(&app))
+    let result = tauri::async_runtime::spawn_blocking(move || work(&app))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    log_failure(&result);
+    result
+}
+
+/// Log an operation that failed (H-01). A comparison that a newer one replaced
+/// did not fail, so it is not logged. The error text names a path or a
+/// reason, never file content.
+pub(crate) fn log_failure<T>(result: &Result<T, String>) {
+    if let Err(e) = result
+        && e != SUPERSEDED
+    {
+        tracing::error!("an operation failed: {e}");
+    }
 }
 
 /// The comparison of the open session after `change`, off the main thread and
@@ -633,11 +647,11 @@ pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, Str
     let entries = repo.worktree_status().map_err(|e| e.to_string())?;
     let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
     let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
-        eprintln!("diffy: the attributes are not used: {e}");
+        tracing::warn!("the attributes are not used: {e}");
         std::collections::HashMap::new()
     });
     let filters = repo.filter_attribute(&paths).unwrap_or_else(|e| {
-        eprintln!("diffy: the filter attributes are not used: {e}");
+        tracing::warn!("the filter attributes are not used: {e}");
         std::collections::HashMap::new()
     });
     Ok(entries
@@ -695,7 +709,7 @@ fn filter_limitation(repo: &Repo, path: &str) -> Option<String> {
     let filters = match repo.filter_attribute(&[path.to_owned()]) {
         Ok(filters) => filters,
         Err(e) => {
-            eprintln!("diffy: the filter attribute of {path} is not used: {e}");
+            tracing::warn!("the filter attribute of {path} is not used: {e}");
             return None;
         }
     };
@@ -748,7 +762,7 @@ impl RepoState {
         let changes = repo.changes(&base, &head).map_err(|e| e.to_string())?;
         let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
         let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
-            eprintln!("diffy: the attributes are not used: {e}");
+            tracing::warn!("the attributes are not used: {e}");
             std::collections::HashMap::new()
         });
         let mut renamed_from = std::collections::HashMap::new();
@@ -1353,7 +1367,7 @@ pub(crate) fn open_repository_file_in(
 }
 
 /// The error of an open that a newer open or a tab switch replaced.
-const SUPERSEDED: &str = "another comparison opened meanwhile";
+pub(crate) const SUPERSEDED: &str = "another comparison opened meanwhile";
 
 /// Store a newly opened session, unless another tab became the active one
 /// while its comparison was computed outside the lock (#475). Then the new
@@ -1397,8 +1411,8 @@ fn keep_whitespace(open: &Open, mut session: Session) -> Result<Session, String>
 /// a short length, so a page that fails to run leaves a trace.
 #[tauri::command]
 pub fn report_ui_error(message: String) {
-    eprintln!(
-        "diffy: ui error: {}",
+    tracing::error!(
+        "the page failed: {}",
         message.chars().take(500).collect::<String>()
     );
 }

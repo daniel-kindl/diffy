@@ -193,6 +193,13 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
     migrations()
         .to_latest(&mut conn)
         .map_err(StorageError::Migration)?;
+    if found > 0 && found < supported {
+        tracing::info!(
+            from = found,
+            to = supported,
+            "the database is migrated; a copy is kept"
+        );
+    }
     Ok(conn)
 }
 

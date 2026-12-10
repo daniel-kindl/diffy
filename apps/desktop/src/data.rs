@@ -100,11 +100,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Data {
     let appimage = std::env::var_os("APPIMAGE");
     let exe = std::env::current_exe().ok();
     let folder = app_folder(appimage.as_deref(), exe.as_deref());
-    let data = select(folder.as_deref(), app.path().app_data_dir().ok());
-    if let Err(e) = &data {
-        eprintln!("diffy: {e}");
-    }
-    Data(data)
+    // The caller logs a failure, after the log has started.
+    Data(select(folder.as_deref(), app.path().app_data_dir().ok()))
 }
 
 /// The data folder of this run, or `None` when there is none.

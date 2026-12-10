@@ -66,7 +66,13 @@ impl LiveState {
                 self.waiting = false;
                 self.error = None;
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => {
+                // Log a new error once, not at each refresh that repeats it.
+                if self.error.as_ref() != Some(&e) {
+                    tracing::warn!("the live refresh failed: {e}");
+                }
+                self.error = Some(e);
+            }
         }
     }
 
@@ -400,6 +406,20 @@ mod tests {
         crate::testutil::init_with_a_txt(d.path(), "one\n", "first");
         std::fs::write(d.path().join("a.txt"), "two\n").unwrap();
         d
+    }
+
+    #[test]
+    fn a_refresh_error_is_logged_once_until_it_changes() {
+        let log = crate::logging::tests::logged(|| {
+            let mut s = LiveState::default();
+            s.on_refreshed(Err("cannot watch the repository: gone".into()));
+            s.on_refreshed(Err("cannot watch the repository: gone".into()));
+            s.on_refreshed(Err("other".into()));
+            s.on_refreshed(Ok(()));
+            s.on_refreshed(Err("other".into()));
+        });
+        assert_eq!(log.matches("WARN").count(), 3, "{log}");
+        assert_eq!(log.matches("gone").count(), 1, "{log}");
     }
 
     #[test]
