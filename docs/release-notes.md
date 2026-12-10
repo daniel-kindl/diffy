@@ -1,6 +1,6 @@
 # Release notes
 
-These are the draft notes for the first pre-release. Nothing is released yet. The first pre-release has a Linux AppImage and a Windows installer (see map decision Q11).
+These are the notes for the v0.0.x pre-releases. v0.0.1 is the first, from 2026-12-10. Each pre-release has a Linux AppImage and a Windows installer (see map decision Q11).
 
 ## What it does
 
@@ -17,16 +17,17 @@ v0.1 is local only (map decision Q96). It has no GitHub or OneDev features: no s
 
 ## Known limitations
 
-These are known and accepted for v0.1.
+These are known and accepted for the pre-releases and for v0.1.
 
 - **SmartScreen (Q6).** The Windows packages are not signed with Authenticode. Windows SmartScreen shows a warning when you run them. The owner decided not to apply for or pay for a certificate.
 - **A replaced open still uses the CPU (Q66, Q92).** While a file opens, you can select another file, and Diffy shows it at once. The work of the first open is not stopped partway: a 50 MB file with many changes keeps one CPU core busy for about 30 s on the reference host, and Diffy then drops its result. At most two opens compute at once. If you select a third file while two large files still compute, Diffy shows "Comparing…" until one of them ends.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
 - Two folders are not compared yet: the command line accepts them and the window opens empty.
-- Nobody has run the app on Windows, and nobody has checked it with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
+- **A console window on Windows.** When you start Diffy on Windows, a console window opens next to the app window.
+- Nobody has done the manual QA on Windows, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
 
-## Before the release
+## Before v0.1.0
 
 These steps of the release (issue 156) are still open and need the owner:
 

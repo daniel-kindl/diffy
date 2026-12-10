@@ -4,11 +4,11 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development and has no release. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository has no code for them (ADR 0007). The updater is built and has its public key. The release workflow is built, for the Linux AppImage and the Windows installer, but it has not run, so there is no release yet. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the draft release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development. It has pre-releases only: the first is v0.0.1, from 2026-12-10. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository has no code for them (ADR 0007). The updater is built and has its public key. The release workflow publishes the Linux AppImage and the Windows installer. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
-There is nothing to install yet. Each release, the first pre-release too, has a Linux AppImage and a Windows installer. See map decision Q11.
+Download the Linux AppImage or the Windows installer from the [releases page](https://github.com/daniel-kindl/diffy/releases). Each release has both (map decision Q11). Install v0.0.1 by hand. From v0.0.2, Diffy updates itself from the pre-release channel (Q36).
 
 To build and run from source on Linux you need:
 
@@ -114,8 +114,8 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
   A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. The test has not been run with the app itself. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. That has not been tried.
 - **Open files** has tests for what happens after the files are chosen, but nobody has used the real file dialog in the app window yet. That means the GTK dialog in the AppImage and the dialog on Windows. A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
-- The AppImage is about 113 MB and is not signed. There is no release on a channel yet, so **Check for updates** says that the check failed until the first pre-release exists. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the pre-release channel at each start, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
-- The window has been built and started on Linux only. The Windows build compiles and its tests run in CI, and nobody has run the app there. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
+- The AppImage is about 113 MB and is not signed. **Check for updates** looks for a newer version on the pre-release channel. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the pre-release channel at each start, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
+- The owner has installed and started v0.0.1 on Windows, but nobody has done the manual QA there yet. On Windows, a console window opens next to the app window. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
 - The live status still reads "Live" while a comparison of two revisions is shown, though the two commits do not change.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.
 - The search for renamed files uses its own similarity measure. It agrees with Git on the tests, and it can differ on files with few or very long lines. It looks for renames only between two revisions, not in the worktree. Copies are not detected.

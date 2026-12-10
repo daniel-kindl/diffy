@@ -14,4 +14,4 @@ The owner reads each report and answers in the report thread.
 
 ## Supported versions
 
-Diffy has no release yet. After the first release, only the latest release gets security fixes.
+Diffy has pre-releases only, from v0.0.1. Only the latest release gets security fixes.

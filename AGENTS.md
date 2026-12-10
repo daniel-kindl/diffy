@@ -33,7 +33,7 @@ These limits apply to every task. A project rule cannot remove them.
 
 ## Project facts
 
-- Diffy is in early development and has no release. The Rust crates are in `crates/` and the desktop app is in `apps/desktop/`. The Status section of [README.md](README.md#status) says which features are built.
+- Diffy is in early development and has pre-releases only, from v0.0.1 (2026-12-10). The Rust crates are in `crates/` and the desktop app is in `apps/desktop/`. The Status section of [README.md](README.md#status) says which features are built.
 - The v0.1 plan and its open questions are in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md). The decisions are in [docs/adr/](docs/adr/).
 - The specification `Diffy_Master_Specification.md` is at the repository root and is not tracked in Git. The owner keeps it locally. See map decision Q39.
 - The default branch is `main`. Pull requests merge with squash merge only. Each pull request comes from the owner's GitHub account, so the `main` ruleset requires 0 approvals.
