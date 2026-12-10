@@ -39,6 +39,7 @@ STATES = [
     ("rename dialog", "document.getElementById('rename').showModal();"),
     ("paste dialog", "document.getElementById('paste').showModal();"),
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
+    ("settings dialog", "document.getElementById('settings-open').click(); await new Promise((r) => setTimeout(r, 300));"),
 ]
 all_results = {}
 exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails

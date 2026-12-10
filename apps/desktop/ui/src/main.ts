@@ -9,7 +9,7 @@ import {
   showUnified,
   type GoToResult,
 } from "./editor";
-import { nextPreference, resolveTheme, type ThemePreference } from "./theme";
+import { nextPreference, parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { LEGACY_ENCODINGS } from "./encodings";
 import {
   hunksKey,
@@ -34,6 +34,15 @@ import { parseReviewed, parseStatus } from "./filters";
 import { rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
+import { opensSettings } from "./keys";
+import {
+  SECTION_NAMES,
+  dataFolderText,
+  parseContextLines,
+  parseSection,
+  resetChange,
+  type Section,
+} from "./settingsDialog";
 import {
   BROWSER_KEYS,
   DEFAULT_SETTINGS,
@@ -254,10 +263,26 @@ function showSettingsMessage(text: string): void {
   settingsStatus.hidden = text === "";
 }
 
-function saveSetting(change: Partial<Settings>): void {
-  invoke<unknown>("change_settings", { change })
-    .then((answer) => showSettingsMessage(readSettingsView(answer).warnings.join(" ")))
-    .catch((e: unknown) => showSettingsMessage(String(e)));
+// The settings as Rust last saved them. The Settings dialog shows these.
+let currentSettings: Settings = { ...DEFAULT_SETTINGS };
+
+/** Save `change`. A refused change goes to `onError` (a field of the Settings
+ * dialog), or to the status bar. It gives true when Rust saved the change. */
+function saveSetting(
+  change: Partial<Settings>,
+  onError: (message: string) => void = showSettingsMessage,
+): Promise<boolean> {
+  return invoke<unknown>("change_settings", { change })
+    .then((answer) => {
+      const view = readSettingsView(answer);
+      currentSettings = view.settings;
+      showSettingsMessage(view.warnings.join(" "));
+      return true;
+    })
+    .catch((e: unknown) => {
+      onError(String(e));
+      return false;
+    });
 }
 
 // The marks inside a changed line (C-04). Rust finds them for the open
@@ -2101,21 +2126,220 @@ async function loadSettings(): Promise<void> {
     if (kept === true) for (const key of Object.values(BROWSER_KEYS)) removePref(key);
   }
   const view = readSettingsView(await invoke<unknown>("get_settings").catch(() => null));
-  const s = view.settings;
+  currentSettings = view.settings;
+  applySettings(view.settings, !globsTypedByHand);
+  showSettingsMessage(view.warnings.join(" "));
+}
+void loadSettings();
+
+/** Show `s` in the page: the theme, the changes in a line, the view, the
+ * context and, when `globs` is true, the patterns of the explorer. */
+function applySettings(s: Settings, globs: boolean): void {
   preference = s.theme;
   applyTheme(preference);
   intralineMode = s.intraline;
   if (intralineSelect) intralineSelect.value = intralineMode;
   showIntraline();
-  if (globsInput && !globsTypedByHand) {
+  if (globsInput && globs) {
+    window.clearTimeout(globsTimer);
+    globsTypedByHand = false;
     globsInput.value = s.generated_globs.join("\n");
     refreshListing(false);
   }
   setViewMode(s.view === "unified");
   setContextLines(s.context_lines);
-  showSettingsMessage(view.warnings.join(" "));
 }
-void loadSettings();
+
+// The Settings dialog (A-03). Each field saves its change at once. The theme
+// button, the Changes in a line menu and the pattern box of the explorer stay
+// as shortcuts: they write the same settings, and the dialog shows them.
+const settingsDialog = document.getElementById("settings") as HTMLDialogElement | null;
+const settingsStatus2 = document.getElementById("settings-dialog-status");
+const settingsContext = document.getElementById("settings-context") as HTMLInputElement | null;
+const settingsContextError = document.getElementById("settings-context-error");
+const settingsIntraline = document.getElementById("settings-intraline") as HTMLSelectElement | null;
+const settingsGlobs = document.getElementById("settings-globs") as HTMLTextAreaElement | null;
+const settingsGlobsError = document.getElementById("settings-globs-error");
+const settingsUpdates = document.getElementById("settings-updates") as HTMLInputElement | null;
+const settingsLog = document.getElementById("settings-log") as HTMLSelectElement | null;
+const settingsResetConfirm = new Confirm();
+let settingsResetTimer: number | undefined;
+const SECTION_IDS: Record<Section, number> = { appearance: 0, view: 1, app: 2 };
+
+function settingsRadios(name: string): HTMLInputElement[] {
+  return Array.from(document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`));
+}
+
+function setFieldError(field: HTMLElement | null, error: HTMLElement | null, text: string): void {
+  if (error) error.textContent = text;
+  field?.setAttribute("aria-invalid", text === "" ? "false" : "true");
+}
+
+/** Show the saved settings in the fields of the dialog. */
+function fillSettings(): void {
+  const s = currentSettings;
+  for (const radio of settingsRadios("settings-theme")) radio.checked = radio.value === s.theme;
+  for (const radio of settingsRadios("settings-layout")) radio.checked = radio.value === s.view;
+  if (settingsContext) settingsContext.value = String(s.context_lines);
+  setFieldError(settingsContext, settingsContextError, "");
+  if (settingsIntraline) settingsIntraline.value = s.intraline;
+  if (settingsGlobs) settingsGlobs.value = s.generated_globs.join("\n");
+  setFieldError(settingsGlobs, settingsGlobsError, "");
+  if (settingsUpdates) settingsUpdates.checked = s.check_updates;
+  if (settingsLog) settingsLog.value = s.log_level;
+}
+
+function disarmSettingsReset(): void {
+  window.clearTimeout(settingsResetTimer);
+  settingsResetConfirm.disarm();
+  showResetLabels();
+}
+
+function showResetLabels(): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-reset")) {
+    const section = parseSection(button.dataset.section);
+    if (!section) continue;
+    button.textContent = `Reset ${SECTION_NAMES[section].toLowerCase()}`;
+    button.setAttribute("aria-pressed", "false");
+  }
+}
+
+function sayInSettings(text: string): void {
+  if (settingsStatus2) settingsStatus2.textContent = text;
+}
+
+function openSettings(): void {
+  if (!settingsDialog || settingsDialog.open) return;
+  const options = document.getElementById("options-menu") as HTMLDetailsElement | null;
+  if (options) options.open = false;
+  fillSettings();
+  disarmSettingsReset();
+  sayInSettings("");
+  invoke<unknown>("data_folder")
+    .then(
+      (answer) => dataFolderText(answer, undefined),
+      (e: unknown) => dataFolderText(undefined, e),
+    )
+    .then((text) => {
+      const set = (id: string, value: string) => {
+        const node = document.getElementById(id);
+        if (node) node.textContent = value;
+      };
+      set("settings-data-mode", text.mode);
+      set("settings-data-path", text.path);
+      set("settings-data-hint", text.hint);
+    });
+  settingsDialog.showModal();
+  settingsRadios("settings-theme")
+    .find((r) => r.checked)
+    ?.focus();
+}
+
+document.getElementById("settings-open")?.addEventListener("click", openSettings);
+document.addEventListener("keydown", (e) => {
+  if (!opensSettings(e)) return;
+  e.preventDefault();
+  openSettings();
+});
+settingsDialog?.addEventListener("close", disarmSettingsReset);
+
+for (const radio of settingsRadios("settings-theme")) {
+  radio.addEventListener("change", () => {
+    preference = parsePreference(radio.value);
+    applyTheme(preference);
+    void saveSetting({ theme: preference }, sayInSettings);
+  });
+}
+for (const radio of settingsRadios("settings-layout")) {
+  radio.addEventListener("change", () => {
+    const view = radio.value === "unified" ? "unified" : "side_by_side";
+    setViewMode(view === "unified");
+    void saveSetting({ view }, sayInSettings);
+  });
+}
+settingsContext?.addEventListener("change", () => {
+  const parsed = parseContextLines(settingsContext.value);
+  if ("error" in parsed) {
+    setFieldError(settingsContext, settingsContextError, parsed.error);
+    return;
+  }
+  setFieldError(settingsContext, settingsContextError, "");
+  markCustom();
+  setContextLines(parsed.value);
+  void saveSetting({ context_lines: parsed.value }, (e) =>
+    setFieldError(settingsContext, settingsContextError, e),
+  );
+});
+settingsIntraline?.addEventListener("change", () => {
+  markCustom();
+  intralineMode = parseMode(settingsIntraline.value);
+  if (intralineSelect) intralineSelect.value = intralineMode;
+  showIntraline();
+  void saveSetting({ intraline: intralineMode }, sayInSettings);
+});
+settingsGlobs?.addEventListener("change", () => {
+  const globs = parseGlobs(settingsGlobs.value);
+  setFieldError(settingsGlobs, settingsGlobsError, "");
+  markCustom();
+  if (globsInput) {
+    window.clearTimeout(globsTimer);
+    globsTypedByHand = false;
+    globsInput.value = globs.join("\n");
+    refreshListing(false);
+  }
+  void saveSetting({ generated_globs: globs }, (e) =>
+    setFieldError(settingsGlobs, settingsGlobsError, e),
+  );
+});
+settingsUpdates?.addEventListener("change", () => {
+  void saveSetting({ check_updates: settingsUpdates.checked }, sayInSettings);
+});
+settingsLog?.addEventListener("change", () => {
+  void saveSetting({ log_level: settingsLog.value }, sayInSettings);
+});
+
+/** Show the defaults of `section` in the page. A reset changes only the
+ * settings of its own section: a theme reset keeps the view of the open
+ * comparison. A view reset changes the open comparison, as each View field
+ * of the dialog does, so the profile becomes custom. The App settings apply
+ * at the next start only. */
+function applyReset(section: Section): void {
+  if (section === "appearance") {
+    preference = currentSettings.theme;
+    applyTheme(preference);
+  } else if (section === "view") {
+    markCustom();
+    applySettings(currentSettings, true);
+  }
+}
+
+// Reset a section: the first press arms it, a second press resets it, as for a
+// delete. The arm ends after 4 seconds.
+for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-reset")) {
+  button.addEventListener("click", () => {
+    const section = parseSection(button.dataset.section);
+    if (!section) return;
+    const name = SECTION_NAMES[section];
+    const press = settingsResetConfirm.press(SECTION_IDS[section], performance.now());
+    if (press === "ignore") return;
+    if (press === "arm") {
+      window.clearTimeout(settingsResetTimer);
+      showResetLabels();
+      button.textContent = "Press again to reset";
+      button.setAttribute("aria-pressed", "true");
+      settingsResetTimer = window.setTimeout(disarmSettingsReset, 4000);
+      sayInSettings(`Press again to give the ${name} settings their defaults.`);
+      return;
+    }
+    disarmSettingsReset();
+    void saveSetting(resetChange(section), sayInSettings).then((saved) => {
+      if (!saved) return;
+      applyReset(section);
+      fillSettings();
+      sayInSettings(`The ${name} settings have their defaults.`);
+    });
+  });
+}
 
 invoke<unknown>("update_not_installed")
   .catch(() => null)

@@ -22,7 +22,9 @@ class FixtureElement extends EventTarget {
   open = false;
   disabled = false;
   checked = false;
-  dataset = { side: "left" };
+  dataset: Record<string, string> = { side: "left" };
+  name = "";
+  attributes: Record<string, string> = {};
   children: FixtureElement[] = [];
   options: FixtureElement[] = [];
   style: Record<string, string> = {};
@@ -46,7 +48,9 @@ class FixtureElement extends EventTarget {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
   focus() {}
-  setAttribute() {}
+  setAttribute(name: string, value: string) {
+    this.attributes[name] = value;
+  }
   removeAttribute() {}
   add(option: FixtureElement) {
     this.options.push(option);
@@ -70,6 +74,16 @@ function element(id: string): FixtureElement {
   return entry;
 }
 
+let radios: FixtureElement[] = [];
+let resets: FixtureElement[] = [];
+let layouts: FixtureElement[] = [];
+let root = { removeAttribute: vi.fn(), setAttribute: vi.fn() };
+let keydown: ((e: KeyboardEvent) => void) | undefined;
+// change_settings refuses a change that has this key, as Rust refuses a
+// pattern that is not valid.
+let refused: string | undefined;
+const refusal = "The pattern [ is not valid.";
+
 const SETTINGS = {
   settings: {
     theme: "system",
@@ -90,6 +104,30 @@ async function start(stored: Record<string, string>, kept: boolean) {
   elements.clear();
   for (const id of ["globs", "profile-select", "intraline-mode", "settings-status", "status"])
     element(id);
+  for (const id of ["settings", "settings-open", "settings-context", "settings-context-error"])
+    element(id);
+  for (const id of ["settings-dialog-status", "settings-data-mode", "settings-data-path"])
+    element(id);
+  for (const id of ["context-lines", "settings-globs", "settings-globs-error", "settings-updates"])
+    element(id);
+  for (const id of ["settings-log", "settings-intraline", "view-mode"]) element(id);
+  root = { removeAttribute: vi.fn(), setAttribute: vi.fn() };
+  layouts = ["side_by_side", "unified"].map((value) => {
+    const radio = new FixtureElement("", value);
+    radio.name = "settings-layout";
+    return radio;
+  });
+  keydown = undefined;
+  radios = ["system", "light", "dark"].map((value) => {
+    const radio = new FixtureElement("", value);
+    radio.name = "settings-theme";
+    return radio;
+  });
+  resets = ["appearance", "view", "app"].map((section) => {
+    const button = new FixtureElement();
+    button.dataset = { section };
+    return button;
+  });
   const removeItem = vi.fn();
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -100,20 +138,31 @@ async function start(stored: Record<string, string>, kept: boolean) {
   });
   vi.stubGlobal("Option", FixtureElement);
   vi.stubGlobal("document", {
-    addEventListener: vi.fn(),
+    addEventListener: (type: string, handler: (e: KeyboardEvent) => void) => {
+      if (type === "keydown") keydown = handler;
+    },
     readyState: "complete",
     getElementById: (id: string) => elements.get(id),
-    querySelectorAll: () => [],
+    querySelectorAll: (query: string) =>
+      query === 'input[name="settings-theme"]'
+        ? radios
+        : query === 'input[name="settings-layout"]'
+          ? layouts
+          : query === ".settings-reset"
+            ? resets
+            : [],
     createElement: () => new FixtureElement(),
-    documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
+    documentElement: root,
   });
   listen.mockResolvedValue(() => undefined);
-  invoke.mockImplementation(async (command: string) => {
+  invoke.mockImplementation(async (command: string, args?: { change?: object }) => {
     switch (command) {
       case "import_browser_settings":
         return kept;
-      case "get_settings":
       case "change_settings":
+        if (refused && args?.change && refused in args.change) throw refusal;
+        return SETTINGS;
+      case "get_settings":
         return SETTINGS;
       case "apply_profile":
         return {
@@ -128,6 +177,8 @@ async function start(stored: Record<string, string>, kept: boolean) {
         return { tabs: [] };
       case "list_profiles":
         return [{ name: "strict" }];
+      case "data_folder":
+        return { mode: "portable", path: "/apps/diffy-data" };
       default:
         return null;
     }
@@ -138,6 +189,7 @@ async function start(stored: Record<string, string>, kept: boolean) {
 }
 
 afterEach(() => {
+  refused = undefined;
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -173,5 +225,195 @@ describe("settings of the page", () => {
     await vi.waitFor(() => expect(element("globs").value).toBe("profile/**"));
     expect(invoke).toHaveBeenCalledWith("apply_profile", { name: "strict" });
     expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+  });
+});
+
+describe("settings dialog", () => {
+  it("opens with the saved settings and the data folder", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    expect(element("settings").open).toBe(true);
+    expect(element("settings-context").value).toBe("3");
+    expect(radios.find((r) => r.checked)?.value).toBe("system");
+    await vi.waitFor(() =>
+      expect(element("settings-data-path").textContent).toBe("/apps/diffy-data"),
+    );
+    expect(element("settings-data-mode").textContent).toContain("Portable");
+  });
+
+  it("saves a field at once", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const dark = radios[2] as FixtureElement;
+    dark.checked = true;
+    dark.dispatchEvent(new Event("change"));
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { theme: "dark" } });
+  });
+
+  it("shows a value that is not valid next to its field and does not save it", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const context = element("settings-context");
+    context.value = "99";
+    context.dispatchEvent(new Event("change"));
+    expect(element("settings-context-error").textContent).toBe(
+      "Enter a whole number from 0 to 50.",
+    );
+    expect(context.attributes["aria-invalid"]).toBe("true");
+    expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+    context.value = "5";
+    context.dispatchEvent(new Event("change"));
+    expect(element("settings-context-error").textContent).toBe("");
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { context_lines: 5 } });
+  });
+
+  it("resets a section only after a second press", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const view = resets[1] as FixtureElement;
+    const now = vi.spyOn(performance, "now");
+    now.mockReturnValue(1000);
+    view.click();
+    expect(view.attributes["aria-pressed"]).toBe("true");
+    expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+    now.mockReturnValue(2000);
+    view.click();
+    expect(invoke).toHaveBeenCalledWith("change_settings", {
+      change: { view: "side_by_side", context_lines: 3, intraline: "word", generated_globs: [] },
+    });
+    expect(view.attributes["aria-pressed"]).toBe("false");
+    now.mockRestore();
+  });
+
+  it("opens with Ctrl+, from anywhere in the page", async () => {
+    await start({}, true);
+    const preventDefault = vi.fn();
+    keydown?.({
+      key: ",",
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault,
+    } as unknown as KeyboardEvent);
+    expect(preventDefault).toHaveBeenCalled();
+    expect(element("settings").open).toBe(true);
+    element("settings").open = false;
+    keydown?.({
+      key: ",",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault,
+    } as unknown as KeyboardEvent);
+    expect(element("settings").open).toBe(false);
+  });
+
+  it("saves the layout, the update check and the log level", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const unified = layouts[1] as FixtureElement;
+    unified.checked = true;
+    unified.dispatchEvent(new Event("change"));
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { view: "unified" } });
+    const updates = element("settings-updates");
+    updates.checked = false;
+    updates.dispatchEvent(new Event("change"));
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { check_updates: false } });
+    const log = element("settings-log");
+    log.value = "debug";
+    log.dispatchEvent(new Event("change"));
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { log_level: "debug" } });
+  });
+
+  it("shows a pattern that Rust refuses next to the patterns field", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    refused = "generated_globs";
+    const globs = element("settings-globs");
+    globs.value = "[";
+    globs.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(element("settings-globs-error").textContent).toBe(refusal));
+    expect(globs.attributes["aria-invalid"]).toBe("true");
+    expect(element("settings-dialog-status").textContent).toBe("");
+  });
+
+  it("keeps the view of the open comparison when another section resets", async () => {
+    await start({}, true);
+    const bar = element("context-lines");
+    bar.value = "10";
+    bar.dispatchEvent(new Event("change"));
+    element("settings-open").click();
+    const now = vi.spyOn(performance, "now");
+    for (const section of [0, 2]) {
+      const button = resets[section] as FixtureElement;
+      now.mockReturnValue(1000);
+      button.click();
+      now.mockReturnValue(2000);
+      button.click();
+      await vi.waitFor(() =>
+        expect(element("settings-dialog-status").textContent).toContain("defaults"),
+      );
+      element("settings-dialog-status").textContent = "";
+      expect(bar.value).toBe("10");
+    }
+    // The bar change made the profile custom: name a profile again, so the
+    // view reset must make it custom itself.
+    element("profile-select").value = "strict";
+    const view = resets[1] as FixtureElement;
+    now.mockReturnValue(3000);
+    view.click();
+    now.mockReturnValue(4000);
+    view.click();
+    await vi.waitFor(() => expect(bar.value).toBe("3"));
+    expect(element("profile-select").value).toBe("__custom");
+    now.mockRestore();
+  });
+
+  it("applies each change of the dialog to the open page at once", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const dark = radios[2] as FixtureElement;
+    dark.checked = true;
+    dark.dispatchEvent(new Event("change"));
+    expect(root.setAttribute).toHaveBeenCalledWith("data-theme", "dark");
+    const unified = layouts[1] as FixtureElement;
+    unified.checked = true;
+    unified.dispatchEvent(new Event("change"));
+    expect(element("view-mode").textContent).toBe("View: unified");
+    const context = element("settings-context");
+    context.value = "7";
+    context.dispatchEvent(new Event("change"));
+    expect(element("context-lines").value).toBe("7");
+    element("profile-select").value = "strict";
+    const intraline = element("settings-intraline");
+    intraline.value = "character";
+    intraline.dispatchEvent(new Event("change"));
+    expect(element("intraline-mode").value).toBe("character");
+    expect(element("profile-select").value).toBe("__custom");
+    const globs = element("settings-globs");
+    globs.value = "dist/**";
+    globs.dispatchEvent(new Event("change"));
+    expect(element("globs").value).toBe("dist/**");
+  });
+
+  it("shows the defaults in the page and in the dialog after an Appearance reset", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const dark = radios[2] as FixtureElement;
+    // A browser unchecks the other radios of the group; the fixture does not.
+    for (const radio of radios) radio.checked = radio === dark;
+    dark.dispatchEvent(new Event("change"));
+    root.removeAttribute.mockClear();
+    const now = vi.spyOn(performance, "now");
+    const button = resets[0] as FixtureElement;
+    now.mockReturnValue(1000);
+    button.click();
+    now.mockReturnValue(2000);
+    button.click();
+    await vi.waitFor(() => expect(root.removeAttribute).toHaveBeenCalledWith("data-theme"));
+    expect(radios.find((radio) => radio.checked)?.value).toBe("system");
+    now.mockRestore();
   });
 });

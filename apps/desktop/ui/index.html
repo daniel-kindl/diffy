@@ -61,6 +61,9 @@
               <select id="enc-right" data-side="right"></select
             ></label>
             <hr />
+            <button id="settings-open" type="button" aria-keyshortcuts="Control+Comma Meta+Comma">
+              Settings
+            </button>
             <button id="update-check" type="button">Check for updates</button>
           </div>
         </details>
@@ -104,6 +107,112 @@
         <p id="profile-status" role="status"></p>
         <button type="submit" id="profile-confirm" value="save">Save</button>
         <button type="button" id="profile-cancel">Cancel</button>
+      </form>
+    </dialog>
+    <dialog id="settings" class="settings" aria-labelledby="settings-title">
+      <form method="dialog" id="settings-form">
+        <div class="settings-head">
+          <h2 id="settings-title">Settings</h2>
+          <p class="settings-note">Each change applies at once and is saved in diffy.toml.</p>
+        </div>
+        <section class="settings-section" aria-labelledby="settings-appearance">
+          <div class="settings-section-head">
+            <h3 id="settings-appearance">Appearance</h3>
+            <button type="button" class="settings-reset" data-section="appearance">
+              Reset appearance
+            </button>
+          </div>
+          <fieldset class="settings-choice">
+            <legend>Theme</legend>
+            <label><input type="radio" name="settings-theme" value="system" /> System</label>
+            <label><input type="radio" name="settings-theme" value="light" /> Light</label>
+            <label><input type="radio" name="settings-theme" value="dark" /> Dark</label>
+          </fieldset>
+          <p class="settings-hint">System follows the light or dark mode of your desktop.</p>
+        </section>
+        <section class="settings-section" aria-labelledby="settings-view">
+          <div class="settings-section-head">
+            <h3 id="settings-view">View</h3>
+            <button type="button" class="settings-reset" data-section="view">Reset view</button>
+          </div>
+          <fieldset class="settings-choice">
+            <legend>Layout</legend>
+            <label
+              ><input type="radio" name="settings-layout" value="side_by_side" /> Side by
+              side</label
+            >
+            <label><input type="radio" name="settings-layout" value="unified" /> Unified</label>
+          </fieldset>
+          <label class="settings-field"
+            >Context lines
+            <input
+              id="settings-context"
+              type="number"
+              min="0"
+              max="50"
+              inputmode="numeric"
+              aria-describedby="settings-context-hint settings-context-error"
+            />
+          </label>
+          <p class="settings-hint" id="settings-context-hint">
+            Unchanged lines around a change when unchanged runs fold, 0 to 50.
+          </p>
+          <p class="settings-error" id="settings-context-error" role="alert"></p>
+          <label class="settings-field"
+            >Changes in a line
+            <select id="settings-intraline">
+              <option value="word">Words</option>
+              <option value="character">Characters</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          <label class="settings-field"
+            >Generated-file patterns
+            <textarea
+              id="settings-globs"
+              rows="4"
+              spellcheck="false"
+              aria-describedby="settings-globs-hint settings-globs-error"
+            ></textarea>
+          </label>
+          <p class="settings-hint" id="settings-globs-hint">
+            One pattern per line, for example dist/**. Matching files are hidden from the changed
+            files and stay counted.
+          </p>
+          <p class="settings-error" id="settings-globs-error" role="alert"></p>
+        </section>
+        <section class="settings-section" aria-labelledby="settings-app">
+          <div class="settings-section-head">
+            <h3 id="settings-app">App</h3>
+            <button type="button" class="settings-reset" data-section="app">Reset app</button>
+          </div>
+          <label class="settings-check"
+            ><input id="settings-updates" type="checkbox" /> Check for updates at start</label
+          >
+          <label class="settings-field"
+            >Log level
+            <select id="settings-log" aria-describedby="settings-log-hint">
+              <option value="error">Error</option>
+              <option value="warn">Warning</option>
+              <option value="info">Info</option>
+              <option value="debug">Debug</option>
+              <option value="trace">Trace</option>
+            </select>
+          </label>
+          <p class="settings-hint" id="settings-log-hint">
+            Applies at the next start. Debug and Trace write more lines to diffy.log.
+          </p>
+          <div class="settings-data">
+            <p class="settings-data-label">Data folder</p>
+            <p id="settings-data-mode"></p>
+            <p id="settings-data-path" class="settings-path"></p>
+            <p class="settings-hint" id="settings-data-hint"></p>
+          </div>
+        </section>
+        <p id="settings-dialog-status" role="status"></p>
+        <div class="settings-actions">
+          <button type="submit" id="settings-close" value="close">Close</button>
+        </div>
       </form>
     </dialog>
     <dialog id="rename" aria-labelledby="rename-title">

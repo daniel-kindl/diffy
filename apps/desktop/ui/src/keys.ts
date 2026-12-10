@@ -26,3 +26,9 @@ export function actionFor(e: KeyInfo): Action | undefined {
   if (e.key === "F6" && !primary && !e.altKey && !e.shiftKey) return "switchSide";
   return undefined;
 }
+
+/** Ctrl+, (Cmd+, on a Mac keyboard) opens the Settings (A-03), as in other
+ * desktop apps. */
+export function opensSettings(e: KeyInfo): boolean {
+  return (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === ",";
+}

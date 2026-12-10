@@ -621,6 +621,145 @@ dialog [role="status"] {
   margin: var(--space-2) 0;
   color: var(--c-muted);
 }
+/* Settings (A-03): one dialog, three sections divided by separators, not
+   boxes. Each change applies at once, so the dialog has no Save: Close only. */
+dialog.settings {
+  width: min(36rem, calc(100% - 2rem));
+}
+.settings-head {
+  margin-bottom: var(--space-2);
+}
+.settings-head h2 {
+  margin-bottom: var(--space-1);
+}
+.settings-note,
+.settings-hint {
+  margin: 0;
+  font-size: var(--t-size-sm);
+  color: var(--c-muted);
+}
+.settings-hint {
+  margin-top: calc(-1 * var(--space-2));
+}
+.settings-section {
+  padding-block: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--s-separator);
+}
+.settings-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.settings-section-head h3 {
+  margin: var(--space-3) 0 var(--space-1);
+}
+dialog.settings button.settings-reset {
+  margin: 0;
+  color: var(--c-muted);
+  background: transparent;
+  border-color: transparent;
+}
+dialog.settings button.settings-reset:hover:not(:disabled) {
+  color: var(--s-text);
+  background: var(--c-button-hover-bg);
+}
+dialog.settings button.settings-reset[aria-pressed="true"] {
+  color: var(--s-danger);
+  border-color: currentColor;
+}
+.settings-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0;
+  padding: 0;
+  border: 0;
+}
+.settings-choice legend {
+  inline-size: 100%;
+  padding: 0;
+  margin-bottom: var(--space-1);
+}
+dialog .settings-choice label,
+dialog label.settings-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-height);
+  margin: 0;
+}
+dialog label.settings-check {
+  display: flex;
+  margin: var(--space-3) 0;
+}
+.settings input[type="radio"] {
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0 var(--space-1) 0 0;
+  accent-color: var(--s-accent);
+}
+dialog label.settings-field > :is(input[type="number"], select) {
+  display: block;
+  margin-top: var(--space-1);
+}
+dialog label.settings-field > input[type="number"] {
+  inline-size: 6rem;
+}
+dialog label.settings-field > select {
+  min-inline-size: 12rem;
+}
+.settings-error {
+  margin: var(--space-1) 0 0;
+  font-size: var(--t-size-sm);
+  color: var(--s-danger);
+}
+.settings-error:empty {
+  display: none;
+}
+.settings-data {
+  margin-top: var(--space-4);
+}
+.settings-data p {
+  margin: 0 0 var(--space-1);
+}
+.settings-data .settings-hint {
+  margin-top: var(--space-1);
+}
+.settings-data-label {
+  font-weight: var(--t-weight-strong);
+}
+.settings-path {
+  font-family: var(--t-font-mono);
+  font-size: var(--t-size-sm);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+/* Close stays in view while the sections scroll: the row sticks to the
+   bottom edge of the dialog, over its padding. */
+.settings-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: calc(-1 * var(--space-6));
+  padding-block: var(--space-3) var(--space-6);
+  background: var(--c-dialog-bg);
+  border-top: 1px solid var(--s-separator);
+}
+.settings-actions button {
+  margin: 0;
+}
+@media (forced-colors: active) {
+  .settings-error,
+  dialog.settings button.settings-reset[aria-pressed="true"] {
+    color: CanvasText;
+  }
+  dialog.settings button.settings-reset {
+    border-color: ButtonText;
+  }
+}
+
 /* The changed words or characters inside a changed line. An underline, so the
    mark does not depend on its color alone, and it stays in forced colors. */
 .diffy-intra-removed,
