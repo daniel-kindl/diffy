@@ -2298,6 +2298,21 @@ settingsLog?.addEventListener("change", () => {
   void saveSetting({ log_level: settingsLog.value }, sayInSettings);
 });
 
+/** Show the defaults of `section` in the page. A reset changes only the
+ * settings of its own section: a theme reset keeps the view of the open
+ * comparison. A view reset changes the open comparison, as each View field
+ * of the dialog does, so the profile becomes custom. The App settings apply
+ * at the next start only. */
+function applyReset(section: Section): void {
+  if (section === "appearance") {
+    preference = currentSettings.theme;
+    applyTheme(preference);
+  } else if (section === "view") {
+    markCustom();
+    applySettings(currentSettings, true);
+  }
+}
+
 // Reset a section: the first press arms it, a second press resets it, as for a
 // delete. The arm ends after 4 seconds.
 for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-reset")) {
@@ -2319,7 +2334,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-res
     disarmSettingsReset();
     void saveSetting(resetChange(section), sayInSettings).then((saved) => {
       if (!saved) return;
-      applySettings(currentSettings, section === "view");
+      applyReset(section);
       fillSettings();
       sayInSettings(`The ${name} settings have their defaults.`);
     });
