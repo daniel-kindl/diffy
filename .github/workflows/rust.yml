@@ -96,7 +96,7 @@ jobs:
         run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 90 --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-storage)|apps/)'
 
       - name: Gate the adapters and the desktop app (75 percent of lines)
-        run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 75 --ignore-filename-regex 'crates/(gix-imara-diff|diffy-comparison|diffy-core|diffy-review)'
+        run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 75 --ignore-filename-regex 'crates/(gix-imara-diff|diffy-comparison|diffy-review)'
 
       # cargo-llvm-cov has no gate for branches, so the share is read from the
       # JSON summary of the same domain crates and compared with jq.

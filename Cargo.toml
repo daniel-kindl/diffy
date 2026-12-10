@@ -2,7 +2,6 @@
 resolver = "3"
 members = [
     "apps/desktop",
-    "crates/diffy-core",
     "crates/diffy-comparison",
     "crates/diffy-git",
     "crates/diffy-review",
