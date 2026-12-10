@@ -29,8 +29,12 @@ These are known and accepted for the pre-releases and for v0.1.
 
 ## Before v0.1.0
 
-These steps of the release (issue 156) are still open and need the owner:
+This step of the release (issue 156) is still open:
+
+- Each item of the release gate in the specification, section 20, that does not need a manual check.
+
+The manual checks are best effort (map decision Q100), and they do not block the release. The checks that did not run are listed here as not checked:
 
 - Manual QA on the Windows notebook (Q10).
 - The accessibility check with Orca on Fedora and NVDA on Windows (Q37).
-- Each item of the release gate in the specification, section 20.
+- Windows High Contrast.
