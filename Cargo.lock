@@ -895,7 +895,6 @@ dependencies = [
 name = "diffy-comparison"
 version = "0.0.1"
 dependencies = [
- "diffy-core",
  "encoding_rs",
  "gix-imara-diff 0.3.4",
  "serde",
@@ -916,7 +915,6 @@ version = "0.0.1"
 dependencies = [
  "base64 0.23.1",
  "diffy-comparison",
- "diffy-core",
  "diffy-git",
  "diffy-review",
  "diffy-storage",
@@ -937,7 +935,6 @@ dependencies = [
 name = "diffy-git"
 version = "0.0.1"
 dependencies = [
- "diffy-core",
  "gix",
  "ignore",
  "notify",
@@ -950,7 +947,6 @@ name = "diffy-review"
 version = "0.0.1"
 dependencies = [
  "diffy-comparison",
- "diffy-core",
  "globset",
 ]
 
@@ -959,7 +955,6 @@ name = "diffy-storage"
 version = "0.0.1"
 dependencies = [
  "diffy-comparison",
- "diffy-core",
  "diffy-review",
  "rusqlite",
  "rusqlite_migration",

@@ -1,7 +1,3 @@
-//! Diffy core crate: domain types shared by the other crates.
+//! Diffy core crate: structured logging (F-06).
 
-pub mod live;
 pub mod logging;
-pub mod publish;
-pub mod tabs;
-pub mod view_state;

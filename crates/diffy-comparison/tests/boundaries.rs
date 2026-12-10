@@ -1,12 +1,7 @@
 //! The Rust domain must not depend on Tauri, the UI, persistence or a provider.
 use std::{fs, path::Path};
 
-const DOMAIN: &[&str] = &[
-    "diffy-core",
-    "diffy-comparison",
-    "diffy-git",
-    "diffy-review",
-];
+const DOMAIN: &[&str] = &["diffy-comparison", "diffy-git", "diffy-review"];
 const FORBIDDEN: &[&str] = &[
     "tauri",
     "diffy-storage",

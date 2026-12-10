@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 diffy-comparison = { path = "../diffy-comparison" }
-diffy-core = { path = "../diffy-core" }
 diffy-review = { path = "../diffy-review" }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rusqlite_migration = "2.9.0"
