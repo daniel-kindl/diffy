@@ -1,6 +1,6 @@
 """The stub backend of the developer tools: a replacement for Tauri with fixed data.
 
-screenshot.py and readonly_check.py inject it before the page runs, so only the
+axe_check.py, scroll_webkit.py and cdp.mjs inject it before the page runs, so only the
 page is shown. It is not the app and it does not test the Rust commands.
 """
 
@@ -46,24 +46,14 @@ def make_stub(theme=""):
       notes: "b changed to 3: is that intended?", resolved: false} ] },
   };
   window.__TAURI_INTERNALS__ = {
-    // Keep the callbacks, so a test can fire an event: window.__fire().
-    transformCallback: (cb) => { window.__callbacks = window.__callbacks || []; window.__callbacks.push(cb); return window.__callbacks.length; },
+    transformCallback: () => 0,
     unregisterCallback: () => {},
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
       // A test reads what the page asked for: window.__calls.
       (window.__calls = window.__calls || []).push([cmd, args]);
-      // Test flags, set before the page loads: window.__fail names commands that
-      // fail, window.__empty empties the lists, window.__longPaths gives long paths.
-      // window.__delay maps a command to a delay in ms, so a test can close a dialog while a reply is on its way.
-      if (window.__delay && window.__delay[cmd]) { await new Promise((r) => setTimeout(r, window.__delay[cmd])); (window.__replied = window.__replied || []).push(cmd); }
-      if ((window.__fail || []).includes(cmd)) throw new Error('the repository cannot be read: permission denied (a test)');
-      if (window.__empty) {
-        if (cmd === 'repository_files') return { files: [], total: 0, hidden: 0, generated: 0 };
-        if (cmd === 'review_findings') return { review_key: 0, findings: [] };
-        if (cmd === 'list_sessions' || cmd === 'list_profiles') return [];
-        if (cmd === 'review_overview') return { files_total: 0, files_reviewed: 0, findings_total: 0, findings_unresolved: 0, blockers_unresolved: 0, outdated: 0, progress_percent: 0 };
-      }
+      // window.__delay maps a command to a delay in ms.
+      if (window.__delay && window.__delay[cmd]) await new Promise((r) => setTimeout(r, window.__delay[cmd]));
       if (window.__big && cmd === 'current_comparison') {
         // A large comparison: window.__big lines, a change in every 20th line.
         const n = window.__big;
@@ -84,13 +74,7 @@ def make_stub(theme=""):
         const files = Array.from({ length: window.__manyFiles }, (_, i) => ({ path: 'junk/d' + Math.floor(i / 100) + '/' + name(i), status: 'added', reviewed: false, generated: false }));
         return { files, total: files.length, hidden: 0, generated: 0 };
       }
-      if (window.__longPaths && cmd === 'repository_files') {
-        const deep = 'very-long-directory-name-that-keeps-going-' + 'x'.repeat(60) + '/another-extremely-long-folder-' + 'y'.repeat(60) + '/';
-        const files = data.repository_files.files.map((f, i) => ({ ...f, path: deep + (i % 2 ? 'nested-' + 'z'.repeat(40) + '/' : '') + 'a-file-with-a-name-that-is-far-too-long-' + 'w'.repeat(80) + '-' + i + '.rs' }));
-        return { files, total: files.length, hidden: 0, generated: 0 };
-      }
       if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
-      if (cmd === 'restore_session' && window.__repo) return { restored: true, left: 'unchanged', right: 'unchanged', left_path: '/home/me/project', right_path: '/home/me/project', view: 'side', intraline: 'word', collapse: true, scroll_line: 0, repository: true, selected_file: 'src/main.rs', note: 'src/old.rs is no longer changed' };
       if (cmd === 'apply_profile') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.whitespace = args.name ? 'all' : 'exact'; c.hunks = args.name ? [c.hunks[1]] : c.hunks;
@@ -134,17 +118,7 @@ def make_stub(theme=""):
         if (args.mode !== 'exact') c.hunks = [c.hunks[1]];
         return c;
       }
-      if (cmd === 'current_comparison') {
-        // The second load is marked, and window.__other = true makes it another comparison.
-        window.__loads = (window.__loads || 0) + 1;
-        if (window.__loads > 1) {
-          const c = JSON.parse(JSON.stringify(data.current_comparison));
-          c.sides[0].encoding = 'REFRESHED ' + window.__loads;  // differs each load, so the page rebuilds the editors
-          if (window.__other) c.sides[1].label = 'src/other.rs';
-          return c;
-        }
-      }
-      if (cmd === 'open_files') return window.__cancelFiles ? 'cancelled' : 'opened';
+      if (cmd === 'open_files') return 'opened';
       if (cmd === 'open_text') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.sides = [{ label: 'Pasted text (base)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (head)', encoding: 'UTF-8', encoding_override: null, first_error: null }];
@@ -168,18 +142,11 @@ def make_stub(theme=""):
       }
       if (cmd === 'intraline_marks') return [ { side: 'base', line: 20, ranges: [[19, 21]] }, { side: 'head', line: 20, ranges: [[19, 22]] } ];
       if (cmd in data) return data[cmd];
-      if (cmd === 'plugin:event|listen') {
-        // Remember who listens to which event, so a test can fire one by name.
-        window.__listeners = window.__listeners || {};
-        (window.__listeners[args.event] = window.__listeners[args.event] || []).push(args.handler);
-        return args.handler;
-      }
+      if (cmd === 'plugin:event|listen') return args.handler;
       if (cmd.startsWith("plugin:event")) return 0;
       return null;
     },
   };
-  window.__fireEvent = (name, payload) => ((window.__listeners || {})[name] || []).forEach((id) => window.__callbacks[id - 1]({ event: name, id: 0, payload: payload === undefined ? null : payload }));
-  window.__fire = () => (window.__callbacks || []).forEach((cb) => cb({ event: 'diffy-changed', id: 0, payload: null }));
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
   """ + ("try { localStorage.setItem('diffy.theme','%s'); } catch (e) {}" % theme if theme else "") + """
 })();

@@ -1,5 +1,5 @@
 // A headless Chromium driven through the DevTools protocol, for the developer
-// checks of the page (forced_colors_check.mjs, layout_check.mjs). Chromium is the
+// checks of the page (scroll_check.mjs, list_check.mjs, comparing_check.mjs). Chromium is the
 // engine of WebView2, the engine of the Windows app. The page is the built one
 // (dist) with the stub backend (stub.py), served from a free local port.
 //

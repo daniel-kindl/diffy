@@ -1,6 +1,6 @@
 """Run axe-core on the page in WebKit and print the accessibility violations.
 
-It uses the stub backend of stub.py, like screenshot.py, so it checks the page
+It uses the stub backend of stub.py, so it checks the page
 (its markup, its styles and its Monaco editors) and not the Rust commands. The
 page is checked in the light and in the dark theme. axe-core is the version in
 package.json (a dev dependency).
@@ -11,9 +11,6 @@ Needs PyGObject with GTK 3 and WebKit2 4.1, and a display (X11 or XWayland).
     npm run build
     (cd dist && python3 -m http.server 8765 --bind 127.0.0.1) &
     DISPLAY=:0 GDK_BACKEND=x11 python3 tools/axe_check.py http://127.0.0.1:8765/
-
-To check a late stylesheet (issue 403), run it against tools/slow_server.py
-instead of http.server: the page must still pass.
 
 It prints each violation with its impact and its elements, and exits with 1
 when a violation of any impact is found, otherwise 0. A rule that axe cannot
