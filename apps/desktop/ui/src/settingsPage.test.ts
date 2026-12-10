@@ -77,6 +77,7 @@ function element(id: string): FixtureElement {
 let radios: FixtureElement[] = [];
 let resets: FixtureElement[] = [];
 let layouts: FixtureElement[] = [];
+let root = { removeAttribute: vi.fn(), setAttribute: vi.fn() };
 let keydown: ((e: KeyboardEvent) => void) | undefined;
 // change_settings refuses a change that has this key, as Rust refuses a
 // pattern that is not valid.
@@ -109,7 +110,8 @@ async function start(stored: Record<string, string>, kept: boolean) {
     element(id);
   for (const id of ["context-lines", "settings-globs", "settings-globs-error", "settings-updates"])
     element(id);
-  element("settings-log");
+  for (const id of ["settings-log", "settings-intraline", "view-mode"]) element(id);
+  root = { removeAttribute: vi.fn(), setAttribute: vi.fn() };
   layouts = ["side_by_side", "unified"].map((value) => {
     const radio = new FixtureElement("", value);
     radio.name = "settings-layout";
@@ -150,7 +152,7 @@ async function start(stored: Record<string, string>, kept: boolean) {
             ? resets
             : [],
     createElement: () => new FixtureElement(),
-    documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
+    documentElement: root,
   });
   listen.mockResolvedValue(() => undefined);
   invoke.mockImplementation(async (command: string, args?: { change?: object }) => {
@@ -366,6 +368,52 @@ describe("settings dialog", () => {
     view.click();
     await vi.waitFor(() => expect(bar.value).toBe("3"));
     expect(element("profile-select").value).toBe("__custom");
+    now.mockRestore();
+  });
+
+  it("applies each change of the dialog to the open page at once", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const dark = radios[2] as FixtureElement;
+    dark.checked = true;
+    dark.dispatchEvent(new Event("change"));
+    expect(root.setAttribute).toHaveBeenCalledWith("data-theme", "dark");
+    const unified = layouts[1] as FixtureElement;
+    unified.checked = true;
+    unified.dispatchEvent(new Event("change"));
+    expect(element("view-mode").textContent).toBe("View: unified");
+    const context = element("settings-context");
+    context.value = "7";
+    context.dispatchEvent(new Event("change"));
+    expect(element("context-lines").value).toBe("7");
+    element("profile-select").value = "strict";
+    const intraline = element("settings-intraline");
+    intraline.value = "character";
+    intraline.dispatchEvent(new Event("change"));
+    expect(element("intraline-mode").value).toBe("character");
+    expect(element("profile-select").value).toBe("__custom");
+    const globs = element("settings-globs");
+    globs.value = "dist/**";
+    globs.dispatchEvent(new Event("change"));
+    expect(element("globs").value).toBe("dist/**");
+  });
+
+  it("shows the defaults in the page and in the dialog after an Appearance reset", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const dark = radios[2] as FixtureElement;
+    // A browser unchecks the other radios of the group; the fixture does not.
+    for (const radio of radios) radio.checked = radio === dark;
+    dark.dispatchEvent(new Event("change"));
+    root.removeAttribute.mockClear();
+    const now = vi.spyOn(performance, "now");
+    const button = resets[0] as FixtureElement;
+    now.mockReturnValue(1000);
+    button.click();
+    now.mockReturnValue(2000);
+    button.click();
+    await vi.waitFor(() => expect(root.removeAttribute).toHaveBeenCalledWith("data-theme"));
+    expect(radios.find((radio) => radio.checked)?.value).toBe("system");
     now.mockRestore();
   });
 });
