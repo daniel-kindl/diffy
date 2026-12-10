@@ -8,9 +8,17 @@ Diffy has pre-releases only. The [release notes](docs/release-notes.md) say what
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-10
+
 ### Removed
 
 - The database tables and the column that no code uses: the checkpoint tables and the tables of the removed remote review. Migration 9 drops them. The copy of the database that Diffy writes before a migration keeps them.
+
+## [0.0.2] - 2026-12-10
+
+### Changed
+
+- No change to the app. v0.0.1 updates itself to this version (map decision Q36).
 
 ## [0.0.1] - 2026-12-10
 
