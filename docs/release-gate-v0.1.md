@@ -2,7 +2,7 @@
 
 This page records the release gate of specification section 20 for v0.1.0 (issue #156). It was checked on 2026-12-10 against `main` after #560.
 
-The owner decided that the manual QA checks are best effort and do not block a release (map decision Q100). The automated checks in CI are required. Each manual check that did not run is listed in [Not checked](#not-checked).
+The owner decided that the manual QA checks are best effort and do not block a release (map decision Q100). The automated checks in CI are required. The release notes list each manual check that did not run: see [Not checked](#not-checked).
 
 ## Scope of v0.1
 
@@ -20,7 +20,7 @@ These requirements of the specification are not in v0.1:
 
 ## Requirements
 
-Each requirement has an issue. Each issue was closed after its pull requests passed review and CI. The tests run in CI on Linux and Windows (`rust.yml`, `ui.yml`).
+Each requirement has an issue. Each issue except #156 was closed after its pull requests passed review and CI. The tests run in CI on Linux and Windows (`rust.yml`, `ui.yml`). A test with `#[cfg(unix)]` runs on Linux only.
 
 | Requirement | Issue | Result | Evidence |
 |---|---|---|---|
@@ -44,7 +44,7 @@ Each requirement has an issue. Each issue was closed after its pull requests pas
 | L-03 Complete snapshots only | #138 | Pass | #292, #308 |
 | L-04 View state on refresh | #139 | Pass | #228, #244, #280, #334 |
 | L-05 Pause, resume and status | #140 | Pass | #284 |
-| F-01 to F-05, F-07 | #109, #110, #112, #113, #114, #116 | Pass | The CI gates of `rust.yml` and `ui.yml` |
+| F-01 to F-05, F-07 | #109, #110, #112, #113, #114, #116 | Pass | The CI gates of `rust.yml` and `ui.yml`, and the benchmark of `bench.yml` |
 | F-06 Structured logging | #115 | Not met | #531 removed the unused logging code. Diffy writes errors to stderr only. H-01 (#543) adds logging. This is a known limitation. |
 | D-01 Performance | #153 | Pass on Linux | `docs/benchmarks.md`. Windows is not checked. |
 | D-02 Accessibility and visual QA | #154 | Pass in CI | axe-core in both themes in the `ui` job. Contrast in `tokens.test.ts`. The manual checks are not checked. |
@@ -56,22 +56,15 @@ Each requirement has an issue. Each issue was closed after its pull requests pas
 | Item of section 20 | Result | Evidence |
 |---|---|---|
 | All P0 requirements pass | Pass | L-01 to L-05 pass. Each other requirement of v0.1 passes, except F-06, which is a known limitation. |
-| No source writes | Pass | `reading_does_not_change_the_repository_or_run_a_filter` in `crates/diffy-git/tests/fixtures.rs`. The window has no file system permission (`apps/desktop/capabilities`). Diffy writes only to its app data folder: the database, its copy before a migration, and the update file. |
+| No source writes | Pass | `reading_does_not_change_the_repository_or_run_a_filter` in `crates/diffy-git/tests/fixtures.rs` (Linux). The window has no file system permission (`apps/desktop/capabilities/main.json`). Diffy writes only to its app data folder: the database, its copy before a migration, and the update file. The one exception is an update after **Install and restart**: the updater replaces the AppImage, or on Windows writes and starts the installer. |
 | No unprompted uploads | Pass | The only network client is the updater (`cargo tree -i reqwest`). It reads `latest.json` from GitHub at start and downloads an update only after **Install and restart**. The page can connect only to the app (`connect-src` in `tauri.conf.json`). |
-| No lost drafts or incorrect anchor publication | Pass | v0.1 publishes nothing (ADR 0007). Local findings: a failed save keeps the old session (`a_failed_save_keeps_the_old_session`), and a new source revision, as from a live refresh, does not change the findings (`a_new_source_does_not_change_the_review_state` in `crates/diffy-review`). |
+| No lost drafts or incorrect anchor publication | Pass | v0.1 publishes nothing (ADR 0007). Local findings: a failed save keeps the old session (`a_failed_save_keeps_the_old_session`), and saved findings come back after a restart (`findings_are_saved_and_survive_a_restart` in `apps/desktop/src/review.rs`). The live refresh does not write the review storage. |
 | Supported provider workflows verified | Not applicable | v0.1 has no provider (Q96, ADR 0007). |
-| Signed update artifacts and recovery tested | Pass | Each release has minisign signatures that the release workflow checks. The owner's app updated from v0.0.1 to v0.0.3 with migration 9 (#141). The recovery tests are in #560. |
+| Signed update artifacts and recovery tested | Pass | Each release has minisign signatures that the release workflow checks. The owner's app updated from v0.0.1 to v0.0.2, then to v0.0.3 with migration 9 (#141). The recovery tests are in #560. |
 | Performance results documented | Pass | `docs/benchmarks.md`, #153 |
 | Accessibility and visual QA completed | Pass in CI | axe-core in the `ui` job. The manual checks are best effort (Q100) and are listed below. |
 | Known limitations disclosed | Pass | [Known limitations](release-notes.md#known-limitations) in the release notes |
 
 ## Not checked
 
-These manual checks did not run. They do not block the release (Q100).
-
-- Manual QA on the Windows notebook (Q10).
-- Orca on Fedora and NVDA on Windows (Q37).
-- Windows High Contrast.
-- The performance measurements on the Windows notebook (Q59, Q79).
-- The CLI and `git difftool` on Windows, and the focus of the window after a second start on KDE Wayland (#125).
-- A failed NSIS install on Windows. Q77 and its tests cover the retry at the next start.
+The release notes list the manual checks that did not run, as Q100 requires: see [Not checked](release-notes.md#not-checked). They do not block the release.

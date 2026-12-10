@@ -30,4 +30,19 @@ These are known and accepted for the pre-releases and for v0.1.
 
 ## Release gate
 
-The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item and lists the manual checks that did not run. They are best effort (map decision Q100), and they do not block the release.
+The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item.
+
+## Not checked
+
+These manual checks did not run. They are best effort (map decision Q100), and they do not block the release.
+
+- Manual QA on the Windows notebook (Q10).
+- Orca on Fedora and NVDA on Windows (Q37).
+- Windows High Contrast.
+- The page in WebView2, the engine of the Windows app, in the real window.
+- Typing with fcitx5 as the KWin virtual keyboard on Fedora (Q57, Q78).
+- The performance measurements on the Windows notebook (Q59, Q79).
+- Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK (`docs/benchmarks.md`).
+- The real file dialog of **Open files**: the GTK dialog in the AppImage, and the dialog on Windows.
+- The CLI and `git difftool` on Windows, and the focus of the window after a second start on KDE Wayland (#125).
+- A failed NSIS install on Windows. Q77 and its tests cover the retry at the next start.
