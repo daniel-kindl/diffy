@@ -1,29 +1,12 @@
 mod cli;
-#[cfg(feature = "remote")]
-mod discussions;
-mod features;
 mod files;
-#[cfg(feature = "remote")]
-mod github;
-#[cfg(feature = "remote")]
-mod github_limits;
-#[cfg(feature = "remote")]
-mod github_publish;
-#[cfg(feature = "remote")]
-mod github_pulls;
 mod intraline;
 mod ipc;
 mod live;
 mod profiles;
-#[cfg(feature = "remote")]
-mod publish;
-#[cfg(feature = "remote")]
-mod remote;
 mod review;
 mod revisions;
 mod sessions;
-#[cfg(feature = "remote")]
-mod sync;
 mod tabs;
 mod updates;
 
@@ -282,11 +265,6 @@ fn open_start<R: tauri::Runtime>(
 
 fn run_app(launch: cli::Launch) {
     let builder = tauri::Builder::default();
-    // The state of the remote review (Q96: not in a default build).
-    #[cfg(feature = "remote")]
-    let builder = builder
-        .manage(github::SignIn::default())
-        .manage(discussions::Discussions::default());
     builder
         // The single instance plugin comes first (Tauri documentation). A
         // second instance forwards its arguments and exits here, before `setup`,
@@ -344,7 +322,6 @@ fn run_app(launch: cli::Launch) {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            features::list_app_features,
             updates::check_for_update,
             updates::install_update,
             updates::update_not_installed,
@@ -357,56 +334,6 @@ fn run_app(launch: cli::Launch) {
             profiles::save_profile,
             profiles::delete_profile,
             profiles::apply_profile,
-            #[cfg(feature = "remote")]
-            github::start_github_sign_in,
-            #[cfg(feature = "remote")]
-            github::finish_github_sign_in,
-            #[cfg(feature = "remote")]
-            github::cancel_github_sign_in,
-            #[cfg(feature = "remote")]
-            github::list_github_accounts,
-            #[cfg(feature = "remote")]
-            github::select_github_account,
-            #[cfg(feature = "remote")]
-            github::remove_github_account,
-            #[cfg(feature = "remote")]
-            github::check_github_account,
-            #[cfg(feature = "remote")]
-            remote::list_instances,
-            #[cfg(feature = "remote")]
-            remote::add_onedev_instance,
-            #[cfg(feature = "remote")]
-            remote::remove_instance,
-            #[cfg(feature = "remote")]
-            remote::list_pull_requests,
-            #[cfg(feature = "remote")]
-            remote::parse_pull_request_url,
-            #[cfg(feature = "remote")]
-            remote::pull_request_revisions,
-            #[cfg(feature = "remote")]
-            discussions::pull_request_discussions,
-            #[cfg(feature = "remote")]
-            discussions::reply_to_discussion,
-            #[cfg(feature = "remote")]
-            discussions::set_discussion_resolved,
-            #[cfg(feature = "remote")]
-            github_publish::preview_github_review,
-            #[cfg(feature = "remote")]
-            github_publish::publish_github_review,
-            #[cfg(feature = "remote")]
-            github_publish::reconcile_github_review,
-            #[cfg(feature = "remote")]
-            publish::preview_onedev_publication,
-            #[cfg(feature = "remote")]
-            publish::publish_to_onedev,
-            #[cfg(feature = "remote")]
-            publish::review_onedev_pull_request,
-            #[cfg(feature = "remote")]
-            sync::open_new_commits,
-            #[cfg(feature = "remote")]
-            sync::pull_request_carry_offer,
-            #[cfg(feature = "remote")]
-            sync::carry_last_review,
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,

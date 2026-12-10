@@ -13,7 +13,7 @@ const present = new Set([...page.matchAll(/\bid="([\w-]+)"/g)].map((m) => m[1]))
 
 describe("element ids", () => {
   it("main.ts looks up many ids", () => {
-    expect(looked.length).toBeGreaterThan(100);
+    expect(looked.length).toBeGreaterThan(80);
   });
   it.each([...new Set(looked)])("index.html has #%s", (id) => {
     expect(present.has(id)).toBe(true);

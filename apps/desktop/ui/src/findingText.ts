@@ -8,12 +8,10 @@ export interface ReviewFindingText {
   category: string;
   notes: string;
   resolved: boolean;
-  /** A carried finding that stayed on the earlier commits (O-05). */
-  outdated: boolean;
 }
 
-/** The text of a finding, with a tag for a resolved and for an outdated one. */
+/** The text of a finding, with a tag for a resolved one. */
 export function describeReviewFinding(f: ReviewFindingText): string {
-  const tags = `${f.resolved ? "Resolved: " : ""}${f.outdated ? "Outdated: " : ""}`;
+  const tags = f.resolved ? "Resolved: " : "";
   return `${tags}${f.severity} ${f.category} ${f.path}:${String(f.start_line)}-${String(f.end_line)} ${f.notes}`;
 }

@@ -10,7 +10,6 @@ const DOMAIN: &[&str] = &[
 const FORBIDDEN: &[&str] = &[
     "tauri",
     "diffy-storage",
-    "diffy-providers",
     "diffy-desktop",
     "rusqlite",
     "sqlx",

@@ -1,6 +1,6 @@
 # ADR 0006: Remote providers use ureq for HTTP and keyring-core for tokens
 
-Status: Proposed
+Status: Superseded by ADR 0007
 Affects: crates/diffy-remote
 
 The owner answered the question which HTTP client and credential-store crates to add on 2026-12-02 with the words "go with your recommendations". The record is on [issue 147](https://github.com/daniel-kindl/diffy/issues/147#issuecomment-7353378099). It names `ureq` 3 and `keyring` 4. The agent then chose `keyring-core` with the store crates in place of `keyring` 4 (see Decision). That refinement is not yet confirmed by the owner, so the Status stays Proposed. It becomes Accepted when the owner confirms it on the issue.

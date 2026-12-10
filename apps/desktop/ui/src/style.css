@@ -621,51 +621,6 @@ dialog [role="status"] {
   margin: var(--space-2) 0;
   color: var(--c-muted);
 }
-#servers input[type="text"],
-#servers input[type="password"],
-#prs input[type="text"],
-#prs select {
-  display: block;
-  width: 100%;
-}
-/* The servers list: the address and its Remove button on one line, and the
-   description and the warning each on a line of their own. */
-#servers-list {
-  padding-left: 1.2rem;
-}
-#servers-list li {
-  margin: var(--space-2) 0;
-}
-#servers-list .server-note {
-  display: block;
-  color: var(--c-muted);
-}
-/* The GitHub accounts, as the servers list. The user code is large and in a
-   fixed-width font, so the person can read it and type it on GitHub. */
-#github-list {
-  padding-left: 1.2rem;
-}
-#github-list li {
-  margin: var(--space-2) 0;
-}
-#github-list .server-note {
-  display: block;
-  color: var(--c-muted);
-}
-#github-user-code {
-  font-size: 1.4em;
-  letter-spacing: 0.1em;
-  padding: 2px 6px;
-  border: 1px solid var(--s-border);
-  border-radius: var(--radius-sm);
-}
-#github-url {
-  overflow-wrap: anywhere;
-}
-#prs-list {
-  padding-left: 1.2rem;
-}
-
 /* The changed words or characters inside a changed line. An underline, so the
    mark does not depend on its color alone, and it stays in forced colors. */
 .diffy-intra-removed,
@@ -679,35 +634,6 @@ dialog [role="status"] {
 }
 .diffy-intra-added {
   text-decoration-color: var(--c-mark-added);
-}
-
-/* The line numbers of the lines that a GitHub discussion is on (G-03). Bold and
-   underlined, so the mark does not rely on color, and it stays in forced colors. */
-.monaco-editor .line-numbers.diffy-discussion {
-  font-weight: bold;
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 2px;
-}
-
-/* The list of the discussions in the review panel. A comment keeps its line
-   breaks, and it is text only. */
-.discussion-file ul {
-  padding-left: 1rem;
-}
-.discussion-body {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.discussion-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  align-items: end;
-}
-.discussion-actions label {
-  display: flex;
-  flex-direction: column;
 }
 
 /* Text for assistive technology only: not seen, still read. */

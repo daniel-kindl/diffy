@@ -1,6 +1,6 @@
 // Check the "Comparing…" state of the page (#475), a developer tool. It runs the
-// built page with the stub backend in headless Chromium (cdp.mjs), with the v0.1
-// toolbar (`?local-only`). The stub holds the reply of `swap_sides` for 4 s, so
+// built page with the stub backend in headless Chromium (cdp.mjs). The stub holds
+// the reply of `swap_sides` for 4 s, so
 // the page stays in the state. Each check compares the state with the same page
 // before the change, so a problem that the page already had does not fail it:
 //
@@ -69,7 +69,7 @@ async function load(page, width) {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await page.send("Page.navigate", { url: page.url + "?local-only" });
+  await page.send("Page.navigate", { url: page.url });
   await sleep(3500);
 }
 

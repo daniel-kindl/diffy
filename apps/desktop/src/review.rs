@@ -8,7 +8,6 @@ use diffy_git::Repo;
 use diffy_review::{
     Anchor, Baseline, Category, FindingId, RepositoryId, ReviewSession, Severity, SourceState,
 };
-use diffy_storage::pull_request_links::Pair;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -39,11 +38,6 @@ pub struct FindingDto {
     pub category: String,
     pub notes: String,
     pub resolved: bool,
-    /// The finding was carried from the review of earlier commits (O-05).
-    pub carried: bool,
-    /// A carried finding that stayed on the earlier commits: its lines changed or
-    /// its file is gone.
-    pub outdated: bool,
 }
 
 pub fn parse_severity(s: &str) -> Result<Severity, String> {
@@ -114,9 +108,16 @@ pub(crate) fn root_key(r: &RepoState) -> String {
         .to_string()
 }
 
+/// Two commits that a review is made between.
+struct Pair {
+    base: String,
+    head: String,
+}
+
 /// The review ID of the comparison `pair` in the folder `root` (see `root_key`).
-pub(crate) fn review_id(root: &str, pair: &Pair) -> RepositoryId {
-    RepositoryId(diffy_storage::pull_request_links::review_id(root, pair))
+/// It is stored, so its form never changes: `<root>@<base>..<head>`.
+fn review_id(root: &str, pair: &Pair) -> RepositoryId {
+    RepositoryId(format!("{root}@{}..{}", pair.base, pair.head))
 }
 
 fn repository_id(r: &RepoState) -> RepositoryId {
@@ -132,32 +133,6 @@ fn repository_id(r: &RepoState) -> RepositoryId {
         ),
         None => RepositoryId(root),
     }
-}
-
-#[cfg(feature = "remote")]
-/// The comparison `pair` of the folder and database of `r`, with no changed
-/// files. It is enough to read the review of `pair` and its files in Git.
-pub(crate) fn pair_state(r: &RepoState, pair: &Pair) -> RepoState {
-    RepoState {
-        review_key: r.review_key,
-        root: r.root.clone(),
-        files: Vec::new(),
-        db: r.db.clone(),
-        revisions: Some(crate::ipc::Revisions {
-            base: pair.base.clone(),
-            head: pair.head.clone(),
-            renamed_from: Default::default(),
-        }),
-    }
-}
-
-#[cfg(feature = "remote")]
-/// The number of findings of the review of `old` that a carry would add to
-/// the review of `new`. It reads the two reviews only, and writes nothing.
-pub(crate) fn carry_candidates(old: &RepoState, new: &RepoState) -> Result<usize, String> {
-    let (_, from) = load(old)?;
-    let (_, to) = load(new)?;
-    Ok(to.carry_candidates(&repository_id(old), from.findings()))
 }
 
 /// The content identity of a worktree file now. A missing file has the identity
@@ -191,17 +166,6 @@ pub(crate) fn load(r: &RepoState) -> Result<(rusqlite::Connection, ReviewSession
             )
         });
     Ok((conn, session))
-}
-
-/// The carry rule (O-05): a carried finding that is not on `head` stayed on the
-/// earlier commits, because its lines changed or its file is gone. It is outdated.
-/// The publish preview uses the same rule.
-pub(crate) fn carried_off_head(f: &diffy_review::Finding, head: Option<&str>) -> bool {
-    f.carried_from.is_some() && head != Some(f.anchor.revision.as_str())
-}
-
-fn open_head(r: &RepoState) -> Option<&str> {
-    r.revisions.as_ref().map(|v| v.head.as_str())
 }
 
 fn save(conn: &mut rusqlite::Connection, session: &ReviewSession) -> Result<(), String> {
@@ -294,114 +258,9 @@ pub fn findings(r: &RepoState) -> Result<Vec<FindingDto>, String> {
                 category: cat.into(),
                 notes: f.notes.clone(),
                 resolved: f.resolved,
-                carried: f.carried_from.is_some(),
-                outdated: carried_off_head(f, open_head(r)),
             }
         })
         .collect())
-}
-
-#[cfg(feature = "remote")]
-/// The renames from the commit `from` to the commit `to`: the old path to the new
-/// path, exact renames and renames with edits (Q67). A failed search gives none.
-fn renames_between(repo: &Repo, from: &str, to: &str) -> std::collections::HashMap<String, String> {
-    let Ok(changes) = repo.changes(from, to) else {
-        return Default::default();
-    };
-    let mut out: std::collections::HashMap<String, String> = changes
-        .iter()
-        .filter_map(|c| match &c.kind {
-            diffy_git::ChangeKind::Renamed { from } => Some((from.clone(), c.path.clone())),
-            _ => None,
-        })
-        .collect();
-    if let Ok(Some(found)) = repo.find_renames(from, to, &changes, &|| false) {
-        out.extend(found.renames);
-    }
-    out
-}
-
-#[cfg(feature = "remote")]
-/// What a carry read with no lock held: the findings of the old review, and the
-/// files of each of them at its own revision and at the new head.
-pub(crate) struct PreparedCarry {
-    from: RepositoryId,
-    head: String,
-    findings: Vec<diffy_review::Finding>,
-    sources: std::collections::HashMap<FindingId, diffy_review::carry::CarrySource>,
-}
-
-#[cfg(feature = "remote")]
-/// Read what the carry of the review of `old` into the review of `new` needs
-/// (O-05, Q88). Both are comparisons of two revisions. It reads Git and the old
-/// review only, and writes nothing. Each finding is read at its own revision. A
-/// file that is gone at the new head is looked for as a rename from the old head.
-pub(crate) fn prepare_carry(old: &RepoState, new: &RepoState) -> Result<PreparedCarry, String> {
-    let (Some(from), Some(to)) = (&old.revisions, &new.revisions) else {
-        return Err("findings are carried only between two comparisons of commits".to_owned());
-    };
-    let (_, old_session) = load(old)?;
-    let repo = Repo::discover(&new.root).map_err(|e| e.to_string())?;
-    let read = |rev: &str, path: &str| repo.read_file(rev, path).ok().flatten();
-    let mut renames = None;
-    let mut sources = std::collections::HashMap::new();
-    for f in old_session.findings() {
-        let (new_path, new_bytes) = match read(&to.head, &f.anchor.path) {
-            Some(bytes) => (Some(f.anchor.path.clone()), Some(bytes)),
-            None => {
-                let target = renames
-                    .get_or_insert_with(|| renames_between(&repo, &from.head, &to.head))
-                    .get(&f.anchor.path)
-                    .cloned();
-                let bytes = target.as_deref().and_then(|p| read(&to.head, p));
-                (target, bytes)
-            }
-        };
-        sources.insert(
-            f.id,
-            diffy_review::carry::CarrySource {
-                old: read(&f.anchor.revision, &f.anchor.path),
-                new_path,
-                new: new_bytes,
-            },
-        );
-    }
-    Ok(PreparedCarry {
-        from: repository_id(old),
-        head: to.head.clone(),
-        findings: old_session.findings().to_vec(),
-        sources,
-    })
-}
-
-#[cfg(feature = "remote")]
-/// Load the review of `new`, carry the prepared findings into it and save it in
-/// one transaction. The caller holds the repository lock, as each other write
-/// of a review does, so a write in the meantime is kept. When nothing is
-/// carried, the review is not saved.
-pub(crate) fn apply_carry(
-    new: &RepoState,
-    mut prepared: PreparedCarry,
-) -> Result<diffy_review::carry::CarryCounts, String> {
-    let (mut conn, mut session) = load(new)?;
-    let counts = session.carry_findings(&prepared.from, &prepared.findings, &prepared.head, |f| {
-        prepared.sources.remove(&f.id).unwrap_or_default()
-    });
-    if counts.moved + counts.outdated > 0 {
-        session.update_source(SourceState {
-            head_revision: prepared.head.clone(),
-        });
-        save(&mut conn, &session)?;
-    }
-    Ok(counts)
-}
-
-#[cfg(feature = "remote")]
-/// The findings of the review of the open repository, whole (the publication
-/// needs the anchors and the text, not only what the page shows).
-pub fn session_findings(r: &RepoState) -> Result<Vec<diffy_review::Finding>, String> {
-    let (_, session) = load(r)?;
-    Ok(session.findings().to_vec())
 }
 
 pub fn set_resolved(r: &RepoState, id: u64, resolved: bool) -> Result<(), String> {
@@ -502,8 +361,7 @@ pub struct OverviewDto {
     pub findings_unresolved: usize,
     pub blockers_unresolved: usize,
     /// Unresolved findings whose anchor cannot fit the file any more: the file
-    /// is no longer changed, its text is gone, or the range is past its end. A
-    /// carried finding is outdated when it is not on the head (O-05).
+    /// is no longer changed, its text is gone, or the range is past its end.
     pub outdated: usize,
     pub progress_percent: u32,
 }
@@ -566,10 +424,6 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
         );
     }
     let o = diffy_review::overview::overview(&session, &current, |f| {
-        // A carried finding on the head is judged by the usual rule below.
-        if carried_off_head(f, open_head(r)) {
-            return true;
-        }
         if !current.contains_key(&f.anchor.path) {
             // The file is no longer changed.
             return true;
@@ -935,66 +789,15 @@ mod tests {
     }
 
     #[test]
-    fn a_carried_finding_is_outdated_when_it_is_not_on_the_head_of_the_comparison() {
-        let (d, _db, worktree) = fixture();
-        git(d.path(), &["commit", "-q", "-am", "second"]);
-        let state = worktree.compare_revisions("HEAD~1", "HEAD").unwrap();
-        let head = state.revisions.as_ref().unwrap().head.clone();
-        let (mut conn, mut session) = load(&state).unwrap();
-        let anchor = |revision: &str| Anchor {
-            path: "a.txt".into(),
-            revision: revision.into(),
-            lines: 1..2,
-            text: Some("TWO".into()),
+    fn the_review_id_of_two_commits_keeps_its_stored_form() {
+        let pair = Pair {
+            base: "aaa111".into(),
+            head: "bbb222".into(),
         };
-        let sev = parse_severity("major").unwrap();
-        let cat = parse_category("tests").unwrap();
-        session.add_finding(anchor(&head), sev, cat, "made here".into());
-        session.add_finding(anchor(&head), sev, cat, "moved".into());
-        session.add_finding(anchor("an-older-commit"), sev, cat, "outdated".into());
-        let mut parts = session.to_parts();
-        parts.findings[1].carried_from = Some("old#0".into());
-        parts.findings[2].carried_from = Some("old#1".into());
-        save(&mut conn, &ReviewSession::from_parts(parts)).unwrap();
-        let shown: Vec<(String, bool, bool)> = findings(&state)
-            .unwrap()
-            .into_iter()
-            .map(|f| (f.notes, f.carried, f.outdated))
-            .collect();
         assert_eq!(
-            shown,
-            [
-                ("made here".into(), false, false),
-                ("moved".into(), true, false),
-                ("outdated".into(), true, true),
-            ]
+            review_id("/home/me/repo", &pair).0,
+            "/home/me/repo@aaa111..bbb222"
         );
-        assert_eq!(overview_of(&state).unwrap().outdated, 1);
-    }
-
-    #[test]
-    fn a_moved_carried_finding_is_judged_by_the_usual_rule() {
-        let (d, _db, worktree) = fixture();
-        git(d.path(), &["commit", "-q", "-am", "second"]);
-        let state = worktree.compare_revisions("HEAD~1", "HEAD").unwrap();
-        let head = state.revisions.as_ref().unwrap().head.clone();
-        let (mut conn, mut session) = load(&state).unwrap();
-        // On the head, but on a file that this comparison does not change.
-        session.add_finding(
-            Anchor {
-                path: "not-changed.txt".into(),
-                revision: head,
-                lines: 0..1,
-                text: Some("x".into()),
-            },
-            parse_severity("major").unwrap(),
-            parse_category("tests").unwrap(),
-            "moved".into(),
-        );
-        let mut parts = session.to_parts();
-        parts.findings[0].carried_from = Some("old#0".into());
-        save(&mut conn, &ReviewSession::from_parts(parts)).unwrap();
-        assert_eq!(overview_of(&state).unwrap().outdated, 1);
     }
 
     #[test]

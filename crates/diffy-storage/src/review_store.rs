@@ -82,27 +82,6 @@ fn content(hex: &str) -> Result<ContentId, StorageError> {
     ContentId::from_hex(hex).ok_or_else(|| corrupt("content id"))
 }
 
-/// Every finding that was carried from the origin `key` (see
-/// `diffy_review::carry`): the review ID and the finding ID of each, in any
-/// review of this database. A Publish reads them to find a copy that an
-/// earlier review published.
-pub fn carried_copies(conn: &Connection, key: &str) -> Result<Vec<(String, u64)>, StorageError> {
-    let mut stmt = conn.prepare(
-        "SELECT s.repository, f.id FROM findings f JOIN review_sessions s ON s.id = f.session_id
-         WHERE f.carried_from = ?1 ORDER BY s.repository, f.id",
-    )?;
-    let rows = stmt.query_map([key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-    let mut out = Vec::new();
-    for row in rows {
-        let (review, id) = row?;
-        out.push((
-            review,
-            u64::try_from(id).map_err(|_| corrupt("finding id"))?,
-        ));
-    }
-    Ok(out)
-}
-
 /// Save a session. It replaces the stored session for the same repository and
 /// baseline, in one transaction.
 pub fn save(conn: &mut Connection, session: &ReviewSession) -> Result<(), StorageError> {
@@ -128,8 +107,8 @@ pub fn save(conn: &mut Connection, session: &ReviewSession) -> Result<(), Storag
     for f in &p.findings {
         tx.execute(
             "INSERT INTO findings
-             (session_id, id, path, revision, line_start, line_end, severity, category, notes, resolved, anchor_text, carried_from)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             (session_id, id, path, revision, line_start, line_end, severity, category, notes, resolved, anchor_text)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 sid,
                 f.id.0 as i64,
@@ -142,7 +121,6 @@ pub fn save(conn: &mut Connection, session: &ReviewSession) -> Result<(), Storag
                 f.notes,
                 f.resolved,
                 f.anchor.text,
-                f.carried_from,
             ],
         )?;
     }
@@ -197,7 +175,7 @@ pub fn load(
     }
     let mut findings = Vec::new();
     let mut stmt = conn.prepare(
-        "SELECT id, path, revision, line_start, line_end, severity, category, notes, resolved, anchor_text, carried_from
+        "SELECT id, path, revision, line_start, line_end, severity, category, notes, resolved, anchor_text
          FROM findings WHERE session_id = ?1 ORDER BY id",
     )?;
     let rows = stmt.query_map([sid], |r| {
@@ -212,11 +190,10 @@ pub fn load(
             r.get::<_, String>(7)?,
             r.get::<_, bool>(8)?,
             r.get::<_, Option<String>>(9)?,
-            r.get::<_, Option<String>>(10)?,
         ))
     })?;
     for r in rows {
-        let (id, path, revision, a, b, sev, cat, notes, resolved, text, carried_from) = r?;
+        let (id, path, revision, a, b, sev, cat, notes, resolved, text) = r?;
         findings.push(Finding {
             id: FindingId(id as u64),
             anchor: Anchor {
@@ -229,7 +206,6 @@ pub fn load(
             category: category_from(&cat).ok_or_else(|| corrupt("category"))?,
             notes,
             resolved,
-            carried_from,
         });
     }
     let mut checkpoints = Vec::new();
@@ -351,50 +327,6 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-    }
-
-    #[test]
-    fn a_carried_finding_keeps_the_key_of_the_finding_it_came_from() {
-        let d = tempfile::tempdir().unwrap();
-        let mut conn = crate::open(&d.path().join("db")).unwrap();
-        let mut parts = session().to_parts();
-        parts.findings[0].carried_from = Some("/repo@a..b#0".into());
-        let s = ReviewSession::from_parts(parts);
-        save(&mut conn, &s).unwrap();
-        let back = load(&conn, s.repository(), s.baseline()).unwrap().unwrap();
-        assert_eq!(back, s);
-        assert_eq!(
-            back.findings()[0].carried_from.as_deref(),
-            Some("/repo@a..b#0")
-        );
-        assert_eq!(back.findings()[1].carried_from, None);
-    }
-
-    #[test]
-    fn the_copies_of_a_carried_finding_are_found_in_every_review() {
-        let d = tempfile::tempdir().unwrap();
-        let mut conn = crate::open(&d.path().join("db")).unwrap();
-        let key = "/repo@b..h1#1";
-        for (review, id, from) in [
-            ("/repo@b..h2", 2, Some(key)),
-            ("/repo@b..h3", 3, Some(key)),
-            ("/repo@b..h4", 5, Some("/repo@b..h1#9")),
-            ("/other@b..h2", 4, None),
-        ] {
-            let mut parts = session().to_parts();
-            parts.repository = RepositoryId(review.into());
-            parts.findings.truncate(1);
-            parts.findings[0].id = FindingId(id);
-            parts.findings[0].carried_from = from.map(str::to_owned);
-            save(&mut conn, &ReviewSession::from_parts(parts)).unwrap();
-        }
-        let mut copies = carried_copies(&conn, key).unwrap();
-        copies.sort();
-        assert_eq!(
-            copies,
-            [("/repo@b..h2".to_owned(), 2), ("/repo@b..h3".to_owned(), 3)]
-        );
-        assert!(carried_copies(&conn, "/none@b..h#1").unwrap().is_empty());
     }
 
     #[test]

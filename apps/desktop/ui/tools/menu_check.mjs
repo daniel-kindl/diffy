@@ -1,8 +1,8 @@
 // Check the toolbar and its disclosures, a developer tool (#482).
 //
 // It starts the installed Chromium (the engine of WebView2, so the engine of the
-// Windows app) in headless mode, loads the built page of the local build (v0.1,
-// `?local-only`) with the stub backend (stub.py), and checks with real key and
+// Windows app) in headless mode, loads the built page with the stub backend (stub.py),
+// and checks with real key and
 // mouse events, not with element.click(), which also works on a hidden control:
 //
 // - at rest the bar shows at most 10 controls besides the tabs, on one row;
@@ -41,7 +41,7 @@ async function open(width, height) {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await send("Page.navigate", { url: page.url + "?local-only" });
+  await send("Page.navigate", { url: page.url });
   await sleep(3500);
 }
 async function key(key, code, keyCode, text) {
