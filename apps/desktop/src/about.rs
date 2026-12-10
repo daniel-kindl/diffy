@@ -185,6 +185,10 @@ pub fn open_link(app: AppHandle, link: Link) -> Result<(), String> {
 }
 
 #[cfg(test)]
+#[path = "../build_info.rs"]
+mod build_info;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::updates::Channel;
@@ -197,7 +201,8 @@ mod tests {
         assert_eq!(paths.log, Path::new("/apps/diffy-data/diffy.log"));
         let json = serde_json::to_value(&paths).unwrap();
         assert_eq!(json["mode"], "portable");
-        assert_eq!(json["log"], "/apps/diffy-data/diffy.log");
+        // Windows joins with a backslash: compare with the joined path.
+        assert_eq!(json["log"], serde_json::to_value(&paths.log).unwrap());
     }
 
     #[test]
@@ -260,5 +265,42 @@ mod tests {
         assert!(["release", "ci", "local"].contains(&build.kind.as_str()));
         assert_eq!(build.date.len(), 10);
         assert!(build.commit.is_empty() || build.commit.len() == 40);
+    }
+
+    #[test]
+    fn only_the_release_workflow_on_main_is_a_release_build() {
+        use super::build_info::build_kind;
+        let release = Some("daniel-kindl/diffy/.github/workflows/release.yml@refs/heads/main");
+        let main = Some("refs/heads/main");
+        let dispatch = Some("workflow_dispatch");
+        let yes = Some("true");
+        assert_eq!(build_kind(release, yes, main, dispatch), "release");
+        // The dry run of a pull request and a run from another branch.
+        assert_eq!(
+            build_kind(
+                release,
+                yes,
+                Some("refs/pull/9/merge"),
+                Some("pull_request")
+            ),
+            "ci"
+        );
+        assert_eq!(
+            build_kind(release, yes, Some("refs/heads/x"), dispatch),
+            "ci"
+        );
+        // The AppImage build on a push to main is not a release.
+        let appimage = Some("daniel-kindl/diffy/.github/workflows/appimage.yml@refs/heads/main");
+        assert_eq!(build_kind(appimage, yes, main, Some("push")), "ci");
+        assert_eq!(build_kind(None, None, None, None), "local");
+    }
+
+    #[test]
+    fn the_build_date_is_the_civil_date() {
+        use super::build_info::civil_date;
+        assert_eq!(civil_date(0), "1970-01-01");
+        assert_eq!(civil_date(11_016), "2000-02-29");
+        assert_eq!(civil_date(20_797), "2026-12-10");
+        assert_eq!(civil_date(20_819), "2027-01-01");
     }
 }
