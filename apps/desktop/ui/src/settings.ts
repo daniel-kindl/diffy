@@ -72,9 +72,14 @@ export const BROWSER_KEYS = {
 export function browserSettings(
   read: (key: string) => string | null,
 ): { theme?: string; intraline?: string; generated_globs?: string[] } | undefined {
-  const theme = read(BROWSER_KEYS.theme);
-  const intraline = read(BROWSER_KEYS.intraline);
-  const globs = read(BROWSER_KEYS.globs);
+  // A storage that gives something other than a text has no value.
+  const get = (key: string): string | null => {
+    const v: unknown = read(key);
+    return typeof v === "string" ? v : null;
+  };
+  const theme = get(BROWSER_KEYS.theme);
+  const intraline = get(BROWSER_KEYS.intraline);
+  const globs = get(BROWSER_KEYS.globs);
   if (theme === null && intraline === null && globs === null) return undefined;
   return {
     ...(theme === null ? {} : { theme }),

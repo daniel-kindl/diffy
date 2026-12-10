@@ -112,8 +112,8 @@ log_level = "info"          # error, warn, info, debug or trace
 
 - Diffy writes the file only when you change a setting: the theme button, **Changes in a line** or the generated-file patterns. It writes a temporary file and then renames it, so a crash does not leave half a file.
 - A key that Diffy does not know, and each comment, stays in the file.
-- A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid`.
-- The view and the context lines in the bar change the open comparison only. The file sets them for a new start.
+- A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid` (or `diffy.toml.invalid.2` when that copy exists). A file that Diffy cannot read is never changed: a change then lasts until Diffy closes.
+- The view and the context lines in the bar change the open comparison only. The file sets them for a new start. A view profile or a restored session does not change the file either.
 - **Check for updates** always runs when you select it, also when `check_updates` is off.
 - Saved sessions, reviews and view profiles stay in the database.
 - Older versions kept the theme, the changes in a line and the patterns in the storage of the web view. The first start of this version moves them into `diffy.toml`. A value that the file already has wins.

@@ -5,7 +5,9 @@
 //! - A file that is not valid TOML, or a value that is not valid, does not
 //!   stop the app: Diffy uses the default for that value and keeps a warning
 //!   that names it. It does not write the file until a setting changes. A file
-//!   that is not valid TOML is then kept as `diffy.toml.invalid`.
+//!   that is not valid TOML is then kept as `diffy.toml.invalid` (or
+//!   `diffy.toml.invalid.2`, and so on, so an older copy stays). A file that
+//!   cannot be read is never written: a change then lasts for the run only.
 //! - A write is atomic: a temporary file, then a rename.
 //! - A key that Diffy does not know stays in the file, with its comments, so
 //!   the setting of a newer version is not lost.
@@ -275,6 +277,8 @@ pub struct Store {
     doc: Option<DocumentMut>,
     /// The file exists, but it is not valid TOML.
     invalid: bool,
+    /// The file exists, but it cannot be read. Diffy never writes it.
+    unreadable: bool,
     settings: Settings,
     warnings: Vec<String>,
 }
@@ -290,19 +294,23 @@ impl Store {
     /// Read the settings file in `dir`. A missing folder means the defaults.
     pub fn load(dir: Option<&Path>) -> Self {
         let path = dir.map(|d| d.join(FILE_NAME));
+        let mut unreadable = false;
         let (settings, doc, warnings, invalid) = match path.as_deref().map(std::fs::read) {
             None => (Settings::default(), None, Vec::new(), false),
             Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 (Settings::default(), None, Vec::new(), false)
             }
-            Some(Err(e)) => (
-                Settings::default(),
-                None,
-                vec![format!(
-                    "{FILE_NAME} cannot be read ({e}). Diffy uses the default settings."
-                )],
-                false,
-            ),
+            Some(Err(e)) => {
+                unreadable = true;
+                (
+                    Settings::default(),
+                    None,
+                    vec![format!(
+                        "{FILE_NAME} cannot be read ({e}). Diffy uses the default settings and does not change the file."
+                    )],
+                    false,
+                )
+            }
             Some(Ok(bytes)) => {
                 let (settings, doc, warnings) = parse(&String::from_utf8_lossy(&bytes));
                 let invalid = doc.is_none();
@@ -313,6 +321,7 @@ impl Store {
             path,
             doc,
             invalid,
+            unreadable,
             settings,
             warnings,
         }
@@ -353,6 +362,11 @@ impl Store {
     /// existed. A value that the file already has wins. It returns `true`
     /// when the values are now kept, so the page can forget its copy.
     pub fn import(&mut self, old: Change) -> Result<bool, String> {
+        // The person did not change a setting: a file that is not valid or
+        // cannot be read stays as it is, and the page keeps its copy.
+        if self.invalid || self.unreadable {
+            return Ok(false);
+        }
         let has = |key: Key| {
             let (table, name) = key.path();
             self.doc
@@ -381,14 +395,32 @@ impl Store {
         let Some(path) = self.path.clone() else {
             return Ok(());
         };
+        if self.unreadable {
+            return Err(format!(
+                "{FILE_NAME} cannot be read, so Diffy does not change it. The change lasts until Diffy closes."
+            ));
+        }
         if self.invalid {
-            // Keep the file that was not valid, so no text of the person is lost.
-            let kept = path.with_file_name(format!("{FILE_NAME}.invalid"));
+            // Keep the file that was not valid, so no text of the person is
+            // lost. An older kept copy stays too.
+            let kept = (1..)
+                .map(|n| {
+                    let suffix = if n == 1 {
+                        String::new()
+                    } else {
+                        format!(".{n}")
+                    };
+                    path.with_file_name(format!("{FILE_NAME}.invalid{suffix}"))
+                })
+                .find(|p| !p.exists())
+                .unwrap_or_else(|| path.with_file_name(format!("{FILE_NAME}.invalid")));
             std::fs::rename(&path, &kept)
                 .map_err(|e| format!("{FILE_NAME} was not changed: {e}"))?;
             self.invalid = false;
+            self.warnings.retain(|w| !w.contains("is not valid TOML"));
             self.warnings.push(format!(
-                "The {FILE_NAME} that was not valid is kept as {FILE_NAME}.invalid."
+                "The {FILE_NAME} that was not valid TOML is kept as {}.",
+                kept.file_name().unwrap_or_default().to_string_lossy()
             ));
         }
         let doc = self.doc.get_or_insert_with(DocumentMut::new);
@@ -622,6 +654,80 @@ log_level = "debug"
         }
         assert_eq!(store.settings(), &Settings::default());
         assert!(!dir.path().join(FILE_NAME).exists());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in the place of the file: each read fails, on each system.
+        std::fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
+        let mut store = Store::load(Some(dir.path()));
+        assert_eq!(store.settings(), &Settings::default());
+        assert!(
+            store.warnings()[0].contains("cannot be read"),
+            "{:?}",
+            store.warnings()
+        );
+        assert!(
+            !store
+                .import(Change {
+                    theme: Some("dark".into()),
+                    ..Change::default()
+                })
+                .unwrap(),
+            "the page keeps its copy"
+        );
+        let err = store
+            .change(Change {
+                theme: Some("light".into()),
+                ..Change::default()
+            })
+            .unwrap_err();
+        assert!(err.contains("does not change it"), "{err}");
+        assert_eq!(store.settings().theme, "light", "for this run");
+        assert!(dir.path().join(FILE_NAME).is_dir());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn the_import_at_start_leaves_a_file_that_is_not_toml() {
+        let (dir, mut store) = load("theme = = dark\n");
+        let kept = store
+            .import(Change {
+                theme: Some("dark".into()),
+                ..Change::default()
+            })
+            .unwrap();
+        assert!(!kept);
+        assert_eq!(read(&dir), "theme = = dark\n");
+        assert!(!dir.path().join("diffy.toml.invalid").exists());
+    }
+
+    #[test]
+    fn an_older_kept_copy_stays() {
+        let (dir, mut store) = load("second = = 2\n");
+        std::fs::write(dir.path().join("diffy.toml.invalid"), "first = = 1\n").unwrap();
+        let view = store
+            .change(Change {
+                theme: Some("dark".into()),
+                ..Change::default()
+            })
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("diffy.toml.invalid")).unwrap(),
+            "first = = 1\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("diffy.toml.invalid.2")).unwrap(),
+            "second = = 2\n"
+        );
+        // The old warning is gone, and the new one names the copy.
+        assert_eq!(view.warnings.len(), 1, "{:?}", view.warnings);
+        assert!(
+            view.warnings[0].contains("diffy.toml.invalid.2"),
+            "{:?}",
+            view.warnings
+        );
     }
 
     #[test]

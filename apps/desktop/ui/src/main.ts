@@ -1644,8 +1644,9 @@ function setGeneratedSettings(show: boolean, globs: readonly string[]): void {
   const keep = globs.length === 0 && globsTypedByHand;
   if (globsInput && !keep) {
     globsTypedByHand = false;
+    // The patterns of a profile or a session belong to it: they are not saved
+    // as a setting, as for the intraline mode.
     globsInput.value = globs.join("\n");
-    saveSetting({ generated_globs: [...globs] });
   }
   refreshListing(false);
 }
@@ -1937,7 +1938,7 @@ profileSelect?.addEventListener("change", () => {
     () => invoke<Applied>("apply_profile", { name }),
     (a) => {
       // The intraline mode of a profile is a setting of that profile: it is not
-      // written to the browser storage, as for a restored session.
+      // saved in diffy.toml, as for a restored session.
       intralineMode = parseMode(a.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
       setCollapseMode(a.collapse, false);

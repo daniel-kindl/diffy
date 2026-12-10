@@ -198,6 +198,14 @@ fn configured_key(plugins: &tauri::utils::config::PluginConfig) -> String {
         .to_string()
 }
 
+/// The answer of a check at start when the setting turns it off, or `None`
+/// when the check runs. A check that the person starts always runs.
+fn skipped_at_start(manual: bool, at_start_on: bool) -> Option<CheckResult> {
+    (!manual && !at_start_on).then(|| CheckResult::Disabled {
+        reason: "The update check at start is off.".into(),
+    })
+}
+
 /// The setting "check for updates at start". On when there are no settings.
 fn check_at_start<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<crate::settings::State>()
@@ -237,10 +245,8 @@ pub async fn check_for_update(
 ) -> Result<CheckResult, String> {
     // The check at start follows the setting (A-02). A check that the person
     // starts always runs.
-    if !manual && !check_at_start(&app) {
-        return Ok(CheckResult::Disabled {
-            reason: "The update check at start is off.".into(),
-        });
+    if let Some(skipped) = skipped_at_start(manual, check_at_start(&app)) {
+        return Ok(skipped);
     }
     let key = configured_key(&app.config().plugins);
     match check_channel(&app.package_info().version, &key, self_updating()) {
@@ -292,6 +298,14 @@ mod tests {
 
     /// A-01: the update file of Q77 is read from the selected data folder,
     /// here a portable folder.
+    #[test]
+    fn only_the_check_at_start_follows_the_setting() {
+        assert!(skipped_at_start(false, false).is_some());
+        assert_eq!(skipped_at_start(true, false), None, "a manual check runs");
+        assert_eq!(skipped_at_start(false, true), None);
+        assert_eq!(skipped_at_start(true, true), None);
+    }
+
     #[test]
     fn the_check_at_start_follows_the_setting() {
         let app = tauri::test::mock_app();

@@ -43,6 +43,9 @@ describe("settings answer", () => {
 describe("browser storage of older versions", () => {
   it("gives nothing when no value was kept", () => {
     expect(browserSettings(() => null)).toBeUndefined();
+    // A storage mock, or a broken storage, can give another value than a text.
+    expect(browserSettings(() => undefined as unknown as null)).toBeUndefined();
+    expect(browserSettings(() => 3 as unknown as null)).toBeUndefined();
   });
 
   it("gives each kept value, with the patterns as a list", () => {
