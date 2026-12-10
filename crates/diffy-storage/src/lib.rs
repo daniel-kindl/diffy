@@ -186,11 +186,6 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
             std::fs::remove_file(&copy).ok();
         }
         conn.execute("VACUUM INTO ?1", [copy.to_string_lossy().as_ref()])?;
-        tracing::info!(
-            from = found,
-            to = supported,
-            "the database is migrated; a copy is kept"
-        );
     }
     // WAL where the file system supports it. The pragma returns the mode.
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
@@ -198,6 +193,13 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
     migrations()
         .to_latest(&mut conn)
         .map_err(StorageError::Migration)?;
+    if found > 0 && found < supported {
+        tracing::info!(
+            from = found,
+            to = supported,
+            "the database is migrated; a copy is kept"
+        );
+    }
     Ok(conn)
 }
 

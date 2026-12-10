@@ -130,11 +130,18 @@ impl LogFile {
         path.with_file_name(name)
     }
 
-    /// Write one event. A full file first moves to the older copy.
+    /// Write one event. A full file first moves to the older copy. If the move
+    /// fails, for example when another program holds the file on Windows, the
+    /// event is added to the full file, and the next event tries again. A file
+    /// that could not be opened is opened again first.
     fn write_event(&mut self, text: &[u8]) -> io::Result<()> {
+        if self.file.is_none() {
+            self.reopen()?;
+        }
         if self.size > 0 && self.size + text.len() as u64 > self.limit {
             self.file = None;
-            std::fs::rename(&self.path, Self::old_path(&self.path))?;
+            // A failed move is not an error: the full file takes the event.
+            let _ = std::fs::rename(&self.path, Self::old_path(&self.path));
             self.reopen()?;
         }
         let file = self
@@ -177,7 +184,7 @@ impl Drop for EventWriter {
         if self.pending.is_empty() {
             return;
         }
-        let text = redact(&String::from_utf8_lossy(&self.pending));
+        let text = redact(&one_line(&String::from_utf8_lossy(&self.pending)));
         match &self.target {
             Target::Stderr => {
                 let _ = io::stderr().write_all(text.as_bytes());
@@ -190,6 +197,16 @@ impl Drop for EventWriter {
             }
         }
     }
+}
+
+/// Keep one event on one line: a line break or a carriage return in a value,
+/// for example in a file name, becomes `\n` or `\r`. So a value cannot add a
+/// line that looks like an event (CWE-117).
+fn one_line(event: &str) -> String {
+    let body = event.strip_suffix('\n').unwrap_or(event);
+    let mut out = body.replace('\r', "\\r").replace('\n', "\\n");
+    out.push('\n');
+    out
 }
 
 /// Makes an [`EventWriter`] for each event.
@@ -308,6 +325,22 @@ pub(crate) mod tests {
         assert_eq!(log.lines().count(), 2, "{log}");
     }
 
+    /// A value with a line break cannot add a line that looks like an event.
+    #[test]
+    fn a_line_break_in_a_value_stays_in_its_event() {
+        let log = logged(|| {
+            let path = "a.txt\n2026-12-10T00:00:00Z  INFO diffy_desktop: Diffy stopped\r";
+            tracing::error!("an operation failed: {path} is not a changed file");
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("a.txt\\n2026"), "{log}");
+        assert!(
+            log.ends_with("Diffy stopped\\r is not a changed file\n"),
+            "{log}"
+        );
+        assert_eq!(one_line("x"), "x\n");
+    }
+
     /// A comparison that fails is logged with its reason, not with the text
     /// of the files. A comparison that a newer one replaced is not logged.
     #[test]
@@ -358,6 +391,29 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(&old).unwrap(), "second 123\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "third 1234\n");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        // A move that fails keeps the log: the event goes to the full file.
+        let blocked = tempfile::tempdir().unwrap();
+        let stuck_path = blocked.path().join(FILE_NAME);
+        std::fs::create_dir_all(LogFile::old_path(&stuck_path).join("full")).unwrap();
+        let mut stuck = LogFile::open(stuck_path.clone(), 20).unwrap();
+        stuck.write_event(b"first 1234\n").unwrap();
+        stuck.write_event(b"second 123\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&stuck_path).unwrap(),
+            "first 1234\nsecond 123\n"
+        );
+        // A file that is not open is opened again.
+        stuck.file = None;
+        std::fs::remove_dir_all(LogFile::old_path(&stuck_path)).unwrap();
+        stuck.write_event(b"third 1234\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&stuck_path).unwrap(),
+            "third 1234\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(LogFile::old_path(&stuck_path)).unwrap(),
+            "first 1234\nsecond 123\n"
+        );
         // One event larger than the limit is still written in one piece.
         log.write_event(&[b'x'; 30]).unwrap();
         assert_eq!(std::fs::read(&path).unwrap().len(), 30);
