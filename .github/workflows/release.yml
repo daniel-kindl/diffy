@@ -309,9 +309,9 @@ jobs:
           tries=1
           until gh release upload channel-prerelease "$RUNNER_TEMP/latest.json" --clobber; do
             if [ "$tries" -ge 3 ]; then
-              echo "::error::channel-prerelease may have no latest.json. Upload latest.json of the artifact diffy-release-manifest to it by hand (README, Contribute)."
+              echo "::error::channel-prerelease may have no latest.json. The owner uploads latest.json of the artifact diffy-release-manifest to it by hand (README, Contribute)."
               exit 1
             fi
             tries=$((tries + 1))
-            sleep "${UPLOAD_RETRY_SECONDS:-15}"
+            sleep 15
           done
