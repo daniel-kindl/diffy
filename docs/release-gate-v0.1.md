@@ -1,6 +1,6 @@
 # Release gate of v0.1.0
 
-This page records the release gate of specification section 20 for v0.1.0 (issue #156). It was checked on 2026-12-10 against `main` after #560.
+This page records the release gate of specification section 20 for v0.1.0 (issue #156). It was first checked on 2026-12-10 against `main` after #560. It was checked again on 2026-12-10 against `main` after #572, the version 0.1.0, with the work that the owner added to v0.1.0: H-01 and A-01 to A-04 (#108).
 
 The owner decided that the manual QA checks are best effort and do not block a release (map decision Q100). The automated checks in CI are required. The release notes list each manual check that did not run: see [Not checked](#not-checked).
 
@@ -12,6 +12,7 @@ v0.1.0 is local only (Q96, ADR 0007). Its requirements are:
 - R-01 to R-04, R-06 and R-08: local review.
 - L-01 to L-05: live review. These are P0 in specification section 05. L-06 and L-07 are P1 and are not in v0.1.0 (Q83).
 - F-01 to F-07 and D-01 to D-04: the foundation and the release readiness.
+- A-01 to A-04 and H-01: the data folder, the settings file, the Settings and About pages, and the log. The owner added them to v0.1.0 on 2026-12-10 (#108).
 
 These requirements of the specification are not in v0.1:
 
@@ -50,6 +51,10 @@ Each requirement has an issue. Each issue except #156 was closed after its pull 
 | D-02 Accessibility and visual QA | #154 | Pass in CI | axe-core in both themes in the `ui` job. Contrast in `tokens.test.ts`. The manual checks are not checked. |
 | D-03 Signed packages and updates | #155 | Pass | v0.0.1 to v0.0.3, #141, #560 |
 | D-04 Docs and release gate | #156 | Pass | This page |
+| A-01 Data folder and portable mode | #562 | Pass | `apps/desktop/src/data.rs` tests, for example `a_portable_folder_next_to_the_app_is_used` and `a_portable_folder_that_cannot_be_written_keeps_no_data_and_says_why`. |
+| A-02 Settings in `diffy.toml` | #563 | Pass | `apps/desktop/src/settings.rs` tests, for example `a_file_that_is_not_toml_uses_the_defaults_and_is_kept` and `a_file_that_cannot_be_read_is_never_written`. |
+| A-03 Settings page | #564 | Pass in CI | `settingsDialog.test.ts` and the Settings tests of `settingsPage.test.ts`. axe-core checks the dialog in both themes. The real window is not checked. |
+| A-04 About page | #565 | Pass in CI | `apps/desktop/src/about.rs` tests (fixed places and links, build kind and date) and `about.test.ts`. axe-core checks the dialog in both themes. Opening a real file manager or browser is not checked. |
 
 ## Release gate
 

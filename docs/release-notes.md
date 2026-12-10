@@ -11,7 +11,7 @@ These are the notes for v0.1.0, the first stable release, and the v0.0.x pre-rel
 - Watches the repository and refreshes. You can pause it.
 - Saves and restores sessions (of two files, and of a changed file of a repository) and named view profiles.
 - Keeps the window responsive while it computes a long comparison, for example of two 50 MB files. The status says **Comparing…** until the result is shown.
-- Keeps its data in one folder: the app data folder of the system, or a `diffy-data` folder next to the app (portable mode).
+- Keeps its data in one folder: the app data folder of the system, or a `diffy-data` folder next to the app (portable mode). The web view keeps its own files in the app data folder of the system, also in portable mode (see the [README](../README.md#data-folder)).
 - Writes a log, `diffy.log`, in its data folder. The log holds no file content and stays on your computer.
 - Has an About page (**Options** > **About Diffy**) with the version and build, the update channel, the data paths and **Copy details** for a bug report.
 - Has a Settings dialog (**Options** > **Settings**, or Ctrl+,) for the theme, the view, the update check and the log level. Diffy keeps the settings in `diffy.toml` in its data folder.
@@ -49,3 +49,7 @@ These manual checks did not run. They are best effort (map decision Q100), and t
 - The real file dialog of **Open files**: the GTK dialog in the AppImage, and the dialog on Windows.
 - The CLI and `git difftool` on Windows, and the focus of the window after a second start on KDE Wayland (#125).
 - A failed NSIS install on Windows. Q77 and its tests cover the retry at the next start.
+- The Settings and About dialogs in the real app window (#564, #565). The page and the stub backend were checked in WebKitGTK.
+- **Show** and the links of the About page in a real file manager and browser (#565).
+- A portable `diffy-data` folder and the log file in a real run of the AppImage and the Windows app (#562, #543).
+- A hand-edited `diffy.toml`, and the move of the settings that the web view kept, in a real run of the app (#563).
