@@ -86,9 +86,10 @@ Diffy checks for a newer version once at start, and again when you select **Opti
 Diffy keeps its database (`diffy.db`), the copy of the database before a migration and the state of an update in one data folder. Diffy never uploads them.
 
 - By default, the data folder is the app data folder of the system: `~/.local/share/dev.diffy.app` on Linux, and `%APPDATA%\dev.diffy.app` on Windows.
-- Portable mode: make a folder named `diffy-data` next to the app, then start Diffy. On Linux, put it next to the AppImage file. On Windows, put it next to `diffy.exe`, for example in `%LOCALAPPDATA%\Diffy`. Diffy then keeps all its data in that folder. It does not copy the data of the app data folder.
+- Portable mode: make a folder named `diffy-data` next to the app, then start Diffy. On Linux, put it next to the AppImage file. On Windows, put it next to `diffy-desktop.exe`, for example in `%LOCALAPPDATA%\Diffy`. Diffy then keeps its database and its update state in that folder. It does not copy the data of the app data folder.
 - An update keeps the `diffy-data` folder. The AppImage update replaces only the AppImage file, and the Windows installer removes only its own files.
-- If Diffy cannot write to the `diffy-data` folder, it shows the reason in the status bar and keeps no data until the next start. It does not use the app data folder in its place (Q101).
+- If Diffy cannot write to the `diffy-data` folder, it shows the reason in the status bar and saves no sessions, reviews or profiles until the next start. It does not use the app data folder in its place (Q101).
+- Two things stay outside the data folder for now. The theme, the intraline mode and the generated-file patterns are in the storage of the web view, until they move to a settings file (#563). The web view keeps its own files in the app data folder of the system, also in portable mode (on Windows, in `%LOCALAPPDATA%\dev.diffy.app`).
 
 ### Files that Git filters, and submodules
 

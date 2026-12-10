@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn another_build_uses_the_folder_of_the_executable() {
-        let exe = Path::new("/opt/diffy/diffy.exe");
+        let exe = Path::new("/opt/diffy/diffy-desktop.exe");
         assert_eq!(
             app_folder(None, Some(exe)),
             Some(PathBuf::from("/opt/diffy"))
