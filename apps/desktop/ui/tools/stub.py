@@ -28,6 +28,8 @@ def make_stub(theme=""):
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
     // The update check (spec section 17). ?update shows an available update.
     update_not_installed: null,
+    // The data folder of the run (A-01).
+    data_folder: { mode: 'app_data', path: '/home/a/.local/share/dev.diffy.app' },
     check_for_update: location.search.includes('update') ? { state: 'available', version: '0.0.3' } : { state: 'current' },
     install_update: null,
     save_profile: null,

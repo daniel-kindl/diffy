@@ -194,8 +194,9 @@ fn configured_key(plugins: &tauri::utils::config::PluginConfig) -> String {
         .to_string()
 }
 
+/// The data folder of this run (A-01).
 fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    app.path().app_data_dir().ok()
+    crate::data::dir(app)
 }
 
 /// Only the AppImage replaces itself on Linux. Windows uses the NSIS installer.

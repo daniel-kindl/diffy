@@ -1,4 +1,5 @@
 mod cli;
+mod data;
 mod files;
 mod intraline;
 mod ipc;
@@ -143,36 +144,18 @@ fn attach_db(app: &tauri::AppHandle, repo: &mut ipc::RepoState) {
     repo.db = review_db(app);
 }
 
-/// The path of the database in the app data folder, which is created if needed.
+/// The path of the database in the data folder (A-01), or `None` when this
+/// run has no data folder.
 fn review_db(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    use tauri::Manager;
-    match app.path().app_data_dir() {
-        Ok(dir) => {
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                eprintln!("diffy: cannot create {}: {e}", dir.display());
-                return None;
-            }
-            Some(dir.join("diffy.db"))
-        }
-        Err(e) => {
-            eprintln!("diffy: no app data folder: {e}");
-            None
-        }
-    }
+    data::dir(app).map(|dir| dir.join("diffy.db"))
 }
 
 /// Tell the saved sessions where the database is. Without a data folder the
 /// session controls report the reason.
 fn set_session_db(app: &tauri::AppHandle) {
     use tauri::Manager;
-    let Ok(dir) = app.path().app_data_dir() else {
-        return;
-    };
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
     if let Ok(mut db) = app.state::<sessions::Db>().0.lock() {
-        *db = Some(dir.join("diffy.db"));
+        *db = review_db(app);
     }
 }
 
@@ -305,6 +288,8 @@ fn run_app(launch: cli::Launch) {
             if let Ok(mut open) = app.state::<ipc::Open>().0.lock() {
                 *open = start.session;
             }
+            // Select the data folder before anything that stores a file.
+            app.manage(data::init(app.handle()));
             set_session_db(app.handle());
             updates::note_failed_update(app.handle());
             if let Ok(mut repo) = app.state::<ipc::Repository>().0.lock() {
@@ -325,6 +310,7 @@ fn run_app(launch: cli::Launch) {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            data::data_folder,
             updates::check_for_update,
             updates::install_update,
             updates::update_not_installed,

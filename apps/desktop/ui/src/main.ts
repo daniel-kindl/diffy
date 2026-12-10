@@ -27,6 +27,7 @@ import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import { overviewText, type Overview } from "./overview";
 import { INSTALLING, installFailedText, readCheck, updateView, type UpdateView } from "./updates";
+import { dataFolderProblem } from "./dataFolder";
 import { describeReviewFinding } from "./findingText";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
@@ -2054,6 +2055,20 @@ updateInstall?.addEventListener("click", () => {
       if (updateCheck) updateCheck.disabled = false;
     });
 });
+
+// The data folder of this run (A-01). Without one, Diffy keeps no data, and
+// the status bar says why.
+const dataStatus = document.getElementById("data-status");
+invoke<unknown>("data_folder")
+  .then(
+    (answer) => dataFolderProblem(answer, undefined),
+    (e: unknown) => dataFolderProblem(undefined, e),
+  )
+  .then((text) => {
+    if (!dataStatus) return;
+    dataStatus.textContent = text;
+    dataStatus.hidden = text === "";
+  });
 
 invoke<unknown>("update_not_installed")
   .catch(() => null)
