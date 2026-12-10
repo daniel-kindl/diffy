@@ -25,16 +25,12 @@ _Avoid_: Preset, settings
 ### Review
 
 **Review session**:
-The local review of one repository against one baseline. It holds the findings and the file review states. Its storage also keeps checkpoints.
+The local review of one repository against one baseline. It holds the findings and the file review states.
 _Avoid_: Review job, session
 
 **Baseline**:
-The revision that a review session compares against. Examples are HEAD, a commit, a branch or the last reviewed snapshot.
+The revision that a review session compares against. Examples are HEAD, a commit or a branch.
 _Avoid_: Reference point, target
-
-**Checkpoint**:
-A recorded point in a review session at which the person marks what is reviewed. The storage keeps checkpoints, but the app does not create one yet.
-_Avoid_: Save point, milestone
 
 **File review state**:
 Whether a person has reviewed one file at its current content. A change of the content makes the file need re-review.
@@ -49,5 +45,5 @@ The range of lines that a finding points to, in one file of one revision, in can
 _Avoid_: Location, pin
 
 **Outdated finding**:
-A finding whose anchored text is no longer in the file. It keeps its original anchor.
+A finding that Diffy can no longer find at its anchor. Its anchored text is no longer in the file, or its file is no longer changed. A finding from before the anchored text was stored is outdated when its lines are past the end of the file. It keeps its original anchor.
 _Avoid_: Stale finding, orphaned finding
