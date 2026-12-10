@@ -17,7 +17,7 @@ v0.1 is local only (map decision Q96). It has no GitHub or OneDev features: no s
 
 ## Known limitations
 
-These are known and accepted for v0.1.
+These are known and accepted for the pre-releases and for v0.1.
 
 - **SmartScreen (Q6).** The Windows packages are not signed with Authenticode. Windows SmartScreen shows a warning when you run them. The owner decided not to apply for or pay for a certificate.
 - **A replaced open still uses the CPU (Q66, Q92).** While a file opens, you can select another file, and Diffy shows it at once. The work of the first open is not stopped partway: a 50 MB file with many changes keeps one CPU core busy for about 30 s on the reference host, and Diffy then drops its result. At most two opens compute at once. If you select a third file while two large files still compute, Diffy shows "Comparing…" until one of them ends.
@@ -27,7 +27,7 @@ These are known and accepted for v0.1.
 - **A console window on Windows.** When you start Diffy on Windows, a console window opens next to the app window.
 - Nobody has done the manual QA on Windows, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
 
-## Before the release
+## Before v0.1.0
 
 These steps of the release (issue 156) are still open and need the owner:
 
