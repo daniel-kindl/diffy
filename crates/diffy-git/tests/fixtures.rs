@@ -108,20 +108,27 @@ fn reports_an_unborn_branch() {
     assert_eq!(repo.head().unwrap(), Head::Unborn("main".into()));
 }
 
+/// Add a filter named `evil` to the repository config. Its commands create the
+/// returned marker file, so a test can see that a filter ran.
+fn add_evil_filter(dir: &Path) -> std::path::PathBuf {
+    let marker = dir.join("filter-ran");
+    let cfg = dir.join(".git/config");
+    let mut text = fs::read_to_string(&cfg).unwrap();
+    text.push_str(&format!(
+        "[filter \"evil\"]\n\tclean = touch {0}\n\tsmudge = touch {0}\n",
+        // A backslash starts an escape in a Git config value.
+        marker.display().to_string().replace('\\', "/")
+    ));
+    fs::write(&cfg, text).unwrap();
+    marker
+}
+
 // The filter command is `touch`, so this test runs on Unix only.
 #[cfg(unix)]
 #[test]
 fn reading_does_not_change_the_repository_or_run_a_filter() {
     let d = fixture();
-    let marker = d.path().join("filter-ran");
-    let cfg = d.path().join(".git/config");
-    let mut text = fs::read_to_string(&cfg).unwrap();
-    text.push_str(&format!(
-        "[filter \"evil\"]\n\tclean = touch {}\n\tsmudge = touch {}\n",
-        marker.display(),
-        marker.display()
-    ));
-    fs::write(&cfg, text).unwrap();
+    let marker = add_evil_filter(d.path());
     fs::write(d.path().join(".gitattributes"), "*.txt filter=evil\n").unwrap();
     let before = git(d.path(), &["status", "--porcelain=v1", "--ignored"]);
     // The git CLI runs the filter itself, so clear its marker first.
@@ -322,15 +329,7 @@ fn linguist_generated_matches_git_check_attr() {
 #[test]
 fn reading_the_attributes_runs_no_filter_and_changes_nothing() {
     let d = fixture();
-    let marker = d.path().join("filter-ran");
-    let cfg = d.path().join(".git/config");
-    let mut text = fs::read_to_string(&cfg).unwrap();
-    text.push_str(&format!(
-        "[filter \"evil\"]\n\tclean = touch {0}\n\tsmudge = touch {0}\n",
-        // A backslash starts an escape in a Git config value.
-        marker.display().to_string().replace('\\', "/")
-    ));
-    fs::write(&cfg, text).unwrap();
+    let marker = add_evil_filter(d.path());
     fs::write(
         d.path().join(".gitattributes"),
         "*.txt filter=evil linguist-generated\n",

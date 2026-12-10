@@ -10,6 +10,9 @@ mod sessions;
 mod tabs;
 mod updates;
 
+#[cfg(test)]
+mod testutil;
+
 /// Turn a launch request into the state to show. It reads the inputs into
 /// snapshots, so the caller can return at once (Q74).
 fn startup_for(launch: cli::Launch) -> Result<Startup, String> {
@@ -371,6 +374,7 @@ fn run_app(launch: cli::Launch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::git;
 
     /// #521: the folder for relative paths. `OWD` first; in an AppImage
     /// without `OWD` (extract-and-run), the `PWD` of the shell; else the
@@ -536,22 +540,6 @@ mod tests {
             n
         }
 
-        fn git(dir: &std::path::Path, args: &[&str]) {
-            let ok = std::process::Command::new("git")
-                .args(args)
-                .current_dir(dir)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .status()
-                .unwrap()
-                .success();
-            assert!(ok, "git {args:?}");
-        }
-
         #[test]
         fn a_forwarded_file_pair_opens_in_its_own_tab_and_the_same_pair_selects_it() {
             let d = tempfile::tempdir().unwrap();
@@ -646,10 +634,7 @@ mod tests {
         #[test]
         fn what_git_difftool_passes_opens_in_a_tab_of_the_running_instance() {
             let d = tempfile::tempdir().unwrap();
-            git(d.path(), &["init", "-q", "-b", "main"]);
-            std::fs::write(d.path().join("a.txt"), "one\ntwo\n").unwrap();
-            git(d.path(), &["add", "."]);
-            git(d.path(), &["commit", "-q", "-m", "first"]);
+            crate::testutil::init_with_a_txt(d.path(), "one\ntwo\n", "first");
             std::fs::write(d.path().join("a.txt"), "one\nTWO\n").unwrap();
             let out = d.path().join("seen");
             std::fs::create_dir(&out).unwrap();

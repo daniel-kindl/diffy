@@ -436,7 +436,6 @@ pub async fn close_tab(app: tauri::AppHandle, id: u64) -> Result<TabsDto, String
 mod tests {
     use super::*;
     use diffy_comparison::{Snapshot, Source};
-    use std::path::Path;
 
     fn files(left: &str, right: &str) -> Session {
         Session::new(
@@ -452,29 +451,11 @@ mod tests {
         )
     }
 
-    fn git(dir: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "git {args:?}");
-    }
-
     fn repo(name: &str) -> (tempfile::TempDir, RepoState) {
         let parent = tempfile::tempdir().unwrap();
         let dir = parent.path().join(name);
         std::fs::create_dir(&dir).unwrap();
-        git(&dir, &["init", "-q", "-b", "main"]);
-        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
-        git(&dir, &["add", "."]);
-        git(&dir, &["commit", "-q", "-m", "c1"]);
+        crate::testutil::init_with_a_txt(&dir, "one\n", "c1");
         std::fs::write(dir.join("a.txt"), "two\n").unwrap();
         let state = RepoState::open(&dir).unwrap();
         (parent, state)

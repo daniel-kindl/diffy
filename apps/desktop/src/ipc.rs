@@ -934,21 +934,8 @@ impl RepoState {
 #[cfg(all(test, unix))]
 mod repo_path_tests {
     use super::RepoState;
+    use crate::testutil::git;
     use std::os::unix::fs::symlink;
-
-    fn git(dir: &std::path::Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    }
 
     #[test]
     fn repository_state_keeps_the_canonical_path_if_a_symlink_moves() {
@@ -1495,6 +1482,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::testutil::git;
     use diffy_comparison::Source;
 
     fn hunk_count(base: &str, head: &str, mode: Whitespace) -> usize {
@@ -2063,28 +2051,10 @@ mod tests {
         }
     }
 
-    fn git(dir: &std::path::Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "git {args:?}");
-    }
-
     #[test]
     fn a_repository_lists_changes_and_compares_head_with_the_worktree() {
         let d = tempfile::tempdir().unwrap();
-        git(d.path(), &["init", "-q", "-b", "main"]);
-        std::fs::write(d.path().join("a.txt"), "one\ntwo\n").unwrap();
-        git(d.path(), &["add", "."]);
-        git(d.path(), &["commit", "-q", "-m", "first"]);
+        crate::testutil::init_with_a_txt(d.path(), "one\ntwo\n", "first");
         std::fs::write(d.path().join("a.txt"), "one\nTWO\n").unwrap();
         std::fs::write(d.path().join("new.txt"), "n\n").unwrap();
 

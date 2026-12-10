@@ -481,33 +481,13 @@ pub fn findings_markdown(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::git;
     use std::fs;
-
-    fn git(dir: &std::path::Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env(
-                "GIT_CONFIG_GLOBAL",
-                if cfg!(windows) { "NUL" } else { "/dev/null" },
-            )
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "git {args:?}");
-    }
 
     /// A repository with `a.txt` changed in the worktree, and a database.
     fn fixture() -> (tempfile::TempDir, tempfile::TempDir, RepoState) {
         let d = tempfile::tempdir().unwrap();
-        git(d.path(), &["init", "-q", "-b", "main"]);
-        fs::write(d.path().join("a.txt"), "one\ntwo\n").unwrap();
-        git(d.path(), &["add", "."]);
-        git(d.path(), &["commit", "-q", "-m", "first"]);
+        crate::testutil::init_with_a_txt(d.path(), "one\ntwo\n", "first");
         fs::write(d.path().join("a.txt"), "one\nTWO\n").unwrap();
         let db = tempfile::tempdir().unwrap();
         let mut state = RepoState::open(d.path()).unwrap();

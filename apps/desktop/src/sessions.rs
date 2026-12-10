@@ -92,7 +92,7 @@ pub(crate) fn mode_label(mode: Intraline) -> &'static str {
     }
 }
 
-fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
+pub(crate) fn connect(db: &Path) -> Result<rusqlite::Connection, String> {
     diffy_storage::open(db).map_err(|e| e.to_string())
 }
 
@@ -476,6 +476,7 @@ pub async fn restore_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::git;
     use diffy_comparison::{Snapshot, Source};
     use std::fs;
 
@@ -768,24 +769,6 @@ mod tests {
             restore_in(&open, &db, save(u32::MAX)).unwrap().scroll_line,
             MAX_SCROLL_LINE
         );
-    }
-
-    fn git(dir: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env(
-                "GIT_CONFIG_GLOBAL",
-                if cfg!(windows) { "NUL" } else { "/dev/null" },
-            )
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "git {args:?}");
     }
 
     /// A repository with two changed files, a.txt and b.txt.
