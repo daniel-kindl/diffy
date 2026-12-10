@@ -1,0 +1,77 @@
+# Release gate of v0.1.0
+
+This page records the release gate of specification section 20 for v0.1.0 (issue #156). It was checked on 2026-12-10 against `main` after #560.
+
+The owner decided that the manual QA checks are best effort and do not block a release (map decision Q100). The automated checks in CI are required. Each manual check that did not run is listed in [Not checked](#not-checked).
+
+## Scope of v0.1
+
+v0.1.0 is local only (Q96, ADR 0007). Its requirements are:
+
+- C-01 to C-09: compare files and text, and the CLI.
+- R-01 to R-04, R-06 and R-08: local review.
+- L-01 to L-05: live review. These are P0 in specification section 05. L-06 and L-07 are P1 and are not in v0.1.0 (Q83).
+- F-01 to F-07 and D-01 to D-04: the foundation and the release readiness.
+
+These requirements of the specification are not in v0.1:
+
+- R-05, checkpoints and re-review: dropped (Q99).
+- R-07, the provider-neutral contracts, and the remote review of section 06: removed (ADR 0007).
+
+## Requirements
+
+Each requirement has an issue. Each issue was closed after its pull requests passed review and CI. The tests run in CI on Linux and Windows (`rust.yml`, `ui.yml`).
+
+| Requirement | Issue | Result | Evidence |
+|---|---|---|---|
+| C-01 Input and comparison contracts | #117 | Pass | Tests in `crates/diffy-comparison` |
+| C-02 Open two files or two texts | #118 | Pass | #201, #346, #203, #252 |
+| C-03 Deterministic line comparison | #119 | Pass | `crates/diffy-comparison/tests/real_pairs.rs` |
+| C-04 Intraline refinement and profiles | #120 | Pass | #262, #282, #286, #302, #318, #368 |
+| C-05 Side-by-side and unified views | #121 | Pass | #193, #240, #242, #250, #256, #258, #294 |
+| C-06 Navigation and keyboard | #122 | Pass | #197, #270, #336 |
+| C-07 Syntax highlighting | #123 | Pass | #195, #248 |
+| C-08 Sessions | #124 | Pass | #260, #266, #268, #278, #296, #300, #304, #370 |
+| C-09 CLI and `git difftool` | #125 | Pass on Linux | #232, #298, #360. Windows is not checked. |
+| R-01 Repositories and worktrees | #128 | Pass | `crates/diffy-git/tests/fixtures.rs` (#329, #342) |
+| R-02 Changed-file explorer | #129 | Pass | #264, #272, #274, #276 |
+| R-03 Local review sessions | #130 | Pass | #207 |
+| R-04 Inline findings | #131 | Pass | #236, #340 |
+| R-06 Review overview | #133 | Pass | #288, #344 |
+| R-08 Copy findings as Markdown | #135 | Pass | `findingCopy.test.ts` |
+| L-01 Watch files, index and refs | #136 | Pass | `apps/desktop/src/live.rs` tests |
+| L-02 Debounce and reconcile | #137 | Pass | #351 |
+| L-03 Complete snapshots only | #138 | Pass | #292, #308 |
+| L-04 View state on refresh | #139 | Pass | #228, #244, #280, #334 |
+| L-05 Pause, resume and status | #140 | Pass | #284 |
+| F-01 to F-05, F-07 | #109, #110, #112, #113, #114, #116 | Pass | The CI gates of `rust.yml` and `ui.yml` |
+| F-06 Structured logging | #115 | Not met | #531 removed the unused logging code. Diffy writes errors to stderr only. H-01 (#543) adds logging. This is a known limitation. |
+| D-01 Performance | #153 | Pass on Linux | `docs/benchmarks.md`. Windows is not checked. |
+| D-02 Accessibility and visual QA | #154 | Pass in CI | axe-core in both themes in the `ui` job. Contrast in `tokens.test.ts`. The manual checks are not checked. |
+| D-03 Signed packages and updates | #155 | Pass | v0.0.1 to v0.0.3, #141, #560 |
+| D-04 Docs and release gate | #156 | Pass | This page |
+
+## Release gate
+
+| Item of section 20 | Result | Evidence |
+|---|---|---|
+| All P0 requirements pass | Pass | L-01 to L-05 pass. Each other requirement of v0.1 passes, except F-06, which is a known limitation. |
+| No source writes | Pass | `reading_does_not_change_the_repository_or_run_a_filter` in `crates/diffy-git/tests/fixtures.rs`. The window has no file system permission (`apps/desktop/capabilities`). Diffy writes only to its app data folder: the database, its copy before a migration, and the update file. |
+| No unprompted uploads | Pass | The only network client is the updater (`cargo tree -i reqwest`). It reads `latest.json` from GitHub at start and downloads an update only after **Install and restart**. The page can connect only to the app (`connect-src` in `tauri.conf.json`). |
+| No lost drafts or incorrect anchor publication | Pass | v0.1 publishes nothing (ADR 0007). Local findings: a failed save keeps the old session (`a_failed_save_keeps_the_old_session`), and a new source revision, as from a live refresh, does not change the findings (`a_new_source_does_not_change_the_review_state` in `crates/diffy-review`). |
+| Supported provider workflows verified | Not applicable | v0.1 has no provider (Q96, ADR 0007). |
+| Signed update artifacts and recovery tested | Pass | Each release has minisign signatures that the release workflow checks. The owner's app updated from v0.0.1 to v0.0.3 with migration 9 (#141). The recovery tests are in #560. |
+| Performance results documented | Pass | `docs/benchmarks.md`, #153 |
+| Accessibility and visual QA completed | Pass in CI | axe-core in the `ui` job. The manual checks are best effort (Q100) and are listed below. |
+| Known limitations disclosed | Pass | [Known limitations](release-notes.md#known-limitations) in the release notes |
+
+## Not checked
+
+These manual checks did not run. They do not block the release (Q100).
+
+- Manual QA on the Windows notebook (Q10).
+- Orca on Fedora and NVDA on Windows (Q37).
+- Windows High Contrast.
+- The performance measurements on the Windows notebook (Q59, Q79).
+- The CLI and `git difftool` on Windows, and the focus of the window after a second start on KDE Wayland (#125).
+- A failed NSIS install on Windows. Q77 and its tests cover the retry at the next start.
