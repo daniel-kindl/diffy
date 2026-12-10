@@ -24,19 +24,25 @@ These are known and accepted for the pre-releases and for v0.1.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
 - Two folders are not compared yet: the command line accepts them and the window opens empty.
+- **No log file.** Diffy writes its errors to the terminal (stderr) only. H-01 (#543) adds logging.
 - **A console window on Windows.** When you start Diffy on Windows, a console window opens next to the app window.
 - Nobody has done the manual QA on Windows, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
 
-## Before v0.1.0
+## Release gate
 
-This step of the release (issue 156) is still open:
+The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item.
 
-- Each item of the release gate in the specification, section 20, that does not need a manual check.
+## Not checked
 
-The manual checks are best effort (map decision Q100), and they do not block the release. The checks that did not run are listed here as not checked:
+These manual checks did not run. They are best effort (map decision Q100), and they do not block the release.
 
 - Manual QA on the Windows notebook (Q10).
-- The accessibility check with Orca on Fedora and NVDA on Windows (Q37).
+- Orca on Fedora and NVDA on Windows (Q37).
 - Windows High Contrast.
+- The page in WebView2, the engine of the Windows app, in the real window.
+- Typing with fcitx5 as the KWin virtual keyboard on Fedora (Q57, Q78).
 - The performance measurements on the Windows notebook (Q59, Q79).
+- Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK (`docs/benchmarks.md`).
+- The real file dialog of **Open files**: the GTK dialog in the AppImage, and the dialog on Windows.
 - The CLI and `git difftool` on Windows, and the focus of the window after a second start on KDE Wayland (#125).
+- A failed NSIS install on Windows. Q77 and its tests cover the retry at the next start.
