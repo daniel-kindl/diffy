@@ -22,7 +22,9 @@ class FixtureElement extends EventTarget {
   open = false;
   disabled = false;
   checked = false;
-  dataset = { side: "left" };
+  dataset: Record<string, string> = { side: "left" };
+  name = "";
+  attributes: Record<string, string> = {};
   children: FixtureElement[] = [];
   options: FixtureElement[] = [];
   style: Record<string, string> = {};
@@ -46,7 +48,9 @@ class FixtureElement extends EventTarget {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
   focus() {}
-  setAttribute() {}
+  setAttribute(name: string, value: string) {
+    this.attributes[name] = value;
+  }
   removeAttribute() {}
   add(option: FixtureElement) {
     this.options.push(option);
@@ -70,6 +74,9 @@ function element(id: string): FixtureElement {
   return entry;
 }
 
+let radios: FixtureElement[] = [];
+let resets: FixtureElement[] = [];
+
 const SETTINGS = {
   settings: {
     theme: "system",
@@ -90,6 +97,20 @@ async function start(stored: Record<string, string>, kept: boolean) {
   elements.clear();
   for (const id of ["globs", "profile-select", "intraline-mode", "settings-status", "status"])
     element(id);
+  for (const id of ["settings", "settings-open", "settings-context", "settings-context-error"])
+    element(id);
+  for (const id of ["settings-dialog-status", "settings-data-mode", "settings-data-path"])
+    element(id);
+  radios = ["system", "light", "dark"].map((value) => {
+    const radio = new FixtureElement("", value);
+    radio.name = "settings-theme";
+    return radio;
+  });
+  resets = ["appearance", "view", "app"].map((section) => {
+    const button = new FixtureElement();
+    button.dataset = { section };
+    return button;
+  });
   const removeItem = vi.fn();
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -103,7 +124,8 @@ async function start(stored: Record<string, string>, kept: boolean) {
     addEventListener: vi.fn(),
     readyState: "complete",
     getElementById: (id: string) => elements.get(id),
-    querySelectorAll: () => [],
+    querySelectorAll: (query: string) =>
+      query === 'input[name="settings-theme"]' ? radios : query === ".settings-reset" ? resets : [],
     createElement: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
   });
@@ -128,6 +150,8 @@ async function start(stored: Record<string, string>, kept: boolean) {
         return { tabs: [] };
       case "list_profiles":
         return [{ name: "strict" }];
+      case "data_folder":
+        return { mode: "portable", path: "/apps/diffy-data" };
       default:
         return null;
     }
@@ -173,5 +197,62 @@ describe("settings of the page", () => {
     await vi.waitFor(() => expect(element("globs").value).toBe("profile/**"));
     expect(invoke).toHaveBeenCalledWith("apply_profile", { name: "strict" });
     expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+  });
+});
+
+describe("settings dialog", () => {
+  it("opens with the saved settings and the data folder", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    expect(element("settings").open).toBe(true);
+    expect(element("settings-context").value).toBe("3");
+    expect(radios.find((r) => r.checked)?.value).toBe("system");
+    await vi.waitFor(() =>
+      expect(element("settings-data-path").textContent).toBe("/apps/diffy-data"),
+    );
+    expect(element("settings-data-mode").textContent).toContain("Portable");
+  });
+
+  it("saves a field at once", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const dark = radios[2];
+    dark.checked = true;
+    dark.dispatchEvent(new Event("change"));
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { theme: "dark" } });
+  });
+
+  it("shows a value that is not valid next to its field and does not save it", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const context = element("settings-context");
+    context.value = "99";
+    context.dispatchEvent(new Event("change"));
+    expect(element("settings-context-error").textContent).toBe(
+      "Enter a whole number from 0 to 50.",
+    );
+    expect(context.attributes["aria-invalid"]).toBe("true");
+    expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+    context.value = "5";
+    context.dispatchEvent(new Event("change"));
+    expect(element("settings-context-error").textContent).toBe("");
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { context_lines: 5 } });
+  });
+
+  it("resets a section only after a second press", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const now = vi.spyOn(performance, "now");
+    now.mockReturnValue(1000);
+    resets[1].click();
+    expect(resets[1].attributes["aria-pressed"]).toBe("true");
+    expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+    now.mockReturnValue(2000);
+    resets[1].click();
+    expect(invoke).toHaveBeenCalledWith("change_settings", {
+      change: { view: "side_by_side", context_lines: 3, intraline: "word", generated_globs: [] },
+    });
+    expect(resets[1].attributes["aria-pressed"]).toBe("false");
+    now.mockRestore();
   });
 });
