@@ -14,7 +14,7 @@ The first stable release. It checks the stable channel for updates (Q72). An ins
 
 ### Added
 
-- An app icon in each size that the AppImage, the Windows installer and the window use. It replaces the blue square of the first builds.
+- An app icon in each size that the AppImage, the Windows installer and the window use. It replaces the blue square of the first builds (#575).
 - An About page: **Options** > **About Diffy** (#565). It shows the version, the build commit and date, the license, the update channel and the data paths, opens a folder or a project link with a fixed target, and copies the details for a bug report.
 - A Settings dialog: **Options** > **Settings**, or Ctrl+, (#564). It has the Appearance, View and App sections, saves each change at once, and resets a section after a second press.
 - A settings file, `diffy.toml`, in the data folder (#563). It holds the theme, the view and the context lines at start, the changes in a line, the generated-file patterns, the update check at start and the log level. The values that the web view kept move into it once.
