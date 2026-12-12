@@ -569,10 +569,19 @@ fn write_report(root: &std::path::Path, path: &std::path::Path, text: &str) -> R
     let folder = parent
         .canonicalize()
         .map_err(|e| format!("{}: {e}", parent.display()))?;
-    // An existing file can be a link: judge the file it points to.
-    let target = path
-        .canonicalize()
-        .unwrap_or_else(|_| folder.join(path.file_name().unwrap_or_default()));
+    // An existing file can be a link: judge the file it points to. A link to a
+    // file that does not exist yet cannot be judged, so it is refused.
+    let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    let target = match path.canonicalize() {
+        Ok(target) => target,
+        Err(_) if is_link => {
+            return Err(format!(
+                "{} is a link to a file that does not exist. Choose another file.",
+                path.display()
+            ));
+        }
+        Err(_) => folder.join(path.file_name().unwrap_or_default()),
+    };
     if repository_folders(root)
         .iter()
         .any(|f| target.starts_with(f))
@@ -1171,6 +1180,11 @@ mod tests {
             std::os::unix::fs::symlink(&inside, &link).unwrap();
             assert!(write_report(d.path(), &link, "x").is_err());
             assert_eq!(fs::read_to_string(&inside).unwrap(), "keep");
+            // A link to a file that does not exist yet is refused too.
+            let dangling = out.path().join("dangling.md");
+            std::os::unix::fs::symlink(d.path().join("new.md"), &dangling).unwrap();
+            assert!(write_report(d.path(), &dangling, "x").is_err());
+            assert!(!d.path().join("new.md").exists());
         }
         // A folder that does not exist is an error, not a new folder.
         let missing = out.path().join("missing").join("r.md");
