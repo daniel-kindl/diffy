@@ -542,9 +542,25 @@ fn utc_time(secs: u64) -> String {
     )
 }
 
+/// The folders of the repository that `root` is in: the worktree, which can be
+/// above `root` when Diffy opened a subfolder, and the Git folders, which a
+/// linked worktree keeps elsewhere. `root` itself is always one of them.
+fn repository_folders(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut folders = vec![root.to_path_buf()];
+    if let Ok(repo) = Repo::discover(root) {
+        folders.extend(repo.workdir().map(std::path::Path::to_path_buf));
+        folders.extend(repo.git_dirs().iter().map(|p| p.to_path_buf()));
+    }
+    folders
+        .into_iter()
+        .map(|f| f.canonicalize().unwrap_or(f))
+        .collect()
+}
+
 /// Write the report to the file that the person chose. Diffy never writes to
-/// the repository (spec section 02), so a file in the repository folder is
-/// refused: it would also show up as a changed file of the review.
+/// the repository (spec section 02), so a file in the repository is refused: it
+/// would also show up as a changed file of the review. The place is judged
+/// after links are followed, so a link into the repository is refused too.
 fn write_report(root: &std::path::Path, path: &std::path::Path, text: &str) -> Result<(), String> {
     let parent = path
         .parent()
@@ -553,13 +569,19 @@ fn write_report(root: &std::path::Path, path: &std::path::Path, text: &str) -> R
     let folder = parent
         .canonicalize()
         .map_err(|e| format!("{}: {e}", parent.display()))?;
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    if folder.starts_with(&root) {
+    // An existing file can be a link: judge the file it points to.
+    let target = path
+        .canonicalize()
+        .unwrap_or_else(|_| folder.join(path.file_name().unwrap_or_default()));
+    if repository_folders(root)
+        .iter()
+        .any(|f| target.starts_with(f))
+    {
         return Err(
             "Diffy does not write to the repository. Choose a folder outside it.".to_owned(),
         );
     }
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::write(&target, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// What happened to a request to export the review.
@@ -1133,6 +1155,22 @@ mod tests {
             let err = write_report(d.path(), &inside, "x").unwrap_err();
             assert!(err.contains("does not write to the repository"), "{err}");
             assert!(!inside.exists());
+        }
+        // Diffy opened a subfolder: the rest of the worktree is still refused.
+        let sub = d.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        let err = write_report(&sub, &d.path().join("review.md"), "x").unwrap_err();
+        assert!(err.contains("does not write to the repository"), "{err}");
+        assert!(!d.path().join("review.md").exists());
+        // A link outside the repository that points into it is refused.
+        #[cfg(unix)]
+        {
+            let inside = d.path().join("linked.md");
+            fs::write(&inside, "keep").unwrap();
+            let link = out.path().join("link.md");
+            std::os::unix::fs::symlink(&inside, &link).unwrap();
+            assert!(write_report(d.path(), &link, "x").is_err());
+            assert_eq!(fs::read_to_string(&inside).unwrap(), "keep");
         }
         // A folder that does not exist is an error, not a new folder.
         let missing = out.path().join("missing").join("r.md");

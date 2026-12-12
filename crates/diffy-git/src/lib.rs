@@ -393,6 +393,12 @@ impl Repo {
         self.inner.workdir()
     }
 
+    /// The folders that hold the repository's own files: the `.git` folder of
+    /// this worktree and the common one that linked worktrees share.
+    pub fn git_dirs(&self) -> [&Path; 2] {
+        [self.inner.git_dir(), self.inner.common_dir()]
+    }
+
     /// The raw bytes of a worktree file, or `None` when it does not exist. The
     /// path must be relative and stay inside the worktree: a `..` component,
     /// an absolute path, or a symbolic link that leaves the worktree is an
