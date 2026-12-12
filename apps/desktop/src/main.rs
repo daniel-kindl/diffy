@@ -388,7 +388,8 @@ fn run_app(launch: cli::Launch) {
             review::review_findings,
             review::review_overview,
             review::resolve_finding,
-            review::findings_markdown
+            review::findings_markdown,
+            review::export_review_markdown
         ])
         .build(tauri::generate_context!())
         .expect("the Diffy window failed to start")

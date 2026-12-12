@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development. v0.1.0 is its first stable release. The v0.0.x pre-releases before it started with v0.0.1, from 2026-12-10. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, and keep the review. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository has no code for them (ADR 0007). The updater is built and has its public key. The release workflow publishes the Linux AppImage and the Windows installer. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development. v0.1.0 is its first stable release. The v0.0.x pre-releases before it started with v0.0.1, from 2026-12-10. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, keep the review, and export it as a Markdown report. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository has no code for them (ADR 0007). The updater is built and has its public key. The release workflow publishes the Linux AppImage and the Windows installer. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -48,7 +48,7 @@ The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
   to mark it as reviewed or add a finding.
 - `diffy --help` and `diffy --version` print the usage and the version.
 
-Diffy only reads. It does not change a file or a repository.
+Diffy does not change a file or a repository. It writes only its own data folder and a report file that you choose.
 
 ### Tabs
 
@@ -161,6 +161,8 @@ In a Git review, select the findings you want and click **Copy selected findings
 
 If clipboard access is blocked, Diffy shows the Markdown in a selectable field for manual copying.
 
+Click **Export review as Markdown** to save the whole review as one Markdown file. Choose the file in the save dialog. The report has the repository and what it compares, the export time (UTC), the overview, the review state of each changed file, and each finding with its file, lines, severity, category, state, notes and anchored text. Diffy does not save the report in the repository folder: choose a folder outside it. The copy of findings stays a short list for an agent. The report is the full record, and it puts notes and anchored text in code blocks, so their Markdown is not rendered.
+
 Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 
 ## Known limitations
@@ -173,6 +175,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
   ```
 
   A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. On Linux, this was run with the app window open on 2026-12-07: Git exited with 0, and the window showed the file in a new tab (#125). The case with no window open has not been tried, and it has not been run on Windows.
+- **Export review as Markdown** has tests for the report and for the write, but nobody has used the real save dialog in the app window yet.
 - **Open files** has tests for what happens after the files are chosen, but nobody has used the real file dialog in the app window yet. That means the GTK dialog in the AppImage and the dialog on Windows. A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
 - The AppImage is about 113 MB and is not signed. **Check for updates** looks for a newer version on the stable channel from v0.1.0. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at each start, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - The owner has installed and started v0.0.1 on Windows, but nobody has done the manual QA there yet. On Windows, a console window opens next to the app window. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.

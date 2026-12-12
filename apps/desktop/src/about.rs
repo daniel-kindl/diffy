@@ -184,9 +184,10 @@ pub fn open_link(app: AppHandle, link: Link) -> Result<(), String> {
         })
 }
 
-#[cfg(test)]
+// The app uses `civil_date` for the time of a report; the tests use the rest.
 #[path = "../build_info.rs"]
-mod build_info;
+#[allow(dead_code)]
+pub(crate) mod build_info;
 
 #[cfg(test)]
 mod tests {

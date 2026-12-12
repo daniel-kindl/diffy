@@ -7,6 +7,7 @@ use diffy_comparison::{ContentId, Snapshot, Source};
 use diffy_git::Repo;
 use diffy_review::{
     Anchor, Baseline, Category, FindingId, RepositoryId, ReviewSession, Severity, SourceState,
+    report,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -374,7 +375,17 @@ fn line_count(bytes: &[u8]) -> usize {
     bytes.iter().filter(|b| **b == b'\n').count() + usize::from(!bytes.ends_with(b"\n"))
 }
 
-pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
+/// A review read once against the files now: the session, the identity of each
+/// changed file, the unresolved findings whose anchor no longer fits, and the
+/// overview. The overview and the report share it, so they agree.
+struct Judged {
+    session: ReviewSession,
+    current: std::collections::BTreeMap<String, ContentId>,
+    outdated: HashSet<FindingId>,
+    overview: diffy_review::overview::Overview,
+}
+
+fn judge(r: &RepoState) -> Result<Judged, String> {
     let (_, session) = load(r)?;
     // Read each judged file once: its identity for the progress, its length for
     // the anchors. Only a file with a reviewed mark or a finding is judged and
@@ -423,7 +434,7 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
             Snapshot::new(Source::File(f.path.clone()), bytes).id(),
         );
     }
-    let o = diffy_review::overview::overview(&session, &current, |f| {
+    let is_outdated = |f: &diffy_review::Finding| {
         if !current.contains_key(&f.anchor.path) {
             // The file is no longer changed.
             return true;
@@ -436,7 +447,26 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
         lengths
             .get(&f.anchor.path)
             .is_some_and(|len| f.anchor.lines.end as usize > *len)
-    });
+    };
+    // Only an unresolved finding is outdated, as the overview counts it.
+    let outdated: HashSet<FindingId> = session
+        .findings()
+        .iter()
+        .filter(|f| !f.resolved && is_outdated(f))
+        .map(|f| f.id)
+        .collect();
+    let overview =
+        diffy_review::overview::overview(&session, &current, |f| outdated.contains(&f.id));
+    Ok(Judged {
+        session,
+        current,
+        outdated,
+        overview,
+    })
+}
+
+pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
+    let o = judge(r)?.overview;
     Ok(OverviewDto {
         files_total: o.files_total,
         files_reviewed: o.files_reviewed,
@@ -448,26 +478,174 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
     })
 }
 
+/// The review as a report (E-01), exported at `exported_at`.
+pub fn report_of(r: &RepoState, exported_at: String) -> Result<report::Report, String> {
+    let j = judge(r)?;
+    let compared = match &r.revisions {
+        Some(v) => report::Compared::Revisions {
+            base: v.base.clone(),
+            head: v.head.clone(),
+        },
+        None => report::Compared::Worktree {
+            head: head_commit(r)?,
+        },
+    };
+    let files = j
+        .current
+        .iter()
+        .map(|(path, id)| report::FileState {
+            path: path.clone(),
+            mark: match j.session.review().file(path) {
+                diffy_review::FileReview::Reviewed(saved) if saved == *id => {
+                    report::FileMark::Reviewed
+                }
+                diffy_review::FileReview::Reviewed(_) => report::FileMark::ChangedSinceReview,
+                diffy_review::FileReview::NotReviewed => report::FileMark::NotReviewed,
+            },
+        })
+        .collect();
+    let findings = j
+        .session
+        .findings()
+        .iter()
+        .map(|f| report::ReportFinding {
+            finding: f.clone(),
+            outdated: j.outdated.contains(&f.id),
+        })
+        .collect();
+    Ok(report::Report {
+        repository: root_key(r),
+        compared,
+        exported_at,
+        overview: j.overview,
+        files,
+        findings,
+    })
+}
+
+/// The time now as `YYYY-MM-DD HH:MM:SS UTC`.
+fn utc_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    utc_time(secs)
+}
+
+fn utc_time(secs: u64) -> String {
+    let rest = secs % 86_400;
+    format!(
+        "{} {:02}:{:02}:{:02} UTC",
+        crate::about::build_info::civil_date(secs / 86_400),
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+/// Write the report to the file that the person chose. Diffy never writes to
+/// the repository (spec section 02), so a file in the repository folder is
+/// refused: it would also show up as a changed file of the review.
+fn write_report(root: &std::path::Path, path: &std::path::Path, text: &str) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let folder = parent
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", parent.display()))?;
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    if folder.starts_with(&root) {
+        return Err(
+            "Diffy does not write to the repository. Choose a folder outside it.".to_owned(),
+        );
+    }
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// What happened to a request to export the review.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Exported {
+    Saved,
+    /// The person closed the dialog. Nothing was written.
+    Cancelled,
+}
+
+/// A copy of the open repository, so a slow step does not hold the lock.
+fn copy_open(state: &Repository) -> Result<Option<RepoState>, String> {
+    let guard = state
+        .0
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    Ok(guard.as_ref().map(|r| RepoState {
+        review_key: r.review_key,
+        root: r.root.clone(),
+        files: r.files.clone(),
+        db: r.db.clone(),
+        revisions: r.revisions.clone(),
+    }))
+}
+
+/// The report of the open review, if `review_key` still names it.
+fn export_text(
+    open: Option<&RepoState>,
+    review_key: u64,
+    exported_at: String,
+) -> Result<String, String> {
+    let r = open.ok_or_else(|| "no repository is open".to_owned())?;
+    if r.review_key != review_key {
+        return Err("The review changed. Export it again.".into());
+    }
+    Ok(report::markdown(&report_of(r, exported_at)?))
+}
+
+/// The page asks Rust to export the open review as Markdown (E-01). Rust makes
+/// the report, then opens the save dialog: the page sends no path (Q87). The
+/// dialog and the write run off the main thread.
+#[tauri::command]
+pub async fn export_review_markdown(
+    app: tauri::AppHandle,
+    review_key: u64,
+) -> Result<Exported, String> {
+    use tauri::Manager;
+    let open = copy_open(&app.state::<Repository>())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let text = export_text(open.as_ref(), review_key, utc_now())?;
+        let Some(path) = pick_save(&app) else {
+            return Ok(Exported::Cancelled);
+        };
+        let root = open.as_ref().map(|r| r.root.clone()).unwrap_or_default();
+        write_report(&root, &path, &text)?;
+        Ok(Exported::Saved)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Ask where to save the report. It blocks until the person answers, so never
+/// call it on the main thread.
+fn pick_save<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Export the review as Markdown")
+        .set_file_name("diffy-review.md")
+        .add_filter("Markdown", &["md"]);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.blocking_save_file()?.into_path().ok()
+}
+
 // It reads every file with a reviewed mark or a finding: it runs on a worker
 // thread, so a long count does not stop the window (#469).
 #[tauri::command(async)]
 pub fn review_overview(state: tauri::State<'_, Repository>) -> Result<Option<OverviewDto>, String> {
     // Copy what the count needs and free the lock: it reads each file with a
     // reviewed mark or a finding.
-    let copy = {
-        let guard = state
-            .0
-            .lock()
-            .map_err(|_| "the repository is locked".to_owned())?;
-        guard.as_ref().map(|r| RepoState {
-            review_key: r.review_key,
-            root: r.root.clone(),
-            files: r.files.clone(),
-            db: r.db.clone(),
-            revisions: r.revisions.clone(),
-        })
-    };
-    copy.as_ref().map(overview_of).transpose()
+    copy_open(&state)?.as_ref().map(overview_of).transpose()
 }
 
 #[tauri::command]
@@ -855,6 +1033,118 @@ mod tests {
                 .unwrap()
                 .contains("only in the second review")
         );
+    }
+
+    #[test]
+    fn the_report_has_the_file_states_and_the_outdated_findings() {
+        let (d, _db, state) = fixture();
+        fs::write(d.path().join("b.txt"), "new\n").unwrap();
+        fs::write(d.path().join("c.txt"), "c\n").unwrap();
+        let state = RepoState {
+            files: crate::ipc::scan_files(d.path()).unwrap(),
+            ..state
+        };
+        mark_reviewed(&state, "a.txt").unwrap();
+        mark_reviewed(&state, "c.txt").unwrap();
+        fs::write(d.path().join("c.txt"), "c changed\n").unwrap();
+        // Line 2 of a.txt keeps its text; lines 2-3 are past its end: outdated.
+        let mut fits = input("a.txt");
+        fits.end_line = 2;
+        add_finding(&state, &fits).unwrap();
+        let far = add_finding(&state, &input("a.txt")).unwrap();
+        let report = report_of(&state, "T".into()).unwrap();
+        let marks: Vec<(&str, report::FileMark)> = report
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.mark))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("a.txt", report::FileMark::Reviewed),
+                ("b.txt", report::FileMark::NotReviewed),
+                ("c.txt", report::FileMark::ChangedSinceReview),
+            ]
+        );
+        let outdated: Vec<(u64, bool)> = report
+            .findings
+            .iter()
+            .map(|f| (f.finding.id.0, f.outdated))
+            .collect();
+        assert_eq!(outdated, [(far - 1, false), (far, true)]);
+        assert_eq!(report.overview, judge(&state).unwrap().overview);
+        assert_eq!(report.overview.outdated, 1);
+        assert_eq!(report.repository, root_key(&state));
+        assert_eq!(
+            report.compared,
+            report::Compared::Worktree {
+                head: head_commit(&state).unwrap()
+            }
+        );
+        // A resolved finding is not outdated, as the overview counts it.
+        set_resolved(&state, far, true).unwrap();
+        let report = report_of(&state, "T".into()).unwrap();
+        assert!(report.findings.iter().all(|f| !f.outdated));
+        let md = report::markdown(&report);
+        assert!(md.contains("- `c.txt`: changed since it was reviewed\n"));
+        assert!(md.contains("TWO"), "the anchored text is in the report");
+    }
+
+    #[test]
+    fn the_report_of_two_revisions_names_both_commits() {
+        let (_d, _db, mut state) = fixture();
+        state.revisions = Some(crate::ipc::Revisions {
+            base: "aaa".into(),
+            head: "bbb".into(),
+            renamed_from: Default::default(),
+        });
+        let report = report_of(&state, "T".into()).unwrap();
+        assert_eq!(
+            report.compared,
+            report::Compared::Revisions {
+                base: "aaa".into(),
+                head: "bbb".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_export_is_only_for_the_open_review() {
+        let (_d, _db, state) = fixture();
+        add_finding(&state, &input("a.txt")).unwrap();
+        let text = export_text(Some(&state), state.review_key, "T".into()).unwrap();
+        assert!(text.starts_with("# Diffy review report\n") && text.contains("check this"));
+        assert!(export_text(Some(&state), state.review_key + 1, "T".into()).is_err());
+        assert!(export_text(None, state.review_key, "T".into()).is_err());
+    }
+
+    #[test]
+    fn the_report_is_written_only_outside_the_repository() {
+        let (d, _db, _state) = fixture();
+        let out = tempfile::tempdir().unwrap();
+        let path = out.path().join("review.md");
+        write_report(d.path(), &path, "# report\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# report\n");
+        // A file in the repository folder, or in a folder below it, is refused.
+        for inside in [
+            d.path().join("review.md"),
+            d.path().join(".git").join("x.md"),
+        ] {
+            let err = write_report(d.path(), &inside, "x").unwrap_err();
+            assert!(err.contains("does not write to the repository"), "{err}");
+            assert!(!inside.exists());
+        }
+        // A folder that does not exist is an error, not a new folder.
+        let missing = out.path().join("missing").join("r.md");
+        assert!(write_report(d.path(), &missing, "x").is_err());
+        assert!(!out.path().join("missing").exists());
+    }
+
+    #[test]
+    fn the_export_time_is_utc() {
+        assert_eq!(utc_time(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(utc_time(1_797_080_585), "2026-12-12 13:03:05 UTC");
+        assert!(utc_now().ends_with(" UTC"));
     }
 
     #[test]

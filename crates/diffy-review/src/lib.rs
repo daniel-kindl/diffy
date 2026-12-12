@@ -6,6 +6,7 @@
 
 pub mod explorer;
 pub mod overview;
+pub mod report;
 
 use diffy_comparison::ContentId;
 use std::collections::BTreeMap;

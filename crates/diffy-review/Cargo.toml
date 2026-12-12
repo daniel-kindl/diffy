@@ -11,3 +11,6 @@ workspace = true
 [dependencies]
 diffy-comparison = { path = "../diffy-comparison" }
 globset = "0.4.22"
+
+[dev-dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false }
