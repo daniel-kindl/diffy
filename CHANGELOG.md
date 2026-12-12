@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Added
+
+- **Export review as Markdown**: save the whole review of a repository as one Markdown file that you choose in the save dialog (#536). The report has the repository and what it compares, the export time, the overview, the review state of each changed file, and each finding with its anchored text. Diffy refuses a file in the repository.
+
 ## [0.1.0] - 2026-12-10
 
 The first stable release. It checks the stable channel for updates (Q72). An installed v0.0.x pre-release updates itself to it.

@@ -5,7 +5,7 @@ use crate::{Finding, ReviewSession, Severity};
 use diffy_comparison::ContentId;
 use std::collections::BTreeMap;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overview {
     pub files_total: usize,
     pub files_reviewed: usize,

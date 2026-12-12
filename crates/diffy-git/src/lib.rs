@@ -393,6 +393,12 @@ impl Repo {
         self.inner.workdir()
     }
 
+    /// The folders that hold the repository's own files: the `.git` folder of
+    /// this worktree and the common one that linked worktrees share.
+    pub fn git_dirs(&self) -> [&Path; 2] {
+        [self.inner.git_dir(), self.inner.common_dir()]
+    }
+
     /// The raw bytes of a worktree file, or `None` when it does not exist. The
     /// path must be relative and stay inside the worktree: a `..` component,
     /// an absolute path, or a symbolic link that leaves the worktree is an
@@ -918,5 +924,51 @@ mod stable_read_tests {
         let d = tempfile::tempdir().unwrap();
         let e = read_stable(&d.path().join("none")).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
+}
+
+#[cfg(test)]
+mod git_dirs_tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn a_linked_worktree_names_its_own_and_the_common_git_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let main = d.path().join("main");
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "-q", "-b", "main"]);
+        git(
+            &main,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "first",
+            ],
+        );
+        let repo = Repo::discover(&main).unwrap();
+        let canon = |p: &Path| p.canonicalize().unwrap();
+        let [own, common] = repo.git_dirs().map(canon);
+        assert_eq!((own.clone(), common), (canon(&main.join(".git")), own));
+        git(&main, &["worktree", "add", "-q", "../linked"]);
+        let linked = Repo::discover(&d.path().join("linked")).unwrap();
+        let [own, common] = linked.git_dirs().map(canon);
+        assert_eq!(common, canon(&main.join(".git")));
+        assert!(own.starts_with(&common) && own != common, "{own:?}");
     }
 }

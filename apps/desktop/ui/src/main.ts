@@ -1206,6 +1206,7 @@ const copySelectedButton = document.getElementById(
   "copy-selected-findings",
 ) as HTMLButtonElement | null;
 const copyAllButton = document.getElementById("copy-findings") as HTMLButtonElement | null;
+const exportReviewButton = document.getElementById("export-review") as HTMLButtonElement | null;
 const retryFindingsButton = document.getElementById("retry-findings") as HTMLButtonElement | null;
 const manualCopy = document.getElementById("manual-copy") as HTMLDivElement | null;
 const manualCopyText = document.getElementById("manual-copy-text") as HTMLTextAreaElement | null;
@@ -1213,6 +1214,8 @@ const reviewStatus = document.getElementById("review-status");
 let selectedPath: string | undefined;
 let reviewKey: number | null = null;
 let reviewContext = 0;
+// An export of the review waits for the save dialog.
+let exportBusy = false;
 
 function say(message: string): void {
   if (reviewStatus) reviewStatus.textContent = message;
@@ -1242,6 +1245,7 @@ function updateSelectedCopy(): void {
     copySelectedButton.disabled = reviewKey === null || selectedFindingIds().length === 0;
   }
   if (copyAllButton) copyAllButton.disabled = reviewKey === null;
+  if (exportReviewButton) exportReviewButton.disabled = reviewKey === null || exportBusy;
 }
 
 function renderFindings(findings: Finding[], preserveSelection = false): void {
@@ -1394,6 +1398,28 @@ copySelectedButton?.addEventListener("click", () => {
 
 copyAllButton?.addEventListener("click", () => {
   copyFindings(null);
+});
+
+// Export the review as one Markdown file (E-01). Rust makes the report and opens
+// the save dialog: the page sends no path (Q87). A cancel changes nothing.
+exportReviewButton?.addEventListener("click", () => {
+  if (reviewKey === null || exportBusy) return;
+  const context = reviewContext;
+  const key = reviewKey;
+  const isCurrent = () => context === reviewContext && key === reviewKey;
+  exportBusy = true;
+  updateSelectedCopy();
+  invoke<"saved" | "cancelled">("export_review_markdown", { reviewKey: key })
+    .then((result) => {
+      if (isCurrent() && result === "saved") say("The review is exported.");
+    })
+    .catch((e: unknown) => {
+      if (isCurrent()) say(String(e));
+    })
+    .finally(() => {
+      exportBusy = false;
+      updateSelectedCopy();
+    });
 });
 
 refreshFindings();
