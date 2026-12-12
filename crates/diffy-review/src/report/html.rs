@@ -327,7 +327,9 @@ mod tests {
                 "unexpected tag {t}"
             );
         }
-        assert!(!html.contains("src=") && !html.contains("href=") && !html.contains("url("));
+        for source in ["src=", "href=", "url("] {
+            assert!(!html.contains(source), "{source}");
+        }
         assert!(html.contains("content=\"default-src 'none'; style-src 'unsafe-inline'\""));
     }
 
@@ -340,7 +342,9 @@ mod tests {
         );
         f.finding.anchor.path = "<b>evil</b>\n.rs".into();
         let html = html(&report(vec![f]));
-        assert!(!html.contains("<script") && !html.contains("<img") && !html.contains("<b>"));
+        for tag in ["<script", "<img", "<b>"] {
+            assert!(!html.contains(tag), "{tag}");
+        }
         assert!(html.contains(
             "<pre><code>&lt;/code&gt;&lt;/pre&gt;&lt;script&gt;alert(1)&lt;/script&gt;\n\
              &lt;img src=x onerror=alert(2)&gt;</code></pre>"
@@ -352,7 +356,9 @@ mod tests {
         // Only the page's own tags: two code blocks, and no tag from the text.
         let tags = tags(&html);
         assert_eq!(tags.iter().filter(|t| *t == "pre").count(), 2);
-        assert!(!tags.iter().any(|t| t == "script" || t == "img" || t == "b"));
+        for tag in ["script", "img", "b"] {
+            assert!(!tags.contains(&tag.to_owned()), "{tag}");
+        }
     }
 
     #[test]
@@ -462,7 +468,8 @@ mod tests {
         }
         assert!((contrast("#000000", "#ffffff") - 21.0).abs() < 1e-9);
         let page = html(&report(Vec::new()));
-        assert!(page.contains(&vars(&LIGHT)) && page.contains(&vars(&DARK)));
+        assert!(page.contains(&vars(&LIGHT)));
+        assert!(page.contains(&vars(&DARK)));
         assert!(page.contains("@media (prefers-color-scheme:dark)"));
     }
 }
