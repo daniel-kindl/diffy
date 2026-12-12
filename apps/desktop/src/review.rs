@@ -617,32 +617,68 @@ fn copy_open(state: &Repository) -> Result<Option<RepoState>, String> {
     }))
 }
 
+/// The file format of a report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReportFormat {
+    /// One Markdown file (E-01).
+    Markdown,
+    /// One self-contained HTML page (E-02).
+    Html,
+}
+
+impl ReportFormat {
+    /// The dialog title, the default file name, and the filter name and extension.
+    fn dialog(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Self::Markdown => (
+                "Export the review as Markdown",
+                "diffy-review.md",
+                "Markdown",
+                "md",
+            ),
+            Self::Html => (
+                "Export the review as HTML",
+                "diffy-review.html",
+                "HTML",
+                "html",
+            ),
+        }
+    }
+}
+
 /// The report of the open review, if `review_key` still names it.
 fn export_text(
     open: Option<&RepoState>,
     review_key: u64,
+    format: ReportFormat,
     exported_at: String,
 ) -> Result<String, String> {
     let r = open.ok_or_else(|| "no repository is open".to_owned())?;
     if r.review_key != review_key {
         return Err("The review changed. Export it again.".into());
     }
-    Ok(report::markdown(&report_of(r, exported_at)?))
+    let report = report_of(r, exported_at)?;
+    Ok(match format {
+        ReportFormat::Markdown => report::markdown(&report),
+        ReportFormat::Html => report::html::html(&report),
+    })
 }
 
-/// The page asks Rust to export the open review as Markdown (E-01). Rust makes
-/// the report, then opens the save dialog: the page sends no path (Q87). The
-/// dialog and the write run off the main thread.
+/// The page asks Rust to export the open review as Markdown (E-01) or HTML
+/// (E-02). Rust makes the report, then opens the save dialog: the page sends no
+/// path (Q87). The dialog and the write run off the main thread.
 #[tauri::command]
-pub async fn export_review_markdown(
+pub async fn export_review(
     app: tauri::AppHandle,
     review_key: u64,
+    format: ReportFormat,
 ) -> Result<Exported, String> {
     use tauri::Manager;
     let open = copy_open(&app.state::<Repository>())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let text = export_text(open.as_ref(), review_key, utc_now())?;
-        let Some(path) = pick_save(&app) else {
+        let text = export_text(open.as_ref(), review_key, format, utc_now())?;
+        let Some(path) = pick_save(&app, format) else {
             return Ok(Exported::Cancelled);
         };
         let root = open.as_ref().map(|r| r.root.clone()).unwrap_or_default();
@@ -655,15 +691,19 @@ pub async fn export_review_markdown(
 
 /// Ask where to save the report. It blocks until the person answers, so never
 /// call it on the main thread.
-fn pick_save<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBuf> {
+fn pick_save<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    format: ReportFormat,
+) -> Option<std::path::PathBuf> {
     use tauri::Manager;
     use tauri_plugin_dialog::DialogExt;
+    let (title, file_name, filter, extension) = format.dialog();
     let mut dialog = app
         .dialog()
         .file()
-        .set_title("Export the review as Markdown")
-        .set_file_name("diffy-review.md")
-        .add_filter("Markdown", &["md"]);
+        .set_title(title)
+        .set_file_name(file_name)
+        .add_filter(filter, &[extension]);
     // Start outside the repository: the dialog would start in the folder that
     // Diffy was started in, often the repository, where the report is refused.
     let path = app.path();
@@ -1149,10 +1189,26 @@ mod tests {
     fn the_export_is_only_for_the_open_review() {
         let (_d, _db, state) = fixture();
         add_finding(&state, &input("a.txt")).unwrap();
-        let text = export_text(Some(&state), state.review_key, "T".into()).unwrap();
+        let key = state.review_key;
+        let md = ReportFormat::Markdown;
+        let text = export_text(Some(&state), key, md, "T".into()).unwrap();
         assert!(text.starts_with("# Diffy review report\n") && text.contains("check this"));
-        assert!(export_text(Some(&state), state.review_key + 1, "T".into()).is_err());
-        assert!(export_text(None, state.review_key, "T".into()).is_err());
+        let page = export_text(Some(&state), key, ReportFormat::Html, "T".into()).unwrap();
+        assert!(page.starts_with("<!doctype html>") && page.contains("check this"));
+        assert!(export_text(Some(&state), key + 1, md, "T".into()).is_err());
+        assert!(export_text(None, key, md, "T".into()).is_err());
+    }
+
+    #[test]
+    fn the_format_names_the_dialog_and_the_file() {
+        assert_eq!(
+            serde_json::from_str::<ReportFormat>(r#""html""#).unwrap(),
+            ReportFormat::Html
+        );
+        assert!(serde_json::from_str::<ReportFormat>(r#""pdf""#).is_err());
+        assert_eq!(ReportFormat::Markdown.dialog().1, "diffy-review.md");
+        assert_eq!(ReportFormat::Html.dialog().1, "diffy-review.html");
+        assert_eq!(ReportFormat::Html.dialog().3, "html");
     }
 
     #[test]
