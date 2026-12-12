@@ -1207,6 +1207,7 @@ const copySelectedButton = document.getElementById(
 ) as HTMLButtonElement | null;
 const copyAllButton = document.getElementById("copy-findings") as HTMLButtonElement | null;
 const exportReviewButton = document.getElementById("export-review") as HTMLButtonElement | null;
+const exportHtmlButton = document.getElementById("export-review-html") as HTMLButtonElement | null;
 const retryFindingsButton = document.getElementById("retry-findings") as HTMLButtonElement | null;
 const manualCopy = document.getElementById("manual-copy") as HTMLDivElement | null;
 const manualCopyText = document.getElementById("manual-copy-text") as HTMLTextAreaElement | null;
@@ -1246,6 +1247,7 @@ function updateSelectedCopy(): void {
   }
   if (copyAllButton) copyAllButton.disabled = reviewKey === null;
   if (exportReviewButton) exportReviewButton.disabled = reviewKey === null || exportBusy;
+  if (exportHtmlButton) exportHtmlButton.disabled = reviewKey === null || exportBusy;
 }
 
 function renderFindings(findings: Finding[], preserveSelection = false): void {
@@ -1400,16 +1402,17 @@ copyAllButton?.addEventListener("click", () => {
   copyFindings(null);
 });
 
-// Export the review as one Markdown file (E-01). Rust makes the report and opens
-// the save dialog: the page sends no path (Q87). A cancel changes nothing.
-exportReviewButton?.addEventListener("click", () => {
+// Export the review as one Markdown file (E-01) or one HTML page (E-02). Rust
+// makes the report and opens the save dialog: the page sends no path (Q87). A
+// cancel changes nothing.
+function exportReview(format: "markdown" | "html"): void {
   if (reviewKey === null || exportBusy) return;
   const context = reviewContext;
   const key = reviewKey;
   const isCurrent = () => context === reviewContext && key === reviewKey;
   exportBusy = true;
   updateSelectedCopy();
-  invoke<"saved" | "cancelled">("export_review_markdown", { reviewKey: key })
+  invoke<"saved" | "cancelled">("export_review", { reviewKey: key, format })
     .then((result) => {
       if (isCurrent() && result === "saved") say("The review is exported.");
     })
@@ -1420,7 +1423,10 @@ exportReviewButton?.addEventListener("click", () => {
       exportBusy = false;
       updateSelectedCopy();
     });
-});
+}
+
+exportReviewButton?.addEventListener("click", () => exportReview("markdown"));
+exportHtmlButton?.addEventListener("click", () => exportReview("html"));
 
 refreshFindings();
 

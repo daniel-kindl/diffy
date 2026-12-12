@@ -8,6 +8,10 @@
 //!
 //! "Copy findings as Markdown" (R-08, `ReviewSession::findings_markdown`) stays a
 //! short list for an agent. The report is the full record for a person.
+//!
+//! [`html::html`] gives the same report as one HTML page (E-02).
+
+pub mod html;
 
 use crate::overview::Overview;
 use crate::{Category, Finding, Severity};
@@ -96,25 +100,16 @@ pub fn markdown(report: &Report) -> String {
     if report.files.is_empty() {
         out.push_str("No changed files.\n");
     }
-    let mut files: Vec<&FileState> = report.files.iter().collect();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    for f in files {
-        let mark = match f.mark {
-            FileMark::Reviewed => "reviewed",
-            FileMark::ChangedSinceReview => "changed since it was reviewed",
-            FileMark::NotReviewed => "not reviewed",
-        };
-        out.push_str(&format!("- {}: {mark}\n", code(&f.path)));
+    for f in sorted_files(report) {
+        out.push_str(&format!("- {}: {}\n", code(&f.path), mark(f.mark)));
     }
 
     out.push_str("\n## Findings\n");
     if report.findings.is_empty() {
         out.push_str("\nNo findings.\n");
     }
-    let mut findings: Vec<&ReportFinding> = report.findings.iter().collect();
-    findings.sort_by_key(|f| f.finding.id);
     // Numbered from 1 in ID order: the IDs are internal and start at 0.
-    for (n, rf) in findings.into_iter().enumerate() {
+    for (n, rf) in sorted_findings(report).into_iter().enumerate() {
         finding(&mut out, n + 1, rf);
     }
     out
@@ -128,21 +123,11 @@ fn finding(out: &mut String, number: usize, rf: &ReportFinding) {
         category(f.category)
     ));
     out.push_str(&format!("- File: {}\n", code(&f.anchor.path)));
-    let (a, b) = (f.anchor.lines.start + 1, f.anchor.lines.end);
-    if a >= b {
-        out.push_str(&format!("- Line: {a}\n"));
-    } else {
-        out.push_str(&format!("- Lines: {a} to {b}\n"));
-    }
+    out.push_str(&format!("- {}\n", lines(f)));
     if !f.anchor.revision.is_empty() {
         out.push_str(&format!("- Revision: {}\n", code(&f.anchor.revision)));
     }
-    let state = match (f.resolved, rf.outdated) {
-        (true, _) => "resolved",
-        (false, true) => "unresolved, outdated: the anchor no longer fits the file",
-        (false, false) => "unresolved",
-    };
-    out.push_str(&format!("- State: {state}\n"));
+    out.push_str(&format!("- State: {}\n", state(rf)));
     out.push_str("\nNotes:\n\n");
     fenced(out, &f.notes);
     match &f.anchor.text {
@@ -151,6 +136,44 @@ fn finding(out: &mut String, number: usize, rf: &ReportFinding) {
             fenced(out, text);
         }
         None => out.push_str("\nAnchored text: not kept.\n"),
+    }
+}
+
+fn sorted_files(report: &Report) -> Vec<&FileState> {
+    let mut files: Vec<&FileState> = report.files.iter().collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files
+}
+
+fn sorted_findings(report: &Report) -> Vec<&ReportFinding> {
+    let mut findings: Vec<&ReportFinding> = report.findings.iter().collect();
+    findings.sort_by_key(|f| f.finding.id);
+    findings
+}
+
+fn mark(m: FileMark) -> &'static str {
+    match m {
+        FileMark::Reviewed => "reviewed",
+        FileMark::ChangedSinceReview => "changed since it was reviewed",
+        FileMark::NotReviewed => "not reviewed",
+    }
+}
+
+fn state(rf: &ReportFinding) -> &'static str {
+    match (rf.finding.resolved, rf.outdated) {
+        (true, _) => "resolved",
+        (false, true) => "unresolved, outdated: the anchor no longer fits the file",
+        (false, false) => "unresolved",
+    }
+}
+
+/// The lines of a finding, 1-based: `Line: 4` or `Lines: 4 to 5`.
+fn lines(f: &Finding) -> String {
+    let (a, b) = (f.anchor.lines.start + 1, f.anchor.lines.end);
+    if a >= b {
+        format!("Line: {a}")
+    } else {
+        format!("Lines: {a} to {b}")
     }
 }
 
