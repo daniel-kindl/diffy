@@ -664,6 +664,12 @@ fn pick_save<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::
         .set_title("Export the review as Markdown")
         .set_file_name("diffy-review.md")
         .add_filter("Markdown", &["md"]);
+    // Start outside the repository: the dialog would start in the folder that
+    // Diffy was started in, often the repository, where the report is refused.
+    let path = app.path();
+    if let Ok(dir) = path.document_dir().or_else(|_| path.home_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
     if let Some(window) = app.get_webview_window("main") {
         dialog = dialog.set_parent(&window);
     }

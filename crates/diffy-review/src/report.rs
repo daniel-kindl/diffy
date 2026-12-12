@@ -113,17 +113,17 @@ pub fn markdown(report: &Report) -> String {
     }
     let mut findings: Vec<&ReportFinding> = report.findings.iter().collect();
     findings.sort_by_key(|f| f.finding.id);
-    for rf in findings {
-        finding(&mut out, rf);
+    // Numbered from 1 in ID order: the IDs are internal and start at 0.
+    for (n, rf) in findings.into_iter().enumerate() {
+        finding(&mut out, n + 1, rf);
     }
     out
 }
 
-fn finding(out: &mut String, rf: &ReportFinding) {
+fn finding(out: &mut String, number: usize, rf: &ReportFinding) {
     let f = &rf.finding;
     out.push_str(&format!(
-        "\n### Finding {}: {}, {}\n\n",
-        f.id.0,
+        "\n### Finding {number}: {}, {}\n\n",
         severity(f.severity),
         category(f.category)
     ));
@@ -139,7 +139,7 @@ fn finding(out: &mut String, rf: &ReportFinding) {
     }
     let state = match (f.resolved, rf.outdated) {
         (true, _) => "resolved",
-        (false, true) => "unresolved, outdated: the anchored text is no longer in the file",
+        (false, true) => "unresolved, outdated: the anchor no longer fits the file",
         (false, false) => "unresolved",
     };
     out.push_str(&format!("- State: {state}\n"));
@@ -389,13 +389,31 @@ mod tests {
         r.files[0].mark = FileMark::ChangedSinceReview;
         let md = markdown(&r);
         assert!(md.contains("- Outdated findings: 1\n"));
-        assert!(md.contains(
-            "- State: unresolved, outdated: the anchored text is no longer in the file\n"
-        ));
+        assert!(md.contains("- State: unresolved, outdated: the anchor no longer fits the file\n"));
         assert!(md.contains("### Finding 2: blocker, correctness\n"));
         assert!(md.contains("- Line: 1\n- State: resolved\n"), "{md}");
         assert!(md.contains("Anchored text: not kept.\n"));
         assert!(md.contains("- `src/b.rs`: changed since it was reviewed\n"));
+    }
+
+    #[test]
+    fn findings_are_numbered_from_one_in_id_order() {
+        let md = markdown(&report(vec![
+            ReportFinding {
+                finding: finding(9, "later", None),
+                outdated: false,
+            },
+            ReportFinding {
+                finding: finding(0, "first", None),
+                outdated: false,
+            },
+        ]));
+        let (one, two) = (
+            md.find("### Finding 1:").unwrap(),
+            md.find("### Finding 2:").unwrap(),
+        );
+        assert!(one < md.find("first").unwrap() && md.find("first").unwrap() < two);
+        assert!(!md.contains("Finding 0") && !md.contains("Finding 9"));
     }
 
     #[test]
