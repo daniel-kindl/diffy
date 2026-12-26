@@ -290,25 +290,40 @@ fn list_side(
 /// A path that the `.gitignore` rules of one side hide, and that the other side
 /// lists, is not missing: show what is there. So a file is left out only when
 /// each side that has it ignores it.
-fn find_ignored(pairs: &mut [Pair<SideFile>], base: &Path, head: &Path) {
+fn find_ignored(
+    pairs: &mut [Pair<SideFile>],
+    (base, head): (&Path, &Path),
+    unreadable: &mut [HashSet<String>; 2],
+    problems: &mut Vec<String>,
+) {
     for p in pairs {
-        let (known, root, missing) = match (&p.base, &mut p.head) {
-            (Some(known), missing @ None) => (known, head, missing),
-            (None, Some(_)) => {
-                let Some(known) = &p.head else { continue };
-                (known, base, &mut p.base)
-            }
+        let (known, side) = match (&p.base, &p.head) {
+            (Some(known), None) => (known, 1),
+            (None, Some(known)) => (known, 0),
             _ => continue,
         };
-        // A failed look is left as a missing path: the unreadable folder above
-        // it is in the problems, and gives the pair its status.
-        if let Ok(Some(kind)) = folder::probe(root, &known.path)
-            && (kind == Kind::Folder) == (known.kind == Kind::Folder)
-        {
-            *missing = Some(SideFile {
-                path: known.path.clone(),
-                kind,
-            });
+        let looked = folder::probe([base, head][side], &known.path);
+        let kind = match looked {
+            Ok(Some(kind)) if (kind == Kind::Folder) == (known.kind == Kind::Folder) => kind,
+            Ok(_) => continue,
+            // It can be there: a hidden folder that cannot be read was never
+            // listed, so nothing else tells.
+            Err(e) => {
+                if !is_unreadable(&p.path, &unreadable[side], cfg!(windows)) {
+                    problems.push(format!("{}: {e}", p.path));
+                    unreadable[side].insert(p.path.clone());
+                }
+                continue;
+            }
+        };
+        let found = Some(SideFile {
+            path: known.path.clone(),
+            kind,
+        });
+        if side == 0 {
+            p.base = found;
+        } else {
+            p.head = found;
         }
     }
 }
@@ -423,12 +438,13 @@ fn compare_folders(
 
     // The file system of Windows does not tell two names apart by their case.
     let fold_case = cfg!(windows);
-    let unreadable = [left.unreadable, right.unreadable];
+    let mut unreadable = [left.unreadable, right.unreadable];
     let mut files = pair(left.files, right.files, fold_case);
     let mut folders = pair(left.folders, right.folders, fold_case);
     if options.gitignore {
-        find_ignored(&mut files, base, head);
-        find_ignored(&mut folders, base, head);
+        for pairs in [&mut files, &mut folders] {
+            find_ignored(pairs, (base, head), &mut unreadable, &mut outcome.problems);
+        }
     }
 
     let total = files.len();

@@ -117,6 +117,11 @@ pub fn scan(
     let mut found = Scan::default();
     let mut waiting: Vec<(PathBuf, Option<Rc<Rules>>)> = vec![(PathBuf::new(), None)];
     while let Some((folder, mut rules)) = waiting.pop() {
+        // Also for an empty folder and for a hidden entry below: a scan that
+        // finds nothing must stop too.
+        if !step(found.entries.len()) {
+            return Err(ScanError::Cancelled);
+        }
         if gitignore {
             match rules_in(&root, &folder) {
                 Ok(None) => {}
@@ -135,7 +140,10 @@ pub fn scan(
             if gitignore
                 && (name == ".git" || is_hidden(rules.as_ref(), &root.join(&path), is_folder))
             {
-                return true;
+                if !step(found.entries.len()) {
+                    stopped = Some(ScanError::Cancelled);
+                }
+                return stopped.is_none();
             }
             if found.entries.len() == limit {
                 stopped = Some(ScanError::TooMany(limit));

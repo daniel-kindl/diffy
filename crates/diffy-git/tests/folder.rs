@@ -121,6 +121,23 @@ fn the_scan_stops_at_the_limit_and_on_a_cancel() {
     assert_eq!(seen, 2);
 }
 
+/// A scan that lists nothing, because the rules hide it all, can be stopped too.
+#[test]
+fn a_cancel_works_in_a_folder_of_ignored_files() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), ".gitignore", b"*\n");
+    for i in 0..5 {
+        write(d.path(), &format!("{i}.o"), b"");
+    }
+    let mut asked = 0;
+    let result = scan(d.path(), true, 100, &mut |_| {
+        asked += 1;
+        asked < 4
+    });
+    assert!(matches!(result, Err(ScanError::Cancelled)));
+    assert_eq!(asked, 4);
+}
+
 #[test]
 fn a_missing_root_is_an_error() {
     let d = tempfile::tempdir().unwrap();

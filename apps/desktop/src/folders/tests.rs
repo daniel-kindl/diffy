@@ -279,7 +279,7 @@ fn a_cancel_gives_no_result_and_a_large_folder_is_an_error() {
     let roots = (roots.0.as_path(), roots.1.as_path());
     let seen = RefCell::new(Vec::new());
     // Stop at each step: in the first scan, in the second and in the comparison.
-    for stop_after in [1, 5, 10] {
+    for stop_after in [1, 5, 12] {
         let asked = Cell::new(0);
         let result = compare_folders(
             roots,
@@ -531,6 +531,37 @@ mod unix {
             ]
         );
         assert_eq!(outcome.problems.len(), 3);
+    }
+
+    /// The rules of one side hide a folder that cannot be read, so the scan never
+    /// looked in it. What the other side has there can still be on both.
+    #[test]
+    fn an_ignored_folder_that_cannot_be_read_does_not_make_a_file_added() {
+        let t = Trees::new();
+        t.write("base/.gitignore", "build/\n")
+            .write("base/build/app", "1")
+            .write("head/build/app", "1");
+        fs::create_dir(t.root("head").join("build/empty")).unwrap();
+        let build = t.root("base").join("build");
+        fs::set_permissions(&build, fs::Permissions::from_mode(0o000)).unwrap();
+        let is_root = fs::read_dir(&build).is_ok();
+        let outcome = t.compare(Options {
+            gitignore: true,
+            ..Options::default()
+        });
+        fs::set_permissions(&build, fs::Permissions::from_mode(0o755)).unwrap();
+        if is_root {
+            return;
+        }
+        assert_eq!(
+            statuses(&outcome),
+            [
+                (".gitignore", Status::Deleted),
+                ("build/app", Status::Unreadable)
+            ]
+        );
+        assert_eq!(outcome.folders[0].status, Status::Unreadable);
+        assert!(!outcome.problems.is_empty());
     }
 
     #[test]
