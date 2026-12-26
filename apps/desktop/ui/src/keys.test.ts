@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionFor, type KeyInfo, opensSettings } from "./keys";
+import { actionFor, fileStep, type KeyInfo, opensSettings } from "./keys";
 
 const k = (key: string, mods: Partial<KeyInfo> = {}): KeyInfo => ({
   key,
@@ -29,6 +29,17 @@ describe("actionFor", () => {
     ["Ctrl+Shift+f", k("f", { ctrlKey: true, shiftKey: true }), undefined],
   ])("%s", (_name, info, action) => {
     expect(actionFor(info)).toBe(action);
+  });
+});
+
+describe("fileStep", () => {
+  it("takes Alt with a page key only", () => {
+    expect(fileStep(k("PageDown", { altKey: true }))).toBe(1);
+    expect(fileStep(k("PageUp", { altKey: true }))).toBe(-1);
+    expect(fileStep(k("PageDown"))).toBeUndefined();
+    expect(fileStep(k("PageDown", { altKey: true, ctrlKey: true }))).toBeUndefined();
+    expect(fileStep(k("PageUp", { altKey: true, shiftKey: true }))).toBeUndefined();
+    expect(fileStep(k("ArrowDown", { altKey: true }))).toBeUndefined();
   });
 });
 

@@ -27,6 +27,14 @@ export function actionFor(e: KeyInfo): Action | undefined {
   return undefined;
 }
 
+/** Alt+PageDown goes to the next changed file of the list and Alt+PageUp to the
+ * previous one: Alt with an arrow does the same for the changes in a file. */
+export function fileStep(e: KeyInfo): 1 | -1 | undefined {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return undefined;
+  if (e.key === "PageDown") return 1;
+  return e.key === "PageUp" ? -1 : undefined;
+}
+
 /** Ctrl+, (Cmd+, on a Mac keyboard) opens the Settings (A-03), as in other
  * desktop apps. */
 export function opensSettings(e: KeyInfo): boolean {

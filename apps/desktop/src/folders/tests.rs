@@ -701,6 +701,231 @@ mod unix {
     }
 }
 
+/// Open a listed file as the page does.
+fn open_file(folder: &FolderComparison, open: &Open, path: &str) -> Result<Comparison, String> {
+    let opens = FileOpens::default();
+    let mine = opens.start();
+    open_file_in(folder, open, &opens, mine, path, || false)
+}
+
+fn compared(t: &Trees, options: Options) -> Arc<FolderComparison> {
+    let folder = t.open();
+    folder.change(|o| *o = options);
+    folder.run(folder.begin(), &|| {});
+    folder
+}
+
+/// #540: a pair opens with its text, also when one side has no file.
+#[test]
+fn a_listed_file_opens_against_the_other_side_or_an_empty_one() {
+    let t = Trees::new();
+    t.write("base/sub/a.txt", "1\n")
+        .write("head/sub/a.txt", "2\n")
+        .write("base/old.txt", "old\n")
+        .write("head/new.txt", "new\n");
+    let folder = compared(&t, Options::default());
+    let open = Open::default();
+    let c = open_file(&folder, &open, "sub/a.txt").unwrap();
+    assert_eq!((c.base.as_str(), c.head.as_str()), ("1\n", "2\n"));
+    assert_eq!((c.hunks.len(), c.notice), (1, None));
+    let path = t.root("head").join("sub").join("a.txt");
+    assert_eq!(c.sides[1].label, path.display().to_string());
+    // The encoding of a file can be selected.
+    assert_eq!(c.sides[1].encoding_override.as_deref(), Some(""));
+
+    let c = open_file(&folder, &open, "old.txt").unwrap();
+    assert_eq!((c.base.as_str(), c.head.as_str()), ("old\n", ""));
+    let path = t.root("head").join("old.txt");
+    assert_eq!(c.sides[1].label, format!("No file: {}", path.display()));
+    assert_eq!(c.sides[1].encoding_override, None);
+    let c = open_file(&folder, &open, "new.txt").unwrap();
+    assert_eq!((c.base.as_str(), c.head.as_str()), ("", "new\n"));
+    // Rust holds what the page shows, and it is not saved as two files.
+    let kept = open.0.lock().unwrap().clone().unwrap();
+    assert_eq!(kept.comparison().unwrap(), c);
+    open_file(&folder, &open, "sub/a.txt").unwrap();
+    assert!(
+        open.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .file_inputs()
+            .is_none()
+    );
+
+    let e = open_file(&folder, &open, "other.txt").unwrap_err();
+    assert_eq!(e, "other.txt is not in the list of the two folders");
+}
+
+#[test]
+fn a_file_opens_with_the_view_options_of_the_folders() {
+    let t = Trees::new();
+    t.write("base/a", "x  y\n").write("head/a", "x y\n");
+    let folder = compared(&t, view(Whitespace::Amount));
+    let c = open_file(&folder, &Open::default(), "a").unwrap();
+    assert_eq!((c.whitespace, c.hunks.len()), ("amount", 0));
+    // Before the first select, the tab says what to do.
+    let c = nothing_of(&folder);
+    assert_eq!(c.whitespace, "amount");
+    assert_eq!(c.notice.as_deref(), Some("Select a file in the list."));
+}
+
+#[test]
+fn a_file_opens_after_a_swap_with_its_sides_swapped() {
+    let t = Trees::new();
+    t.write("base/a", "1").write("head/a", "2");
+    let folder = compared(&t, Options::default());
+    folder.swap();
+    folder.run(folder.begin(), &|| {});
+    let c = open_file(&folder, &Open::default(), "a").unwrap();
+    assert_eq!((c.base.as_str(), c.head.as_str()), ("2", "1"));
+}
+
+/// #540: a binary file is named as one, and its bytes never show as text.
+#[test]
+fn a_binary_file_has_a_notice_and_no_text() {
+    let t = Trees::new();
+    t.write("base/both", "\0 1")
+        .write("head/both", "\0 2")
+        .write("base/same", "\0")
+        .write("head/same", "\0")
+        .write("base/one", "text")
+        .write("head/one", "\0")
+        .write("head/added", "\0");
+    let binary = "This is a binary file, so it has no text to show.";
+    let folder = compared(&t, Options::default());
+    let open = Open::default();
+    for (path, more) in [
+        ("both", " The bytes of the two files are different."),
+        ("same", " The bytes of the two files are equal."),
+        ("one", " The bytes of the two files are different."),
+        ("added", ""),
+    ] {
+        let c = open_file(&folder, &open, path).unwrap();
+        assert_eq!(c.notice, Some(format!("{binary}{more}")), "{path}");
+        assert_eq!((c.base + &c.head, c.hunks.len()), (String::new(), 0));
+        // A later read, for example after a tab switch, shows the same.
+        let mut kept = open.0.lock().unwrap().clone().unwrap();
+        kept.swap();
+        assert!(kept.comparison().unwrap().notice.is_some());
+    }
+}
+
+/// A file in an old encoding, and UTF-16 with its mark, are text.
+#[test]
+fn text_in_another_encoding_is_not_binary() {
+    let t = Trees::new();
+    fs::write(t.root("base").join("latin"), b"caf\xe9\n").unwrap();
+    fs::write(t.root("head").join("latin"), b"caf\xe8\n").unwrap();
+    fs::write(t.root("head").join("wide"), b"\xff\xfea\0\n\0").unwrap();
+    let folder = compared(&t, Options::default());
+    let c = open_file(&folder, &Open::default(), "latin").unwrap();
+    assert_eq!((c.notice, c.sides[0].first_error), (None, Some(3)));
+    let c = open_file(&folder, &Open::default(), "wide").unwrap();
+    assert_eq!((c.notice, c.head.as_str()), (None, "a\n"));
+}
+
+/// The list is older than the select: the file is read again, inside its folder.
+#[test]
+fn a_file_that_went_away_after_the_list_has_a_notice() {
+    let t = Trees::new();
+    t.write("base/a", "1").write("head/a", "2");
+    let folder = compared(&t, Options::default());
+    fs::remove_file(t.root("head").join("a")).unwrap();
+    let c = open_file(&folder, &Open::default(), "a").unwrap();
+    let notice = c.notice.unwrap();
+    assert!(
+        notice.starts_with("This file cannot be shown: "),
+        "{notice}"
+    );
+    assert!(c.base.is_empty());
+}
+
+/// #514: an open that a newer one or a swap replaced stores nothing.
+#[test]
+fn a_replaced_open_stores_nothing() {
+    let t = Trees::new();
+    t.write("base/a", "1").write("head/a", "2");
+    let folder = compared(&t, Options::default());
+    let (open, opens) = (Open::default(), FileOpens::default());
+    let older = opens.start();
+    let newer = opens.start();
+    let e = open_file_in(&folder, &open, &opens, older, "a", || false).unwrap_err();
+    assert_eq!(e, SUPERSEDED);
+    // The swap comes after the open looked the file up.
+    let looks = Cell::new(0);
+    let swapped = || {
+        looks.set(looks.get() + 1);
+        if looks.get() == 2 {
+            folder.swap();
+        }
+        false
+    };
+    let e = open_file_in(&folder, &open, &opens, newer, "a", swapped).unwrap_err();
+    assert_eq!(e, SUPERSEDED);
+    assert!(open.0.lock().unwrap().is_none());
+}
+
+#[cfg(unix)]
+mod opened_on_unix {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_link_shows_where_it_points_and_is_not_followed() {
+        let t = Trees::new();
+        t.write("secret", "secret").write("base/mixed", "text");
+        symlink("one", t.root("base").join("link")).unwrap();
+        symlink("two", t.root("head").join("link")).unwrap();
+        symlink(t.dir.path().join("secret"), t.root("head").join("mixed")).unwrap();
+        let folder = compared(&t, Options::default());
+        let c = open_file(&folder, &Open::default(), "link").unwrap();
+        assert_eq!((c.base.as_str(), c.head.as_str()), ("one", "two"));
+        assert!(c.sides[0].label.starts_with("Symbolic link: "));
+        let c = open_file(&folder, &Open::default(), "mixed").unwrap();
+        assert_eq!(c.base, "text");
+        assert_eq!(c.head, t.dir.path().join("secret").display().to_string());
+        // A file that becomes a link after the list is not followed either.
+        t.write("base/late", "1").write("head/late", "2");
+        let folder = compared(&t, Options::default());
+        let late = t.root("head").join("late");
+        fs::remove_file(&late).unwrap();
+        symlink(t.dir.path().join("secret"), &late).unwrap();
+        let c = open_file(&folder, &Open::default(), "late").unwrap();
+        assert!(c.head.is_empty() && c.notice.is_some());
+    }
+
+    #[test]
+    fn a_pipe_has_the_reason_of_the_list() {
+        let t = Trees::new();
+        let pipe = t.root("base").join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        t.write("head/pipe", "1");
+        let folder = compared(&t, Options::default());
+        let c = open_file(&folder, &Open::default(), "pipe").unwrap();
+        assert_eq!(
+            c.notice.as_deref(),
+            Some("Not compared: it is not a regular file, so it is not read")
+        );
+    }
+
+    #[test]
+    fn a_name_opens_by_its_text_in_the_list() {
+        let t = Trees::new();
+        for (name, text) in [(b"n\xfe".as_slice(), "byte"), (b"n\\xfe", "text")] {
+            fs::write(t.root("head").join(std::ffi::OsStr::from_bytes(name)), text).unwrap();
+        }
+        let folder = compared(&t, Options::default());
+        for (path, text) in [("n\\xfe", "byte"), ("n\\\\xfe", "text")] {
+            let c = open_file(&folder, &Open::default(), path).unwrap();
+            assert_eq!(c.head, text, "{path}");
+        }
+    }
+}
+
 /// The names of the folders that cannot be read follow the same rule as the pairs.
 #[test]
 fn an_unreadable_folder_is_found_in_another_case_only_when_the_case_folds() {

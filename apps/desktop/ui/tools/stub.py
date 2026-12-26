@@ -144,6 +144,12 @@ def make_stub(theme=""):
           base: '/a/old', head: '/a/new', state: { kind: window.__folders, done: 3, total: 7, message: null }, problems: 1, first_problem: 'src/locked.rs: Permission denied',
           gitignore: true, whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false };
       }
+      if (window.__folders && cmd === 'open_folder_file') {
+        const c = JSON.parse(JSON.stringify(data.current_comparison));
+        c.sides = ['old', 'new'].map((side) => ({ label: `/a/${side}/${args.path}`, encoding: 'UTF-8', encoding_override: '', first_error: null }));
+        c.notice = args.path === 'src/locked.rs' ? 'Not compared: Permission denied' : null;
+        return c;
+      }
       if (cmd === 'repository_files') {
         // The listing follows the filters of the page, as Rust does.
         const i = args.input || {};

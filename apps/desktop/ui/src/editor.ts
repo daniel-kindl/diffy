@@ -188,6 +188,7 @@ interface ComparisonView {
   scrollToLine(line: number): void;
   /** Put the cursor on a line without moving the focus or the scroll. */
   setCursor(cursor: Cursor): void;
+  focus(): void;
   dispose(): void;
 }
 
@@ -320,6 +321,7 @@ export function showComparison(
     setCursor: (cursor: Cursor) => {
       current.setCursor(cursor);
     },
+    focus: () => current.focus(),
     dispose: () => current.dispose(),
   };
 }
@@ -530,6 +532,7 @@ function buildEditors(
       editor.focus();
       return "ok";
     },
+    focus: () => active.focus(),
     dispose() {
       intraLeft.clear();
       intraRight.clear();
@@ -559,6 +562,7 @@ interface UnifiedView {
   topLine(): number | null;
   scrollToLine(line: number): void;
   setCursor(cursor: Cursor): void;
+  focus(): void;
   dispose(): void;
 }
 
@@ -654,6 +658,7 @@ export function showUnified(
   const intra = editor.createDecorationsCollection();
   return {
     editor,
+    focus: () => editor.focus(),
     scrollTop: () => editor.getScrollTop(),
     setScrollTop: (top: number) => editor.setScrollTop(top),
     state() {

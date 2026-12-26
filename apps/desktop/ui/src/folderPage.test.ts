@@ -53,6 +53,9 @@ class FixtureElement extends EventTarget {
   append(...items: FixtureElement[]) {
     this.children.push(...items);
   }
+  querySelectorAll() {
+    return this.children.flatMap((li) => li.children).filter((b) => "path" in b.dataset);
+  }
   replaceChildren(...children: FixtureElement[]) {
     this.children = children;
   }
@@ -94,6 +97,8 @@ function element(id: (typeof ids)[number]): FixtureElement {
 }
 
 const listeners = new Map<string, () => void>();
+let keyHandlers: ((e: Event) => void)[] = [];
+let notice: string | null = null;
 
 const DONE = {
   files: [
@@ -134,8 +139,12 @@ async function start(more: readonly string[] = []) {
     matchMedia: () => ({ matches: false, addEventListener: vi.fn() }),
   });
   vi.stubGlobal("Option", FixtureElement);
+  keyHandlers = [];
   vi.stubGlobal("document", {
-    addEventListener: vi.fn(),
+    addEventListener: (type: string, handler: (e: Event) => void) => {
+      if (type === "keydown") keyHandlers.push(handler);
+    },
+    querySelector: () => null,
     getElementById: (id: string) => elements.get(id) ?? null,
     querySelectorAll: () => [],
     createElement: () => new FixtureElement(),
@@ -145,8 +154,26 @@ async function start(more: readonly string[] = []) {
     listeners.set(event, handler);
     return () => undefined;
   });
-  invoke.mockImplementation(async (command: string) => {
+  invoke.mockImplementation(async (command: string, args?: { path?: string }) => {
     switch (command) {
+      case "open_folder_file": {
+        const side = (root: string) => ({
+          label: `${root}/${args?.path ?? ""}`,
+          encoding: "UTF-8",
+          encoding_override: "",
+          first_error: null,
+        });
+        return {
+          base: "a",
+          head: "b",
+          hunks: [],
+          sides: [side("/x/old"), side("/x/new")],
+          whitespace: "trailing",
+          ignore_cr: false,
+          ignore_blank_lines: false,
+          notice,
+        };
+      }
       case "repository_files":
         return repository;
       case "folder_files":
@@ -173,9 +200,46 @@ async function start(more: readonly string[] = []) {
 afterEach(() => {
   folder = DONE;
   repository = null;
+  notice = null;
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
+
+/** The row of a file. Each list draws new ones. */
+function fileRow(path: string): FixtureElement {
+  const found = element("files")
+    .children.flatMap((li) => li.children)
+    .find((b) => b.dataset["path"] === path);
+  if (!found) throw Error(`no row for ${path}`);
+  return found;
+}
+
+/** The files whose rows are marked as open. */
+const current = () =>
+  element("files")
+    .children.flatMap((li) => li.children)
+    .filter((b) => b.attributes["aria-current"] === "true")
+    .map((b) => b.dataset["path"]);
+
+function press(key: string): void {
+  const event = Object.assign(new Event("keydown", { cancelable: true }), {
+    key,
+    altKey: true,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+  });
+  for (const handler of keyHandlers) handler(event);
+}
+
+/** Do something that opens a file, and wait until the page shows it. */
+async function opensFrom(action: () => void, path: string): Promise<void> {
+  await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+  invoke.mockClear();
+  action();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("open_folder_file", { path }));
+  await vi.waitFor(() => expect(element("status").textContent).toContain(path));
+}
 
 const rows = () => element("files").children.map((li) => li.text);
 
@@ -267,16 +331,122 @@ describe("a comparison of two folders", () => {
   it("lets the keyboard reach each file and hear its note", async () => {
     await start();
     await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
-    const row = element("files")
-      .children.flatMap((li) => li.children)
-      .find((b) => b.dataset["path"] === "src/c.rs");
-    // Only the rows near the view are drawn, so Tab passes through each file.
-    // It opens nothing yet.
+    const row = fileRow("src/c.rs");
     expect(row).toMatchObject({ type: "button", disabled: false });
-    expect(row?.attributes).toMatchObject({
-      "aria-disabled": "true",
-      "aria-description": "The bytes differ.",
+    expect(row.attributes["aria-disabled"]).toBeUndefined();
+    expect(row.attributes["aria-description"]).toBe("The bytes differ.");
+  });
+
+  it("opens a file, marks its row and keeps the review off", async () => {
+    await start(["mark-reviewed", "f-add"]);
+    await opensFrom(() => fileRow("src/b.rs").click(), "src/b.rs");
+    expect(element("status").textContent).toBe("/x/old/src/b.rs (UTF-8) ↔ /x/new/src/b.rs (UTF-8)");
+    expect(current()).toEqual(["src/b.rs"]);
+    await vi.waitFor(() => expect(element("swap").disabled).toBe(false));
+    expect(elements.get("mark-reviewed")?.disabled).toBe(true);
+    expect(elements.get("f-add")?.disabled).toBe(true);
+  });
+
+  it("shows a notice in place of a binary file, and the text of the next file", async () => {
+    await start(["notice", "notice-text", "app"]);
+    notice = "This is a binary file.";
+    await opensFrom(() => fileRow("src/a.rs").click(), "src/a.rs");
+    expect(elements.get("notice")?.hidden).toBe(false);
+    expect(elements.get("notice-text")?.textContent).toBe("This is a binary file.");
+    expect(elements.get("app")?.hidden).toBe(true);
+    expect(element("status").textContent).toBe("/x/old/src/a.rs ↔ /x/new/src/a.rs");
+    notice = null;
+    await opensFrom(() => fileRow("src/b.rs").click(), "src/b.rs");
+    expect(elements.get("notice")?.hidden).toBe(true);
+    expect(elements.get("app")?.hidden).toBe(false);
+  });
+
+  it("steps through the files with a difference in the order of the tree", async () => {
+    folder = {
+      ...DONE,
+      files: ["a.txt", "src/a.rs", "src/b.rs", "src/c.rs", "z.txt"].map((path) => ({
+        path,
+        status: path === "src/b.rs" ? "identical" : "modified",
+        generated: false,
+        reviewed: false,
+      })),
+    };
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    // The folders come first in the tree. The step goes into a closed one too.
+    element("files")
+      .children.flatMap((li) => li.children)
+      .find((b) => b.dataset["folder"] === "src")
+      ?.click();
+    expect(rows().join()).not.toContain("a.rs");
+    await opensFrom(() => press("PageDown"), "src/a.rs");
+    expect(current()).toEqual(["src/a.rs"]);
+    await opensFrom(() => press("PageDown"), "src/c.rs");
+    await opensFrom(() => press("PageDown"), "a.txt");
+    await opensFrom(() => press("PageUp"), "src/c.rs");
+    await opensFrom(() => press("PageDown"), "a.txt");
+    await opensFrom(() => press("PageDown"), "z.txt");
+    invoke.mockClear();
+    press("PageDown");
+    expect(element("status").textContent).toBe("The list has no next changed file.");
+    expect(invoke).not.toHaveBeenCalledWith("open_folder_file", expect.anything());
+  });
+
+  it("goes on from the file that is still opening", async () => {
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    let finish: (() => void) | undefined;
+    invoke.mockImplementation((command: string, args?: { path?: string }) =>
+      command === "open_folder_file" && args?.path === "src/a.rs"
+        ? new Promise((resolve) => (finish = () => resolve(answer(command, args))))
+        : answer(command, args),
+    );
+    press("PageDown");
+    await opensFrom(() => press("PageDown"), "src/b.rs");
+    await vi.waitFor(() => expect(current()).toEqual(["src/b.rs"]));
+    // The slow answer comes last and changes nothing.
+    finish?.();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(current()).toEqual(["src/b.rs"]);
+    expect(element("status").textContent).toContain("b.rs");
+  });
+
+  it("goes on from a file that did not open", async () => {
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    invoke.mockImplementation(async (command: string, args?: { path?: string }) => {
+      if (command === "open_folder_file" && args?.path === "src/a.rs") throw Error("too large");
+      return answer(command, args);
     });
+    press("PageDown");
+    await vi.waitFor(() => expect(element("status").textContent).toContain("too large"));
+    await opensFrom(() => press("PageDown"), "src/b.rs");
+  });
+
+  it("reads the open file again after the folders are compared again", async () => {
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    await opensFrom(() => fileRow("src/b.rs").click(), "src/b.rs");
+    invoke.mockClear();
+    folder = { ...DONE, files: [], state: { ...DONE.state, kind: "listing" } };
+    element("folder-again").click();
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(element("folder-stop").hidden).toBe(false));
+    expect(invoke).not.toHaveBeenCalledWith("open_folder_file", expect.anything());
+    folder = DONE;
+    await opensFrom(() => listeners.get("diffy-folder-changed")?.(), "src/b.rs");
+  });
+
+  it("does not save a file of two folders as two files", async () => {
+    await start(["save-session", "session-status"]);
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    await opensFrom(() => fileRow("src/b.rs").click(), "src/b.rs");
+    await vi.waitFor(() => expect(elements.get("save-session")?.disabled).toBe(false));
+    elements.get("save-session")?.click();
+    expect(elements.get("session-status")?.textContent).toContain("two folders cannot be saved");
+    expect(invoke).not.toHaveBeenCalledWith("save_session", expect.anything());
   });
 
   it("gives a file no note that comes from JavaScript", async () => {

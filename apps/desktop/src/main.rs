@@ -384,6 +384,7 @@ fn run_app(launch: cli::Launch) {
             files::open_files,
             files::open_folders,
             folders::folder_files,
+            folders::open_folder_file,
             folders::set_folder_gitignore,
             folders::stop_folder_comparison,
             folders::compare_folders_again,
