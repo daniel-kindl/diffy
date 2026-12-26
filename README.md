@@ -183,7 +183,7 @@ For a side, you can select a legacy encoding in **Options**. A byte order mark s
 | Alt+Page Down | Next changed file |
 | Alt+Page Up | Previous changed file |
 
-The file keys follow the order of the file list and stop at its ends. They pass over the identical files of two folders and the ones that a filter hides.
+The file keys follow the order of the file list and stop at its ends. They pass over the files of two folders that are identical or equal, and the ones that a filter hides.
 
 Tab always moves the focus, so there is no keyboard trap.
 

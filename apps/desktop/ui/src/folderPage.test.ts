@@ -392,6 +392,65 @@ describe("a comparison of two folders", () => {
     expect(invoke).not.toHaveBeenCalledWith("open_folder_file", expect.anything());
   });
 
+  it("never turns off the row that has the focus while a file opens", async () => {
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    const row = fileRow("src/a.rs");
+    // The page finds the rows by this selector to turn them off.
+    (document as unknown as { querySelectorAll: unknown }).querySelectorAll = (s: string) =>
+      s === "#files button[data-path]" ? [row] : [];
+    const seen: boolean[] = [];
+    Object.defineProperty(row, "disabled", { get: () => false, set: (v: boolean) => seen.push(v) });
+    await opensFrom(() => press("PageDown"), "src/a.rs");
+    expect(seen.length).toBeGreaterThan(0);
+    // A browser takes the focus away from a button that is off.
+    expect(seen).not.toContain(true);
+  });
+
+  it("scrolls to a file in a folder that was closed", async () => {
+    const paths = Array.from({ length: 200 }, (_, i) => `src/f${String(i).padStart(3, "0")}`);
+    folder = {
+      ...DONE,
+      folders: [],
+      files: [...paths, "z.txt"].map((path) => ({
+        path,
+        status: path === "src/f199" || path === "z.txt" ? "modified" : "identical",
+        generated: false,
+        reviewed: false,
+      })),
+    };
+    const ROW = 20;
+    vi.spyOn(FixtureElement.prototype, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      height: ROW,
+    });
+    await start();
+    const list = element("files");
+    const pane = element("explorer");
+    pane.clientHeight = 200;
+    let scroll = 0;
+    // As a browser, the pane does not scroll past what the list holds now.
+    Object.defineProperty(pane, "scrollTop", {
+      get: () => scroll,
+      set: (to: number) => {
+        const padding = parseFloat(list.style["paddingTop"] ?? "0");
+        const below = parseFloat(list.style["paddingBottom"] ?? "0");
+        const height = padding + below + list.children.length * ROW;
+        scroll = Math.max(0, Math.min(to, height - pane.clientHeight));
+      },
+    });
+    list.getBoundingClientRect = () => ({ top: -scroll, height: 0 });
+    await vi.waitFor(() => expect(list.children.length).toBeGreaterThan(0));
+    list.children
+      .flatMap((li) => li.children)
+      .find((b) => b.dataset["folder"] === "src")
+      ?.click();
+    expect(list.children.length).toBe(2);
+    await opensFrom(() => press("PageDown"), "src/f199");
+    expect(current()).toEqual(["src/f199"]);
+    expect(scroll).toBeGreaterThan(3000);
+  });
+
   it("goes on from the file that is still opening", async () => {
     await start();
     await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));

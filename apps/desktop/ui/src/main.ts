@@ -664,9 +664,11 @@ function openFile(path: string): void {
   fileOpenPath = path;
   fileOpenReplaced = fileOpen !== 0;
   selectFile(undefined);
-  if (fileOpen === 0) beginComparisonChange();
+  // The token comes first: a row that goes off, also for a moment, loses the focus.
+  const running = fileOpen !== 0;
   fileOpen = token;
-  updateComparisonControls();
+  if (running) updateComparisonControls();
+  else beginComparisonChange();
   let failed: unknown;
   let hasFailed = false;
   invoke<Comparison | null>(folders ? "open_folder_file" : "open_repository_file", { path })
@@ -1104,8 +1106,12 @@ function revealFile(path: string): void {
   for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
     opened = closedFolders.delete(path.slice(0, at)) || opened;
   }
-  if (opened) listRows = treeRows(listTree, closedFolders);
   const focused = focusedEntry() ? ({ attribute: "path", value: path } as const) : undefined;
+  if (opened) {
+    // The pane cannot scroll to rows that the list does not hold yet.
+    listRows = treeRows(listTree, closedFolders);
+    drawRows(undefined, false);
+  }
   const index = listRows.findIndex((r) => r.kind === "file" && r.item.path === path);
   const top = index * rowHeight + list.getBoundingClientRect().top;
   const pane = explorer.getBoundingClientRect().top;
