@@ -163,9 +163,24 @@ fn a_file_that_the_view_options_make_equal_is_not_identical() {
 #[test]
 fn the_list_and_the_view_agree_on_what_is_equal() {
     let texts = [
-        "a\n\n", "\na\n", "a\n", "a", "a\r\n", " a\n\n\n", "x\n\ny\n", "\nx\ny\n",
+        "a\n\n",
+        "\na\n",
+        "a\n",
+        "a",
+        "a\r\n",
+        " a\n\n\n",
+        "x\n\ny\n",
+        "\nx\ny\n",
+        "a\n\u{a0}\n",
+        "a\n\u{a0}",
+        "a\n ",
     ];
-    for whitespace in [Whitespace::Exact, Whitespace::Amount, Whitespace::All] {
+    for whitespace in [
+        Whitespace::Exact,
+        Whitespace::Trailing,
+        Whitespace::Amount,
+        Whitespace::All,
+    ] {
         for flags in 0..4 {
             let view = ViewOptions {
                 whitespace,
@@ -519,6 +534,40 @@ mod unix {
     }
 
     #[test]
+    fn an_empty_folder_below_one_that_cannot_be_read_is_not_called_added() {
+        let t = Trees::new();
+        fs::create_dir(t.root("base").join("locked")).unwrap();
+        fs::create_dir_all(t.root("head").join("locked/sub/deep")).unwrap();
+        let locked = t.root("base").join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let is_root = fs::read_dir(&locked).is_ok();
+        let outcome = t.compare(Options::default());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        if is_root {
+            return;
+        }
+        assert_eq!(
+            outcome.folders,
+            [EmptyFolder {
+                path: "locked/sub/deep".into(),
+                status: Status::Unreadable
+            }]
+        );
+    }
+
+    #[test]
+    fn a_name_that_looks_like_an_escape_is_not_the_name_with_that_byte() {
+        let t = Trees::new();
+        fs::write(t.root("base").join("n\\xfe"), "").unwrap();
+        fs::write(
+            t.root("base").join(std::ffi::OsStr::from_bytes(b"n\xfe")),
+            "",
+        )
+        .unwrap();
+        assert_eq!(t.compare(Options::default()).files.len(), 2);
+    }
+
+    #[test]
     fn names_that_are_not_unicode_stay_apart() {
         let t = Trees::new();
         for (byte, text) in [(0xfe, "1"), (0xff, "2")] {
@@ -531,6 +580,21 @@ mod unix {
             statuses(&t.compare(Options::default())),
             [("n\\xfe", Status::Identical), ("n\\xff", Status::Modified)]
         );
+    }
+}
+
+/// The names of the folders that cannot be read follow the same rule as the pairs.
+#[test]
+fn an_unreadable_folder_is_found_in_another_case_only_when_the_case_folds() {
+    let unreadable = HashSet::from(["Locked/Žluť".to_owned()]);
+    for (path, exact, folded) in [
+        ("Locked/Žluť/a/f", true, true),
+        ("locked/ŽLUŤ/f", false, true),
+        ("Locked/Žluť", true, true),
+        ("Locked/f", false, false),
+    ] {
+        assert_eq!(is_unreadable(path, &unreadable, false), exact, "{path}");
+        assert_eq!(is_unreadable(path, &unreadable, true), folded, "{path}");
     }
 }
 

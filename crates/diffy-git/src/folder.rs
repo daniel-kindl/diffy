@@ -5,6 +5,7 @@
 //! 13). Only a link that is the folder itself is resolved, once, by the caller
 //! or by the start of the scan.
 
+use std::fs::File;
 use std::io::{Error, Read};
 use std::path::{Component, Path, PathBuf};
 
@@ -148,37 +149,150 @@ pub fn probe(root: &Path, rel: &Path) -> std::io::Result<Option<Kind>> {
     Ok(Some(kind))
 }
 
-/// The path of a regular file in the folder. Anything else is an error, so a
-/// pipe is not opened and a link is not followed.
-fn file_inside(root: &Path, rel: &Path) -> std::io::Result<PathBuf> {
+/// Open a regular file in the folder. Anything else is an error: a link is not
+/// followed, and an open of a pipe does not wait.
+fn open_inside(root: &Path, rel: &Path) -> std::io::Result<File> {
+    let refuse = |why: &str| Error::other(format!("{} {why}", rel.display()));
     match probe(root, rel)? {
-        Some(Kind::File) => Ok(root.join(rel)),
-        Some(_) => Err(Error::other(format!(
-            "{} is not a regular file",
-            rel.display()
-        ))),
-        None => Err(Error::new(
-            std::io::ErrorKind::NotFound,
-            format!("{} is not in the folder", rel.display()),
-        )),
+        Some(Kind::File) => {}
+        Some(_) => return Err(refuse("is not a regular file")),
+        None => {
+            return Err(Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("{} is not in the folder", rel.display()),
+            ));
+        }
+    }
+    // Another program can replace the path after that look. So the open itself
+    // refuses a link, and the look at the open file is the one that counts.
+    let file = system::open(root, rel)?;
+    if !file.metadata()?.is_file() {
+        return Err(refuse("is not a regular file"));
+    }
+    Ok(file)
+}
+
+/// Where a link in the folder points to. The link itself is not followed.
+pub fn link_target(root: &Path, rel: &Path) -> std::io::Result<PathBuf> {
+    match probe(root, rel)? {
+        Some(Kind::Link) => system::read_link(root, rel),
+        _ => Err(Error::other(format!("{} is not a link", rel.display()))),
     }
 }
 
-/// The bytes of a regular file in the folder, as one consistent snapshot. A file
-/// of more than `limit` bytes is an error.
-pub fn read_inside(root: &Path, rel: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
-    let path = file_inside(root, rel)?;
-    if std::fs::metadata(&path)?.len() > limit {
-        return Err(Error::other(format!(
-            "{} is larger than {limit} bytes",
-            rel.display()
-        )));
+#[cfg(unix)]
+mod system {
+    use rustix::fs::{Mode, OFlags, open as open_path, openat, readlinkat};
+    use std::fs::File;
+    use std::io::{Error, Result};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::{Path, PathBuf};
+
+    /// The folder that holds `rel`. Each step starts at the folder that is open,
+    /// so a folder that becomes a link in between leads nowhere.
+    fn parent(root: &Path, rel: &Path) -> Result<OwnedFd> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let mut folder = open_path(root, flags, Mode::empty())?;
+        for part in rel.parent().into_iter().flat_map(Path::components) {
+            folder = openat(
+                &folder,
+                part.as_os_str(),
+                flags | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )?;
+        }
+        Ok(folder)
     }
-    crate::read_stable(&path)
+
+    fn name(rel: &Path) -> Result<&std::ffi::OsStr> {
+        rel.file_name()
+            .ok_or_else(|| Error::other("the path has no name"))
+    }
+
+    pub fn open(root: &Path, rel: &Path) -> Result<File> {
+        // NONBLOCK: a pipe that took the place of the file must not hold the open.
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let file = openat(parent(root, rel)?, name(rel)?, flags, Mode::empty())?;
+        Ok(file.into())
+    }
+
+    pub fn read_link(root: &Path, rel: &Path) -> Result<PathBuf> {
+        let target = readlinkat(parent(root, rel)?, name(rel)?, Vec::new())?;
+        Ok(std::ffi::OsString::from_vec(target.into_bytes()).into())
+    }
+}
+
+/// Windows has no safe call that opens a name below an open folder. The file is
+/// opened as it is when it became a link, so the check of the open file refuses
+/// it. A folder above it that another program replaces between the look and the
+/// open is not seen.
+#[cfg(windows)]
+mod system {
+    use std::fs::File;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::{Path, PathBuf};
+
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    pub fn open(root: &Path, rel: &Path) -> std::io::Result<File> {
+        File::options()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(root.join(rel))
+    }
+
+    pub fn read_link(root: &Path, rel: &Path) -> std::io::Result<PathBuf> {
+        std::fs::read_link(root.join(rel))
+    }
+}
+
+/// What a write to an open file changes, as in `crate::stamp`.
+fn stamp(file: &File) -> std::io::Result<(u64, Option<std::time::SystemTime>)> {
+    let m = file.metadata()?;
+    Ok((m.len(), m.modified().ok()))
+}
+
+/// Give a program that writes the file a moment before the next attempt.
+fn pause_before(attempt: u32) {
+    if attempt > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn kept_changing(rel: &Path) -> Error {
+    Error::other(format!("{} changed while it was read", rel.display()))
+}
+
+/// The bytes of a regular file in the folder, as one consistent snapshot in the
+/// sense of `read_stable`. A file of more than `limit` bytes is an error, and no
+/// more than that is ever read, also when the file grows.
+pub fn read_inside(root: &Path, rel: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    for attempt in 0..crate::STABLE_READ_ATTEMPTS {
+        pause_before(attempt);
+        let mut file = open_inside(root, rel)?;
+        let before = stamp(&file)?;
+        let mut bytes = Vec::new();
+        if before.0 <= limit {
+            file.by_ref().take(limit + 1).read_to_end(&mut bytes)?;
+        }
+        if before.0 > limit || bytes.len() as u64 > limit {
+            return Err(Error::other(format!(
+                "{} is larger than {limit} bytes",
+                rel.display()
+            )));
+        }
+        // A file that reports the size 0 can still have bytes (`/proc`).
+        let whole = before.0 == 0 || bytes.len() as u64 == before.0;
+        if whole && before == stamp(&file)? {
+            return Ok(bytes);
+        }
+    }
+    Err(kept_changing(rel))
 }
 
 /// Fill the buffer as far as the file goes.
-fn fill(file: &mut std::fs::File, buffer: &mut [u8]) -> std::io::Result<usize> {
+fn fill(file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0;
     while filled < buffer.len() {
         match file.read(&mut buffer[filled..])? {
@@ -202,20 +316,14 @@ pub fn same_content(
     const BLOCK: usize = 128 * 1024;
     let mut buffers = (vec![0; BLOCK], vec![0; BLOCK]);
     for attempt in 0..crate::STABLE_READ_ATTEMPTS {
-        if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let paths = (
-            file_inside(left_root, left)?,
-            file_inside(right_root, right)?,
+        pause_before(attempt);
+        let mut files = (
+            open_inside(left_root, left)?,
+            open_inside(right_root, right)?,
         );
-        let before = (crate::stamp(&paths.0)?, crate::stamp(&paths.1)?);
-        let same = if before.0.0 == before.1.0 {
-            let mut files = (
-                std::fs::File::open(&paths.0)?,
-                std::fs::File::open(&paths.1)?,
-            );
-            loop {
+        let before = (stamp(&files.0)?, stamp(&files.1)?);
+        let same = before.0.0 == before.1.0
+            && loop {
                 if !keep_going() {
                     return Ok(None);
                 }
@@ -229,16 +337,54 @@ pub fn same_content(
                 if read.0 < BLOCK {
                     break true;
                 }
-            }
-        } else {
-            false
-        };
-        if before == (crate::stamp(&paths.0)?, crate::stamp(&paths.1)?) {
+            };
+        if before == (stamp(&files.0)?, stamp(&files.1)?) {
             return Ok(Some(same));
         }
     }
-    Err(Error::other(format!(
-        "{} changed while it was read",
-        left.display()
-    )))
+    Err(kept_changing(left))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// What another program can put in place after `probe` looked: the open alone
+    /// must refuse it.
+    #[test]
+    fn the_open_itself_refuses_a_link_and_does_not_wait_for_a_pipe() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("root");
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::fs::create_dir(d.path().join("outside")).unwrap();
+        std::fs::write(d.path().join("outside/secret"), "secret").unwrap();
+        std::fs::write(root.join("real/file"), "inside").unwrap();
+        symlink(d.path().join("outside"), root.join("folder")).unwrap();
+        symlink(d.path().join("outside/secret"), root.join("link")).unwrap();
+        symlink("x", d.path().join("outside/pointer")).unwrap();
+        assert!(system::open(&root, Path::new("real/file")).is_ok());
+        assert!(system::open(&root, Path::new("folder/secret")).is_err());
+        assert!(system::open(&root, Path::new("link")).is_err());
+        assert!(system::read_link(&root, Path::new("folder/pointer")).is_err());
+        assert_eq!(
+            system::read_link(&root, Path::new("link")).unwrap(),
+            d.path().join("outside/secret")
+        );
+        let made = std::process::Command::new("mkfifo")
+            .arg(root.join("pipe"))
+            .status();
+        assert!(made.unwrap().success());
+        let pipe = system::open(&root, Path::new("pipe")).unwrap();
+        assert!(!pipe.metadata().unwrap().is_file());
+    }
+
+    /// `/proc/self/status` reports the size 0 and has more bytes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_read_stops_at_the_limit_also_when_the_size_says_less() {
+        let read = |limit| read_inside(Path::new("/proc/self"), Path::new("status"), limit);
+        assert!(read(10).unwrap_err().to_string().contains("larger than 10"));
+        assert!(read(100_000).unwrap().len() > 10);
+    }
 }

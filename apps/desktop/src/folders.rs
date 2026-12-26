@@ -200,7 +200,8 @@ struct SideFile {
 }
 
 /// The path as text, with `/` between its parts on each system. Bytes that are
-/// not Unicode show as escapes, so two such names do not become the same text.
+/// not Unicode show as escapes, and a backslash in a name of Unix as two, so two
+/// names never become the same text.
 fn path_text(path: &Path) -> String {
     let parts: Vec<String> = path
         .components()
@@ -214,7 +215,7 @@ fn name_text(name: &std::ffi::OsStr) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut text = String::new();
     for chunk in name.as_bytes().utf8_chunks() {
-        text.push_str(chunk.valid());
+        text.push_str(&chunk.valid().replace('\\', "\\\\"));
         for byte in chunk.invalid() {
             text.push_str(&format!("\\x{byte:02x}"));
         }
@@ -304,16 +305,29 @@ fn find_ignored(pairs: &mut [Pair<SideFile>], base: &Path, head: &Path) {
     }
 }
 
-/// Is a folder above `path` in `unreadable`?
-fn is_below_unreadable(path: &str, unreadable: &HashSet<String>) -> bool {
+/// Is `path`, or a folder above it, in `unreadable`? With `fold_case` a name in
+/// another case is the same folder, as in `pair`.
+fn is_unreadable(path: &str, unreadable: &HashSet<String>, fold_case: bool) -> bool {
+    let known = |path: &str| {
+        unreadable.contains(path)
+            || fold_case && {
+                let path = path.to_lowercase();
+                unreadable.iter().any(|u| u.to_lowercase() == path)
+            }
+    };
+    if unreadable.is_empty() {
+        return false;
+    }
     let mut rest = path;
-    while let Some((parent, _)) = rest.rsplit_once('/') {
-        if unreadable.contains(parent) {
+    loop {
+        if known(rest) {
             return true;
         }
-        rest = parent;
+        match rest.rsplit_once('/') {
+            Some((parent, _)) => rest = parent,
+            None => return false,
+        }
     }
-    false
 }
 
 /// Compare what both sides have at one path. `None` means that it was stopped.
@@ -349,8 +363,8 @@ fn compare_pair(
         }
         // A link is compared by where it points, as Git does, and never followed.
         (Kind::Link, Kind::Link) => {
-            let same = std::fs::read_link(base.join(&left.path))?
-                == std::fs::read_link(head.join(&right.path))?;
+            let same =
+                folder::link_target(base, &left.path)? == folder::link_target(head, &right.path)?;
             Ok(Some(if same {
                 (Status::Identical, None)
             } else {
@@ -441,7 +455,7 @@ fn compare_folders(
             // A folder that cannot be read may have the file: do not call it
             // added or deleted.
             let missing = &unreadable[usize::from(p.base.is_some())];
-            if is_below_unreadable(&p.path, missing) {
+            if is_unreadable(&p.path, missing, fold_case) {
                 status = Some(Status::Unreadable);
                 note = Some("The folder on the other side cannot be read.".to_owned());
             }
@@ -459,7 +473,10 @@ fn compare_folders(
     outcome.folders = empty_folders(&files, &folders);
     for f in &mut outcome.folders {
         // Nothing is known about what a folder that cannot be read holds.
-        if unreadable.iter().any(|side| side.contains(&f.path)) {
+        if unreadable
+            .iter()
+            .any(|side| is_unreadable(&f.path, side, fold_case))
+        {
             f.status = Status::Unreadable;
         }
     }

@@ -112,13 +112,16 @@ fn normalized(text: &str, profile: &Profile) -> String {
         .collect()
 }
 
+/// The key of a last line that has no line end and only ignored whitespace.
+const ONLY_IGNORED: &str = "\u{1}";
+
 fn normalized_line(line: &str, profile: &Profile) -> String {
     let key = profile.view_key(line);
     match (line.ends_with('\n'), key.is_empty()) {
         (true, _) => key + "\n",
         // A last line without a line end and with only ignored whitespace is
         // still a line: an empty key would drop it.
-        (false, true) => "\u{1}".to_owned(),
+        (false, true) => ONLY_IGNORED.to_owned(),
         (false, false) => key,
     }
 }
@@ -140,6 +143,10 @@ pub(crate) fn equal_in_view(base: &[u8], head: &[u8], options: ViewOptions) -> b
     {
         return false;
     }
+    // The view refuses a longer text, so nothing can be said about it.
+    if base.text.len().max(head.text.len()) > MAX_SIDE_BYTES {
+        return false;
+    }
     if base.text == head.text {
         return true;
     }
@@ -148,11 +155,18 @@ pub(crate) fn equal_in_view(base: &[u8], head: &[u8], options: ViewOptions) -> b
         ignore_cr_at_eol: options.ignore_cr,
         ..Profile::default()
     };
-    // A cheap look first: most changed files differ here, and need no diff.
+    // A cheap look first: most changed files differ here, and need no diff. It
+    // drops every line that can be blank in the view, so it never says "differs"
+    // for two files that the view shows as equal.
+    let can_be_blank = |line: &str, key: &str| {
+        options.ignore_blank_lines
+            && (is_blank(line) || key.trim().is_empty() || key == ONLY_IGNORED)
+    };
     let keys = |text: &'_ str| -> Vec<String> {
         text.split_inclusive('\n')
-            .filter(|line| !(options.ignore_blank_lines && is_blank(line)))
-            .map(|line| normalized_line(line, &profile))
+            .map(|line| (line, normalized_line(line, &profile)))
+            .filter(|(line, key)| !can_be_blank(line, key))
+            .map(|(_, key)| key)
             .collect()
     };
     if keys(&base.text) != keys(&head.text) {

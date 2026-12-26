@@ -259,3 +259,24 @@ mod unix {
         );
     }
 }
+
+/// Windows: a junction is a link, although it is no symbolic link.
+#[cfg(windows)]
+#[test]
+fn a_junction_is_a_link_and_is_never_followed() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "outside/secret", b"secret");
+    std::fs::create_dir(d.path().join("root")).unwrap();
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(d.path().join("root").join("junction"))
+        .arg(d.path().join("outside"))
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let root = d.path().join("root");
+    assert_eq!(names(&root, false), [("junction".to_owned(), Kind::Link)]);
+    let secret = Path::new("junction").join("secret");
+    assert_eq!(probe(&root, &secret).unwrap(), None);
+    assert!(read_inside(&root, &secret, 100).is_err());
+}
