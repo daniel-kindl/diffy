@@ -67,7 +67,7 @@ Tabs are not saved with a session. The selected file of a tab is not remembered 
 
 - **Added**, **Deleted** or **Modified**. A binary file is compared by its bytes.
 - **Identical**: the bytes are equal.
-- **Equal, bytes differ**: the bytes differ, but the diff view shows no difference: only the encoding differs, or the whitespace, CR and blank line options hide the rest. A change of these options compares the folders again.
+- **Equal, bytes differ**: the bytes differ, but the diff view shows no difference: only the encoding differs, or the whitespace, CR and blank line options hide the rest. A pair of more than 8 MiB that differs only in blank lines shows as modified. A change of these options compares the folders again.
 - **Renamed**: only upper and lower case in the path changed. Windows only: other systems show such a pair as deleted and added.
 - **Not compared**: Diffy cannot read the file or its folder, or it is not a regular file, such as a pipe.
 

@@ -568,6 +568,36 @@ mod unix {
     }
 
     #[test]
+    fn a_chosen_folder_that_becomes_a_link_is_not_compared() {
+        let t = Trees::new();
+        t.write("other/secret", "1");
+        let folder = t.open();
+        fs::remove_dir(t.root("head")).unwrap();
+        symlink(t.dir.path().join("other"), t.dir.path().join("head")).unwrap();
+        folder.run(folder.begin(), &|| {});
+        let dto = listing_of(&folder, &all()).unwrap();
+        assert_eq!((dto.state.kind, dto.listing.total), ("failed", 0));
+    }
+
+    /// A folder name can have the character that a key would use between two paths.
+    #[test]
+    fn two_pairs_of_folders_never_share_a_tab() {
+        let t = Trees::new();
+        fs::create_dir(t.dir.path().join("a")).unwrap();
+        let top = t.dir.path().canonicalize().unwrap();
+        // "<top>/a|<top>/b" is a path too.
+        let odd = PathBuf::from(format!("{0}/a|{0}/b", top.display()));
+        fs::create_dir_all(&odd).unwrap();
+        let pair = |l: &Path, r: &Path| FolderComparison::new(l, r).unwrap();
+        let tabs = Tabs::default();
+        let open = |f| tabs.open_folder_in_tab(&Mutex::new(None), &Open::default(), f);
+        assert_eq!(open(pair(&odd, &top)), Ok(true));
+        let other = PathBuf::from(format!("{0}/b|{0}", top.display()));
+        fs::create_dir_all(&other).unwrap();
+        assert_eq!(open(pair(&top.join("a"), &other)), Ok(true));
+    }
+
+    #[test]
     fn names_that_are_not_unicode_stay_apart() {
         let t = Trees::new();
         for (byte, text) in [(0xfe, "1"), (0xff, "2")] {

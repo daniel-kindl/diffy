@@ -131,6 +131,10 @@ fn is_blank(line: &str) -> bool {
         .is_empty()
 }
 
+/// The largest text whose blank lines are compared for a list of files. That
+/// needs a whole diff, and a list has many files. A larger pair stays modified.
+const MAX_BLANK_LINE_DIFF: usize = 8 * 1024 * 1024;
+
 /// Does the view show two files with no difference? It decodes them and asks the
 /// view itself when that is needed, so a list of files and the diff agree. A file
 /// that is not valid text, or that has a NUL, is never equal: the view is about
@@ -158,18 +162,32 @@ pub(crate) fn equal_in_view(base: &[u8], head: &[u8], options: ViewOptions) -> b
     // A cheap look first: most changed files differ here, and need no diff. It
     // drops every line that can be blank in the view, so it never says "differs"
     // for two files that the view shows as equal.
-    let can_be_blank = |line: &str, key: &str| {
-        options.ignore_blank_lines
-            && (is_blank(line) || key.trim().is_empty() || key == ONLY_IGNORED)
+    let can_be_blank = |blank: bool, key: &str| {
+        options.ignore_blank_lines && (blank || key.trim().is_empty() || key == ONLY_IGNORED)
     };
-    let keys = |text: &'_ str| -> Vec<String> {
+    // The lines are compared one by one: a list of them can take far more memory
+    // than the text.
+    let lines = |text: &'_ str| {
         text.split_inclusive('\n')
-            .map(|line| (line, normalized_line(line, &profile)))
-            .filter(|(line, key)| !can_be_blank(line, key))
-            .map(|(_, key)| key)
-            .collect()
+            .map(|line| (is_blank(line), normalized_line(line, &profile)))
     };
-    if keys(&base.text) != keys(&head.text) {
+    let keys = |text| {
+        lines(text)
+            .filter(|(blank, key)| !can_be_blank(*blank, key))
+            .map(|(_, key)| key)
+    };
+    if !keys(&base.text).eq(keys(&head.text)) {
+        return false;
+    }
+    let same_lines = lines(&base.text)
+        .map(|(_, key)| key)
+        .eq(lines(&head.text).map(|(_, key)| key));
+    if same_lines || !options.ignore_blank_lines {
+        return same_lines;
+    }
+    // Only blank lines differ. Where the diff puts them decides whether the view
+    // hides them all.
+    if base.text.len().max(head.text.len()) > MAX_BLANK_LINE_DIFF {
         return false;
     }
     let input = CompareInput {

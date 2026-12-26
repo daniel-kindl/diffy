@@ -2,12 +2,16 @@
 //!
 //! Nothing here writes. A symbolic link is an entry of its own: it is never
 //! followed, so no read leaves the folder that the person chose (spec section
-//! 13). Only a link that is the folder itself is resolved, once, by the caller
-//! or by the start of the scan.
+//! 13). Only a link in the path of the folder itself is resolved, once, by the
+//! start of the scan. The functions that read take that resolved path, and refuse
+//! a link in it: another program put it there later.
 
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::fs::File;
 use std::io::{Error, Read};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -42,6 +46,8 @@ pub struct Entry {
 
 #[derive(Debug, Default)]
 pub struct Scan {
+    /// The folder that was scanned, with every link in its own path resolved.
+    pub root: PathBuf,
     pub entries: Vec<Entry>,
     /// The paths that could not be listed, with the reason.
     pub unreadable: Vec<(PathBuf, String)>,
@@ -55,15 +61,43 @@ pub enum ScanError {
     Io(String),
 }
 
-/// The path that an error of the walk names.
-fn path_of(e: &ignore::Error) -> Option<&Path> {
-    match e {
-        ignore::Error::WithPath { path, .. } => Some(path),
-        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
-            path_of(err)
+/// The largest `.gitignore` that is read.
+const MAX_RULES: u64 = 1024 * 1024;
+
+/// The rules of the `.gitignore` files of a folder and of those above it, up to
+/// the folder that was scanned.
+struct Rules {
+    here: Gitignore,
+    above: Option<Rc<Rules>>,
+}
+
+/// Do the rules hide this entry? The nearest file that says something decides.
+fn is_hidden(mut rules: Option<&Rc<Rules>>, path: &Path, is_folder: bool) -> bool {
+    while let Some(r) = rules {
+        match r.here.matched(path, is_folder) {
+            Match::Ignore(_) => return true,
+            Match::Whitelist(_) => return false,
+            Match::None => rules = r.above.as_ref(),
         }
-        _ => None,
     }
+    false
+}
+
+/// Read the `.gitignore` in `folder`. It is read like each other file: a link is
+/// not followed, as in Git, and a pipe is not opened.
+fn rules_in(root: &Path, folder: &Path) -> std::io::Result<Option<Gitignore>> {
+    let rel = folder.join(".gitignore");
+    if probe(root, &rel)? != Some(Kind::File) {
+        return Ok(None);
+    }
+    let bytes = read_inside(root, &rel, MAX_RULES)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut builder = GitignoreBuilder::new(root.join(folder));
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        // A pattern that is not valid hides nothing, as in Git.
+        let _ = builder.add_line(None, line);
+    }
+    builder.build().map(Some).map_err(Error::other)
 }
 
 /// List every entry below `root`. With `gitignore`, the `.gitignore` files in
@@ -80,45 +114,55 @@ pub fn scan(
     let root = root
         .canonicalize()
         .map_err(|e| ScanError::Io(format!("{}: {e}", root.display())))?;
-    let walk = ignore::WalkBuilder::new(&root)
-        .standard_filters(false)
-        .follow_links(false)
-        .git_ignore(gitignore)
-        .require_git(false)
-        .filter_entry(move |e| !(gitignore && e.file_name() == ".git"))
-        .build();
     let mut found = Scan::default();
-    for item in walk {
-        let entry = match item {
-            Ok(e) => e,
-            Err(e) => {
-                let path = path_of(&e)
-                    .and_then(|p| p.strip_prefix(&root).ok())
-                    .unwrap_or(Path::new(""))
-                    .to_path_buf();
-                // The folder itself, or no known place: nothing can be said
-                // about what is in it.
-                if path.as_os_str().is_empty() {
-                    return Err(ScanError::Io(e.to_string()));
+    let mut waiting: Vec<(PathBuf, Option<Rc<Rules>>)> = vec![(PathBuf::new(), None)];
+    while let Some((folder, mut rules)) = waiting.pop() {
+        if gitignore {
+            match rules_in(&root, &folder) {
+                Ok(None) => {}
+                Ok(Some(here)) => rules = Some(Rc::new(Rules { here, above: rules })),
+                Err(e) => {
+                    let path = folder.join(".gitignore");
+                    let reason = format!("{}: {e}", root.join(&path).display());
+                    found.unreadable.push((path, reason));
                 }
-                found.unreadable.push((path, e.to_string()));
-                continue;
             }
-        };
-        let path = match entry.path().strip_prefix(&root) {
-            Ok(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
-            // The folder itself.
-            _ => continue,
-        };
-        if found.entries.len() == limit {
-            return Err(ScanError::TooMany(limit));
         }
-        let kind = entry.file_type().map_or(Kind::Other, Kind::from);
-        found.entries.push(Entry { path, kind });
-        if !step(found.entries.len()) {
-            return Err(ScanError::Cancelled);
+        let mut stopped = None;
+        let listed = system::list(&root, &folder, &mut |name, kind| {
+            let path = folder.join(name);
+            let is_folder = kind == Kind::Folder;
+            if gitignore
+                && (name == ".git" || is_hidden(rules.as_ref(), &root.join(&path), is_folder))
+            {
+                return true;
+            }
+            if found.entries.len() == limit {
+                stopped = Some(ScanError::TooMany(limit));
+                return false;
+            }
+            if is_folder {
+                waiting.push((path.clone(), rules.clone()));
+            }
+            found.entries.push(Entry { path, kind });
+            if !step(found.entries.len()) {
+                stopped = Some(ScanError::Cancelled);
+            }
+            stopped.is_none()
+        });
+        if let Some(stopped) = stopped {
+            return Err(stopped);
+        }
+        if let Err(e) = listed {
+            let reason = format!("{}: {e}", root.join(&folder).display());
+            // Nothing can be said about a folder that cannot be listed at all.
+            if folder.as_os_str().is_empty() {
+                return Err(ScanError::Io(reason));
+            }
+            found.unreadable.push((folder, reason));
         }
     }
+    found.root = root;
     Ok(found)
 }
 
@@ -182,30 +226,76 @@ pub fn link_target(root: &Path, rel: &Path) -> std::io::Result<PathBuf> {
 
 #[cfg(unix)]
 mod system {
-    use rustix::fs::{Mode, OFlags, open as open_path, openat, readlinkat};
+    use super::Kind;
+    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
+    use rustix::fs::{open as open_path, openat, readlinkat, statat};
+    use std::ffi::OsStr;
     use std::fs::File;
     use std::io::{Error, Result};
     use std::os::fd::OwnedFd;
-    use std::os::unix::ffi::OsStringExt;
-    use std::path::{Path, PathBuf};
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Component, Path, PathBuf};
 
-    /// The folder that holds `rel`. Each step starts at the folder that is open,
-    /// so a folder that becomes a link in between leads nowhere.
-    fn parent(root: &Path, rel: &Path) -> Result<OwnedFd> {
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let mut folder = open_path(root, flags, Mode::empty())?;
-        for part in rel.parent().into_iter().flat_map(Path::components) {
-            folder = openat(
-                &folder,
-                part.as_os_str(),
-                flags | OFlags::NOFOLLOW,
-                Mode::empty(),
-            )?;
+    const FOLDER: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+
+    /// Open the folder `rel` below `root`. Each step starts at the folder that is
+    /// open, from the root of the file system on, so a folder that becomes a link
+    /// in between leads nowhere.
+    fn open_folder(root: &Path, rel: &Path) -> Result<OwnedFd> {
+        let mut folder = open_path("/", FOLDER, Mode::empty())?;
+        for part in root.components().chain(rel.components()) {
+            match part {
+                Component::RootDir => {}
+                Component::Normal(name) => {
+                    folder = openat(&folder, name, FOLDER, Mode::empty())?;
+                }
+                _ => return Err(Error::other("the path is not a resolved path")),
+            }
         }
         Ok(folder)
     }
 
-    fn name(rel: &Path) -> Result<&std::ffi::OsStr> {
+    fn parent(root: &Path, rel: &Path) -> Result<OwnedFd> {
+        open_folder(root, rel.parent().unwrap_or(Path::new("")))
+    }
+
+    fn kind(t: FileType) -> Kind {
+        match t {
+            FileType::RegularFile => Kind::File,
+            FileType::Directory => Kind::Folder,
+            FileType::Symlink => Kind::Link,
+            _ => Kind::Other,
+        }
+    }
+
+    /// Give each entry of a folder to `each`, until it returns false.
+    pub fn list(root: &Path, rel: &Path, each: &mut dyn FnMut(&OsStr, Kind) -> bool) -> Result<()> {
+        let folder = open_folder(root, rel)?;
+        for entry in Dir::read_from(&folder)? {
+            let entry = entry?;
+            let name = OsStr::from_bytes(entry.file_name().to_bytes());
+            if name == "." || name == ".." {
+                continue;
+            }
+            // Some file systems do not say the kind in the list.
+            let known = match entry.file_type() {
+                FileType::Unknown => {
+                    let m = statat(&folder, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW)?;
+                    FileType::from_raw_mode(m.st_mode)
+                }
+                known => known,
+            };
+            if !each(name, kind(known)) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn name(rel: &Path) -> Result<&OsStr> {
         rel.file_name()
             .ok_or_else(|| Error::other("the path has no name"))
     }
@@ -229,11 +319,28 @@ mod system {
 /// open is not seen.
 #[cfg(windows)]
 mod system {
+    use super::Kind;
+    use std::ffi::OsStr;
     use std::fs::File;
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
 
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    /// Give each entry of a folder to `each`, until it returns false.
+    pub fn list(
+        root: &Path,
+        rel: &Path,
+        each: &mut dyn FnMut(&OsStr, Kind) -> bool,
+    ) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(root.join(rel))? {
+            let entry = entry?;
+            if !each(&entry.file_name(), Kind::from(entry.file_type()?)) {
+                break;
+            }
+        }
+        Ok(())
+    }
 
     pub fn open(root: &Path, rel: &Path) -> std::io::Result<File> {
         File::options()
@@ -355,7 +462,8 @@ mod tests {
     #[test]
     fn the_open_itself_refuses_a_link_and_does_not_wait_for_a_pipe() {
         let d = tempfile::tempdir().unwrap();
-        let root = d.path().join("root");
+        let top = d.path().canonicalize().unwrap();
+        let root = top.join("root");
         std::fs::create_dir_all(root.join("real")).unwrap();
         std::fs::create_dir(d.path().join("outside")).unwrap();
         std::fs::write(d.path().join("outside/secret"), "secret").unwrap();
@@ -377,13 +485,19 @@ mod tests {
         assert!(made.unwrap().success());
         let pipe = system::open(&root, Path::new("pipe")).unwrap();
         assert!(!pipe.metadata().unwrap().is_file());
+        // The chosen folder itself, or one above it, became a link.
+        symlink(&root, top.join("moved")).unwrap();
+        assert!(system::open(&top.join("moved"), Path::new("real/file")).is_err());
+        assert!(system::open(&top.join("moved/real"), Path::new("file")).is_err());
+        assert!(system::list(&top.join("moved"), Path::new(""), &mut |_, _| true).is_err());
     }
 
     /// `/proc/self/status` reports the size 0 and has more bytes.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_read_stops_at_the_limit_also_when_the_size_says_less() {
-        let read = |limit| read_inside(Path::new("/proc/self"), Path::new("status"), limit);
+        let own = Path::new("/proc/self").canonicalize().unwrap();
+        let read = |limit| read_inside(&own, Path::new("status"), limit);
         assert!(read(10).unwrap_err().to_string().contains("larger than 10"));
         assert!(read(100_000).unwrap().len() > 10);
     }

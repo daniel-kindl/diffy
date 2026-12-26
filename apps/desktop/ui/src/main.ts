@@ -811,6 +811,8 @@ const reviewedLabel = document.getElementById("reviewed-filter-label");
 // The counts of the listed files under each folder of two folders.
 let folderCounts = new Map<string, Map<string, number>>();
 let emptyFolders = new Map<string, string>();
+// A map, because a file can have the name of a property, such as "constructor".
+let folderNotes = new Map<string, string>();
 
 // The options of the status filter that only two folders have.
 let folderOptions: HTMLOptionElement[] = [];
@@ -846,6 +848,7 @@ function renderFolders(info: (Listing & FolderInfo) | null): void {
   if (reviewedLabel) reviewedLabel.hidden = info !== null;
   explorer?.setAttribute("aria-label", info ? "Compared files" : "Changed files");
   folderCounts = countByFolder(info?.files ?? []);
+  folderNotes = new Map(Object.entries(info?.notes ?? {}));
   emptyFolders = new Map((info?.folders ?? []).map((f) => [f.path, f.status]));
   if (!info) return;
   const running = isRunning(info);
@@ -928,7 +931,7 @@ function folderFile(f: FileEntry, name: string): HTMLButtonElement {
   button.append(...fileText(f, name));
   button.dataset["path"] = f.path;
   button.setAttribute("aria-disabled", "true");
-  const note = folders?.notes[f.path];
+  const note = folderNotes.get(f.path);
   button.title = note === undefined ? f.path : `${f.path}\n${note}`;
   if (note !== undefined) button.setAttribute("aria-description", note);
   return button;

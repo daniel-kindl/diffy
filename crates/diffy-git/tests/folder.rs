@@ -2,7 +2,7 @@
 
 use diffy_git::folder::{Kind, ScanError, probe, read_inside, same_content, scan};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn write(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel);
@@ -235,6 +235,29 @@ mod unix {
         assert!(same_content(d.path(), rel, d.path(), rel, &|| true).is_err());
     }
 
+    /// The rules of a file outside the folder must not apply, and a pipe must not
+    /// hold the scan for ever.
+    #[test]
+    fn a_gitignore_that_is_a_link_or_a_pipe_is_not_read() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "outside", b"*.log\n");
+        write(d.path(), "root/a.log", b"");
+        write(d.path(), "root/sub/b.log", b"");
+        let root = d.path().join("root");
+        symlink(d.path().join("outside"), root.join(".gitignore")).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(root.join("sub/.gitignore"))
+            .status();
+        assert!(made.unwrap().success());
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(files(&root, true)));
+        let listed = done
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the scan waits for the pipe");
+        assert!(listed.contains(&"a.log".to_owned()), "{listed:?}");
+        assert!(listed.contains(&"sub/b.log".to_owned()), "{listed:?}");
+    }
+
     #[test]
     fn a_folder_that_cannot_be_read_is_reported_and_the_rest_is_listed() {
         let d = tempfile::tempdir().unwrap();
@@ -250,7 +273,7 @@ mod unix {
             return;
         }
         assert_eq!(found.unreadable.len(), 1);
-        assert_eq!(found.unreadable[0].0, PathBuf::from("locked"));
+        assert_eq!(found.unreadable[0].0, Path::new("locked"));
         assert!(
             found
                 .entries

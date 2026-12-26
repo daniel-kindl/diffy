@@ -275,6 +275,20 @@ describe("a comparison of two folders", () => {
     });
   });
 
+  it("gives a file no note that comes from JavaScript", async () => {
+    folder = {
+      ...DONE,
+      files: [{ path: "constructor", status: "added", generated: false, reviewed: false }],
+    };
+    await start();
+    await vi.waitFor(() => expect(rows()).toContain("A  Added, constructor"));
+    const row = element("files")
+      .children.flatMap((li) => li.children)
+      .find((b) => b.dataset["path"] === "constructor");
+    expect(row?.title).toBe("constructor");
+    expect(row?.attributes["aria-description"]).toBeUndefined();
+  });
+
   it("opens two folders from the bar", async () => {
     await start();
     element("open-folders").click();

@@ -106,7 +106,8 @@ fn key_of(
     }
     if let Some(f) = folder {
         let (l, r) = f.roots();
-        return Some(format!("folders:{}|{}", l.display(), r.display()));
+        // No path has a NUL, and a path can have each other separator.
+        return Some(format!("folders:{}\0{}", l.display(), r.display()));
     }
     let s = session.filter(|s| s.is_file_pair())?;
     let (l, r) = s.labels();

@@ -256,6 +256,14 @@ fn list_side(
         }
         Err(ScanError::Io(e)) => return Err(e),
     };
+    // The folder was resolved when it was opened. A link that took its place since
+    // then leads to a folder that nobody chose.
+    if found.root != root {
+        return Err(format!(
+            "{} is now a link to another folder",
+            root.display()
+        ));
+    }
     let mut unreadable = HashSet::new();
     for (path, reason) in found.unreadable {
         unreadable.insert(path_text(&path));
