@@ -289,14 +289,18 @@ fn list_side(
 
 /// A path that the `.gitignore` rules of one side hide, and that the other side
 /// lists, is not missing: show what is there. So a file is left out only when
-/// each side that has it ignores it.
+/// each side that has it ignores it. It returns false when it was stopped.
 fn find_ignored(
     pairs: &mut [Pair<SideFile>],
     (base, head): (&Path, &Path),
     unreadable: &mut [HashSet<String>; 2],
     problems: &mut Vec<String>,
-) {
+    going: &dyn Fn() -> bool,
+) -> bool {
     for p in pairs {
+        if !going() {
+            return false;
+        }
         let (known, side) = match (&p.base, &p.head) {
             (Some(known), None) => (known, 1),
             (None, Some(known)) => (known, 0),
@@ -326,6 +330,7 @@ fn find_ignored(
             p.head = found;
         }
     }
+    true
 }
 
 /// Is `path`, or a folder above it, in `unreadable`? With `fold_case` a name in
@@ -443,7 +448,10 @@ fn compare_folders(
     let mut folders = pair(left.folders, right.folders, fold_case);
     if options.gitignore {
         for pairs in [&mut files, &mut folders] {
-            find_ignored(pairs, (base, head), &mut unreadable, &mut outcome.problems);
+            let problems = &mut outcome.problems;
+            if !find_ignored(pairs, (base, head), &mut unreadable, problems, going) {
+                return Ok(None);
+            }
         }
     }
 

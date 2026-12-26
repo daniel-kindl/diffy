@@ -299,6 +299,35 @@ fn a_cancel_gives_no_result_and_a_large_folder_is_an_error() {
     assert!(err.contains("more than 3 entries"), "{err}");
 }
 
+/// The look for ignored files reads the disk for each one, so it can be long.
+#[test]
+fn a_stop_ends_the_look_for_ignored_files() {
+    let t = Trees::new();
+    t.write("base/x", "").write("base/y", "");
+    let look = |limit| {
+        let one = |name: &str| {
+            let file = SideFile {
+                path: name.into(),
+                kind: Kind::File,
+            };
+            (name.to_owned(), file)
+        };
+        let asked = Cell::new(0);
+        find_ignored(
+            &mut pair([one("x"), one("y")], [], false),
+            (&t.root("base"), &t.root("head")),
+            &mut Default::default(),
+            &mut Vec::new(),
+            &|| {
+                asked.set(asked.get() + 1);
+                asked.get() <= limit
+            },
+        )
+    };
+    assert!(!look(1));
+    assert!(look(2));
+}
+
 #[test]
 fn a_missing_folder_is_an_error_that_names_it() {
     let t = Trees::new();

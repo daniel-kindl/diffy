@@ -866,6 +866,12 @@ function renderFolders(info: (Listing & FolderInfo) | null): void {
   showFolderOptions();
 }
 
+/** Something else replaced the two folders in this tab: their list goes away, and
+ * the options are those of the new comparison again. */
+function leaveFolders(): void {
+  if (folders) refreshListing(false);
+}
+
 function folderCommand(command: string, args?: Record<string, unknown>): void {
   (args ? invoke(command, args) : invoke(command)).catch((e: unknown) => fail(e, "the folders"));
 }
@@ -1823,6 +1829,7 @@ restoreSessionButton?.addEventListener("click", () => {
         else sayRevisions("");
       } else {
         refreshComparison();
+        leaveFolders();
       }
     },
     (e) => saySession(`The session was not restored: ${String(e)}`),
@@ -1964,6 +1971,7 @@ document.getElementById("paste-form")?.addEventListener("submit", (event) => {
     (c) => {
       selectFile(undefined);
       showIfPresent(c);
+      leaveFolders();
       pasteDialog.close();
     },
     (e) => {

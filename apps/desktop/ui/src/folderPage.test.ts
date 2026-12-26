@@ -20,6 +20,7 @@ class FixtureElement extends EventTarget {
   textContent = "";
   title = "";
   disabled = false;
+  open = false;
   checked = false;
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
@@ -43,6 +44,9 @@ class FixtureElement extends EventTarget {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
   focus() {}
+  close() {
+    this.open = false;
+  }
   setAttribute(name: string, value: string) {
     this.attributes[name] = value;
   }
@@ -117,11 +121,11 @@ const DONE = {
 let folder: unknown = DONE;
 let repository: unknown = null;
 
-async function start() {
+async function start(more: readonly string[] = []) {
   vi.resetModules();
   elements.clear();
   listeners.clear();
-  for (const id of ids) elements.set(id, new FixtureElement());
+  for (const id of [...ids, ...more]) elements.set(id, new FixtureElement());
   element("explorer").hidden = true;
   element("folder-tools").hidden = true;
   vi.stubGlobal("window", {
@@ -287,6 +291,23 @@ describe("a comparison of two folders", () => {
       .find((b) => b.dataset["path"] === "constructor");
     expect(row?.title).toBe("constructor");
     expect(row?.attributes["aria-description"]).toBeUndefined();
+  });
+
+  it("leaves the folders when pasted text replaces them", async () => {
+    await start(["paste", "paste-form"]);
+    await vi.waitFor(() => expect(element("whitespace-mode").value).toBe("trailing"));
+    folder = null;
+    const dialog = elements.get("paste");
+    if (dialog) dialog.open = true;
+    const answer = invoke.getMockImplementation();
+    invoke.mockImplementation((command: string) =>
+      (answer as (c: string) => unknown)(command === "open_text" ? "compare_text" : command),
+    );
+    elements.get("paste-form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(element("explorer").hidden).toBe(true));
+    expect(element("folder-tools").hidden).toBe(true);
+    // The options are those of the pasted comparison.
+    expect(element("whitespace-mode").value).toBe("exact");
   });
 
   it("opens two folders from the bar", async () => {
