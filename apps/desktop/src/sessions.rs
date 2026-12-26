@@ -467,6 +467,9 @@ pub async fn restore_session(
         crate::live::invalidate(&app);
     })?;
     if restore.restored && restore.repository {
+        use tauri::Manager;
+        // The repository replaces what the active tab showed, two folders too.
+        app.state::<crate::tabs::Tabs>().close_active_folder();
         // The restored repository is watched, and the old one is not.
         crate::live::start(&app, std::path::PathBuf::from(&restore.left_path));
     }

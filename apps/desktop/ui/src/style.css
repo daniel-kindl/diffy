@@ -491,6 +491,11 @@ dialog [role="status"]:empty {
 .explorer #files button:hover {
   background: var(--c-explorer-hover);
 }
+/* A file that opens nothing. */
+.explorer #files button[aria-disabled="true"] {
+  cursor: default;
+  background: none;
+}
 .explorer #search {
   display: block;
   width: 100%;
@@ -546,6 +551,8 @@ dialog [role="status"]:empty {
 .explorer input[type="text"] {
   width: 100%;
 }
+.explorer #folder-progress,
+.explorer #folder-status,
 .explorer #rev-status {
   margin: var(--space-1) 0;
   overflow-wrap: anywhere;

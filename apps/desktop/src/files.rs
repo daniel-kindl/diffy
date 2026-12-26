@@ -1,4 +1,5 @@
-//! Open two files that the person chooses in the file dialog (C-02b, Q87).
+//! Open two files (C-02b, Q87) or two folders (FD-01) that the person chooses in
+//! the dialog of the system.
 //!
 //! Rust opens the dialog. The page has no dialog permission and never names a
 //! path: it only asks Rust to choose the files, and Rust opens the comparison.
@@ -30,7 +31,7 @@ pub fn open_chosen<R: tauri::Runtime>(
     };
     let start = crate::Startup {
         session: Some(crate::ipc::Session::new(read(&left)?, read(&right)?)),
-        repository: None,
+        ..crate::Startup::default()
     };
     crate::open_start(app, start, None)?;
     Ok(Opened::Opened)
@@ -46,13 +47,21 @@ fn pick_pair<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<(PathBuf, P
 }
 
 fn pick<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: &str) -> Option<PathBuf> {
+    dialog(app, title).blocking_pick_file()?.into_path().ok()
+}
+
+/// A dialog of the system in front of the window.
+fn dialog<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    title: &str,
+) -> tauri_plugin_dialog::FileDialogBuilder<R> {
     use tauri::Manager;
     use tauri_plugin_dialog::DialogExt;
-    let mut dialog = app.dialog().file().set_title(title);
-    if let Some(window) = app.get_webview_window("main") {
-        dialog = dialog.set_parent(&window);
+    let dialog = app.dialog().file().set_title(title);
+    match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
     }
-    dialog.blocking_pick_file()?.into_path().ok()
 }
 
 /// The page asks Rust to choose two files. It sends no path (Q87). The dialogs
@@ -65,6 +74,39 @@ pub async fn open_files(app: tauri::AppHandle) -> Result<Opened, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Show the two chosen folders like a second `diffy <folder> <folder>`.
+pub fn open_chosen_folders<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    chosen: Option<(PathBuf, PathBuf)>,
+) -> Result<Opened, String> {
+    let Some((left, right)) = chosen else {
+        return Ok(Opened::Cancelled);
+    };
+    let start = crate::startup_for(crate::cli::Launch::Folders { left, right })?;
+    crate::open_start(app, start, None)?;
+    Ok(Opened::Opened)
+}
+
+fn pick_folder<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: &str) -> Option<PathBuf> {
+    dialog(app, title).blocking_pick_folder()?.into_path().ok()
+}
+
+/// The page asks Rust to choose two folders, as `open_files` does for files.
+#[tauri::command]
+pub async fn open_folders(app: tauri::AppHandle) -> Result<Opened, String> {
+    crate::ipc::off_main_thread(app, |app| {
+        // A cancel of the first dialog does not open the second.
+        let chosen = pick_folder(app, "Choose the base folder (left side)").and_then(|left| {
+            Some((
+                left,
+                pick_folder(app, "Choose the head folder (right side)")?,
+            ))
+        });
+        open_chosen_folders(app, chosen)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -207,6 +249,32 @@ mod tests {
         assert!(named(&err, &missing, &b), "{err}");
         assert_eq!(titles(&app).len(), 1);
         assert_eq!(changed.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn chosen_folders_open_in_a_tab_and_a_wrong_choice_changes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, ..) = files(d.path());
+        let (old, new) = (d.path().join("old"), d.path().join("new"));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::create_dir(&new).unwrap();
+        let app = mock_app();
+        let changed = counter(&app, "diffy-changed");
+        assert_eq!(
+            open_chosen_folders(app.handle(), None),
+            Ok(Opened::Cancelled)
+        );
+        let err = open_chosen_folders(app.handle(), Some((old.clone(), a.clone()))).unwrap_err();
+        assert!(err.contains("a.txt"), "{err}");
+        assert_eq!(changed.load(Ordering::SeqCst), 0);
+        assert_eq!(titles(&app), [("New tab".to_owned(), true)]);
+        assert_eq!(
+            open_chosen_folders(app.handle(), Some((old, new))),
+            Ok(Opened::Opened)
+        );
+        assert_eq!(titles(&app), [("old \u{2194} new".to_owned(), true)]);
+        // The page drops the file that the tab before showed.
+        assert_eq!(changed.load(Ordering::SeqCst), 1);
     }
 
     #[test]

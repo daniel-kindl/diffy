@@ -1,12 +1,15 @@
 //! Command line parsing (C-09, Q24, Q74).
 //!
-//! `diffy <left> <right>`, `diffy <repo-path>` and `git difftool` (which runs
+//! `diffy <left> <right>` (two files or two folders), `diffy <repo-path>` and `git difftool` (which runs
 //! `diffy <local> <remote>`). All are read-only. A second instance forwards
 //! its arguments and its working folder, so relative paths resolve against the
 //! folder it sends. Inputs are read into snapshots before the callback returns.
 
 use diffy_comparison::{Snapshot, Source};
 use std::path::{Path, PathBuf};
+
+/// `<left> <right>` are two files or two folders.
+pub const USAGE: &str = "usage: diffy [<left> <right> | <repo-path>]";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Launch {
@@ -37,7 +40,7 @@ pub enum CliError {
 impl std::fmt::Display for CliError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooManyArguments => f.write_str("usage: diffy [<left> <right> | <repo-path>]"),
+            Self::TooManyArguments => f.write_str(USAGE),
             Self::UnknownOption(o) => write!(f, "unknown option {o}"),
             Self::NotFound(p) => write!(f, "{} does not exist", p.display()),
             Self::MixedKinds => f.write_str("compare two files or two folders, not one of each"),

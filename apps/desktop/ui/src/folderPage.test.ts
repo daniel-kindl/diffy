@@ -52,6 +52,9 @@ class FixtureElement extends EventTarget {
   replaceChildren(...children: FixtureElement[]) {
     this.children = children;
   }
+  removeChild(child: FixtureElement) {
+    this.children = this.children.filter((c) => c !== child);
+  }
   /** The text of the element and of everything in it. */
   get text(): string {
     return this.textContent + this.children.map((c) => c.text).join("");
@@ -67,6 +70,7 @@ const ids = [
   "right",
   "swap",
   "whitespace-mode",
+  "status-filter",
   "revisions",
   "reviewed-filter",
   "reviewed-filter-label",
@@ -256,6 +260,21 @@ describe("a comparison of two folders", () => {
     expect(element("whitespace-mode").value).toBe("all");
   });
 
+  it("lets the keyboard reach each file and hear its note", async () => {
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    const row = element("files")
+      .children.flatMap((li) => li.children)
+      .find((b) => b.dataset["path"] === "src/c.rs");
+    // Only the rows near the view are drawn, so Tab passes through each file.
+    // It opens nothing yet.
+    expect(row).toMatchObject({ type: "button", disabled: false });
+    expect(row?.attributes).toMatchObject({
+      "aria-disabled": "true",
+      "aria-description": "The bytes differ.",
+    });
+  });
+
   it("opens two folders from the bar", async () => {
     await start();
     element("open-folders").click();
@@ -274,5 +293,29 @@ describe("a comparison of two folders", () => {
     await vi.waitFor(() => expect(element("explorer").hidden).toBe(false));
     expect(element("folder-tools").hidden).toBe(true);
     expect(element("revisions").hidden).toBe(false);
+  });
+
+  it("does not filter a repository by a status that only folders have", async () => {
+    await start();
+    const filter = element("status-filter");
+    await vi.waitFor(() =>
+      expect(filter.children.map((o) => o.value)).toEqual([
+        "identical",
+        "equivalent",
+        "unreadable",
+      ]),
+    );
+    filter.value = "identical";
+    repository = { files: [], total: 0, hidden: 0, generated: 0 };
+    invoke.mockClear();
+    listeners.get("diffy-changed")?.();
+    // The first list still used the filter, so the page asks again without it.
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("repository_files", {
+        input: expect.objectContaining({ status: null }) as unknown,
+      }),
+    );
+    expect(filter.value).toBe("");
+    expect(filter.children).toEqual([]);
   });
 });

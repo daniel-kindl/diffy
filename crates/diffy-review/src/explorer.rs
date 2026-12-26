@@ -13,6 +13,12 @@ pub enum Status {
     Deleted,
     Modified,
     Renamed,
+    /// Both sides have the same bytes. Only a folder comparison lists such a file.
+    Identical,
+    /// The bytes differ, and the view options hide every difference (C-04).
+    Equivalent,
+    /// The content could not be compared, so nothing is said about it.
+    Unreadable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -128,11 +128,21 @@ def make_stub(theme=""):
         if (args.mode !== 'exact') c.hunks = [c.hunks[1]];
         return c;
       }
-      if (cmd === 'open_files') return 'opened';
+      if (cmd === 'open_files' || cmd === 'open_folders') return 'opened';
       if (cmd === 'open_text') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.sides = [{ label: 'Pasted text (base)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (head)', encoding: 'UTF-8', encoding_override: null, first_error: null }];
         return c;
+      }
+      // window.__folders: the active tab shows two folders (FD-01), one status of each kind.
+      if (window.__folders && cmd === 'repository_files') return null;
+      if (window.__folders && cmd === 'folder_files') {
+        const file = (path, status) => ({ path, status, reviewed: false, generated: false });
+        return { files: [file('README.md', 'identical'), file('src/added.rs', 'added'), file('src/case.rs', 'renamed'), file('src/deleted.rs', 'deleted'),
+            file('src/locked.rs', 'unreadable'), file('src/main.rs', 'modified'), file('src/space.rs', 'equivalent')], total: 7, hidden: 0, generated: 0,
+          folders: [{ path: 'void', status: 'deleted' }], notes: { 'src/case.rs': 'The name was src/Case.rs. The content is the same.' },
+          base: '/a/old', head: '/a/new', state: { kind: window.__folders, done: 3, total: 7, message: null }, problems: 1, first_problem: 'src/locked.rs: Permission denied',
+          gitignore: true, whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false };
       }
       if (cmd === 'repository_files') {
         // The listing follows the filters of the page, as Rust does.

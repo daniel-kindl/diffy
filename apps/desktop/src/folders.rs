@@ -1,0 +1,649 @@
+//! The comparison of two folders (FD-01, #539): the union of both trees, with a
+//! status for each file. It reads both folders and never writes to them.
+//!
+//! A tab owns its comparison (`tabs.rs`). The scan runs on its own thread, so
+//! the window stays responsive. The page asks for the state with `folder_files`
+//! after each `diffy-folder-changed` event. It shows a count during the scan and
+//! the list at the end.
+
+use crate::ipc::{
+    ListInput, ListingDto, MAX_SIDE_BYTES, Open, ViewOptions, equal_in_view, list_files,
+    parse_status, whitespace_label,
+};
+use crate::tabs::Tabs;
+use diffy_git::folder::{self, Kind, ScanError};
+use diffy_review::explorer::{ChangedFile, Status};
+use diffy_review::folders::{EmptyFolder, Pair, empty_folders, pair, status_by_name};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+use tauri::Manager;
+
+/// The most entries of one folder. A larger folder is an error that says so, and
+/// never a list that is cut without a word (spec section 18).
+const MAX_ENTRIES: usize = 100_000;
+
+/// The shortest time between two progress events.
+const PROGRESS_EVERY: Duration = Duration::from_millis(200);
+
+/// What a comparison uses besides the two folders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// The `.gitignore` files in each folder apply. Off until the person turns
+    /// it on.
+    pub gitignore: bool,
+    /// The options that make two files with different bytes equal in the view.
+    pub view: ViewOptions,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum State {
+    /// The folders are listed: the entries so far.
+    Listing(usize),
+    /// The files are compared: the count so far, and of all.
+    Comparing(usize, usize),
+    Done,
+    Stopped,
+    Failed(String),
+}
+
+#[derive(Debug, Default)]
+struct Outcome {
+    files: Vec<ChangedFile>,
+    /// What the row of a file says besides its status, by path.
+    notes: HashMap<String, String>,
+    folders: Vec<EmptyFolder>,
+    /// The paths that could not be read, each with its reason.
+    problems: Vec<String>,
+}
+
+struct Inner {
+    base: PathBuf,
+    head: PathBuf,
+    options: Options,
+    state: State,
+    outcome: Outcome,
+}
+
+pub struct FolderComparison {
+    inner: Mutex<Inner>,
+    /// The number of the newest run. A run with another number stores nothing.
+    run: AtomicU64,
+}
+
+/// The number of a run and its input: the two folders and the options.
+type Run = (u64, PathBuf, PathBuf, Options);
+
+impl FolderComparison {
+    /// A comparison that has not started. The folders are resolved here, so a
+    /// link that moves later does not change what is compared.
+    pub fn new(base: &Path, head: &Path) -> Result<Arc<Self>, String> {
+        let real = |p: &Path| {
+            let root = p
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", p.display()))?;
+            if !root.is_dir() {
+                return Err(format!("{} is not a folder", p.display()));
+            }
+            Ok(root)
+        };
+        Ok(Arc::new(Self {
+            inner: Mutex::new(Inner {
+                base: real(base)?,
+                head: real(head)?,
+                options: Options::default(),
+                state: State::Listing(0),
+                outcome: Outcome::default(),
+            }),
+            run: AtomicU64::new(0),
+        }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The base folder and the head folder.
+    pub fn roots(&self) -> (PathBuf, PathBuf) {
+        let inner = self.lock();
+        (inner.base.clone(), inner.head.clone())
+    }
+
+    /// End the run that is going, if one is. Its result is not used.
+    pub fn stop(&self) {
+        let mut inner = self.lock();
+        self.run.fetch_add(1, Ordering::SeqCst);
+        if matches!(inner.state, State::Listing(_) | State::Comparing(..)) {
+            inner.state = State::Stopped;
+        }
+    }
+
+    /// Change the options. It returns whether they differ from before.
+    fn change(&self, change: impl FnOnce(&mut Options)) -> bool {
+        let mut inner = self.lock();
+        let before = inner.options;
+        change(&mut inner.options);
+        inner.options != before
+    }
+
+    fn swap(&self) {
+        let inner = &mut *self.lock();
+        std::mem::swap(&mut inner.base, &mut inner.head);
+    }
+
+    /// Begin a run: the old result goes away at once, because it may be wrong
+    /// now. It gives the number of the run and its input.
+    fn begin(&self) -> Run {
+        let mut inner = self.lock();
+        let mine = self.run.fetch_add(1, Ordering::SeqCst) + 1;
+        inner.state = State::Listing(0);
+        inner.outcome = Outcome::default();
+        (mine, inner.base.clone(), inner.head.clone(), inner.options)
+    }
+
+    fn is_current(&self, mine: u64) -> bool {
+        self.run.load(Ordering::SeqCst) == mine
+    }
+
+    /// Store the state of the run `mine`. It returns false for an older run,
+    /// which changes nothing. `stop` and `begin` hold the same lock.
+    fn store(&self, mine: u64, state: State, outcome: Option<Outcome>) -> bool {
+        let mut inner = self.lock();
+        if !self.is_current(mine) {
+            return false;
+        }
+        inner.state = state;
+        if let Some(outcome) = outcome {
+            inner.outcome = outcome;
+        }
+        true
+    }
+
+    /// Compare the two folders on this thread, for a run that `begin` gave.
+    /// `tell` runs after each change of the state that the page can show.
+    fn run(&self, (mine, base, head, options): Run, tell: &dyn Fn()) {
+        tell();
+        let mut told = Instant::now();
+        let result = compare_folders(
+            (&base, &head),
+            options,
+            MAX_ENTRIES,
+            &|| self.is_current(mine),
+            &mut |state| {
+                if told.elapsed() >= PROGRESS_EVERY && self.store(mine, state, None) {
+                    told = Instant::now();
+                    tell();
+                }
+            },
+        );
+        let stored = match result {
+            Ok(Some(outcome)) => self.store(mine, State::Done, Some(outcome)),
+            Ok(None) => false,
+            Err(e) => {
+                tracing::error!("two folders were not compared: {e}");
+                self.store(mine, State::Failed(e), None)
+            }
+        };
+        if stored {
+            tell();
+        }
+    }
+}
+
+/// One file of one side: its path from the folder, and what it is.
+struct SideFile {
+    path: PathBuf,
+    kind: Kind,
+}
+
+/// The path as text, with `/` between its parts on each system. Bytes that are
+/// not Unicode show as escapes, so two such names do not become the same text.
+fn path_text(path: &Path) -> String {
+    let parts: Vec<String> = path
+        .components()
+        .map(|c| name_text(c.as_os_str()))
+        .collect();
+    parts.join("/")
+}
+
+#[cfg(unix)]
+fn name_text(name: &std::ffi::OsStr) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut text = String::new();
+    for chunk in name.as_bytes().utf8_chunks() {
+        text.push_str(chunk.valid());
+        for byte in chunk.invalid() {
+            text.push_str(&format!("\\x{byte:02x}"));
+        }
+    }
+    text
+}
+
+#[cfg(not(unix))]
+fn name_text(name: &std::ffi::OsStr) -> String {
+    name.to_string_lossy().into_owned()
+}
+
+type Named = Vec<(String, SideFile)>;
+
+/// One side, as its files, its folders and the folders that cannot be read.
+struct Side {
+    files: Named,
+    folders: Named,
+    unreadable: HashSet<String>,
+}
+
+/// List one folder. `None` means that the scan was stopped.
+fn list_side(
+    root: &Path,
+    options: Options,
+    limit: usize,
+    step: &mut dyn FnMut(usize) -> bool,
+    problems: &mut Vec<String>,
+) -> Result<Option<Side>, String> {
+    let found = match folder::scan(root, options.gitignore, limit, step) {
+        Ok(found) => found,
+        Err(ScanError::Cancelled) => return Ok(None),
+        Err(ScanError::TooMany(limit)) => {
+            return Err(format!(
+                "{} has more than {limit} entries. Choose a smaller folder, or use its .gitignore rules",
+                root.display()
+            ));
+        }
+        Err(ScanError::Io(e)) => return Err(e),
+    };
+    let mut unreadable = HashSet::new();
+    for (path, reason) in found.unreadable {
+        unreadable.insert(path_text(&path));
+        problems.push(reason);
+    }
+    let (folders, files) = found
+        .entries
+        .into_iter()
+        .map(|e| {
+            let file = SideFile {
+                path: e.path,
+                kind: e.kind,
+            };
+            (path_text(&file.path), file)
+        })
+        .partition(|(_, f)| f.kind == Kind::Folder);
+    Ok(Some(Side {
+        files,
+        folders,
+        unreadable,
+    }))
+}
+
+/// A path that the `.gitignore` rules of one side hide, and that the other side
+/// lists, is not missing: show what is there. So a file is left out only when
+/// each side that has it ignores it.
+fn find_ignored(pairs: &mut [Pair<SideFile>], base: &Path, head: &Path) {
+    for p in pairs {
+        let (known, root, missing) = match (&p.base, &mut p.head) {
+            (Some(known), missing @ None) => (known, head, missing),
+            (None, Some(_)) => {
+                let Some(known) = &p.head else { continue };
+                (known, base, &mut p.base)
+            }
+            _ => continue,
+        };
+        // A failed look is left as a missing path: the unreadable folder above
+        // it is in the problems, and gives the pair its status.
+        if let Ok(Some(kind)) = folder::probe(root, &known.path)
+            && (kind == Kind::Folder) == (known.kind == Kind::Folder)
+        {
+            *missing = Some(SideFile {
+                path: known.path.clone(),
+                kind,
+            });
+        }
+    }
+}
+
+/// Is a folder above `path` in `unreadable`?
+fn is_below_unreadable(path: &str, unreadable: &HashSet<String>) -> bool {
+    let mut rest = path;
+    while let Some((parent, _)) = rest.rsplit_once('/') {
+        if unreadable.contains(parent) {
+            return true;
+        }
+        rest = parent;
+    }
+    false
+}
+
+/// Compare what both sides have at one path. `None` means that it was stopped.
+fn compare_pair(
+    (base, head): (&Path, &Path),
+    (left, right): (&SideFile, &SideFile),
+    view: ViewOptions,
+    going: &dyn Fn() -> bool,
+) -> std::io::Result<Option<(Status, Option<String>)>> {
+    match (left.kind, right.kind) {
+        (Kind::File, Kind::File) => {
+            match folder::same_content(base, &left.path, head, &right.path, going)? {
+                None => return Ok(None),
+                Some(true) => return Ok(Some((Status::Identical, None))),
+                Some(false) => {}
+            }
+            // A file that is too large for the view stays changed.
+            let read = |root, file: &SideFile| {
+                folder::read_inside(root, &file.path, MAX_SIDE_BYTES as u64)
+            };
+            let equal = match (read(base, left), read(head, right)) {
+                (Ok(left), Ok(right)) => equal_in_view(&left, &right, view),
+                _ => false,
+            };
+            Ok(Some(if equal {
+                (
+                    Status::Equivalent,
+                    Some("The bytes differ. The view shows no difference.".to_owned()),
+                )
+            } else {
+                (Status::Modified, None)
+            }))
+        }
+        // A link is compared by where it points, as Git does, and never followed.
+        (Kind::Link, Kind::Link) => {
+            let same = std::fs::read_link(base.join(&left.path))?
+                == std::fs::read_link(head.join(&right.path))?;
+            Ok(Some(if same {
+                (Status::Identical, None)
+            } else {
+                (
+                    Status::Modified,
+                    Some("The symbolic link points to another place.".to_owned()),
+                )
+            }))
+        }
+        (Kind::Other, _) | (_, Kind::Other) => Err(std::io::Error::other(
+            "it is not a regular file, so it is not read",
+        )),
+        _ => Ok(Some((
+            Status::Modified,
+            Some("One side is a symbolic link and the other side is a file.".to_owned()),
+        ))),
+    }
+}
+
+/// Compare two folders. `None` means that `going` became false.
+fn compare_folders(
+    (base, head): (&Path, &Path),
+    options: Options,
+    limit: usize,
+    going: &dyn Fn() -> bool,
+    report: &mut dyn FnMut(State),
+) -> Result<Option<Outcome>, String> {
+    let mut outcome = Outcome::default();
+    let mut listed = 0;
+    let mut sides = Vec::with_capacity(2);
+    for root in [base, head] {
+        let before = listed;
+        let side = list_side(
+            root,
+            options,
+            limit,
+            &mut |n| {
+                listed = before + n;
+                report(State::Listing(listed));
+                going()
+            },
+            &mut outcome.problems,
+        )?;
+        let Some(side) = side else { return Ok(None) };
+        sides.push(side);
+    }
+    let [left, right] = <[Side; 2]>::try_from(sides).map_err(|_| "two folders are needed")?;
+
+    // The file system of Windows does not tell two names apart by their case.
+    let fold_case = cfg!(windows);
+    let unreadable = [left.unreadable, right.unreadable];
+    let mut files = pair(left.files, right.files, fold_case);
+    let mut folders = pair(left.folders, right.folders, fold_case);
+    if options.gitignore {
+        find_ignored(&mut files, base, head);
+        find_ignored(&mut folders, base, head);
+    }
+
+    let total = files.len();
+    for (done, p) in files.iter().enumerate() {
+        if !going() {
+            return Ok(None);
+        }
+        report(State::Comparing(done, total));
+        let mut status = status_by_name(p);
+        let mut note = None;
+        if let (Some(l), Some(r)) = (&p.base, &p.head) {
+            match compare_pair((base, head), (l, r), options.view, going) {
+                Ok(None) => return Ok(None),
+                Ok(Some((by_content, why))) => {
+                    note = why;
+                    if let Some(old) = &p.renamed_from {
+                        let same = by_content == Status::Identical;
+                        note = Some(format!(
+                            "The name was {old}. The content is {}.",
+                            if same { "the same" } else { "different" }
+                        ));
+                    }
+                    status = status.or(Some(by_content));
+                }
+                Err(e) => {
+                    status = Some(Status::Unreadable);
+                    note = Some(e.to_string());
+                    outcome.problems.push(format!("{}: {e}", p.path));
+                }
+            }
+        } else {
+            // A folder that cannot be read may have the file: do not call it
+            // added or deleted.
+            let missing = &unreadable[usize::from(p.base.is_some())];
+            if is_below_unreadable(&p.path, missing) {
+                status = Some(Status::Unreadable);
+                note = Some("The folder on the other side cannot be read.".to_owned());
+            }
+        }
+        if let Some(note) = note {
+            outcome.notes.insert(p.path.clone(), note);
+        }
+        outcome.files.push(ChangedFile {
+            path: p.path.clone(),
+            status: status.unwrap_or(Status::Unreadable),
+            generated_attribute: None,
+            reviewed: false,
+        });
+    }
+    outcome.folders = empty_folders(&files, &folders);
+    for f in &mut outcome.folders {
+        // Nothing is known about what a folder that cannot be read holds.
+        if unreadable.iter().any(|side| side.contains(&f.path)) {
+            f.status = Status::Unreadable;
+        }
+    }
+    Ok(Some(outcome))
+}
+
+/// Tell the page to look again, when the active tab shows this comparison.
+fn tell<R: tauri::Runtime>(app: &tauri::AppHandle<R>, folder: &Arc<FolderComparison>) {
+    use tauri::Emitter;
+    let shown = app.state::<Tabs>().active_folder();
+    if shown.is_some_and(|f| Arc::ptr_eq(&f, folder)) {
+        let _ = app.emit("diffy-folder-changed", ());
+    }
+}
+
+/// Compare the two folders again on a thread of its own. A run that is going
+/// ends.
+pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, folder: Arc<FolderComparison>) {
+    let app = app.clone();
+    // The run exists before the thread does, so a stop that comes at once ends it.
+    let run = folder.begin();
+    std::thread::spawn(move || folder.run(run, &|| tell(&app, &folder)));
+}
+
+fn active(app: &tauri::AppHandle) -> Result<Arc<FolderComparison>, String> {
+    app.state::<Tabs>()
+        .active_folder()
+        .ok_or_else(|| "no folders are open".to_owned())
+}
+
+/// The view options changed. The folders of the active tab follow them, because
+/// they decide which files are equal in the view.
+pub fn change_view(app: &tauri::AppHandle, change: impl FnOnce(&mut ViewOptions)) {
+    if let Ok(folder) = active(app)
+        && folder.change(|o| change(&mut o.view))
+    {
+        start(app, folder);
+    }
+}
+
+/// The sides were swapped: swap the folders of the active tab too.
+pub fn swap(app: &tauri::AppHandle) {
+    use tauri::Emitter;
+    if let Ok(folder) = active(app) {
+        folder.swap();
+        let _ = app.emit("diffy-tabs-changed", ());
+        start(app, folder);
+    }
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct StateDto {
+    /// listing, comparing, done, stopped or failed.
+    pub kind: &'static str,
+    pub done: usize,
+    pub total: usize,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct EmptyFolderDto {
+    pub path: String,
+    pub status: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct FolderListingDto {
+    #[serde(flatten)]
+    pub listing: ListingDto,
+    /// The folders that hold nothing on either side.
+    pub folders: Vec<EmptyFolderDto>,
+    pub notes: HashMap<String, String>,
+    pub base: String,
+    pub head: String,
+    pub state: StateDto,
+    /// The count of the paths that could not be read, and the first one.
+    pub problems: usize,
+    pub first_problem: Option<String>,
+    pub gitignore: bool,
+    pub whitespace: &'static str,
+    pub ignore_cr: bool,
+    pub ignore_blank_lines: bool,
+}
+
+fn listing_of(folder: &FolderComparison, input: &ListInput) -> Result<FolderListingDto, String> {
+    let inner = folder.lock();
+    let listing = list_files(&inner.outcome.files, &HashSet::new(), input)?;
+    let status = input.status.as_deref().map(parse_status).transpose()?;
+    let needle = input.search.to_lowercase();
+    let folders = inner
+        .outcome
+        .folders
+        .iter()
+        .filter(|f| status.is_none_or(|s| s == f.status))
+        .filter(|f| f.path.to_lowercase().contains(&needle))
+        .map(|f| EmptyFolderDto {
+            path: f.path.clone(),
+            status: format!("{:?}", f.status).to_lowercase(),
+        })
+        .collect();
+    let (kind, done, total, message) = match &inner.state {
+        State::Listing(n) => ("listing", *n, 0, None),
+        State::Comparing(done, total) => ("comparing", *done, *total, None),
+        State::Done => ("done", 0, 0, None),
+        State::Stopped => ("stopped", 0, 0, None),
+        State::Failed(e) => ("failed", 0, 0, Some(e.clone())),
+    };
+    let view = inner.options.view;
+    Ok(FolderListingDto {
+        listing,
+        folders,
+        notes: inner.outcome.notes.clone(),
+        base: inner.base.display().to_string(),
+        head: inner.head.display().to_string(),
+        state: StateDto {
+            kind,
+            done,
+            total,
+            message,
+        },
+        problems: inner.outcome.problems.len(),
+        first_problem: inner.outcome.problems.first().cloned(),
+        gitignore: inner.options.gitignore,
+        whitespace: whitespace_label(view.whitespace),
+        ignore_cr: view.ignore_cr,
+        ignore_blank_lines: view.ignore_blank_lines,
+    })
+}
+
+/// The two folders of the active tab, or `None` when it shows something else.
+/// Off the main thread: the list can be long.
+#[tauri::command]
+pub async fn folder_files(
+    app: tauri::AppHandle,
+    input: ListInput,
+) -> Result<Option<FolderListingDto>, String> {
+    crate::ipc::off_main_thread(app, move |app| {
+        let folder = app.state::<Tabs>().active_folder();
+        folder.map(|f| listing_of(&f, &input)).transpose()
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn set_folder_gitignore(app: tauri::AppHandle, on: bool) -> Result<(), String> {
+    let folder = active(&app)?;
+    if folder.change(|o| o.gitignore = on) {
+        start(&app, folder);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stop_folder_comparison(app: tauri::AppHandle) -> Result<(), String> {
+    let folder = active(&app)?;
+    folder.stop();
+    tell(&app, &folder);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn compare_folders_again(app: tauri::AppHandle) -> Result<(), String> {
+    let folder = active(&app)?;
+    start(&app, folder);
+    Ok(())
+}
+
+/// Show two folders like a second `diffy <left> <right>`: in a tab of their own,
+/// or in the tab that already shows them, which compares them again.
+pub fn open<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    folder: Arc<FolderComparison>,
+) -> Result<bool, String> {
+    let tabs = app.state::<Tabs>();
+    let was_new = tabs.open_folder_in_tab(
+        &app.state::<crate::ipc::Repository>().0,
+        &app.state::<Open>(),
+        folder,
+    )?;
+    if let Some(shown) = tabs.active_folder() {
+        start(app, shown);
+    }
+    Ok(was_new)
+}
+
+#[cfg(test)]
+mod tests;

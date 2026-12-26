@@ -148,13 +148,9 @@ fn equal_bytes_are_the_same_and_a_late_difference_is_found() {
     assert_eq!(same("a", "short"), Some(false));
     // A cancel gives no answer, not a wrong one.
     assert_eq!(
-        same_content(
-            d.path(),
-            Path::new("a"),
-            d.path(),
-            Path::new("b"),
-            &|| false
-        )
+        same_content(d.path(), Path::new("a"), d.path(), Path::new("b"), &|| {
+            false
+        })
         .unwrap(),
         None
     );
@@ -209,14 +205,9 @@ mod unix {
         for rel in ["file-link", "folder-link/secret"] {
             let err = read_inside(&root, Path::new(rel), 100).unwrap_err();
             assert!(!err.to_string().contains("secret\n"), "{err}");
-            assert!(
-                same_content(&root, Path::new(rel), &root, Path::new(rel), &|| true).is_err()
-            );
+            assert!(same_content(&root, Path::new(rel), &root, Path::new(rel), &|| true).is_err());
         }
-        assert_eq!(
-            probe(&root, Path::new("folder-link/secret")).unwrap(),
-            None
-        );
+        assert_eq!(probe(&root, Path::new("folder-link/secret")).unwrap(), None);
     }
 
     #[test]

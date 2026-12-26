@@ -25,6 +25,16 @@ describe("buildTree", () => {
     expect(t.folders[0]?.files.map((f) => f.name)).toEqual(["x.rs", "y.rs"]);
   });
 
+  it("adds the folders that hold no file", () => {
+    const t = buildTree(["a/f"], (p) => p, ["a/void", "z/deep"]);
+    expect(t.count).toBe(1);
+    expect(t.folders.map((f) => [f.name, f.count])).toEqual([
+      ["a", 1],
+      ["z/deep", 0],
+    ]);
+    expect(t.folders[0]?.folders[0]).toMatchObject({ path: "a/void", count: 0 });
+  });
+
   it("does not merge a folder that also holds a file or a second folder", () => {
     const t = paths(["a/f.rs", "a/b/g.rs", "a/c/h.rs"]);
     expect(t.folders[0]?.name).toBe("a");

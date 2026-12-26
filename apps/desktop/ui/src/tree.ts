@@ -57,13 +57,18 @@ function finish<T>(name: string, raw: Raw<T>, parent: string): TreeFolder<T> {
   return { name: merged, path, count, folders, files: current.files };
 }
 
-/** The tree of a list of files. The root has an empty name and is never merged. */
-export function buildTree<T>(items: readonly T[], pathOf: (item: T) => string): TreeFolder<T> {
+/**
+ * The tree of a list of files. The root has an empty name and is never merged.
+ * `empty` has the paths of the folders with no file: they come after the folders
+ * that have files.
+ */
+export function buildTree<T>(
+  items: readonly T[],
+  pathOf: (item: T) => string,
+  empty: readonly string[] = [],
+): TreeFolder<T> {
   const root = emptyRaw<T>();
-  for (const item of items) {
-    const p = parts(pathOf(item));
-    const name = p.pop();
-    if (name === undefined) continue;
+  const enter = (p: readonly string[]): Raw<T> => {
     let node = root;
     for (const folder of p) {
       let next = node.folders.get(folder);
@@ -73,7 +78,13 @@ export function buildTree<T>(items: readonly T[], pathOf: (item: T) => string): 
       }
       node = next;
     }
-    node.files.push({ name, item });
+    return node;
+  };
+  for (const item of items) {
+    const p = parts(pathOf(item));
+    const name = p.pop();
+    if (name !== undefined) enter(p).files.push({ name, item });
   }
+  for (const path of empty) enter(parts(path));
   return finish("", root, "");
 }

@@ -4,6 +4,7 @@
 //! configuration applies. The `filter` sections are removed in memory, so no
 //! filter driver command runs. Nothing here writes to the repository.
 
+pub mod folder;
 pub mod watch;
 
 use gix::bstr::{BString, ByteSlice};

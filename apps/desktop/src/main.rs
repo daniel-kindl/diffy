@@ -2,6 +2,7 @@ mod about;
 mod cli;
 mod data;
 mod files;
+mod folders;
 mod intraline;
 mod ipc;
 mod live;
@@ -25,12 +26,18 @@ fn startup_for(launch: cli::Launch) -> Result<Startup, String> {
             let (l, r) = cli::read_snapshots(&left, &right).map_err(|e| e.to_string())?;
             Ok(Startup {
                 session: Some(ipc::Session::new(l, r)),
-                repository: None,
+                ..Startup::default()
             })
         }
         cli::Launch::Repository(path) => Ok(Startup {
-            session: None,
             repository: Some(ipc::RepoState::open(&path)?),
+            ..Startup::default()
+        }),
+        // The scan starts when the tab is open: it can take longer than a second
+        // instance waits (Q74).
+        cli::Launch::Folders { left, right } => Ok(Startup {
+            folder: Some(folders::FolderComparison::new(&left, &right)?),
+            ..Startup::default()
         }),
         _ => Ok(Startup::default()),
     }
@@ -126,7 +133,7 @@ fn main() {
     #[cfg(not(unix))]
     let _ = reexec;
     match cli::parse(&args, &cwd) {
-        Ok(cli::Launch::Help) => println!("usage: diffy [<left> <right> | <repo-path>]"),
+        Ok(cli::Launch::Help) => println!("{}", cli::USAGE),
         Ok(cli::Launch::Version) => println!("diffy {}", env!("CARGO_PKG_VERSION")),
         Ok(launch) => run_app(launch),
         Err(e) => {
@@ -140,6 +147,7 @@ fn main() {
 struct Startup {
     session: Option<ipc::Session>,
     repository: Option<ipc::RepoState>,
+    folder: Option<std::sync::Arc<folders::FolderComparison>>,
 }
 
 /// Give a repository the review database in the data folder (A-01).
@@ -213,9 +221,16 @@ fn open_start<R: tauri::Runtime>(
 ) -> Result<bool, String> {
     use tauri::{Emitter, Manager};
     let mut was_new = Ok(false);
+    if let Some(folder) = start.folder {
+        live::invalidate(app);
+        was_new = folders::open(app, folder);
+        // Two folders are not watched.
+        live::stop(app);
+        let _ = app.emit("diffy-tabs-changed", ());
+    }
     // The running refresh jobs of the tab that was active are made stale
     // before anything moves.
-    if start.session.is_some() || start.repository.is_some() {
+    else if start.session.is_some() || start.repository.is_some() {
         live::invalidate(app);
         let mut repository = start.repository;
         if let Some(r) = repository.as_mut() {
@@ -338,6 +353,9 @@ fn run_app(launch: cli::Launch) {
             if let Some(root) = root {
                 live::start(app.handle(), root);
             }
+            if let Some(folder) = start.folder {
+                folders::open(app.handle(), folder)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -364,6 +382,11 @@ fn run_app(launch: cli::Launch) {
             sessions::delete_session,
             sessions::restore_session,
             files::open_files,
+            files::open_folders,
+            folders::folder_files,
+            folders::set_folder_gitignore,
+            folders::stop_folder_comparison,
+            folders::compare_folders_again,
             ipc::compare_text,
             ipc::open_text,
             ipc::report_ui_error,

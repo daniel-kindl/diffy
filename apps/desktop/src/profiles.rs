@@ -6,7 +6,8 @@
 
 use crate::intraline::parse_mode;
 use crate::ipc::{
-    Comparison, Open, Session, change_and_compute, clean_globs, parse_whitespace, whitespace_label,
+    Comparison, Open, Session, ViewOptions, change_and_compute, clean_globs, parse_whitespace,
+    whitespace_label,
 };
 use crate::sessions::{Db, clean_name, connect, db_path, mode_label};
 use diffy_comparison::profile::Profile;
@@ -59,6 +60,9 @@ pub struct SaveProfile {
 #[derive(Debug, Serialize)]
 pub struct Applied {
     pub comparison: Option<Comparison>,
+    /// The options of the view, for the two folders of the active tab.
+    #[serde(skip)]
+    pub view: ViewOptions,
     pub intraline: &'static str,
     pub collapse: bool,
     pub context_lines: u32,
@@ -147,6 +151,11 @@ pub fn apply_in(open: &Open, db: Option<&Path>, name: Option<&str>) -> Result<Ap
     )?;
     Ok(Applied {
         comparison,
+        view: ViewOptions {
+            whitespace: profile.whitespace,
+            ignore_cr: profile.ignore_cr_at_eol,
+            ignore_blank_lines: profile.ignore_blank_lines,
+        },
         intraline: mode_label(profile.intraline),
         collapse: profile.collapse_unchanged,
         context_lines: profile.context_lines,
@@ -181,7 +190,9 @@ pub async fn apply_profile(app: tauri::AppHandle, name: Option<String>) -> Resul
         } else {
             None
         };
-        apply_in(&app.state::<Open>(), path.as_deref(), name.as_deref())
+        let applied = apply_in(&app.state::<Open>(), path.as_deref(), name.as_deref())?;
+        crate::folders::change_view(app, |v| *v = applied.view);
+        Ok(applied)
     })
     .await
 }
