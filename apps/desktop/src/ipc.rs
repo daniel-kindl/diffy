@@ -1519,10 +1519,13 @@ pub async fn open_text(app: tauri::AppHandle, input: CompareInput) -> Result<Com
     off_main_thread(app, move |app| {
         use tauri::Manager;
         let superseded = crate::live::superseded_check(app);
-        let comparison = open_text_in(&app.state::<Open>(), input, &superseded)?;
-        // The texts replace two folders in the active tab.
-        if !superseded() {
-            app.state::<crate::tabs::Tabs>().close_active_folder();
+        let tabs = app.state::<crate::tabs::Tabs>();
+        let folder = tabs.active_folder();
+        let comparison = open_text_in(&app.state::<Open>(), input, superseded)?;
+        // The texts replace the two folders of this tab. Another tab can be the
+        // active one by now, so the folders are named.
+        if let Some(folder) = folder {
+            tabs.close_folder(&folder);
         }
         Ok(comparison)
     })

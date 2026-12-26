@@ -338,6 +338,19 @@ impl Tabs {
         self.lock().ok()?.active_tab()?.folder.clone()
     }
 
+    /// Something else replaced these two folders in their tab, which need not be
+    /// the active one any more.
+    pub fn close_folder(&self, folder: &Arc<FolderComparison>) {
+        if let Ok(mut list) = self.lock()
+            && let Some(tab) = list
+                .tabs
+                .iter_mut()
+                .find(|t| t.folder.as_ref().is_some_and(|f| Arc::ptr_eq(f, folder)))
+        {
+            tab.close_folder();
+        }
+    }
+
     /// The active tab shows something else now, not its two folders.
     pub fn close_active_folder(&self) {
         if let Ok(mut list) = self.lock()

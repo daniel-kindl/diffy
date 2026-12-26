@@ -462,6 +462,34 @@ fn an_open_compares_on_a_thread_and_tells_the_page_and_a_closed_tab_stops() {
     assert!(!folder.is_current(mine_too));
 }
 
+/// Pasted text can end after another tab became the active one. It then closes the
+/// folders that it replaced, and not those of the new tab.
+#[test]
+fn the_replaced_folders_are_closed_in_their_own_tab() {
+    let (one, two) = (Trees::new(), Trees::new());
+    let tabs = Tabs::default();
+    let (repository, session) = (Mutex::new(None), Open::default());
+    let (replaced, newer) = (one.open(), two.open());
+    for folder in [&replaced, &newer] {
+        let opened = tabs.open_folder_in_tab(&repository, &session, folder.clone());
+        assert_eq!(opened, Ok(true));
+    }
+    let (old_run, ..) = replaced.begin();
+    let (new_run, ..) = newer.begin();
+    tabs.close_folder(&replaced);
+    assert!(!replaced.is_current(old_run));
+    assert!(newer.is_current(new_run));
+    assert!(Arc::ptr_eq(&tabs.active_folder().unwrap(), &newer));
+    let titles: Vec<String> = tabs
+        .list(&repository, &session)
+        .unwrap()
+        .tabs
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["New tab", "base \u{2194} head"]);
+}
+
 /// A stop directly after the start: the thread may not have begun yet.
 #[test]
 fn a_stop_at_once_is_not_lost() {
