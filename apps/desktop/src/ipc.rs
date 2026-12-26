@@ -53,6 +53,9 @@ pub struct Comparison {
     pub ignore_cr: bool,
     /// A hunk of blank lines only is marked as ignored (`git diff --ignore-blank-lines`).
     pub ignore_blank_lines: bool,
+    /// Why no text is shown, for example for a binary file of two folders. The
+    /// two texts are empty then.
+    pub notice: Option<String>,
 }
 
 /// How the view reads the lines to find its hunks: the whitespace mode and
@@ -266,6 +269,7 @@ pub fn compare_view(
         whitespace: whitespace_label(options.whitespace),
         ignore_cr: options.ignore_cr,
         ignore_blank_lines: options.ignore_blank_lines,
+        notice: None,
     })
 }
 
@@ -286,6 +290,11 @@ pub struct Session {
     repo_path: Option<String>,
     /// The sides were swapped, so a rebuilt session must swap too.
     swapped: bool,
+    /// A pair of the two folders of the tab (FD-02). It cannot be saved as two
+    /// files, because the tab shows the folders.
+    in_folders: bool,
+    /// Why the pair shows no text.
+    notice: Option<String>,
 }
 
 impl Session {
@@ -300,6 +309,26 @@ impl Session {
             ignore_blank_lines: false,
             repo_path: None,
             swapped: false,
+            in_folders: false,
+            notice: None,
+        }
+    }
+
+    /// A pair of two folders, with the view options of the folders. With a
+    /// `notice`, the page shows that text and no comparison.
+    pub fn in_folders(
+        left: Snapshot,
+        right: Snapshot,
+        view: ViewOptions,
+        notice: Option<String>,
+    ) -> Self {
+        Self {
+            whitespace: view.whitespace,
+            ignore_cr: view.ignore_cr,
+            ignore_blank_lines: view.ignore_blank_lines,
+            in_folders: true,
+            notice,
+            ..Self::new(left, right)
         }
     }
 
@@ -394,13 +423,16 @@ impl Session {
     }
 
     /// The two file inputs with their content identity, or `None` when a side
-    /// is pasted text or a Git object. Only file inputs can be saved (C-08).
+    /// is pasted text or a Git object, or in two folders. Only file inputs can be saved (C-08).
     pub fn file_inputs(
         &self,
     ) -> Option<(
         diffy_storage::sessions::SavedInput,
         diffy_storage::sessions::SavedInput,
     )> {
+        if self.in_folders {
+            return None;
+        }
         let input = |s: &Snapshot| match s.source() {
             Source::File(path) => Some(diffy_storage::sessions::SavedInput {
                 source: path.clone(),
@@ -441,6 +473,7 @@ impl Session {
             },
         )?;
         comparison.sides = vec![left, right];
+        comparison.notice.clone_from(&self.notice);
         Ok(comparison)
     }
 }
@@ -625,7 +658,12 @@ async fn change_open(
 
 #[tauri::command]
 pub async fn current_comparison(app: tauri::AppHandle) -> Result<Option<Comparison>, String> {
-    change_open(app, |_| Ok(())).await
+    off_main_thread(app, |app| {
+        use tauri::Manager;
+        let open = change_and_compute(&app.state::<Open>(), |_| Ok(()), Session::comparison)?;
+        Ok(open.or_else(|| crate::folders::nothing_selected(app)))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1450,7 +1488,7 @@ pub(crate) const SUPERSEDED: &str = "another comparison opened meanwhile";
 /// Store a newly opened session, unless another tab became the active one
 /// while its comparison was computed outside the lock (#475). Then the new
 /// tab keeps its comparison, and the error tells the page to read it again.
-fn store_unless_superseded(
+pub(crate) fn store_unless_superseded(
     open: &Open,
     session: Session,
     superseded: impl Fn() -> bool,

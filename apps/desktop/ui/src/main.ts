@@ -35,6 +35,7 @@ import {
   FOLDER_STATUSES,
   countByFolder,
   countsText,
+  hasDifference,
   isRunning,
   progressText,
   resultText,
@@ -44,7 +45,7 @@ import {
 import { rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
-import { opensSettings } from "./keys";
+import { fileStep, opensSettings } from "./keys";
 import {
   channelText,
   detailsText,
@@ -107,6 +108,8 @@ interface Comparison {
   ignore_cr: boolean;
   /** A hunk of blank lines only is marked ignored. */
   ignore_blank_lines: boolean;
+  /** Why no text is shown, for example for a binary file of two folders. */
+  notice?: string | null;
 }
 
 // The frontend never names a file: Rust owns the inputs. With no input, a
@@ -118,8 +121,9 @@ async function load(): Promise<Comparison> {
   return current ?? invoke<Comparison>("compare_text", { input: sample });
 }
 
-function describe(side: Side | undefined, fallback: string): string {
+function describe(side: Side | undefined, fallback: string, plain: boolean): string {
   if (!side) return fallback;
+  if (plain) return side.label;
   const error =
     side.first_error === null ? "" : ` – invalid bytes from offset ${String(side.first_error)}`;
   return `${side.label} (${side.encoding})${error}`;
@@ -132,6 +136,8 @@ const left = document.getElementById("left");
 const right = document.getElementById("right");
 setUpMenus();
 const status = document.getElementById("status");
+const noticeBox = document.getElementById("notice");
+const noticeText = document.getElementById("notice-text");
 let view:
   | {
       dispose(): void;
@@ -143,6 +149,7 @@ let view:
       topLine(): number | null;
       scrollToLine(line: number): void;
       setCursor(cursor: Cursor): void;
+      focus(): void;
     }
   | undefined;
 let memory: ViewMemory | undefined;
@@ -193,11 +200,21 @@ function show(c: Comparison): void {
   pendingScroll = undefined;
   view?.dispose();
   if (status) {
-    status.textContent = `${describe(c.sides[0], "Base")} ↔ ${describe(c.sides[1], "Head")}`;
+    const plain = typeof c.notice === "string";
+    status.textContent = `${describe(c.sides[0], "Base", plain)} ↔ ${describe(c.sides[1], "Head", plain)}`;
   }
   updateComparisonControls();
+  const notice = c.notice ?? "";
+  if (noticeBox) noticeBox.hidden = notice === "";
+  if (noticeText && noticeText.textContent !== notice) noticeText.textContent = notice;
   const unified = document.getElementById("unified");
   const app = document.getElementById("app");
+  if (notice !== "") {
+    if (unified) unified.hidden = true;
+    if (app) app.hidden = true;
+    view = undefined;
+    return;
+  }
   const path = c.sides[1]?.label ?? "";
   const key = viewKey(
     c.sides.map((x) => x.label),
@@ -614,7 +631,7 @@ function changeComparison<T>(
     });
 }
 
-// The token of the newest open of a repository file, or 0 when none runs.
+// The token of the newest open of a listed file, or 0 when none runs.
 // While a file opens, the person can select another file (#509): the new open
 // replaces the old one. Rust stores only the newest open, and the page drops
 // the reply of each older one, so only the newest open ends the change.
@@ -632,7 +649,14 @@ function fileRowsOff(): boolean {
   return comparisonChangePending && (fileOpen === 0 || refreshAfterChange);
 }
 
-function openRepositoryFile(path: string): void {
+/** Has the comparison the focus, and not the list or the bar? */
+function comparisonHasFocus(): boolean {
+  const active = document.activeElement;
+  return ["app", "unified", "notice"].some((id) => document.getElementById(id)?.contains?.(active));
+}
+
+/** Open a file of the list: of the repository, or of the two folders (FD-02). */
+function openFile(path: string): void {
   if (fileRowsOff()) return;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
@@ -640,16 +664,21 @@ function openRepositoryFile(path: string): void {
   fileOpenPath = path;
   fileOpenReplaced = fileOpen !== 0;
   selectFile(undefined);
-  if (fileOpen === 0) beginComparisonChange();
+  // The token comes first: a row that goes off, also for a moment, loses the focus.
+  const running = fileOpen !== 0;
   fileOpen = token;
-  updateComparisonControls();
+  if (running) updateComparisonControls();
+  else beginComparisonChange();
   let failed: unknown;
   let hasFailed = false;
-  invoke<Comparison | null>("open_repository_file", { path })
+  invoke<Comparison | null>(folders ? "open_folder_file" : "open_repository_file", { path })
     .then((c) => {
       if (fileOpen !== token || !c || refreshAfterChange) return;
+      // The editors that had the focus go away: the new ones take it.
+      const focused = comparisonHasFocus();
       show(c);
       selectFile(path);
+      if (focused) (c.notice ? noticeBox : view)?.focus();
     })
     .catch((e: unknown) => {
       failed = e;
@@ -873,7 +902,20 @@ folderGitignore?.addEventListener("change", () => {
   folderCommand("set_folder_gitignore", { on: folderGitignore.checked });
 });
 folderStop?.addEventListener("click", () => folderCommand("stop_folder_comparison"));
-folderAgain?.addEventListener("click", () => folderCommand("compare_folders_again"));
+// The open file is read again too, when the new list is there.
+let openAgain = false;
+folderAgain?.addEventListener("click", () => {
+  openAgain = selectedPath !== undefined;
+  // A list that is on its way is the old one.
+  listingRequest++;
+  folderCommand("compare_folders_again");
+});
+
+function openFileAgain(info: FolderInfo): void {
+  if (!openAgain || isRunning(info)) return;
+  openAgain = false;
+  if (info.state.kind === "done" && selectedPath !== undefined) openFile(selectedPath);
+}
 
 function renderListing(l: Listing): void {
   if (!explorer || !list) return;
@@ -923,20 +965,6 @@ function fileText(f: FileEntry, name: string): HTMLElement[] {
   return [letter, word, text];
 }
 
-/** A file of two folders. It opens nothing yet (FD-02), but the keyboard must reach
- * it: only the rows near the view are drawn, so Tab moves from row to row. */
-function folderFile(f: FileEntry, name: string): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.append(...fileText(f, name));
-  button.dataset["path"] = f.path;
-  button.setAttribute("aria-disabled", "true");
-  const note = folderNotes.get(f.path);
-  button.title = note === undefined ? f.path : `${f.path}\n${note}`;
-  if (note !== undefined) button.setAttribute("aria-description", note);
-  return button;
-}
-
 function fileButton(f: FileEntry, name: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
@@ -949,9 +977,12 @@ function fileButton(f: FileEntry, name: string): HTMLButtonElement {
   }
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
-  button.title = f.path;
+  const note = folderNotes.get(f.path);
+  button.title = note === undefined ? f.path : `${f.path}\n${note}`;
+  if (note !== undefined) button.setAttribute("aria-description", note);
+  button.setAttribute("aria-current", String(f.path === selectedPath));
   button.disabled = fileRowsOff();
-  button.addEventListener("click", () => openRepositoryFile(f.path));
+  button.addEventListener("click", () => openFile(f.path));
   return button;
 }
 
@@ -995,13 +1026,7 @@ function rowItem(row: Row<FileEntry>): HTMLLIElement {
   li.setAttribute("aria-posinset", String(row.posinset));
   li.setAttribute("aria-setsize", String(row.setsize));
   li.style.paddingLeft = `${String((row.level - 1) * INDENT_PX)}px`;
-  li.append(
-    row.kind === "folder"
-      ? folderButton(row)
-      : folders
-        ? folderFile(row.item, row.name)
-        : fileButton(row.item, row.name),
-  );
+  li.append(row.kind === "folder" ? folderButton(row) : fileButton(row.item, row.name));
   return li;
 }
 
@@ -1072,6 +1097,61 @@ function drawRows(focused = focusedEntry(), follow = true): void {
   drawRows(undefined, false);
   restoreFocus(list, focused);
 }
+
+/** Bring the row of a file into view. A closed folder above it opens. When a row
+ * has the focus, this row takes it. */
+function revealFile(path: string): void {
+  if (!list || !explorer || !listTree) return;
+  let opened = false;
+  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
+    opened = closedFolders.delete(path.slice(0, at)) || opened;
+  }
+  const focused = focusedEntry() ? ({ attribute: "path", value: path } as const) : undefined;
+  if (opened) {
+    // The pane cannot scroll to rows that the list does not hold yet.
+    listRows = treeRows(listTree, closedFolders);
+    drawRows(undefined, false);
+  }
+  const index = listRows.findIndex((r) => r.kind === "file" && r.item.path === path);
+  const top = index * rowHeight + list.getBoundingClientRect().top;
+  const pane = explorer.getBoundingClientRect().top;
+  const seen = top >= pane && top + rowHeight <= pane + explorer.clientHeight;
+  if (!seen) explorer.scrollTop += top - pane - explorer.clientHeight / 2;
+  drawRows(undefined, false);
+  restoreFocus(list, focused);
+}
+
+/** Open the next or the previous file with a difference, in the order of the
+ * tree. A file that is still opening is the one to go on from. */
+function stepFile(step: 1 | -1): void {
+  if (!listTree || !explorer || explorer.hidden || fileRowsOff()) return;
+  const files = treeRows(listTree, new Set<string>()).flatMap((r) =>
+    r.kind === "file" ? [r.item] : [],
+  );
+  const from = files.findIndex((f) => f.path === (selectedPath ?? fileOpenPath));
+  let at = from >= 0 ? from + step : step > 0 ? 0 : files.length - 1;
+  for (let f = files[at]; f && !hasDifference(f.status); f = files[at]) at += step;
+  const next = files[at];
+  if (next) {
+    openFile(next.path);
+    revealFile(next.path);
+  } else if (status) {
+    status.textContent = `The list has no ${step > 0 ? "next" : "previous"} changed file.`;
+  }
+}
+
+// In the capture phase, so that Monaco does not scroll a page as well.
+document.addEventListener(
+  "keydown",
+  (e) => {
+    const step = fileStep(e);
+    if (step === undefined || document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    stepFile(step);
+  },
+  true,
+);
 
 let drawPending = false;
 function scheduleDraw(): void {
@@ -1201,6 +1281,7 @@ function refreshListing(overview = true): void {
       if (l) renderListing(l);
       // The active tab has no list: the one of another tab must not stay.
       else if (explorer) explorer.hidden = true;
+      if (info) openFileAgain(info);
       // The reviewed marks and the changed files moved: count again.
       if (overview) refreshOverview();
     })
@@ -1272,6 +1353,8 @@ themeButton?.addEventListener("click", () => {
 // A new input (from a second diffy, or a restored repository) replaces what is
 // shown: the selection, the review and the findings start again.
 function inputChanged(): void {
+  fileOpenPath = "";
+  openAgain = false;
   selectFile(undefined);
   refreshComparison();
   refreshListing();
@@ -1373,11 +1456,15 @@ function say(message: string): void {
 function selectFile(path: string | undefined): void {
   selectedPath = path;
   if (selected) selected.textContent = path === undefined ? "Select a file." : `Selected: ${path}`;
+  for (const row of Array.from(list?.querySelectorAll?.<HTMLElement>("[data-path]") ?? [])) {
+    row.setAttribute("aria-current", String(row.dataset["path"] === path));
+  }
   updateReviewControls();
 }
 
 function updateReviewControls(): void {
-  const disabled = selectedPath === undefined || comparisonChangePending;
+  // Two folders have no review.
+  const disabled = selectedPath === undefined || folders !== null || comparisonChangePending;
   if (markButton) markButton.disabled = disabled;
   if (addButton) addButton.disabled = disabled;
 }
@@ -1769,6 +1856,10 @@ deleteSessionButton?.addEventListener("click", () => {
 saveSessionButton?.addEventListener("click", () => {
   const [base, head] = last?.sides ?? [];
   if (comparisonChangePending) return;
+  if (folders) {
+    saySession("The session was not saved: a comparison of two folders cannot be saved yet.");
+    return;
+  }
   if (!base || !head) {
     saySession("The session was not saved: no comparison is open.");
     return;

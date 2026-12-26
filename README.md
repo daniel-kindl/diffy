@@ -73,10 +73,18 @@ Tabs are not saved with a session. The selected file of a tab is not remembered 
 
 The search, the status filter and the generated-file patterns work as for a repository, and hidden files stay counted. An empty folder shows as a row of its own.
 
+Select a file to open it in the side-by-side or unified view, with the same view options. Diffy reads the file again at that moment.
+
+- A file that only one folder has opens against an empty side.
+- A binary file shows a notice and no text: a file with a NUL character is binary. A file in a legacy encoding is text: select its encoding in **Options**.
+- A symbolic link opens as the place it points to. A file that was not compared shows the reason.
+
+These rules apply to the whole comparison:
+
 - **Use .gitignore rules** is off at first. When it is on, the `.gitignore` files inside the two folders apply and `.git` is left out. A file is left out only when each side that has it ignores it.
 - A symbolic link is compared by the place it points to. Diffy does not follow it.
 - Diffy compares at most 100,000 files and folders on each side, and gives an error above that.
-- **Stop comparing** ends a long comparison. The folders are not watched: **Compare again** reads them again.
+- **Stop comparing** ends a long comparison. The folders are not watched: **Compare again** reads them, and the open file, again.
 
 ### Compare two revisions
 
@@ -172,6 +180,10 @@ For a side, you can select a legacy encoding in **Options**. A byte order mark s
 | Ctrl+F or Cmd+F | Find |
 | Ctrl+G or Cmd+G | Go to line |
 | F6 | Switch the side |
+| Alt+Page Down | Next changed file |
+| Alt+Page Up | Previous changed file |
+
+The file keys follow the order of the file list and stop at its ends. They pass over the files of two folders that are identical or equal, and the ones that a filter hides.
 
 Tab always moves the focus, so there is no keyboard trap.
 
@@ -197,7 +209,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
   A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. On Linux, this was run with the app window open on 2026-12-07: Git exited with 0, and the window showed the file in a new tab (#125). The case with no window open has not been tried, and it has not been run on Windows.
 - **Export review as Markdown** and **Export review as HTML** were tried with the GTK save dialog of a Linux build on a virtual display (Ubuntu 22.04, 2026-12-12): save, cancel, and the refusal of a file in the repository. Nobody has tried them on Windows yet.
 - **Open files** has tests for what happens after the files are chosen, but nobody has used the real file dialog in the app window yet. That means the GTK dialog in the AppImage and the dialog on Windows. A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
-- A file in the list of two folders does not open yet (#540), and two folders are not saved in a session or watched yet (#541). The folder dialog of **Open folders** has the same limit as **Open files** above: nobody has used the real one yet.
+- Two folders are not saved in a session or watched yet (#541). Only a pair of two folders shows a notice for a binary file: a binary file of a repository, or one that you open directly, still shows as text. The folder dialog of **Open folders** has the same limit as **Open files** above: nobody has used the real one yet.
 - The AppImage is about 113 MB and is not signed. **Check for updates** looks for a newer version on the stable channel from v0.1.0. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at each start, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - The owner has installed and started v0.0.1 on Windows, but nobody has done the manual QA there yet. On Windows, a console window opens next to the app window. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
 - The live status still reads "Live" while a comparison of two revisions is shown, though the two commits do not change.

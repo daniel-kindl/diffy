@@ -7,10 +7,13 @@
 //! the list at the end.
 
 use crate::ipc::{
-    ListInput, ListingDto, MAX_SIDE_BYTES, Open, ViewOptions, equal_in_view, list_files,
-    parse_status, whitespace_label,
+    Comparison, FileOpens, ListInput, ListingDto, MAX_SIDE_BYTES, Open, SUPERSEDED, Session,
+    ViewOptions, equal_in_view, list_files, parse_status, store_unless_superseded,
+    whitespace_label,
 };
 use crate::tabs::Tabs;
+use diffy_comparison::text::decode;
+use diffy_comparison::{Snapshot, Source};
 use diffy_git::folder::{self, Kind, ScanError};
 use diffy_review::explorer::{ChangedFile, Status};
 use diffy_review::folders::{EmptyFolder, Pair, empty_folders, pair, status_by_name};
@@ -53,6 +56,9 @@ enum State {
 #[derive(Debug, Default)]
 struct Outcome {
     files: Vec<ChangedFile>,
+    /// What each side has for each of the files. The text of a path does not lead
+    /// back to its name, so an open looks here.
+    pairs: Vec<Pair<SideFile>>,
     /// What the row of a file says besides its status, by path.
     notes: HashMap<String, String>,
     folders: Vec<EmptyFolder>,
@@ -129,6 +135,26 @@ impl FolderComparison {
         inner.options != before
     }
 
+    /// The listed file `path`, with all that an open needs.
+    fn listed(&self, path: &str) -> Result<Listed, String> {
+        let inner = self.lock();
+        let gone = || format!("{path} is not in the list of the two folders");
+        let files = &inner.outcome.files;
+        let status = files.iter().find(|f| f.path == path).ok_or_else(gone)?;
+        let pairs = &inner.outcome.pairs;
+        let pair = pairs.iter().find(|p| p.path == path).ok_or_else(gone)?;
+        let unreadable = status.status == Status::Unreadable;
+        Ok(Listed {
+            base: inner.base.clone(),
+            head: inner.head.clone(),
+            view: inner.options.view,
+            pair: pair.clone(),
+            unreadable: unreadable
+                .then(|| inner.outcome.notes.get(path).cloned())
+                .flatten(),
+        })
+    }
+
     fn swap(&self) {
         let inner = &mut *self.lock();
         std::mem::swap(&mut inner.base, &mut inner.head);
@@ -193,7 +219,18 @@ impl FolderComparison {
     }
 }
 
+/// One listed file, and how the two folders are compared now.
+struct Listed {
+    base: PathBuf,
+    head: PathBuf,
+    view: ViewOptions,
+    pair: Pair<SideFile>,
+    /// Why the list says that the file was not compared.
+    unreadable: Option<String>,
+}
+
 /// One file of one side: its path from the folder, and what it is.
+#[derive(Clone, Debug)]
 struct SideFile {
     path: PathBuf,
     kind: Kind,
@@ -503,6 +540,7 @@ fn compare_folders(
         });
     }
     outcome.folders = empty_folders(&files, &folders);
+    outcome.pairs = files;
     for f in &mut outcome.folders {
         // Nothing is known about what a folder that cannot be read holds.
         if unreadable
@@ -513,6 +551,164 @@ fn compare_folders(
         }
     }
     Ok(Some(outcome))
+}
+
+/// What one side has, read now and not at the time of the list.
+enum Content {
+    /// The side has no file.
+    Missing,
+    Link(String),
+    Text(Vec<u8>),
+    Binary(Vec<u8>),
+}
+
+/// Read one side of a pair. Nothing outside the folder is read, and no link is
+/// followed.
+fn read_side(root: &Path, file: Option<&SideFile>) -> std::io::Result<Content> {
+    let Some(file) = file else {
+        return Ok(Content::Missing);
+    };
+    match file.kind {
+        Kind::File => {
+            let raw = folder::read_inside(root, &file.path, MAX_SIDE_BYTES as u64)?;
+            // A text has no NUL, in the sense of `equal_in_view`. A file in an old
+            // encoding stays a text, because the person can select its encoding.
+            Ok(if decode(&raw, None).text.contains('\0') {
+                Content::Binary(raw)
+            } else {
+                Content::Text(raw)
+            })
+        }
+        Kind::Link => {
+            let target = folder::link_target(root, &file.path)?;
+            Ok(Content::Link(name_text(target.as_os_str())))
+        }
+        Kind::Folder | Kind::Other => Err(std::io::Error::other(
+            "it is not a regular file, so it is not read",
+        )),
+    }
+}
+
+/// The session that shows a listed file: its text, or a notice that says why it
+/// has none. A side with no file is an empty text.
+fn session_of(listed: &Listed) -> Session {
+    let pair = &listed.pair;
+    // The path of a side with no file is the one that the other side has.
+    let place = |root: &Path, own: &Option<SideFile>, other: &Option<SideFile>| {
+        let file = own.as_ref().or(other.as_ref());
+        let path = file.map_or_else(|| root.to_path_buf(), |f| root.join(&f.path));
+        path.display().to_string()
+    };
+    let places = [
+        place(&listed.base, &pair.base, &pair.head),
+        place(&listed.head, &pair.head, &pair.base),
+    ];
+    let with_notice = |notice: String| {
+        let [left, right] = places
+            .clone()
+            .map(|p| Snapshot::new(Source::Text(p), Vec::new()));
+        Session::in_folders(left, right, listed.view, Some(notice))
+    };
+    if let Some(why) = &listed.unreadable {
+        return with_notice(format!("Not compared: {why}"));
+    }
+    let read = read_side(&listed.base, pair.base.as_ref())
+        .and_then(|base| Ok([base, read_side(&listed.head, pair.head.as_ref())?]));
+    let sides = match read {
+        Ok(sides) => sides,
+        Err(e) => return with_notice(format!("This file cannot be shown: {e}")),
+    };
+    match &sides {
+        [Content::Binary(l), Content::Binary(r) | Content::Text(r)]
+        | [Content::Text(l), Content::Binary(r)] => {
+            let what = if l == r { "equal" } else { "different" };
+            return with_notice(format!(
+                "This is a binary file, so it has no text to show. The bytes of the two files are {what}."
+            ));
+        }
+        [Content::Binary(_), _] | [_, Content::Binary(_)] => {
+            return with_notice("This is a binary file, so it has no text to show.".to_owned());
+        }
+        _ => {}
+    }
+    let snapshot = |side: Content, place: &str| match side {
+        Content::Text(raw) | Content::Binary(raw) => {
+            Snapshot::new(Source::File(place.to_owned()), raw)
+        }
+        Content::Missing => Snapshot::new(Source::Text(format!("No file: {place}")), Vec::new()),
+        Content::Link(to) => Snapshot::new(
+            Source::Text(format!("Symbolic link: {place}")),
+            to.into_bytes(),
+        ),
+    };
+    let [base, head] = sides;
+    let (left, right) = (snapshot(base, &places[0]), snapshot(head, &places[1]));
+    Session::in_folders(left, right, listed.view, None)
+}
+
+/// Open a listed file as the current comparison, like a file of a repository
+/// (#509): a newer open replaces this one, which then stores nothing.
+fn open_file_in(
+    folder: &FolderComparison,
+    open: &Open,
+    opens: &FileOpens,
+    mine: u64,
+    path: &str,
+    tab_switched: impl Fn() -> bool,
+) -> Result<Comparison, String> {
+    let superseded = || tab_switched() || opens.superseded(mine);
+    let Some(_place) = opens.slot(superseded) else {
+        return Err(SUPERSEDED.to_owned());
+    };
+    let listed = folder.listed(path)?;
+    // The read can take a while, and the sides can be swapped meanwhile.
+    let superseded =
+        || superseded() || folder.roots() != (listed.base.clone(), listed.head.clone());
+    let session = session_of(&listed);
+    if superseded() {
+        return Err(SUPERSEDED.to_owned());
+    }
+    let comparison = session.comparison()?;
+    store_unless_superseded(open, session, superseded)?;
+    Ok(comparison)
+}
+
+#[tauri::command]
+pub async fn open_folder_file(app: tauri::AppHandle, path: String) -> Result<Comparison, String> {
+    // The order of the opens follows the clicks, as in `open_repository_file`.
+    let mine = app.state::<FileOpens>().start();
+    crate::ipc::off_main_thread(app, move |app| {
+        let tab_switched = crate::live::superseded_check(app);
+        open_file_in(
+            &*active(app)?,
+            &app.state::<Open>(),
+            &app.state::<FileOpens>(),
+            mine,
+            &path,
+            tab_switched,
+        )
+    })
+    .await
+}
+
+/// What a tab with two folders shows before the person selects a file.
+pub fn nothing_selected(app: &tauri::AppHandle) -> Option<Comparison> {
+    let folder = app.state::<Tabs>().active_folder()?;
+    Some(nothing_of(&folder))
+}
+
+fn nothing_of(folder: &FolderComparison) -> Comparison {
+    let view = folder.lock().options.view;
+    Comparison {
+        base: String::new(),
+        head: String::new(),
+        hunks: Vec::new(),
+        sides: Vec::new(),
+        whitespace: whitespace_label(view.whitespace),
+        ignore_cr: view.ignore_cr,
+        ignore_blank_lines: view.ignore_blank_lines,
+        notice: Some("Select a file in the list.".to_owned()),
+    }
 }
 
 /// Tell the page to look again, when the active tab shows this comparison.

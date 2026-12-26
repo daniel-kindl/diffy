@@ -443,10 +443,16 @@ dialog [role="status"]:empty {
   border-right: 1px solid var(--c-bar-separator);
 }
 .app,
-.unified {
+.unified,
+.notice {
   grid-row: 2;
   grid-column: 2;
   min-height: 0;
+}
+.notice {
+  overflow: auto;
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
 }
 .explorer ul {
   list-style: none;
@@ -491,10 +497,10 @@ dialog [role="status"]:empty {
 .explorer #files button:hover {
   background: var(--c-explorer-hover);
 }
-/* A file that opens nothing. */
-.explorer #files button[aria-disabled="true"] {
-  cursor: default;
-  background: none;
+/* The file that is open. The weight stays when a theme takes the colors away. */
+.explorer #files button[aria-current="true"] {
+  font-weight: var(--t-weight-strong);
+  box-shadow: inset 3px 0 var(--s-accent);
 }
 .explorer #search {
   display: block;

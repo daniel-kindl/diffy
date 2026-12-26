@@ -32,6 +32,11 @@ export function statusName(status: string): string {
   return own ? own[1] : `${status.charAt(0).toUpperCase()}${status.slice(1)}`;
 }
 
+/** Does a file with this status have a difference, or can it have one? */
+export function hasDifference(status: string): boolean {
+  return status !== "identical" && status !== "equivalent";
+}
+
 /** The order of the counts in a folder row: the differences first. */
 const ORDER = ["added", "deleted", "modified", "renamed", "unreadable", "equivalent", "identical"];
 

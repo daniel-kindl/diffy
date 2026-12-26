@@ -31,6 +31,11 @@ FOLDERS = """window.__folders = '{}';
 document.getElementById('search').dispatchEvent(new Event('input'));
 await new Promise((r) => setTimeout(r, 500));
 if (document.getElementById('folder-tools').hidden) throw new Error('the folders do not show');"""
+OPEN_FILE = FOLDERS.format("done") + """
+document.querySelector('#files button[data-path="{}"]').click();
+await new Promise((r) => setTimeout(r, 500));
+if (document.getElementById('notice').hidden !== {}) throw new Error('the file does not show');
+if (!document.querySelector('#files button[aria-current="true"]')) throw new Error('no row is marked');"""
 # The states that are checked: the page as it opens, the folded section of the
 # patterns open, each disclosure of the bar open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
@@ -41,6 +46,8 @@ STATES = [
     ("sessions open", "document.getElementById('sessions-menu').open = true;"),
     ("profile open", "document.getElementById('profile-menu').open = true;"),
     ("two folders", FOLDERS.format("done")),
+    ("two folders, file open", OPEN_FILE.format("src/main.rs", "true")),
+    ("two folders, notice", OPEN_FILE.format("src/locked.rs", "false")),
     ("two folders, comparing", FOLDERS.format("comparing")),
     ("go to line dialog", "document.getElementById('goto').showModal();"),
     ("rename dialog", "document.getElementById('rename').showModal();"),
