@@ -108,17 +108,92 @@ pub fn whitespace_label(mode: Whitespace) -> &'static str {
 /// stay (a last line without a line end keeps a marker), so the hunks index the same lines as the raw text.
 fn normalized(text: &str, profile: &Profile) -> String {
     text.split_inclusive('\n')
-        .map(|line| {
-            let key = profile.view_key(line);
-            match (line.ends_with('\n'), key.is_empty()) {
-                (true, _) => key + "\n",
-                // A last line without a line end and with only ignored
-                // whitespace is still a line: an empty key would drop it.
-                (false, true) => "\u{1}".to_owned(),
-                (false, false) => key,
-            }
-        })
+        .map(|line| normalized_line(line, profile))
         .collect()
+}
+
+/// The key of a last line that has no line end and only ignored whitespace.
+const ONLY_IGNORED: &str = "\u{1}";
+
+fn normalized_line(line: &str, profile: &Profile) -> String {
+    let key = profile.view_key(line);
+    match (line.ends_with('\n'), key.is_empty()) {
+        (true, _) => key + "\n",
+        // A last line without a line end and with only ignored whitespace is
+        // still a line: an empty key would drop it.
+        (false, true) => ONLY_IGNORED.to_owned(),
+        (false, false) => key,
+    }
+}
+
+fn is_blank(line: &str) -> bool {
+    line.trim_matches(|c: char| c.is_ascii_whitespace())
+        .is_empty()
+}
+
+/// The lines of a text as the view compares them, one by one: a list of them can
+/// take far more memory than the text. `skip_blank` drops every line that can be
+/// blank in the view, so two texts that the view shows as equal never differ.
+fn view_keys<'a>(
+    text: &'a str,
+    profile: &'a Profile,
+    skip_blank: bool,
+) -> impl Iterator<Item = String> + 'a {
+    text.split_inclusive('\n').filter_map(move |line| {
+        let key = normalized_line(line, profile);
+        let blank = is_blank(line) || key.trim().is_empty() || key == ONLY_IGNORED;
+        (!(skip_blank && blank)).then_some(key)
+    })
+}
+
+/// The largest text whose blank lines are compared for a list of files. That
+/// needs a whole diff, and a list has many files. A larger pair stays modified.
+const MAX_BLANK_LINE_DIFF: usize = 8 * 1024 * 1024;
+
+/// Does the view show two files with no difference? It decodes them and asks the
+/// view itself when that is needed, so a list of files and the diff agree. A file
+/// that is not valid text, or that has a NUL, is never equal: the view is about
+/// text.
+pub(crate) fn equal_in_view(base: &[u8], head: &[u8], options: ViewOptions) -> bool {
+    let (base, head) = (decode(base, None), decode(head, None));
+    if [&base, &head]
+        .iter()
+        .any(|d| d.first_error.is_some() || d.text.contains('\0'))
+    {
+        return false;
+    }
+    // The view refuses a longer text, so nothing can be said about it.
+    if base.text.len().max(head.text.len()) > MAX_SIDE_BYTES {
+        return false;
+    }
+    if base.text == head.text {
+        return true;
+    }
+    let profile = Profile {
+        whitespace: options.whitespace,
+        ignore_cr_at_eol: options.ignore_cr,
+        ..Profile::default()
+    };
+    // A cheap look first: most changed files differ here, and need no diff.
+    let blank = options.ignore_blank_lines;
+    if !view_keys(&base.text, &profile, blank).eq(view_keys(&head.text, &profile, blank)) {
+        return false;
+    }
+    let same_lines =
+        view_keys(&base.text, &profile, false).eq(view_keys(&head.text, &profile, false));
+    if same_lines || !options.ignore_blank_lines {
+        return same_lines;
+    }
+    // Only blank lines differ. Where the diff puts them decides whether the view
+    // hides them all.
+    if base.text.len().max(head.text.len()) > MAX_BLANK_LINE_DIFF {
+        return false;
+    }
+    let input = CompareInput {
+        base: base.text,
+        head: head.text,
+    };
+    compare_view(input, options).is_ok_and(|c| c.hunks.iter().all(|h| h.ignored))
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -165,12 +240,7 @@ pub fn compare_view(
     let blank = |lines: &[&str], r: &std::ops::Range<u32>| {
         lines
             .get(r.start as usize..r.end as usize)
-            .is_some_and(|l| {
-                l.iter().all(|line| {
-                    line.trim_matches(|c: char| c.is_ascii_whitespace())
-                        .is_empty()
-                })
-            })
+            .is_some_and(|l| l.iter().all(|line| is_blank(line)))
     };
     let hunks = raw
         .into_iter()
@@ -573,6 +643,7 @@ pub async fn select_whitespace(
     mode: String,
 ) -> Result<Option<Comparison>, String> {
     let mode = parse_whitespace(&mode)?;
+    crate::folders::change_view(&app, |v| v.whitespace = mode);
     change_open(app, move |s| {
         s.set_whitespace(mode);
         Ok(())
@@ -585,6 +656,7 @@ pub async fn select_ignore_cr(
     app: tauri::AppHandle,
     ignore: bool,
 ) -> Result<Option<Comparison>, String> {
+    crate::folders::change_view(&app, |v| v.ignore_cr = ignore);
     change_open(app, move |s| {
         s.set_ignore_cr(ignore);
         Ok(())
@@ -597,6 +669,7 @@ pub async fn select_ignore_blank_lines(
     app: tauri::AppHandle,
     ignore: bool,
 ) -> Result<Option<Comparison>, String> {
+    crate::folders::change_view(&app, |v| v.ignore_blank_lines = ignore);
     change_open(app, move |s| {
         s.set_ignore_blank_lines(ignore);
         Ok(())
@@ -606,6 +679,7 @@ pub async fn select_ignore_blank_lines(
 
 #[tauri::command]
 pub async fn swap_sides(app: tauri::AppHandle) -> Result<Option<Comparison>, String> {
+    crate::folders::swap(&app);
     change_open(app, |s| {
         s.swap();
         Ok(())
@@ -1178,7 +1252,8 @@ pub struct ListInput {
     /// The user's glob patterns that mark a file as generated (Q81).
     #[serde(default)]
     pub generated_globs: Vec<String>,
-    /// Only the files with this status: added, modified, deleted or renamed.
+    /// Only the files with this status: added, modified, deleted or renamed. Two
+    /// folders also have identical, equivalent and unreadable files.
     #[serde(default)]
     pub status: Option<String>,
     /// Only the reviewed files (true) or only the files that are not (false).
@@ -1186,12 +1261,15 @@ pub struct ListInput {
     pub reviewed: Option<bool>,
 }
 
-fn parse_status(s: &str) -> Result<Status, String> {
+pub(crate) fn parse_status(s: &str) -> Result<Status, String> {
     match s {
         "added" => Ok(Status::Added),
         "modified" => Ok(Status::Modified),
         "deleted" => Ok(Status::Deleted),
         "renamed" => Ok(Status::Renamed),
+        "identical" => Ok(Status::Identical),
+        "equivalent" => Ok(Status::Equivalent),
+        "unreadable" => Ok(Status::Unreadable),
         other => Err(format!("unknown status {other}")),
     }
 }
@@ -1441,7 +1519,15 @@ pub async fn open_text(app: tauri::AppHandle, input: CompareInput) -> Result<Com
     off_main_thread(app, move |app| {
         use tauri::Manager;
         let superseded = crate::live::superseded_check(app);
-        open_text_in(&app.state::<Open>(), input, superseded)
+        let tabs = app.state::<crate::tabs::Tabs>();
+        let folder = tabs.active_folder();
+        let comparison = open_text_in(&app.state::<Open>(), input, superseded)?;
+        // The texts replace the two folders of this tab. Another tab can be the
+        // active one by now, so the folders are named.
+        if let Some(folder) = folder {
+            tabs.close_folder(&folder);
+        }
+        Ok(comparison)
     })
     .await
 }

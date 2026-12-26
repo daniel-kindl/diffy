@@ -31,6 +31,16 @@ import { dataFolderProblem } from "./dataFolder";
 import { describeReviewFinding } from "./findingText";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
+import {
+  FOLDER_STATUSES,
+  countByFolder,
+  countsText,
+  isRunning,
+  progressText,
+  resultText,
+  statusName,
+  type FolderInfo,
+} from "./folders";
 import { rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
@@ -173,6 +183,7 @@ function show(c: Comparison): void {
   if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
   if (ignoreCr) ignoreCr.checked = c.ignore_cr;
   if (ignoreBlank) ignoreBlank.checked = c.ignore_blank_lines;
+  showFolderOptions();
   // Remember where the user was, so a refresh keeps the place (L-04): the
   // scroll, the runs that were expanded and the cursor line.
   // A scroll that is still waiting for its first layout is the one to keep.
@@ -501,11 +512,25 @@ function startRenameSearch(summary: string): void {
     });
 }
 
+// The two folders of the active tab (FD-01), or null when it shows none. Rust
+// owns the comparison and its view options.
+let folders: (Listing & FolderInfo) | null = null;
+
+/** The controls show the options that the folders are compared with, also when no
+ * file of them is open. */
+function showFolderOptions(): void {
+  if (!folders) return;
+  if (whitespaceSelect) whitespaceSelect.value = folders.whitespace;
+  if (ignoreCr) ignoreCr.checked = folders.ignore_cr;
+  if (ignoreBlank) ignoreBlank.checked = folders.ignore_blank_lines;
+}
+
 const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
 function updateComparisonControls(): void {
   if (openFiles) openFiles.disabled = comparisonChangePending || openFilesBusy;
+  if (openFolders) openFolders.disabled = comparisonChangePending || openFilesBusy;
   if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
@@ -704,7 +729,7 @@ whitespaceSelect?.addEventListener("change", () => {
   changeComparison(
     () => invoke<Comparison | null>("select_whitespace", { mode: whitespaceSelect.value }),
     (c) => {
-      if (c === null) back();
+      if (c === null && !folders) back();
       showIfPresent(c);
     },
     (e) => {
@@ -722,7 +747,7 @@ ignoreCr?.addEventListener("change", () => {
   changeComparison(
     () => invoke<Comparison | null>("select_ignore_cr", { ignore: ignoreCr.checked }),
     (c) => {
-      if (c === null) back();
+      if (c === null && !folders) back();
       showIfPresent(c);
     },
     (e) => {
@@ -740,7 +765,7 @@ ignoreBlank?.addEventListener("change", () => {
   changeComparison(
     () => invoke<Comparison | null>("select_ignore_blank_lines", { ignore: ignoreBlank.checked }),
     (c) => {
-      if (c === null) back();
+      if (c === null && !folders) back();
       showIfPresent(c);
     },
     (e) => {
@@ -775,11 +800,86 @@ const generated = document.getElementById("generated") as HTMLInputElement | nul
 const list = document.getElementById("files");
 const counts = document.getElementById("counts");
 
+const folderTools = document.getElementById("folder-tools");
+const folderGitignore = document.getElementById("folder-gitignore") as HTMLInputElement | null;
+const folderStop = document.getElementById("folder-stop") as HTMLButtonElement | null;
+const folderAgain = document.getElementById("folder-again") as HTMLButtonElement | null;
+const folderProgress = document.getElementById("folder-progress");
+const folderStatus = document.getElementById("folder-status");
+const revisions = document.getElementById("revisions");
+const reviewedLabel = document.getElementById("reviewed-filter-label");
+// The counts of the listed files under each folder of two folders.
+let folderCounts = new Map<string, Map<string, number>>();
+let emptyFolders = new Map<string, string>();
+// A map, because a file can have the name of a property, such as "constructor".
+let folderNotes = new Map<string, string>();
+
+// The options of the status filter that only two folders have.
+let folderOptions: HTMLOptionElement[] = [];
+
+/** Only two folders have the filter of their own statuses. It returns false when
+ * the filter was one of them and is gone: the list was made with it, so the page
+ * must ask again. */
+function offerFolderStatuses(offer: boolean): boolean {
+  if (!statusFilter || offer === folderOptions.length > 0) return true;
+  if (offer) {
+    folderOptions = FOLDER_STATUSES.map(([value, name]) => new Option(name, value));
+    statusFilter.append(...folderOptions);
+    return true;
+  }
+  const chosen = FOLDER_STATUSES.some(([value]) => value === statusFilter.value);
+  for (const option of folderOptions) statusFilter.removeChild(option);
+  folderOptions = [];
+  if (chosen) statusFilter.value = "";
+  return !chosen;
+}
+
+/** Show the controls of two folders, or those of a repository. */
+function renderFolders(info: (Listing & FolderInfo) | null): void {
+  // The controls go back to the options of the open comparison.
+  if (folders && !info && last) {
+    if (whitespaceSelect) whitespaceSelect.value = last.whitespace;
+    if (ignoreCr) ignoreCr.checked = last.ignore_cr;
+    if (ignoreBlank) ignoreBlank.checked = last.ignore_blank_lines;
+  }
+  folders = info;
+  if (folderTools) folderTools.hidden = info === null;
+  if (revisions) revisions.hidden = info !== null;
+  if (reviewedLabel) reviewedLabel.hidden = info !== null;
+  explorer?.setAttribute("aria-label", info ? "Compared files" : "Changed files");
+  folderCounts = countByFolder(info?.files ?? []);
+  folderNotes = new Map(Object.entries(info?.notes ?? {}));
+  emptyFolders = new Map((info?.folders ?? []).map((f) => [f.path, f.status]));
+  if (!info) return;
+  const running = isRunning(info);
+  if (folderGitignore) folderGitignore.checked = info.gitignore;
+  // The button that has the focus goes away: the other one takes its place.
+  const focused = document.activeElement;
+  const moves = focused !== null && (focused === folderStop || focused === folderAgain);
+  if (folderStop) folderStop.hidden = !running;
+  if (folderAgain) folderAgain.hidden = running;
+  if (moves) (running ? folderStop : folderAgain)?.focus();
+  if (folderProgress) folderProgress.textContent = progressText(info);
+  // Only a new text is written, so a screen reader is not told the same again.
+  const text = resultText(info);
+  if (folderStatus && folderStatus.textContent !== text) folderStatus.textContent = text;
+  showFolderOptions();
+}
+
+function folderCommand(command: string, args?: Record<string, unknown>): void {
+  (args ? invoke(command, args) : invoke(command)).catch((e: unknown) => fail(e, "the folders"));
+}
+folderGitignore?.addEventListener("change", () => {
+  folderCommand("set_folder_gitignore", { on: folderGitignore.checked });
+});
+folderStop?.addEventListener("click", () => folderCommand("stop_folder_comparison"));
+folderAgain?.addEventListener("click", () => folderCommand("compare_folders_again"));
+
 function renderListing(l: Listing): void {
   if (!explorer || !list) return;
   explorer.hidden = false;
   if (counts) {
-    counts.textContent = `${String(l.files.length)} shown, ${String(l.hidden)} hidden, ${String(l.total)} changed, ${String(l.generated)} generated`;
+    counts.textContent = `${String(l.files.length)} shown, ${String(l.hidden)} hidden, ${String(l.total)} ${folders ? "files" : "changed"}, ${String(l.generated)} generated`;
   }
   // A filter can hide the file that is selected. Say so, so the person is not
   // left with a selection that is not in the list.
@@ -787,7 +887,7 @@ function renderListing(l: Listing): void {
     const listed = l.files.some((f) => f.path === selectedPath);
     selected.textContent = `Selected: ${selectedPath}${listed ? "" : " (not in the list: a filter hides it)"}`;
   }
-  listTree = buildTree(l.files, (f) => f.path);
+  listTree = buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]);
   const focused = focusedEntry();
   listRows = treeRows(listTree, closedFolders);
   drawRows(focused);
@@ -805,23 +905,42 @@ const OVERSCAN = 20;
 // One indent step of a row, as the folders of the tree had before.
 const INDENT_PX = 14;
 
-function fileButton(f: FileEntry, name: string): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
+/** The content of a file row: the status and the name. */
+function fileText(f: FileEntry, name: string): HTMLElement[] {
   // The accessible name comes from the content, so it always holds the visible
   // text (WCAG 2.5.3): the status letter is for the eye and is hidden from
   // assistive technology, which hears the status word, the name and "reviewed".
   // The title has the full path, because the name has no folder in the tree.
-  const status = `${f.status.charAt(0).toUpperCase()}${f.status.slice(1)}`;
+  const status = statusName(f.status);
   const letter = document.createElement("span");
   letter.setAttribute("aria-hidden", "true");
-  letter.textContent = `${f.status[0]?.toUpperCase() ?? "?"}  `;
+  letter.textContent = `${status[0] ?? "?"}  `;
   const word = document.createElement("span");
   word.className = "sr-only";
   word.textContent = `${status}, `;
   const text = document.createElement("span");
   text.textContent = name;
-  button.append(letter, word, text);
+  return [letter, word, text];
+}
+
+/** A file of two folders. It opens nothing yet (FD-02), but the keyboard must reach
+ * it: only the rows near the view are drawn, so Tab moves from row to row. */
+function folderFile(f: FileEntry, name: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.append(...fileText(f, name));
+  button.dataset["path"] = f.path;
+  button.setAttribute("aria-disabled", "true");
+  const note = folderNotes.get(f.path);
+  button.title = note === undefined ? f.path : `${f.path}\n${note}`;
+  if (note !== undefined) button.setAttribute("aria-description", note);
+  return button;
+}
+
+function fileButton(f: FileEntry, name: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.append(...fileText(f, name));
   if (f.reviewed) {
     const done = document.createElement("span");
     done.className = "sr-only";
@@ -846,7 +965,15 @@ function folderButton(row: FolderRow): HTMLButtonElement {
   mark.setAttribute("aria-hidden", "true");
   mark.textContent = row.open ? "▾ " : "▸ ";
   const text = document.createElement("span");
-  text.textContent = `${row.name}/ (${String(row.count)} ${row.count === 1 ? "file" : "files"})`;
+  const files = `${String(row.count)} ${row.count === 1 ? "file" : "files"}`;
+  const empty = emptyFolders.get(row.path);
+  const detail =
+    empty === undefined
+      ? countsText(folderCounts.get(row.path)).replace(/^(?=.)/, ": ")
+      : `, ${statusName(empty).toLowerCase()}`;
+  text.textContent = `${row.name}/ (${files}${detail})`;
+  // The counts can be longer than the row.
+  if (folders) button.title = `${row.path}/ (${files}${detail})`;
   button.append(mark, text);
   button.addEventListener("click", () => {
     // Open at first: a reviewer should not have to hunt for the changes. A
@@ -868,7 +995,13 @@ function rowItem(row: Row<FileEntry>): HTMLLIElement {
   li.setAttribute("aria-posinset", String(row.posinset));
   li.setAttribute("aria-setsize", String(row.setsize));
   li.style.paddingLeft = `${String((row.level - 1) * INDENT_PX)}px`;
-  li.append(row.kind === "folder" ? folderButton(row) : fileButton(row.item, row.name));
+  li.append(
+    row.kind === "folder"
+      ? folderButton(row)
+      : folders
+        ? folderFile(row.item, row.name)
+        : fileButton(row.item, row.name),
+  );
   return li;
 }
 
@@ -1042,19 +1175,32 @@ let listingRequest = 0;
 // reviewed mark or a finding.
 function refreshListing(overview = true): void {
   const request = ++listingRequest;
-  invoke<Listing | null>("repository_files", {
-    input: {
-      search: search?.value ?? "",
-      show_generated: generated?.checked ?? false,
-      generated_globs: parseGlobs(globsInput?.value ?? ""),
-      status: parseStatus(statusFilter?.value ?? ""),
-      reviewed: parseReviewed(reviewedFilter?.value ?? ""),
-    },
-  })
-    .then((l) => {
+  const input = {
+    search: search?.value ?? "",
+    show_generated: generated?.checked ?? false,
+    generated_globs: parseGlobs(globsInput?.value ?? ""),
+    status: parseStatus(statusFilter?.value ?? ""),
+    reviewed: parseReviewed(reviewedFilter?.value ?? ""),
+  };
+  invoke<Listing | null>("repository_files", { input })
+    .then(async (l) => {
+      if (l || request !== listingRequest) return { l, info: null };
+      const info = await invoke<(Listing & FolderInfo) | null>("folder_files", {
+        input: { ...input, reviewed: null },
+      });
+      return { l: info, info };
+    })
+    .then(({ l, info }) => {
       if (request !== listingRequest) return;
       setGlobsMessage("");
+      renderFolders(info);
+      if (!offerFolderStatuses(info !== null)) {
+        refreshListing(overview);
+        return;
+      }
       if (l) renderListing(l);
+      // The active tab has no list: the one of another tab must not stay.
+      else if (explorer) explorer.hidden = true;
       // The reviewed marks and the changed files moved: count again.
       if (overview) refreshOverview();
     })
@@ -1173,6 +1319,8 @@ revWorktree?.addEventListener("click", () => {
 // A second `diffy` forwards its input to this window. Rust reads it into a
 // snapshot first, so the event only says "look again".
 listen("diffy-changed", inputChanged).catch(fail);
+// Two folders were compared further: the counts, or the result.
+listen("diffy-folder-changed", () => refreshListing(false)).catch(fail);
 
 // The review: reviewed files and findings. Rust validates each input and saves
 // it, so the frontend only sends the text of the form.
@@ -1675,6 +1823,8 @@ restoreSessionButton?.addEventListener("click", () => {
         else sayRevisions("");
       } else {
         refreshComparison();
+        // The files replace two folders, as pasted text does.
+        refreshListing(false);
       }
     },
     (e) => saySession(`The session was not restored: ${String(e)}`),
@@ -1740,23 +1890,32 @@ const openFiles = document.getElementById("open-files") as HTMLButtonElement | n
 // read before Rust answers, and a cancel must change nothing. Rust tells the
 // page about a new pair with `diffy-changed` and `diffy-tabs-changed`, as for a
 // second diffy, so the reply only ends what belonged to the tab that went away.
-openFiles?.addEventListener("click", () => {
+function chooseInputs(button: HTMLButtonElement, command: string, what: string): void {
   if (openFilesBusy || comparisonChangePending) return;
   openFilesBusy = true;
   updateComparisonControls();
-  invoke<"opened" | "cancelled">("open_files")
+  invoke<"opened" | "cancelled">(command)
     .then((result) => {
       if (result !== "opened") return;
       // A new tab is active: as for a tab switch, the search for renames of
       // the tab that went away is over.
       stopRenameSearch();
     })
-    .catch((e: unknown) => fail(e, "the files"))
+    .catch((e: unknown) => fail(e, what))
     .finally(() => {
       openFilesBusy = false;
       updateComparisonControls();
-      openFiles.focus();
+      button.focus();
     });
+}
+openFiles?.addEventListener("click", () => {
+  chooseInputs(openFiles, "open_files", "the files");
+});
+
+// Open two folders in the same way (FD-01).
+const openFolders = document.getElementById("open-folders") as HTMLButtonElement | null;
+openFolders?.addEventListener("click", () => {
+  chooseInputs(openFolders, "open_folders", "the folders");
 });
 
 // Compare two pasted texts (C-02). Rust keeps them as the current comparison, so
@@ -1807,6 +1966,9 @@ document.getElementById("paste-form")?.addEventListener("submit", (event) => {
     (c) => {
       selectFile(undefined);
       showIfPresent(c);
+      // The texts replace two folders: their list goes away, also when it is
+      // still on its way, and the options are those of the texts again.
+      refreshListing(false);
       pasteDialog.close();
     },
     (e) => {

@@ -6,9 +6,10 @@
 //! with no change. A tab that is not active keeps its two states in a stash, and
 //! a switch swaps them. Opening a source that already has a tab selects that tab.
 
+use crate::folders::FolderComparison;
 use crate::ipc::{Open, RepoState, Repository, Session};
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// What a tab keeps while it is not the active one.
 #[derive(Default)]
@@ -21,6 +22,9 @@ struct Tab {
     id: u64,
     /// `None` for the active tab: its state is in `Open` and `Repository`.
     stash: Option<Stash>,
+    /// The two folders that the tab compares (FD-01). The tab keeps them also
+    /// while it is active, so a switch moves nothing.
+    folder: Option<Arc<FolderComparison>>,
 }
 
 #[derive(Default)]
@@ -45,9 +49,14 @@ pub struct TabsDto {
     pub tabs: Vec<TabDto>,
 }
 
-/// The title of a tab: the repository folder (and the two revisions), or the two
-/// source names of a comparison, or "New tab" when nothing is open.
-fn title_of(session: Option<&Session>, repository: Option<&RepoState>) -> String {
+/// The title of a tab: the repository folder (and the two revisions), the names of
+/// two folders, the two source names of a comparison, or "New tab" when nothing is
+/// open.
+fn title_of(
+    session: Option<&Session>,
+    repository: Option<&RepoState>,
+    folder: Option<&FolderComparison>,
+) -> String {
     let name = |p: &str| {
         std::path::Path::new(p)
             .file_name()
@@ -67,6 +76,11 @@ fn title_of(session: Option<&Session>, repository: Option<&RepoState>) -> String
             None => folder,
         };
     }
+    if let Some(f) = folder {
+        let (l, r) = f.roots();
+        let text = |p: std::path::PathBuf| name(&p.display().to_string());
+        return format!("{} \u{2194} {}", text(l), text(r));
+    }
     match session {
         Some(s) => {
             let (l, r) = s.labels();
@@ -76,18 +90,46 @@ fn title_of(session: Option<&Session>, repository: Option<&RepoState>) -> String
     }
 }
 
-/// The key that finds a tab again: the repository folder (and the revisions), or
-/// the two file paths. A pasted text has none, so it always opens a tab.
-fn key_of(session: Option<&Session>, repository: Option<&RepoState>) -> Option<String> {
+/// The key that finds a tab again: the repository folder (and the revisions), the
+/// two folders, or the two file paths. A pasted text has none, so it always opens
+/// a tab.
+fn key_of(
+    session: Option<&Session>,
+    repository: Option<&RepoState>,
+    folder: Option<&FolderComparison>,
+) -> Option<String> {
     if let Some(r) = repository {
         return Some(match &r.revisions {
             Some(v) => format!("repo:{}@{}..{}", r.root.display(), v.base, v.head),
             None => format!("repo:{}", r.root.display()),
         });
     }
+    if let Some(f) = folder {
+        let (l, r) = f.roots();
+        // No path has a NUL, and a path can have each other separator.
+        return Some(format!("folders:{}\0{}", l.display(), r.display()));
+    }
     let s = session.filter(|s| s.is_file_pair())?;
     let (l, r) = s.labels();
     Some(format!("files:{l}|{r}"))
+}
+
+impl Tab {
+    fn empty(id: u64) -> Self {
+        Self {
+            id,
+            stash: None,
+            folder: None,
+        }
+    }
+
+    /// The tab goes away, or shows something else: its folders are not compared
+    /// any more.
+    fn close_folder(&mut self) {
+        if let Some(folder) = self.folder.take() {
+            folder.stop();
+        }
+    }
 }
 
 impl List {
@@ -96,8 +138,13 @@ impl List {
         if self.tabs.is_empty() {
             self.next = 2;
             self.active = 1;
-            self.tabs.push(Tab { id: 1, stash: None });
+            self.tabs.push(Tab::empty(1));
         }
+    }
+
+    fn active_tab(&mut self) -> Option<&mut Tab> {
+        let active = self.active;
+        self.tabs.iter_mut().find(|t| t.id == active)
     }
 }
 
@@ -148,8 +195,12 @@ impl Tabs {
                 .map(|t| TabDto {
                     id: t.id,
                     title: match &t.stash {
-                        Some(s) => title_of(s.session.as_ref(), s.repository.as_ref()),
-                        None => title_of(session.as_ref(), repo.as_ref()),
+                        Some(s) => title_of(
+                            s.session.as_ref(),
+                            s.repository.as_ref(),
+                            t.folder.as_deref(),
+                        ),
+                        None => title_of(session.as_ref(), repo.as_ref(), t.folder.as_deref()),
                     },
                     active: t.id == list.active,
                 })
@@ -185,7 +236,7 @@ impl Tabs {
         }
         let id = list.next;
         list.next += 1;
-        list.tabs.push(Tab { id, stash: None });
+        list.tabs.push(Tab::empty(id));
         list.active = id;
         Self::dto(&list, repository, open)
     }
@@ -246,6 +297,7 @@ impl Tabs {
             .ok_or("there is no such tab")?;
         if list.tabs.len() == 1 {
             take_active(repository, open)?;
+            list.tabs[position].close_folder();
         } else {
             if id == list.active {
                 // The neighbour on the left, or the next one for the first tab.
@@ -253,7 +305,7 @@ impl Tabs {
                 let neighbour_id = list.tabs[neighbour].id;
                 Self::select_in(&mut list, repository, open, neighbour_id)?;
             }
-            list.tabs.retain(|t| t.id != id);
+            list.tabs.remove(position).close_folder();
         }
         Self::dto(&list, repository, open)
     }
@@ -268,9 +320,57 @@ impl Tabs {
         session: Option<Session>,
         new_repository: Option<RepoState>,
     ) -> Result<bool, String> {
+        self.open_input(repository, open, session, new_repository, None)
+    }
+
+    /// The same for two folders.
+    pub fn open_folder_in_tab(
+        &self,
+        repository: &RepositoryState,
+        open: &Open,
+        folder: Arc<FolderComparison>,
+    ) -> Result<bool, String> {
+        self.open_input(repository, open, None, None, Some(folder))
+    }
+
+    /// The two folders that the active tab compares.
+    pub fn active_folder(&self) -> Option<Arc<FolderComparison>> {
+        self.lock().ok()?.active_tab()?.folder.clone()
+    }
+
+    /// Something else replaced these two folders in their tab, which need not be
+    /// the active one any more.
+    pub fn close_folder(&self, folder: &Arc<FolderComparison>) {
+        if let Ok(mut list) = self.lock()
+            && let Some(tab) = list
+                .tabs
+                .iter_mut()
+                .find(|t| t.folder.as_ref().is_some_and(|f| Arc::ptr_eq(f, folder)))
+        {
+            tab.close_folder();
+        }
+    }
+
+    /// The active tab shows something else now, not its two folders.
+    pub fn close_active_folder(&self) {
+        if let Ok(mut list) = self.lock()
+            && let Some(tab) = list.active_tab()
+        {
+            tab.close_folder();
+        }
+    }
+
+    fn open_input(
+        &self,
+        repository: &RepositoryState,
+        open: &Open,
+        session: Option<Session>,
+        new_repository: Option<RepoState>,
+        folder: Option<Arc<FolderComparison>>,
+    ) -> Result<bool, String> {
         let mut list = self.lock()?;
         list.ensure();
-        let wanted = key_of(session.as_ref(), new_repository.as_ref());
+        let wanted = key_of(session.as_ref(), new_repository.as_ref(), folder.as_deref());
         if let Some(key) = &wanted {
             let found = {
                 let repo = repository
@@ -282,8 +382,12 @@ impl Tabs {
                     .map_err(|_| "the session is locked".to_owned())?;
                 list.tabs.iter().find_map(|t| {
                     let same = match &t.stash {
-                        Some(s) => key_of(s.session.as_ref(), s.repository.as_ref()),
-                        None => key_of(current.as_ref(), repo.as_ref()),
+                        Some(s) => key_of(
+                            s.session.as_ref(),
+                            s.repository.as_ref(),
+                            t.folder.as_deref(),
+                        ),
+                        None => key_of(current.as_ref(), repo.as_ref(), t.folder.as_deref()),
                     };
                     (same.as_ref() == Some(key)).then_some(t.id)
                 })
@@ -295,7 +399,8 @@ impl Tabs {
         }
         // The active tab shows nothing (an app started with no input, or a tab just
         // opened): the input fills it, and no empty tab is left behind.
-        let empty = {
+        let shows_folders = list.active_tab().is_some_and(|t| t.folder.is_some());
+        let empty = !shows_folders && {
             let repo = repository
                 .lock()
                 .map_err(|_| "the repository is locked".to_owned())?;
@@ -306,6 +411,9 @@ impl Tabs {
             repo.is_none() && current.is_none()
         };
         if empty {
+            if let Some(tab) = list.active_tab() {
+                tab.folder = folder;
+            }
             put_active(
                 repository,
                 open,
@@ -323,8 +431,11 @@ impl Tabs {
         }
         let id = list.next;
         list.next += 1;
-        list.tabs.push(Tab { id, stash: None });
+        list.tabs.push(Tab::empty(id));
         list.active = id;
+        if let Some(tab) = list.active_tab() {
+            tab.folder = folder;
+        }
         put_active(
             repository,
             open,

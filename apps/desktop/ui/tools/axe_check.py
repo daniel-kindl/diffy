@@ -26,6 +26,11 @@ URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 HERE = os.path.dirname(os.path.abspath(__file__))
 AXE = open(os.path.join(HERE, "..", "node_modules", "axe-core", "axe.min.js")).read()
 THEMES = ["light", "dark"]
+# Two folders in the active tab (FD-01): the search asks for the list again.
+FOLDERS = """window.__folders = '{}';
+document.getElementById('search').dispatchEvent(new Event('input'));
+await new Promise((r) => setTimeout(r, 500));
+if (document.getElementById('folder-tools').hidden) throw new Error('the folders do not show');"""
 # The states that are checked: the page as it opens, the folded section of the
 # patterns open, each disclosure of the bar open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
@@ -35,6 +40,8 @@ STATES = [
     ("options open", "document.getElementById('options-menu').open = true;"),
     ("sessions open", "document.getElementById('sessions-menu').open = true;"),
     ("profile open", "document.getElementById('profile-menu').open = true;"),
+    ("two folders", FOLDERS.format("done")),
+    ("two folders, comparing", FOLDERS.format("comparing")),
     ("go to line dialog", "document.getElementById('goto').showModal();"),
     ("rename dialog", "document.getElementById('rename').showModal();"),
     ("paste dialog", "document.getElementById('paste').showModal();"),

@@ -466,6 +466,11 @@ pub async fn restore_session(
     let restore = restore_any_in(&open, &repository.0, &db_path(&db)?, id, || {
         crate::live::invalidate(&app);
     })?;
+    if restore.restored {
+        use tauri::Manager;
+        // The session replaces two folders in the active tab.
+        app.state::<crate::tabs::Tabs>().close_active_folder();
+    }
     if restore.restored && restore.repository {
         // The restored repository is watched, and the old one is not.
         crate::live::start(&app, std::path::PathBuf::from(&restore.left_path));

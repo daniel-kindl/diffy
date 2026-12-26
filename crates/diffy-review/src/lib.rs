@@ -5,6 +5,7 @@
 //! state, and a review action never edits the source.
 
 pub mod explorer;
+pub mod folders;
 pub mod overview;
 pub mod report;
 

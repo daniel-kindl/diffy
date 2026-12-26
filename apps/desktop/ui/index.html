@@ -14,6 +14,7 @@
       </div>
       <h1 class="sr-only">Diffy</h1>
       <button id="open-files" type="button">Open files</button>
+      <button id="open-folders" type="button">Open folders</button>
       <button id="paste-open" type="button">Paste text</button>
       <button id="swap" type="button">Swap sides</button>
       <span class="bar-separator" aria-hidden="true"></span>
@@ -402,6 +403,15 @@
           <p id="rev-status" role="status"></p>
         </form>
       </details>
+      <section id="folder-tools" aria-label="Folder comparison" hidden>
+        <label class="check"
+          ><input id="folder-gitignore" type="checkbox" /> Use .gitignore rules</label
+        >
+        <button id="folder-stop" type="button" hidden>Stop comparing</button>
+        <button id="folder-again" type="button">Compare again</button>
+        <p id="folder-progress"></p>
+        <p id="folder-status" role="status"></p>
+      </section>
       <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
       <label
         >Status
@@ -413,7 +423,7 @@
           <option value="renamed">Renamed</option>
         </select></label
       >
-      <label
+      <label id="reviewed-filter-label"
         >Reviewed
         <select id="reviewed-filter">
           <option value="">All</option>

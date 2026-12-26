@@ -14,6 +14,14 @@ _Avoid_: Capture, copy
 The differences between a base snapshot and a head snapshot, under one comparison profile. It has the changed files and their canonical hunks.
 _Avoid_: Compare, diff result
 
+**Folder comparison**:
+A comparison of all the files of two folders, with or without Git. It lists every file of both folders, also the identical ones.
+_Avoid_: Directory diff, folder diff
+
+**Equal, bytes differ**:
+The state of a file in a folder comparison whose bytes differ, but for which the diff view shows no difference: only the encoding differs, or the comparison options hide the rest.
+_Avoid_: Identical, same
+
 **Canonical diff**:
 The diff that gives the canonical hunks. For the same input and the same options, its hunks match `git diff --histogram`. A view can show another diff.
 _Avoid_: Real diff, Git diff

@@ -10,6 +10,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Added
 
+- Compare two folders, with or without Git (#539): `diffy <old-folder> <new-folder>` or **Open folders**. The file list shows each file of both folders as added, deleted, modified, identical, or equal with different bytes, with the counts of each folder. The search and the filters work. `.gitignore` rules apply only when you turn them on. A file does not open from this list yet.
 - **Export review as Markdown**: save the whole review of a repository as one Markdown file that you choose in the save dialog (#536). The report has the repository and what it compares, the export time, the overview, the review state of each changed file, and each finding with its anchored text. Diffy refuses a file in the repository.
 - **Export review as HTML**: save the same report as one self-contained HTML page (#537). It has no script, loads nothing from the network, follows the light or dark theme of the system, and shows text from files and findings only as text.
 
