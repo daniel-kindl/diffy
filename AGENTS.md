@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This project uses the dkstack skills. Install them with `npx skills add daniel-kindl/dkstack`. Then use the `dk-setup` skill once.
+This project uses the dkstack skills. Install them with `npx skills add daniel-kindl/dkstack`. Then use the `dk-init` skill once.
 
 ## Workflow
 
@@ -14,7 +14,7 @@ This is the full order. Each skill also works alone. Use only the steps that the
 6. `dk-docs`: update the docs for each affected audience.
 7. `dk-pr`: write the pull request body.
 
-Use `dk-plain` for all text. Use `dk-delegate` when you start a subagent.
+Use `dk-write` for all text. Use `dk-delegate` when you start a subagent.
 
 ## Hard limits
 
