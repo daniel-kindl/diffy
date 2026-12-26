@@ -131,6 +131,21 @@ fn is_blank(line: &str) -> bool {
         .is_empty()
 }
 
+/// The lines of a text as the view compares them, one by one: a list of them can
+/// take far more memory than the text. `skip_blank` drops every line that can be
+/// blank in the view, so two texts that the view shows as equal never differ.
+fn view_keys<'a>(
+    text: &'a str,
+    profile: &'a Profile,
+    skip_blank: bool,
+) -> impl Iterator<Item = String> + 'a {
+    text.split_inclusive('\n').filter_map(move |line| {
+        let key = normalized_line(line, profile);
+        let blank = is_blank(line) || key.trim().is_empty() || key == ONLY_IGNORED;
+        (!(skip_blank && blank)).then_some(key)
+    })
+}
+
 /// The largest text whose blank lines are compared for a list of files. That
 /// needs a whole diff, and a list has many files. A larger pair stays modified.
 const MAX_BLANK_LINE_DIFF: usize = 8 * 1024 * 1024;
@@ -159,29 +174,13 @@ pub(crate) fn equal_in_view(base: &[u8], head: &[u8], options: ViewOptions) -> b
         ignore_cr_at_eol: options.ignore_cr,
         ..Profile::default()
     };
-    // A cheap look first: most changed files differ here, and need no diff. It
-    // drops every line that can be blank in the view, so it never says "differs"
-    // for two files that the view shows as equal.
-    let can_be_blank = |blank: bool, key: &str| {
-        options.ignore_blank_lines && (blank || key.trim().is_empty() || key == ONLY_IGNORED)
-    };
-    // The lines are compared one by one: a list of them can take far more memory
-    // than the text.
-    let lines = |text: &'_ str| {
-        text.split_inclusive('\n')
-            .map(|line| (is_blank(line), normalized_line(line, &profile)))
-    };
-    let keys = |text| {
-        lines(text)
-            .filter(|(blank, key)| !can_be_blank(*blank, key))
-            .map(|(_, key)| key)
-    };
-    if !keys(&base.text).eq(keys(&head.text)) {
+    // A cheap look first: most changed files differ here, and need no diff.
+    let blank = options.ignore_blank_lines;
+    if !view_keys(&base.text, &profile, blank).eq(view_keys(&head.text, &profile, blank)) {
         return false;
     }
-    let same_lines = lines(&base.text)
-        .map(|(_, key)| key)
-        .eq(lines(&head.text).map(|(_, key)| key));
+    let same_lines =
+        view_keys(&base.text, &profile, false).eq(view_keys(&head.text, &profile, false));
     if same_lines || !options.ignore_blank_lines {
         return same_lines;
     }
