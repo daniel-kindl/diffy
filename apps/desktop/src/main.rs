@@ -693,6 +693,38 @@ mod tests {
             live::invalidate(app.handle());
         }
 
+        /// FD-01 (#539): two folders are a comparison of their own. They get a tab
+        /// that is named after both, and the same two folders select that tab.
+        #[test]
+        fn two_forwarded_folders_open_in_a_tab_of_their_own() {
+            let d = tempfile::tempdir().unwrap();
+            for (path, text) in [
+                ("old/a.txt", "one\n"),
+                ("new/a.txt", "two\n"),
+                ("p.txt", "p\n"),
+                ("q.txt", "q\n"),
+            ] {
+                let path = d.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+            let app = mock_app();
+            forward_args(&app, d.path(), &["old", "new"], None);
+            assert_eq!(titles(&app), [("old \u{2194} new".to_owned(), true)]);
+            forward_args(&app, d.path(), &["p.txt", "q.txt"], None);
+            forward_args(&app, d.path(), &["old", "new"], None);
+            assert_eq!(
+                titles(&app),
+                [
+                    ("old \u{2194} new".to_owned(), true),
+                    ("p.txt \u{2194} q.txt".to_owned(), false)
+                ]
+            );
+            // The other order is another comparison.
+            forward_args(&app, d.path(), &["new", "old"], None);
+            assert_eq!(titles(&app).len(), 3);
+        }
+
         /// Real `git difftool` runs a command that copies the two files, and what it
         /// received goes through the forward as a second `diffy "$LOCAL" "$REMOTE"`
         /// would: it opens in a tab, with the committed text on the left and the
