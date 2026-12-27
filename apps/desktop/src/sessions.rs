@@ -762,6 +762,25 @@ mod tests {
     }
 
     #[test]
+    fn a_session_with_the_null_device_of_git_restores() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let (l, r) = cli::read_snapshots(
+            Path::new(diffy_comparison::NULL_DEVICE),
+            &d.path().join("b.txt"),
+        )
+        .unwrap();
+        *open.0.lock().unwrap() = Some(Session::new(l, r));
+        let id = save_open(&open, &db, "new file").unwrap();
+        *open.0.lock().unwrap() = None;
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!(
+            (r.restored, r.left, r.right),
+            (true, "unchanged", "unchanged")
+        );
+    }
+
+    #[test]
     fn a_changed_file_is_reported_and_shown_with_its_new_content() {
         let (d, open) = setup();
         let db = d.path().join("db");

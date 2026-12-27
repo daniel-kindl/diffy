@@ -5,7 +5,7 @@
 //! its arguments and its working folder, so relative paths resolve against the
 //! folder it sends. Inputs are read into snapshots before the callback returns.
 
-use diffy_comparison::{Snapshot, Source};
+use diffy_comparison::{NULL_DEVICE, Snapshot, Source};
 use std::path::{Path, PathBuf};
 
 /// `<left> <right>` are two files or two folders.
@@ -95,6 +95,12 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Launch, CliError> {
     }
 }
 
+/// Is this argument the null device, which Git passes for a new or a deleted file?
+/// Git for Windows gives `nul`. On Linux that is the name of a normal file.
+fn is_null_device(argument: &str, _windows: bool) -> bool {
+    argument == NULL_DEVICE
+}
+
 /// Read both files into snapshots, with the default Rust share mode. Call it
 /// in the single instance callback, before it returns (Q74).
 pub fn read_snapshots(left: &Path, right: &Path) -> std::io::Result<(Snapshot, Snapshot)> {
@@ -154,6 +160,34 @@ mod tests {
             parse(&[a, b], Path::new("/elsewhere")),
             Ok(Launch::Files { .. })
         ));
+    }
+
+    /// Git gives the null device as the side of a new or a deleted file. Git for
+    /// Windows changes the name to `nul` on the way to the program.
+    #[test]
+    fn the_null_device_of_git_is_an_empty_side() {
+        let d = tree();
+        let name = if cfg!(windows) { "nul" } else { NULL_DEVICE };
+        for (given, on_the_left) in [([name, "a.txt"], true), (["a.txt", name], false)] {
+            let launch = parse(&args(&given), d.path()).unwrap();
+            let Launch::Files { left, right } = launch else {
+                panic!("a file and the null device are a comparison of files");
+            };
+            let (l, r) = read_snapshots(&left, &right).unwrap();
+            let (empty, file) = if on_the_left { (l, r) } else { (r, l) };
+            assert_eq!((empty.raw(), file.raw()), (&b""[..], &b"a\n"[..]));
+            assert_eq!(empty.source(), &Source::File(NULL_DEVICE.into()));
+        }
+    }
+
+    #[test]
+    fn only_windows_has_the_nul_names() {
+        for name in ["nul", "NUL", r"\\.\nul"] {
+            assert!(is_null_device(name, true), "{name}");
+            assert!(!is_null_device(name, false), "{name}");
+        }
+        assert!(is_null_device("/dev/null", true) && is_null_device("/dev/null", false));
+        assert!(!is_null_device("nul.txt", true) && !is_null_device(r"src\nul.txt", true));
     }
 
     #[test]
