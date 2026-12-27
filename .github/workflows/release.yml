@@ -2,7 +2,8 @@ name: release
 
 # Publishes one release with the Linux AppImage and the Windows NSIS installer
 # (#492; Q11, Q36, Q50, Q52, Q72, Q73).
-# The owner starts it by hand on main and approves the `release` environment.
+# The owner, or an agent as AGENTS.md says, starts it on main. No approval
+# follows: the start publishes.
 # A reviewed pull request sets the version in Cargo.toml, tauri.conf.json and
 # package.json before each release. This workflow only reads it.
 #
@@ -17,10 +18,11 @@ name: release
 # has one: the key of the `release` environment (secret RELEASE_DEPLOY_KEY). Do
 # not add another write deploy key. protect-release-tags stops each update and
 # deletion of a v* tag. So no one can push, move or delete a release tag; a new
-# one comes only from a job that the `release` environment approved, because
-# only such a job gets the key. Today the publish job of this workflow is the
-# only one. The approval does not tell the owner apart from an agent that uses
-# the owner's token: AGENTS.md forbids agents to start or approve a run.
+# one comes only from a job that uses the `release` environment, because only
+# such a job gets the key, and the environment accepts only main. Today the
+# publish job of this workflow is the only one. GitHub does not tell the owner
+# apart from an agent that uses the owner's token: AGENTS.md says when an
+# agent may start a run.
 #
 # A v0.0.x version or a version with a pre-release part is a pre-release (Q36).
 # A stable version has its latest.json on its own release, which becomes the
@@ -207,8 +209,8 @@ jobs:
           name: diffy-nsis
           path: ${{ runner.temp }}/dist
 
-      # The environment approval can come long after the version job, so the
-      # tags are read again.
+      # The builds run between the version job and this one, so the tags are
+      # read again.
       - name: Check the version again
         env:
           GH_TOKEN: ${{ github.token }}
