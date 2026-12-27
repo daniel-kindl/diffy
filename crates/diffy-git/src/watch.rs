@@ -160,17 +160,22 @@ pub struct LiveWatcher {
 }
 
 impl LiveWatcher {
-    /// Watch the worktree of a repository, without its ignored files.
+    /// Watch the worktree of a repository, without its ignored files. A link in it is
+    /// not followed, so nothing outside is watched. When `.git` itself is a link or a
+    /// file, the periodic reconcile finds a change of the index and the refs.
     pub fn repository(root: &Path, capacity: usize) -> notify::Result<Self> {
         let root = root.canonicalize()?;
         let mut builder = GitignoreBuilder::new(&root);
-        builder.add(root.join(".gitignore"));
-        builder.add(root.join(".git/info/exclude"));
+        for rules in [".gitignore", ".git/info/exclude"] {
+            // With no rules, the watcher only sees more changes than it must.
+            let _ = crate::folder::add_rules(&mut builder, &root, Path::new(rules));
+        }
         let ignore = builder
             .build()
             .map_err(|e| notify::Error::generic(&e.to_string()))?;
         let watched = root.clone();
-        Self::watch(&[root], Config::default(), capacity, move |p| {
+        let config = Config::default().with_follow_symlinks(false);
+        Self::watch(&[root], config, capacity, move |p| {
             relevant(&watched, &ignore, p)
         })
     }

@@ -271,3 +271,22 @@ fn a_change_behind_a_link_in_a_folder_is_not_seen() {
     fs::write(base.join("seen.txt"), "1").unwrap();
     assert!(wait_for(&w, "seen.txt"));
 }
+
+#[test]
+fn a_change_behind_a_link_in_a_repository_is_not_seen() {
+    let d = tempfile::tempdir().unwrap();
+    let (repo, outside) = (d.path().join("repo"), d.path().join("outside"));
+    for folder in [&repo, &outside] {
+        fs::create_dir(folder).unwrap();
+    }
+    link_folder(&outside, &repo.join("link"));
+    let w = LiveWatcher::repository(&repo, 1000).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    let _ = w.queue.take(Duration::from_millis(100));
+    fs::write(outside.join("secret.txt"), "1").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let b = w.queue.take(Duration::from_millis(100));
+    assert!(b.paths.is_empty() && !b.overflow, "{b:?}");
+    fs::write(repo.join("seen.txt"), "1").unwrap();
+    assert!(wait_for(&w, "seen.txt"));
+}

@@ -90,14 +90,25 @@ fn rules_in(root: &Path, folder: &Path) -> std::io::Result<Option<Gitignore>> {
     if probe(root, &rel)? != Some(Kind::File) {
         return Ok(None);
     }
-    let bytes = read_inside(root, &rel, MAX_RULES)?;
-    let text = String::from_utf8_lossy(&bytes);
     let mut builder = GitignoreBuilder::new(root.join(folder));
+    add_rules(&mut builder, root, &rel)?;
+    builder.build().map(Some).map_err(Error::other)
+}
+
+/// Add the rules of one file in the folder `root`, which is a resolved path. A link,
+/// a pipe and a file that is too large are an error.
+pub(crate) fn add_rules(
+    builder: &mut GitignoreBuilder,
+    root: &Path,
+    rel: &Path,
+) -> std::io::Result<()> {
+    let bytes = read_inside(root, rel, MAX_RULES)?;
+    let text = String::from_utf8_lossy(&bytes);
     for line in text.trim_start_matches('\u{feff}').lines() {
         // A pattern that is not valid hides nothing, as in Git.
         let _ = builder.add_line(None, line);
     }
-    builder.build().map(Some).map_err(Error::other)
+    Ok(())
 }
 
 /// List every entry below `root`. With `gitignore`, the `.gitignore` files in
