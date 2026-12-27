@@ -10,6 +10,11 @@ pub mod text;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+/// The empty side of a new or a deleted file, by the name that Git gives it. It is
+/// the source of that side on each platform, also where the system has another name
+/// for the device, so nothing opens it: its content is empty.
+pub const NULL_DEVICE: &str = "/dev/null";
+
 /// Where a snapshot came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {

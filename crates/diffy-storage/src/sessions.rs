@@ -140,7 +140,13 @@ fn check(input: &SavedInput) -> InputStatus {
             InputStatus::Missing
         };
     }
-    match std::fs::read(Path::new(&input.source)) {
+    // Windows has no file with the name that Git gives the null device.
+    let content = if input.source == diffy_comparison::NULL_DEVICE {
+        Ok(Vec::new())
+    } else {
+        std::fs::read(Path::new(&input.source))
+    };
+    match content {
         Err(_) => InputStatus::Missing,
         Ok(bytes) => {
             let now = diffy_comparison::Snapshot::new(

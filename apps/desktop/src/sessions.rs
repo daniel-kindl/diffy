@@ -336,6 +336,9 @@ fn restore_files(open: &Open, r: &sessions::Restored) -> Result<Restore, String>
     let restored = left_status != "missing" && right_status != "missing";
     if restored {
         for path in [&left_path, &right_path] {
+            if path == diffy_comparison::NULL_DEVICE {
+                continue;
+            }
             let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
             if !meta.is_file() || meta.len() > crate::ipc::MAX_SIDE_BYTES as u64 {
                 return Err(format!(
@@ -759,6 +762,25 @@ mod tests {
             (true, "unchanged", "unchanged", "unified")
         );
         assert!(open.0.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_session_with_the_null_device_of_git_restores() {
+        let (d, open) = setup();
+        let db = d.path().join("db");
+        let (l, r) = cli::read_snapshots(
+            Path::new(diffy_comparison::NULL_DEVICE),
+            &d.path().join("b.txt"),
+        )
+        .unwrap();
+        *open.0.lock().unwrap() = Some(Session::new(l, r));
+        let id = save_open(&open, &db, "new file").unwrap();
+        *open.0.lock().unwrap() = None;
+        let r = restore_in(&open, &db, id).unwrap();
+        assert_eq!(
+            (r.restored, r.left, r.right),
+            (true, "unchanged", "unchanged")
+        );
     }
 
     #[test]
