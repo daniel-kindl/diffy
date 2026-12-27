@@ -1,12 +1,14 @@
 //! Read-only Git access with gix (ADR 0005).
 //!
 //! Each repository opens isolated, so no system, global or environment
-//! configuration applies. The `filter` sections are removed in memory, so no
-//! filter driver command runs. `guard` looks at the files of the repository before
-//! gix opens them. Nothing here writes to the repository.
+//! configuration applies, except `core.autocrlf` (`user_settings`). The `filter`
+//! sections are removed in memory, so no filter driver command runs. `guard` looks
+//! at the files of the repository before gix opens them. Nothing here writes to the
+//! repository.
 
 pub mod folder;
 mod guard;
+mod user_settings;
 pub mod watch;
 
 use gix::bstr::{BStr, BString, ByteSlice};
@@ -160,6 +162,11 @@ impl Repo {
     /// Discover the repository at or above `path` and open it isolated. `GIT_DIR` and
     /// the other variables have no effect: the repository is the one of the folder.
     pub fn discover(path: &Path) -> Result<Self, GitError> {
+        Self::discover_with(path, &|name| std::env::var_os(name))
+    }
+
+    /// The same, with the environment that names the Git settings of the user.
+    fn discover_with(path: &Path, env: user_settings::Env<'_>) -> Result<Self, GitError> {
         guard::before_open(path)?;
         let opts = gix::open::Options::isolated();
         let mut inner = gix::ThreadSafeRepository::discover_opts(
@@ -197,6 +204,7 @@ impl Repo {
             }
         }
         guard::own_worktree(path, &inner)?;
+        user_settings::apply(&mut inner, env);
         Ok(Self { inner })
     }
 
