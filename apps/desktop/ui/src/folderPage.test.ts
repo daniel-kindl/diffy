@@ -46,6 +46,7 @@ class FixtureElement extends EventTarget {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
   focus() {}
+  scrollIntoView = vi.fn();
   close() {
     this.open = false;
   }
@@ -130,6 +131,8 @@ const DONE = {
 const RESTORED = { ...DONE, restored: { path: "src/c.rs", line: 12 } };
 
 let folder: unknown = DONE;
+let findings: unknown = null;
+let exportReview: () => Promise<unknown> = async () => "saved";
 let repository: unknown = null;
 let sessions: unknown = [];
 const ONE_TAB = [{ id: 1, title: "old ↔ new", active: true }];
@@ -190,6 +193,10 @@ async function start(more: readonly string[] = []) {
         return repository;
       case "list_sessions":
         return sessions;
+      case "review_findings":
+        return findings;
+      case "export_review":
+        return exportReview();
       case "folder_files":
         return folder;
       case "compare_text":
@@ -213,6 +220,8 @@ async function start(more: readonly string[] = []) {
 
 afterEach(() => {
   folder = DONE;
+  findings = null;
+  exportReview = async () => "saved";
   repository = null;
   sessions = [];
   tabs = ONE_TAB;
@@ -900,5 +909,36 @@ describe("a comparison of two folders", () => {
     );
     expect(filter.value).toBe("");
     expect(filter.children).toEqual([]);
+  });
+});
+
+// The side panel scrolls, and its last line has the result of an export (#627).
+describe("the message of an export of the review", () => {
+  const more = ["review", "review-status", "export-review"];
+  const at = (id: string) => {
+    const found = elements.get(id);
+    if (!found) throw Error(`missing test element ${id}`);
+    return found;
+  };
+
+  async function exports(result: () => Promise<unknown>, message: string): Promise<void> {
+    findings = { review_key: 1, findings: [] };
+    exportReview = result;
+    await start(more);
+    await vi.waitFor(() => expect(at("export-review").disabled).toBe(false));
+    await vi.waitFor(() => expect(at("review").hidden).toBe(false));
+    at("review-status").scrollIntoView.mockClear();
+    at("export-review").click();
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe(message));
+  }
+
+  it("scrolls into view when Diffy refuses the place", async () => {
+    await exports(() => Promise.reject(Error("in the repository")), "Error: in the repository");
+    expect(at("review-status").scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("scrolls into view when the report is saved", async () => {
+    await exports(async () => "saved", "The review is exported.");
+    expect(at("review-status").scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 });

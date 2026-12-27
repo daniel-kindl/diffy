@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Fixed
+
+- When an export, a copy or another action of the review panel ends with a message, the panel scrolls to it (#627). Before, the reason for a refused export could be out of view.
+
 ## [1.0.0] - 2026-12-27
 
 The first version with a complete local workbench: file, folder and repository comparison, reviews with reports, sessions and signed updates. The database has no new migration.
