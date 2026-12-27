@@ -56,7 +56,7 @@ These are known and accepted for v1.0.0.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
 - **A console window on Windows 11 before 24H2 (#624).** A console window opens next to the app window. After an update it can cover the app.
-- On Windows, the title bar follows the theme of the system, not the theme that you select in Diffy.
+- On Windows, the title bar follows the theme of the system, not the theme that you select in Diffy. Fixed after v1.0.0 (#631).
 - In a contrast theme, a changed line has no background. The gutter marks and the underline of the changed words show the change.
 - In a window that is only about 240 px high, the panel of **Options** can go past the edge of the window. You can still scroll to each item.
 - When Diffy refuses to save a report, for example in the folder of the repository, the reason can be below the visible part of the side panel. Scroll the panel down to see it. Fixed after v1.0.0 (#627).
