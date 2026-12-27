@@ -55,7 +55,7 @@ These manual checks did not run. They are best effort (map decision Q100), and t
 - The performance measurements on the Windows notebook (Q59, Q79).
 - Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK (`docs/benchmarks.md`).
 - The real file dialog of **Open files** and the folder dialog of **Open folders**: the GTK dialog in the AppImage, and the dialog on Windows.
-- A comparison of two folders in the real app window, with save, restore and the live refresh (#541).
+- A comparison of two folders in the real app window on Windows. On Linux, the AppImage was tried on a virtual display on 2026-12-27: open a file, live refresh, save, and restore after a restart (#541).
 - **Export review as Markdown** and **Export review as HTML** on Windows (#536, #537).
 - The CLI and `git difftool` on Windows, and the focus of the window after a second start on KDE Wayland (#125).
 - A failed NSIS install on Windows. Q77 and its tests cover the retry at the next start.
