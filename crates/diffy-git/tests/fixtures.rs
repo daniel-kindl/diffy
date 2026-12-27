@@ -277,6 +277,15 @@ fn a_submodule_is_listed_when_git_lists_it() {
     check("clean", false);
     git(&sub, &["commit", "-q", "--allow-empty", "-m", "another"]);
     check("another commit", true);
+    #[cfg(unix)]
+    {
+        let pointer = fs::read(sub.join(".git")).unwrap();
+        fs::remove_file(sub.join(".git")).unwrap();
+        std::os::unix::fs::symlink("../.git/modules/sub", sub.join(".git")).unwrap();
+        check("a linked .git", true);
+        fs::remove_file(sub.join(".git")).unwrap();
+        fs::write(sub.join(".git"), pointer).unwrap();
+    }
     // The configuration of the submodule can say that it has no worktree.
     git(&sub, &["config", "core.bare", "true"]);
     check("bare", true);
