@@ -162,7 +162,7 @@ impl Repo {
     /// Discover the repository at or above `path` and open it isolated. `GIT_DIR` and
     /// the other variables have no effect: the repository is the one of the folder.
     pub fn discover(path: &Path) -> Result<Self, GitError> {
-        Self::discover_with(path, &|name| std::env::var_os(name))
+        Self::discover_with(path, &gix::path::env::var)
     }
 
     /// The same, with the environment that names the Git settings of the user.
