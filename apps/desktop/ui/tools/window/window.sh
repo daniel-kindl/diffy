@@ -13,14 +13,22 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
 out=$(cd "$here/../../../../.." && pwd -P)/target/window
+if [ $# -gt 0 ]; then
+  app=$(realpath -e "$1")
+  case $app in "$out"/*)
+    echo "$app is in the folder that this script clears. Move it first." >&2
+    exit 2
+    ;;
+  esac
+fi
 rm -rf "$out"
 mkdir -p "$out"
 
 if [ $# -gt 0 ]; then
-  cp "$1" "$out/diffy"
+  cp "$app" "$out/diffy"
   chmod +x "$out/diffy"
 else
-  (cd "$here/../.." && npm run build >/dev/null)
+  (cd "$here/../.." && npm run build >&2)
   "$here/container.sh" sh -c 'cargo build -q -p diffy-desktop --features tauri/custom-protocol --locked && cp /target/debug/diffy-desktop target/window/diffy'
 fi
 

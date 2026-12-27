@@ -8,6 +8,7 @@ wait ends after LIMIT seconds, and a failed check does not stop the others.
 """
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,12 +37,22 @@ def write(name, text):
         f.write(text)
 
 
+def read(file):
+    """The text of a file, or nothing when there is no file yet."""
+    try:
+        with open(file) as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
 def git(*args):
     subprocess.run(["git", "-C", path("repo"), *args], check=True, stdout=subprocess.DEVNULL)
 
 
 def fixtures():
     """A repository with a changed, a new and a deleted file, and two folders."""
+    write("home/.local/share/dev.diffy.app/diffy.toml", "[app]\ncheck_updates = false\n")  # No network.
     lines = [f"line {n}\n" for n in range(1, 61)]
     write("repo/changed.txt", "".join(lines))
     write("repo/deleted.txt", "gone\n")
@@ -116,6 +127,19 @@ def wait(check, limit=LIMIT):
         time.sleep(0.1)
 
 
+def gone(name):
+    """Whether the name is away. One look can miss a node that the page replaces."""
+
+    def away():
+        for _ in range(3):
+            if named(name):
+                return False
+            time.sleep(0.1)
+        return True
+
+    return wait(away)
+
+
 def need(name, role=None):
     node = wait(lambda: named(name, role))
     if not node:
@@ -156,7 +180,7 @@ def start(*args):
     """Start the app and wait for its window. A second start ends by itself."""
     env = dict(os.environ, HOME=HOME, APPIMAGE_EXTRACT_AND_RUN="1")
     with open(os.path.join(OUT, "app.log"), "a") as log:
-        process = subprocess.Popen([APP, *args], cwd=WORK, env=env, stdout=log, stderr=log)
+        process = subprocess.Popen([APP, *args], cwd=WORK, env=env, stdout=log, stderr=log, start_new_session=True)
     need("New tab", "push button")
     # The window needs the focus of the display for the keyboard.
     windows = subprocess.run(["xdotool", "search", "--name", "^Diffy"], capture_output=True, text=True).stdout.split()
@@ -166,13 +190,10 @@ def start(*args):
 
 
 def stop(process):
-    process.terminate()
-    try:
-        process.wait(5)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
-    wait(lambda: not named("New tab"))
+    """End the app. An AppImage is a parent with the app as its child: end both."""
+    os.killpg(process.pid, signal.SIGTERM)
+    process.wait(LIMIT)
+    expect(gone("New tab"), "the app does not stop")
 
 
 def fail(title, error):
@@ -217,6 +238,7 @@ def jobs():
     def _():
         click("Modified, changed.txt")
         expect(wait(lambda: says("HEAD:changed.txt")), "the status does not name the file")
+        expect(wait(lambda: says("line 30")), "the old line does not show")
         expect(wait(lambda: says("another line")), "the new line does not show")
 
     @check("the list follows the worktree")
@@ -240,9 +262,7 @@ def jobs():
         key("ctrl+a")
         type_text(path("report.md"))
         key("Return")
-        expect(wait(lambda: os.path.exists(path("report.md"))), "there is no report")
-        with open(path("report.md")) as f:
-            expect("check this" in f.read(), "the report does not have the finding")
+        expect(wait(lambda: "check this" in read(path("report.md"))), "no report has the finding")
 
     @check("a session is saved")
     def _():
@@ -259,7 +279,8 @@ def jobs():
         key("Tab")
         type_text("HEAD")
         key("Return")
-        expect(wait(lambda: not named("Pause live")), "the button Pause live still shows")
+        expect(wait(lambda: says("Showing the changes from HEAD~1 to HEAD")), "the comparison does not open")
+        expect(gone("Pause live"), "the button Pause live still shows")
         click("Back to the worktree")
         need("Pause live")
 
@@ -268,6 +289,7 @@ def jobs():
         start(path("old"), path("new")).wait(LIMIT)
         need("Modified, differs.txt")
         need("Deleted, only-old.txt")
+        need("repo", "page tab")
 
     stop(app)
     app = start()
@@ -280,10 +302,12 @@ def jobs():
 
     stop(app)
 
-    @check("the log has no error")
+    @check("the log has two starts and no error")
     def _():
-        with open(LOG) as f:
-            bad = [line.strip() for line in f if " ERROR " in line or " WARN " in line]
+        log = read(LOG).splitlines()
+        starts = sum("Diffy started" in line for line in log)
+        expect(starts == 2, f"the log has {starts} starts")
+        bad = [line.strip() for line in log if " ERROR " in line or " WARN " in line]
         expect(not bad, "; ".join(bad))
 
     @check("the repository was not written to")
@@ -296,7 +320,6 @@ def jobs():
 
 
 def main():
-    os.makedirs(HOME)
     os.environ.update(DISPLAY=":9", GTK_MODULES="gail:atk-bridge", LANG="C.UTF-8", LIBGL_ALWAYS_SOFTWARE="1")
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     helpers = [subprocess.Popen(["Xvfb", ":9", "-screen", "0", "1400x900x24"], **quiet)]
@@ -307,8 +330,8 @@ def main():
     try:
         fixtures()
         jobs()
-    except Exception as e:  # A start failed: the checks after it cannot run.
-        fail("the window opens", e)
+    except Exception as e:  # The checks after a failed start or stop cannot run.
+        fail("the app starts and stops", e)
     finally:
         if failed and os.path.exists(LOG):
             shutil.copy(LOG, OUT)
