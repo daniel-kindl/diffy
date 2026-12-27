@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
+Security fixes for repositories that somebody else made, and fixes for the window on Windows. Update to this version. The database has no new migration.
+
 ### Changed
 
 - On Windows, the first window opens in the center of the screen and fits in its work area (#609). On Linux, the window system can decide this. Before, the status bar was behind the task bar on a small screen.
