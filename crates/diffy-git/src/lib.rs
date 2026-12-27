@@ -334,13 +334,36 @@ impl Repo {
     /// The staged, unstaged and untracked files. It only reads. It runs no
     /// filter, because the `filter` sections are removed when the repository
     /// opens. A bare repository has no worktree and returns an error.
+    ///
+    /// A submodule is changed when its checked-out commit is not the one in the
+    /// index. Its files are not read: gix opens it with its own configuration, so
+    /// a filter of the submodule would run.
     pub fn worktree_status(&self) -> Result<Vec<WorktreeEntry>, GitError> {
-        use gix::status::{Item, UntrackedFiles, index_worktree::iter::Summary};
+        use gix::status::index_worktree::Item as Changed;
+        use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
+        use gix::status::{Item, Submodule, UntrackedFiles, index_worktree::iter::Summary};
+        use gix::submodule::config::Ignore;
+        // As in Git, a valid `diff.ignoreSubmodules` wins over the setting of one
+        // submodule. Each value but `all` is at least `Dirty` here.
+        let for_all = self
+            .inner
+            .config_snapshot()
+            .string("diff.ignoreSubmodules")
+            .and_then(|value| Ignore::try_from(value.as_bstr()).ok());
+        let (ignore, ignored) = match for_all {
+            Some(Ignore::All) => (Ignore::All, Default::default()),
+            Some(_) => (Ignore::Dirty, Default::default()),
+            None => (Ignore::Dirty, self.ignored_submodules()),
+        };
         let iter = self
             .inner
             .status(gix::progress::Discard)
             .map_err(err)?
             .untracked_files(UntrackedFiles::Files)
+            .index_worktree_submodules(Submodule::Given {
+                ignore,
+                check_dirty: false,
+            })
             .into_iter(Vec::<BString>::new())
             .map_err(err)?;
         let mut map: BTreeMap<String, WorktreeEntry> = BTreeMap::new();
@@ -362,6 +385,11 @@ impl Repo {
                     };
                     entry(&mut map, path).staged = Some(kind);
                 }
+                Item::IndexWorktree(Changed::Modification {
+                    status: EntryStatus::Change(Change::SubmoduleModification(_)),
+                    rela_path,
+                    ..
+                }) if ignored.contains(&rela_path) => {}
                 Item::IndexWorktree(item) => {
                     let path = item.rela_path().to_str_lossy().into_owned();
                     match item.summary() {
@@ -387,6 +415,19 @@ impl Repo {
             }
         }
         Ok(map.into_values().collect())
+    }
+
+    /// The paths of the submodules whose own setting is `ignore = all`, so Git does
+    /// not list them. A submodule whose settings cannot be read is not one of them.
+    fn ignored_submodules(&self) -> std::collections::HashSet<BString> {
+        use gix::submodule::config::Ignore;
+        let submodules = self.inner.submodules().ok().flatten();
+        submodules
+            .into_iter()
+            .flatten()
+            .filter(|s| matches!(s.ignore(), Ok(Some(Ignore::All))))
+            .filter_map(|s| s.path().ok())
+            .collect()
     }
 
     /// The worktree folder, or `None` for a bare repository.

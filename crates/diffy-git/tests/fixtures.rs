@@ -123,6 +123,99 @@ fn add_evil_filter(dir: &Path) -> std::path::PathBuf {
     marker
 }
 
+// A submodule has a configuration of its own, which the outer repository does not
+// show. The filter command is `touch`, so this test runs on Unix only.
+#[cfg(unix)]
+#[test]
+fn reading_the_status_runs_no_filter_of_a_submodule() {
+    let inner = tempfile::tempdir().unwrap();
+    git(inner.path(), &["init", "-q", "-b", "main"]);
+    fs::write(inner.path().join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+    fs::write(inner.path().join("a.txt"), "one\n").unwrap();
+    git(inner.path(), &["add", "."]);
+    git(inner.path(), &["commit", "-q", "-m", "first"]);
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    git(
+        d.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            inner.path().to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "a submodule"]);
+    let marker = d.path().join("filter-ran");
+    let config = d.path().join(".git/modules/sub/config");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "[filter \"evil\"]\n\tclean = touch {0}\n\tprocess = touch {0}\n",
+        marker.display()
+    ));
+    fs::write(&config, text).unwrap();
+    // The same size and another time, so the content must be compared.
+    let inside = d.path().join("sub/a.txt");
+    fs::write(&inside, "two\n").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    let file = fs::File::options().write(true).open(&inside).unwrap();
+    file.set_modified(old).unwrap();
+    let listed = || -> Vec<String> {
+        let repo = Repo::discover(d.path()).unwrap();
+        let entries = repo.worktree_status().unwrap();
+        entries.into_iter().map(|e| e.path).collect()
+    };
+    let before = listed();
+    assert!(!marker.exists(), "a filter command ran");
+    // Only another commit changes a submodule, not a change of its files.
+    assert!(!before.contains(&"sub".to_owned()), "{before:?}");
+    git(
+        &d.path().join("sub"),
+        &["commit", "-q", "--allow-empty", "-m", "second"],
+    );
+    // The git CLI runs the filter itself, so clear its marker first.
+    let _ = fs::remove_file(&marker);
+    assert!(listed().contains(&"sub".to_owned()));
+    git(
+        d.path(),
+        &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"],
+    );
+    assert!(!listed().contains(&"sub".to_owned()));
+    // As in Git, the setting for all submodules wins over the one of a submodule.
+    let for_all = |value| git(d.path(), &["config", "diff.ignoreSubmodules", value]);
+    for_all("none");
+    assert!(listed().contains(&"sub".to_owned()));
+    for_all("not-a-value");
+    assert!(!listed().contains(&"sub".to_owned()));
+    // It also counts for a submodule that `.gitmodules` does not name. Without the
+    // file, its committed copy would count.
+    fs::write(d.path().join(".gitmodules"), "").unwrap();
+    for_all("none");
+    assert!(listed().contains(&"sub".to_owned()));
+    for_all("all");
+    assert!(!listed().contains(&"sub".to_owned()));
+    assert!(!marker.exists(), "a filter command ran");
+}
+
+/// An old entry of `.gitmodules` can name a path that is an ordinary file now.
+#[test]
+fn an_ignored_submodule_that_is_a_file_now_is_still_listed() {
+    let d = fixture();
+    fs::write(
+        d.path().join(".gitmodules"),
+        "[submodule \"old\"]\n\tpath = a.txt\n\turl = ./old\n\tignore = all\n",
+    )
+    .unwrap();
+    fs::write(d.path().join("a.txt"), "another text\n").unwrap();
+    let repo = Repo::discover(d.path()).unwrap();
+    let entries = repo.worktree_status().unwrap();
+    assert!(entries.iter().any(|e| e.path == "a.txt"), "{entries:?}");
+}
+
 // The filter command is `touch`, so this test runs on Unix only.
 #[cfg(unix)]
 #[test]
