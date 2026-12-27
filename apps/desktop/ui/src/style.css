@@ -469,8 +469,6 @@ dialog [role="status"]:empty {
 }
 
 .explorer {
-  /* The hidden texts of the rows scroll with the list, not with the page. */
-  position: relative;
   grid-row: 2;
   grid-column: 1;
   width: min(17rem, 50vw);
