@@ -9,6 +9,7 @@
 #
 # It prints PASS or FAIL for each check and exits with 1 when one fails. A failure
 # leaves a screenshot, the accessibility tree and diffy.log in target/window.
+# The accessibility tree names the app after its file, so the file is always "diffy".
 set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
 out=$(cd "$here/../../../../.." && pwd -P)/target/window
@@ -16,11 +17,11 @@ rm -rf "$out"
 mkdir -p "$out"
 
 if [ $# -gt 0 ]; then
-  cp "$1" "$out/app"
-  chmod +x "$out/app"
+  cp "$1" "$out/diffy"
+  chmod +x "$out/diffy"
 else
   (cd "$here/../.." && npm run build >/dev/null)
-  "$here/container.sh" sh -c 'cargo build -q -p diffy-desktop --features tauri/custom-protocol --locked && cp /target/debug/diffy-desktop target/window/app'
+  "$here/container.sh" sh -c 'cargo build -q -p diffy-desktop --features tauri/custom-protocol --locked && cp /target/debug/diffy-desktop target/window/diffy'
 fi
 
-"$here/container.sh" timeout 300 sh -c 'dbus-run-session -- sh -c "python3 -W ignore apps/desktop/ui/tools/window/check.py /repo/target/window/app /repo/target/window 2>&1" 2>target/window/session.log'
+"$here/container.sh" timeout 300 sh -c 'dbus-run-session -- sh -c "python3 -W ignore apps/desktop/ui/tools/window/check.py /repo/target/window/diffy /repo/target/window 2>&1" 2>target/window/session.log'

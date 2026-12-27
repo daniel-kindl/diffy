@@ -175,6 +175,16 @@ def stop(process):
     wait(lambda: not named("New tab"))
 
 
+def fail(title, error):
+    """Report a failure and keep its evidence: a screenshot and the tree."""
+    failed.append(title)
+    print(f"FAIL {title}: {error or type(error).__name__}", flush=True)
+    name = os.path.join(OUT, f"{len(failed)}-{title.replace(' ', '-')}")
+    subprocess.run(["import", "-window", "root", f"{name}.png"])
+    with open(f"{name}.txt", "w") as f:
+        f.writelines(f"{role} {its!r} {text(node)[:200]!r}\n" for node, role, its in nodes())
+
+
 def check(title):
     """Run a check now. A failure keeps its evidence and lets the next one run."""
 
@@ -184,12 +194,7 @@ def check(title):
             job()
             print(f"PASS {title} ({time.monotonic() - begin:.1f} s)", flush=True)
         except Exception as e:
-            failed.append(title)
-            print(f"FAIL {title}: {e or type(e).__name__}", flush=True)
-            name = os.path.join(OUT, f"{len(failed)}-{title.replace(' ', '-')}")
-            subprocess.run(["import", "-window", "root", f"{name}.png"])
-            with open(f"{name}.txt", "w") as f:
-                f.writelines(f"{role} {its!r} {text(node)[:200]!r}\n" for node, role, its in nodes())
+            fail(title, e)
         key("Escape")
 
     return run
@@ -302,6 +307,8 @@ def main():
     try:
         fixtures()
         jobs()
+    except Exception as e:  # A start failed: the checks after it cannot run.
+        fail("the window opens", e)
     finally:
         if failed and os.path.exists(LOG):
             shutil.copy(LOG, OUT)
