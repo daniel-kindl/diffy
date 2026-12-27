@@ -39,6 +39,7 @@ import {
   isRunning,
   progressText,
   resultText,
+  fileRowName,
   statusName,
   type FolderInfo,
 } from "./folders";
@@ -71,7 +72,8 @@ import {
   type Settings,
 } from "./settings";
 import { describeGoTo, parseLine, sideName } from "./goTo";
-import { setUpMenus } from "./menus";
+import { closeForDialog, setUpMenus } from "./menus";
+import { isHarmless } from "./pageErrors";
 import { describeRestore, sessionName, storedName, type Restore } from "./sessionText";
 import { visibleName } from "./visibleName";
 
@@ -82,6 +84,7 @@ function report(message: string): void {
   });
 }
 window.addEventListener("error", (e) => {
+  if (isHarmless(e.message)) return;
   report(`${e.message} at ${e.filename}:${String(e.lineno)}`);
 });
 document.addEventListener("securitypolicyviolation", (e) => {
@@ -978,32 +981,22 @@ const INDENT_PX = 14;
 
 /** The content of a file row: the status and the name. */
 function fileText(f: FileEntry, name: string): HTMLElement[] {
-  // The accessible name comes from the content, so it always holds the visible
-  // text (WCAG 2.5.3): the status letter is for the eye and is hidden from
-  // assistive technology, which hears the status word, the name and "reviewed".
+  // The accessible name (fileRowName) holds the visible text (WCAG 2.5.3). The style
+  // draws the status letter for the eye, so the letter is no part of that text.
   // The title has the full path, because the name has no folder in the tree.
-  const status = statusName(f.status);
   const letter = document.createElement("span");
-  letter.setAttribute("aria-hidden", "true");
-  letter.textContent = `${status[0] ?? "?"}  `;
-  const word = document.createElement("span");
-  word.className = "sr-only";
-  word.textContent = `${status}, `;
+  letter.className = "status-letter";
+  letter.dataset["letter"] = statusName(f.status)[0] ?? "?";
   const text = document.createElement("span");
   text.textContent = visibleName(name);
-  return [letter, word, text];
+  return [letter, text];
 }
 
 function fileButton(f: FileEntry, name: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.append(...fileText(f, name));
-  if (f.reviewed) {
-    const done = document.createElement("span");
-    done.className = "sr-only";
-    done.textContent = ", reviewed";
-    button.append(done);
-  }
+  button.setAttribute("aria-label", fileRowName(f, visibleName(name)));
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
   const note = folderNotes.get(f.path);
@@ -1534,6 +1527,7 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
   findingsList.replaceChildren(
     ...findings.map((f) => {
       const li = document.createElement("li");
+      li.setAttribute("aria-label", describeReviewFinding(f));
       const label = document.createElement("label");
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
@@ -2544,7 +2538,7 @@ function showResetLabels(): void {
     const section = parseSection(button.dataset.section);
     if (!section) continue;
     button.textContent = `Reset ${SECTION_NAMES[section].toLowerCase()}`;
-    button.setAttribute("aria-pressed", "false");
+    button.dataset.armed = "false";
   }
 }
 
@@ -2554,8 +2548,7 @@ function sayInSettings(text: string): void {
 
 function openSettings(): void {
   if (!settingsDialog || settingsDialog.open) return;
-  const options = document.getElementById("options-menu") as HTMLDetailsElement | null;
-  if (options) options.open = false;
+  closeForDialog(document.getElementById("options-menu") as HTMLDetailsElement | null);
   fillSettings();
   disarmSettingsReset();
   sayInSettings("");
@@ -2670,7 +2663,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-res
       window.clearTimeout(settingsResetTimer);
       showResetLabels();
       button.textContent = "Press again to reset";
-      button.setAttribute("aria-pressed", "true");
+      button.dataset.armed = "true";
       settingsResetTimer = window.setTimeout(disarmSettingsReset, 4000);
       sayInSettings(`Press again to give the ${name} settings their defaults.`);
       return;
@@ -2729,8 +2722,7 @@ function fillAbout(view: AboutView): void {
 
 function openAbout(): void {
   if (!aboutDialog || aboutDialog.open) return;
-  const options = document.getElementById("options-menu") as HTMLDetailsElement | null;
-  if (options) options.open = false;
+  closeForDialog(document.getElementById("options-menu") as HTMLDetailsElement | null);
   sayInAbout("");
   setText("about-update-status", updateStatus?.textContent ?? "");
   invoke<unknown>("about")

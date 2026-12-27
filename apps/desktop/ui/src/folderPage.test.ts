@@ -258,6 +258,9 @@ async function opensFrom(action: () => void, path: string): Promise<void> {
 }
 
 const rows = () => element("files").children.map((li) => li.text);
+/** What assistive technology reads for each file row. */
+const names = () =>
+  element("files").children.flatMap((li) => li.children.map((b) => b.attributes["aria-label"]));
 
 /** Restore a session of two folders that had src/c.rs open at line 12. The folders
  * are not compared yet. It gives the spy for the scroll. */
@@ -325,8 +328,8 @@ describe("a comparison of two folders", () => {
     const text = rows().join("\n");
     expect(text).toContain("src/ (3 files: 1 added, 1 modified, 1 equal, bytes differ)");
     expect(text).toContain("void/ (0 files, deleted)");
-    expect(text).toContain("Identical, README.md");
-    expect(text).toContain("Equal, bytes differ, c.rs");
+    expect(names()).toContain("Identical, README.md");
+    expect(names()).toContain("Equal, bytes differ, c.rs");
     expect(element("counts").textContent).toBe("4 shown, 1 hidden, 5 files, 1 generated");
   });
 
@@ -830,7 +833,7 @@ describe("a comparison of two folders", () => {
       files: [{ path: "constructor", status: "added", generated: false, reviewed: false }],
     };
     await start();
-    await vi.waitFor(() => expect(rows()).toContain("A  Added, constructor"));
+    await vi.waitFor(() => expect(rows()).toContain("constructor"));
     const row = element("files")
       .children.flatMap((li) => li.children)
       .find((b) => b.dataset["path"] === "constructor");

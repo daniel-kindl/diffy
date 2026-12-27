@@ -4,6 +4,7 @@ import {
   countsText,
   progressText,
   resultText,
+  fileRowName,
   statusName,
   type FolderInfo,
 } from "./folders";
@@ -61,6 +62,17 @@ describe("the texts of a folder comparison", () => {
     expect(resultText(state("done"))).toBe("");
     expect(resultText(info({ problems: 1, first_problem: "x" }))).toBe(
       "1 path could not be read. The first: x",
+    );
+  });
+});
+
+describe("fileRowName", () => {
+  it("separates the status, the name and the review", () => {
+    expect(fileRowName({ status: "modified", reviewed: false }, "calc.py")).toBe(
+      "Modified, calc.py",
+    );
+    expect(fileRowName({ status: "added", reviewed: true }, "new.py")).toBe(
+      "Added, new.py, reviewed",
     );
   });
 });

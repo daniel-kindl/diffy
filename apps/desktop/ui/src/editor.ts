@@ -80,8 +80,11 @@ function create(
     contextmenu: true,
     lineDecorationsWidth: 18,
   });
-  // The textarea keeps the readonly attribute for assistive technology (Q85).
-  editor.getDomNode()?.querySelector("textarea")?.setAttribute("readonly", "readonly");
+  // Assistive technology must know that the text is read-only (Q85). Monaco takes the
+  // input in a textarea in WebKit, and in an element with the EditContext API in WebView2.
+  const node = editor.getDomNode();
+  node?.querySelector("textarea")?.setAttribute("readonly", "readonly");
+  node?.querySelector(".native-edit-context")?.setAttribute("aria-readonly", "true");
   return editor;
 }
 

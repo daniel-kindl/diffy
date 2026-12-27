@@ -157,6 +157,7 @@
   --c-button-border: var(--s-border);
   --c-button-hover-bg: var(--s-surface-raised);
   --c-button-primary-bg: var(--s-accent);
+  --c-button-primary-border: var(--s-accent);
   --c-button-primary-fg: var(--s-on-accent);
   --c-field-bg: var(--s-surface);
   --c-field-fg: var(--s-text);
@@ -195,6 +196,7 @@
     --c-button-border: ButtonText;
     --c-button-hover-bg: ButtonFace;
     --c-button-primary-bg: ButtonFace;
+    --c-button-primary-border: ButtonText;
     --c-button-primary-fg: ButtonText;
     --c-field-bg: Field;
     --c-field-fg: FieldText;

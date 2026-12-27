@@ -92,7 +92,7 @@ textarea {
 :is(.explorer, dialog) button[type="submit"] {
   color: var(--c-button-primary-fg);
   background: var(--c-button-primary-bg);
-  border-color: var(--c-button-primary-bg);
+  border-color: var(--c-button-primary-border);
   font-weight: var(--t-weight-strong);
 }
 :is(.explorer, dialog) button[type="submit"]:hover:not(:disabled) {
@@ -289,6 +289,8 @@ dialog button[aria-disabled="true"] {
   width: max-content;
   min-width: min(16rem, 100%);
   max-width: calc(100% - 2 * var(--space-3));
+  /* menus.ts sets the largest height, so the panel stays inside the window. */
+  overflow-y: auto;
   padding: var(--space-3);
   color: var(--c-dialog-fg);
   background: var(--c-dialog-bg);
@@ -427,16 +429,46 @@ dialog [role="status"]:empty {
   color: var(--c-mark-modified);
 }
 
-/* Monaco disables forced color adjustment. Let the system color the comparisons. */
+/* Monaco disables forced color adjustment. Let the system color the comparisons. The
+   system makes a transparent border visible and removes shadows, so what they show
+   (the active tab, the open file) needs a border in a system color. */
 @media (forced-colors: active) {
   .monaco-editor {
     forced-color-adjust: auto !important;
   }
+  /* The parts of an editor are above its own outline, so the outline is a layer on top. */
+  .app > section,
+  .unified {
+    position: relative;
+  }
+  :is(.app > section, .unified):focus-within::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    border: 2px solid Highlight;
+    pointer-events: none;
+  }
+  .bar button.tab:not(.active) {
+    border-color: Canvas;
+  }
+  .explorer #files button[aria-current="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
+  /* The system removes a gradient. */
+  .diffy-gap {
+    forced-color-adjust: none;
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0,
+      transparent 6px,
+      GrayText 6px,
+      GrayText 7px
+    );
+  }
 }
 
 .explorer {
-  /* The hidden texts of the rows scroll with the list, not with the page. */
-  position: relative;
   grid-row: 2;
   grid-column: 1;
   width: min(17rem, 50vw);
@@ -583,6 +615,11 @@ dialog [role="status"]:empty {
   content: "\2713  " / "";
   color: var(--s-success);
 }
+.explorer .status-letter::before {
+  /* The first line is for an engine that has no alternative text. */
+  content: attr(data-letter) " ";
+  content: attr(data-letter) " " / "";
+}
 .explorer progress {
   accent-color: var(--s-accent);
 }
@@ -682,7 +719,7 @@ dialog.settings button.settings-reset:hover:not(:disabled) {
   color: var(--s-text);
   background: var(--c-button-hover-bg);
 }
-dialog.settings button.settings-reset[aria-pressed="true"] {
+dialog.settings button.settings-reset[data-armed="true"] {
   color: var(--s-danger);
   border-color: currentColor;
 }
@@ -838,7 +875,7 @@ dialog.about .about-links button {
 
 @media (forced-colors: active) {
   .settings-error,
-  dialog.settings button.settings-reset[aria-pressed="true"] {
+  dialog.settings button.settings-reset[data-armed="true"] {
     color: CanvasText;
   }
   dialog.settings button.settings-reset {
