@@ -18,7 +18,11 @@ Spike S3 (map question Q44) compared gix 0.91.0 and git2 0.21.0 (libgit2 1.9.7) 
 
 ## Decision
 
-Diffy reads Git repositories with gix. It opens each repository with `gix::open::Options::isolated()`, so no system, global or environment configuration applies. After it opens the repository, it removes each `filter` section from the configuration in memory, so no filter driver command runs. It removes `core.attributesFile` and `core.excludesFile` too, which name files outside the repository. See [the v0.1 map](../maps/diffy-v0.1.md), decision Q44.
+Diffy reads Git repositories with gix. It opens each repository with `gix::open::Options::isolated()`, so no system, global or environment configuration applies, with one exception below. After it opens the repository, it removes each `filter` section from the configuration in memory, so no filter driver command runs. It removes `core.attributesFile` and `core.excludesFile` too, which name files outside the repository. See [the v0.1 map](../maps/diffy-v0.1.md), decision Q44.
+
+Changed on 2026-12-27 (#614): Diffy takes `core.autocrlf` from the Git settings of the computer and the user, as Git does, when the repository does not set it. Without it, a CRLF checkout shows unchanged files as modified. `crates/diffy-git/src/user_settings.rs` reads these files, with their includes, and keeps only this value. It names no file and no command. To find the settings of the computer, gix can run the installed Git (`git config`) in a system folder, and `cygpath` for the Git of MSYS2. It does this once for each run of Diffy, and the repository settings are not read. With no installed Git, the settings of the user still apply. Diffy also turns `core.safecrlf` off in memory, because it only protects a file that Git writes, and gix fails the status with it.
+
+Two cases differ from Git: Diffy does not follow an `include` in the settings of the repository, and an `includeIf "hasconfig:..."` of the user never matches.
 
 Before gix opens a repository, `crates/diffy-git/src/guard.rs` looks at its files. gix reads some files to their end, also a pipe or a device, and on Windows it can follow a path to the network. The full look at the Git folder and at the worktree runs once for each repository while Diffy runs. It protects against a repository that somebody else made, for example from an archive. It does not protect against a program that changes the files at the same time. A tree of more than 1,000,000 entries is looked at only in part.
 
