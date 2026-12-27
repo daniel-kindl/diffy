@@ -466,6 +466,23 @@ pub fn log_level(name: &str) -> tracing::level_filters::LevelFilter {
     }
 }
 
+/// The theme of the window for a theme setting. `None` follows the system.
+fn window_theme(setting: &str) -> Option<tauri::Theme> {
+    match setting {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    }
+}
+
+/// Give the title bar the theme of the page. Windows only: on Linux the title
+/// bar belongs to the desktop, and it keeps the look of the other windows (#631).
+pub fn apply_theme(app: &tauri::AppHandle, settings: &Settings) {
+    if cfg!(windows) {
+        app.set_theme(window_theme(&settings.theme));
+    }
+}
+
 #[tauri::command]
 pub fn get_settings(state: tauri::State<'_, State>) -> Result<View, String> {
     let store = state.0.lock().map_err(|e| e.to_string())?;
@@ -473,18 +490,29 @@ pub fn get_settings(state: tauri::State<'_, State>) -> Result<View, String> {
 }
 
 #[tauri::command]
-pub fn change_settings(state: tauri::State<'_, State>, change: Change) -> Result<View, String> {
+pub fn change_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, State>,
+    change: Change,
+) -> Result<View, String> {
     let mut store = state.0.lock().map_err(|e| e.to_string())?;
-    store.change(change).inspect_err(|e| tracing::warn!("{e}"))
+    let result = store.change(change).inspect_err(|e| tracing::warn!("{e}"));
+    // A change that is not saved can still apply to this run.
+    apply_theme(&app, store.settings());
+    result
 }
 
 #[tauri::command]
 pub fn import_browser_settings(
+    app: tauri::AppHandle,
     state: tauri::State<'_, State>,
     old: Change,
 ) -> Result<bool, String> {
     let mut store = state.0.lock().map_err(|e| e.to_string())?;
-    let kept = store.import(old)?;
+    let result = store.import(old);
+    // As in `change_settings`: an import that is not saved applies to this run.
+    apply_theme(&app, store.settings());
+    let kept = result?;
     if kept {
         tracing::info!("the settings of the browser storage moved to {FILE_NAME}");
     }
@@ -504,6 +532,13 @@ mod tests {
 
     fn read(dir: &tempfile::TempDir) -> String {
         std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap()
+    }
+
+    #[test]
+    fn the_window_has_the_theme_of_the_setting() {
+        assert_eq!(window_theme("light"), Some(tauri::Theme::Light));
+        assert_eq!(window_theme("dark"), Some(tauri::Theme::Dark));
+        assert_eq!(window_theme(&Settings::default().theme), None);
     }
 
     #[test]
