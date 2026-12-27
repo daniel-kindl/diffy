@@ -1701,7 +1701,7 @@ const renameSave = document.getElementById("rename-save") as HTMLButtonElement |
 const sessionStatus = document.getElementById("session-status");
 
 function saySession(message: string): void {
-  if (sessionStatus) sessionStatus.textContent = visibleName(message);
+  if (sessionStatus) sessionStatus.textContent = message;
 }
 
 // With no saved session the list says so, in words. Its value is not a number, so
@@ -1776,7 +1776,7 @@ renameForm?.addEventListener("submit", (event) => {
     .then(() => {
       const name = renameName.value.trim();
       renameDialog?.close();
-      saySession(`Renamed: ${name}`);
+      saySession(`Renamed: ${visibleName(name)}`);
       return refreshSessions(id);
     })
     .catch((e: unknown) => {
@@ -1883,7 +1883,7 @@ saveSessionButton?.addEventListener("click", () => {
     },
   })
     .then((id) => {
-      saySession(`Saved: ${name}`);
+      saySession(`Saved: ${visibleName(name)}`);
       refreshSessions(id);
     })
     .catch((e: unknown) => saySession(`The session was not saved: ${String(e)}`));

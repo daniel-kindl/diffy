@@ -10,6 +10,11 @@ describe("a name on the page", () => {
     );
     expect(visibleName("a\nb\u0007\u0085")).toBe("a[U+000A]b[U+0007][U+0085]");
   });
+  it("shows a real marker in a name as another name", () => {
+    expect(visibleName("a[U+202E]b")).toBe("a[U+005B]U+202E]b");
+    expect(visibleName("a[U+202E]b")).not.toBe(visibleName("a\u202Eb"));
+    expect(visibleName("a[0] [U+x].md")).toBe("a[0] [U+x].md");
+  });
   it("shows each character that Unicode calls ignorable, except joiners and variation selectors", () => {
     const missed: string[] = [];
     for (let code = 0; code <= 0x10ffff; code++) {

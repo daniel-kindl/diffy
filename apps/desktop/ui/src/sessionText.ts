@@ -45,7 +45,7 @@ export function sessionName(left: string, right: string, now: Date): string {
 
 export function describeRestore(r: Restore): string {
   if (r.repository) {
-    const note = r.note ? ` ${r.note}.` : "";
+    const note = r.note ? ` ${visibleName(r.note)}.` : "";
     if (!r.restored) return `The session was not restored.${note}`;
     return `Repository restored: ${visibleName(r.left_path)}.${note}`;
   }
