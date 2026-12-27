@@ -154,6 +154,198 @@ fn add_evil_filter(dir: &Path) -> std::path::PathBuf {
     marker
 }
 
+// A submodule has a configuration of its own, which the outer repository does not
+// show. The filter command is `touch`, so this test runs on Unix only.
+#[cfg(unix)]
+#[test]
+fn reading_the_status_runs_no_filter_of_a_submodule() {
+    let inner = tempfile::tempdir().unwrap();
+    git(inner.path(), &["init", "-q", "-b", "main"]);
+    fs::write(inner.path().join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+    fs::write(inner.path().join("a.txt"), "one\n").unwrap();
+    git(inner.path(), &["add", "."]);
+    git(inner.path(), &["commit", "-q", "-m", "first"]);
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    git(
+        d.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            inner.path().to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "a submodule"]);
+    let marker = d.path().join("filter-ran");
+    let config = d.path().join(".git/modules/sub/config");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "[filter \"evil\"]\n\tclean = touch {0}\n\tprocess = touch {0}\n",
+        marker.display()
+    ));
+    fs::write(&config, text).unwrap();
+    // The same size and another time, so the content must be compared.
+    let inside = d.path().join("sub/a.txt");
+    fs::write(&inside, "two\n").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    let file = fs::File::options().write(true).open(&inside).unwrap();
+    file.set_modified(old).unwrap();
+    let listed = || -> Vec<String> {
+        let repo = Repo::discover(d.path()).unwrap();
+        let entries = repo.worktree_status().unwrap();
+        entries.into_iter().map(|e| e.path).collect()
+    };
+    let before = listed();
+    assert!(!marker.exists(), "a filter command ran");
+    // Only another commit changes a submodule, not a change of its files.
+    assert!(!before.contains(&"sub".to_owned()), "{before:?}");
+    git(
+        &d.path().join("sub"),
+        &["commit", "-q", "--allow-empty", "-m", "second"],
+    );
+    // The git CLI runs the filter itself, so clear its marker first.
+    let _ = fs::remove_file(&marker);
+    assert!(listed().contains(&"sub".to_owned()));
+    git(
+        d.path(),
+        &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"],
+    );
+    assert!(!listed().contains(&"sub".to_owned()));
+    let for_all = |value| git(d.path(), &["config", "diff.ignoreSubmodules", value]);
+    // The setting for all submodules also counts for one that `.gitmodules` does not
+    // name. Without the file, its committed copy would count.
+    fs::write(d.path().join(".gitmodules"), "").unwrap();
+    for_all("none");
+    assert!(listed().contains(&"sub".to_owned()));
+    for_all("not-a-value");
+    assert!(listed().contains(&"sub".to_owned()));
+    for_all("all");
+    assert!(!listed().contains(&"sub".to_owned()));
+    assert!(!marker.exists(), "a filter command ran");
+}
+
+/// Each state of a submodule folder with each setting gives the list that Git gives.
+/// Git does not look into the files of a submodule with `ignore = dirty`, and Diffy
+/// never does.
+#[test]
+fn a_submodule_is_listed_when_git_lists_it() {
+    let inner = fixture();
+    let d = fixture();
+    let sub = d.path().join("sub");
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    let url = inner.path().to_str().unwrap();
+    git(d.path(), &[&add[..], &[url, "sub"]].concat());
+    git(d.path(), &["commit", "-q", "-m", "a submodule"]);
+    fs::write(d.path().join("a.txt"), "another text\n").unwrap();
+    let config = |key: &str, value: Option<&str>| match value {
+        Some(value) => git(d.path(), &["config", key, value]),
+        None => git(d.path(), &["config", "--unset-all", key]),
+    };
+    let check = |state: &str, changed: bool| {
+        for (own, all, ignored) in [
+            (Some("dirty"), None, false),
+            (Some("dirty"), Some("all"), false),
+            (Some("all"), None, true),
+            (Some("all"), Some("none"), true),
+            (None, Some("all"), true),
+        ] {
+            let settings = [
+                ("submodule.sub.ignore", own),
+                ("diff.ignoreSubmodules", all),
+            ];
+            for (key, value) in settings.iter().filter(|s| s.1.is_some()) {
+                config(key, *value);
+            }
+            let from_git = git(d.path(), &["diff", "--name-only"]);
+            let repo = Repo::discover(d.path()).unwrap();
+            let entries = repo.worktree_status().unwrap();
+            let unstaged = entries.into_iter().filter(|e| e.unstaged.is_some());
+            let paths: Vec<_> = unstaged.map(|e| e.path).collect();
+            assert_eq!(paths.join("\n"), from_git, "{state}: {own:?} {all:?}");
+            let listed = paths.contains(&"sub".to_owned());
+            assert_eq!(listed, changed && !ignored, "{state}: {own:?} {all:?}");
+            for (key, _) in settings.iter().filter(|s| s.1.is_some()) {
+                config(key, None);
+            }
+        }
+    };
+    check("clean", false);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "another"]);
+    check("another commit", true);
+    #[cfg(unix)]
+    {
+        let pointer = fs::read(sub.join(".git")).unwrap();
+        fs::remove_file(sub.join(".git")).unwrap();
+        std::os::unix::fs::symlink("../.git/modules/sub", sub.join(".git")).unwrap();
+        check("a linked .git", true);
+        fs::remove_file(sub.join(".git")).unwrap();
+        fs::write(sub.join(".git"), pointer).unwrap();
+    }
+    // The configuration of the submodule can say that it has no worktree.
+    git(&sub, &["config", "core.bare", "true"]);
+    check("bare", true);
+    git(&sub, &["config", "core.bare", "false"]);
+    let head = d.path().join(".git/modules/sub/HEAD");
+    fs::write(head, format!("{}\n", "1".repeat(40))).unwrap();
+    check("a commit that is not there", true);
+    git(&sub, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+    check("no commit", false);
+    fs::write(sub.join(".git"), "gitdir: ../nowhere\n").unwrap();
+    check("a broken pointer", false);
+    // The folder itself looks like a bare repository with another commit.
+    git(d.path(), &["clone", "-q", "--bare", url, "bare"]);
+    for item in fs::read_dir(d.path().join("bare")).unwrap() {
+        let item = item.unwrap();
+        fs::rename(item.path(), sub.join(item.file_name())).unwrap();
+    }
+    fs::write(sub.join("HEAD"), format!("{}\n", "1".repeat(40))).unwrap();
+    fs::remove_dir(d.path().join("bare")).unwrap();
+    check("a broken pointer in a bare layout", false);
+    fs::remove_dir_all(&sub).unwrap();
+    check("missing", true);
+    fs::write(&sub, "a file\n").unwrap();
+    check("a file", true);
+    #[cfg(unix)]
+    {
+        fs::remove_file(&sub).unwrap();
+        std::os::unix::fs::symlink(inner.path(), &sub).unwrap();
+        check("a link", true);
+        // Git does not follow a link in place of the folder, also not to a folder in
+        // the worktree. A linked `.git` in a folder is followed.
+        let moved = d.path().join("moved");
+        fs::create_dir(&moved).unwrap();
+        std::os::unix::fs::symlink(inner.path().join(".git"), moved.join(".git")).unwrap();
+        fs::remove_file(&sub).unwrap();
+        std::os::unix::fs::symlink("moved", &sub).unwrap();
+        std::os::unix::fs::symlink(".", d.path().join("here")).unwrap();
+        check("a link in the worktree", true);
+        let repo = Repo::discover(d.path()).unwrap();
+        let commit = |path: &str| repo.submodule_worktree_commit(path).unwrap();
+        assert!(commit("moved").is_some());
+        assert_eq!((commit("sub"), commit("here/moved")), (None, None));
+    }
+}
+
+/// An old entry of `.gitmodules` can name a path that is an ordinary file now.
+#[test]
+fn an_ignored_submodule_that_is_a_file_now_is_still_listed() {
+    let d = fixture();
+    fs::write(
+        d.path().join(".gitmodules"),
+        "[submodule \"old\"]\n\tpath = a.txt\n\turl = ./old\n\tignore = all\n",
+    )
+    .unwrap();
+    fs::write(d.path().join("a.txt"), "another text\n").unwrap();
+    let repo = Repo::discover(d.path()).unwrap();
+    let entries = repo.worktree_status().unwrap();
+    assert!(entries.iter().any(|e| e.path == "a.txt"), "{entries:?}");
+}
+
 // The filter command is `touch`, so this test runs on Unix only.
 #[cfg(unix)]
 #[test]
