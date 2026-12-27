@@ -216,51 +216,84 @@ fn reading_the_status_runs_no_filter_of_a_submodule() {
         &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"],
     );
     assert!(!listed().contains(&"sub".to_owned()));
-    // As in Git, the setting for all submodules wins over the one of a submodule.
     let for_all = |value| git(d.path(), &["config", "diff.ignoreSubmodules", value]);
+    // The setting for all submodules also counts for one that `.gitmodules` does not
+    // name. Without the file, its committed copy would count.
+    fs::write(d.path().join(".gitmodules"), "").unwrap();
     for_all("none");
     assert!(listed().contains(&"sub".to_owned()));
     for_all("not-a-value");
-    assert!(!listed().contains(&"sub".to_owned()));
-    // It also counts for a submodule that `.gitmodules` does not name. Without the
-    // file, its committed copy would count.
-    fs::write(d.path().join(".gitmodules"), "").unwrap();
-    for_all("none");
     assert!(listed().contains(&"sub".to_owned()));
     for_all("all");
     assert!(!listed().contains(&"sub".to_owned()));
     assert!(!marker.exists(), "a filter command ran");
 }
 
-/// A submodule that the settings ignore is not opened: a broken one must not hide
-/// the changes of the repository.
+/// Each state of a submodule folder with each setting gives the list that Git gives.
+/// Git does not look into the files of a submodule with `ignore = dirty`, and Diffy
+/// never does.
 #[test]
-fn a_broken_submodule_that_is_ignored_does_not_stop_the_list() {
+fn a_submodule_is_listed_when_git_lists_it() {
     let inner = fixture();
     let d = fixture();
+    let sub = d.path().join("sub");
     let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
     let url = inner.path().to_str().unwrap();
     git(d.path(), &[&add[..], &[url, "sub"]].concat());
     git(d.path(), &["commit", "-q", "-m", "a submodule"]);
-    fs::write(d.path().join("sub/.git"), "gitdir: ../nowhere\n").unwrap();
     fs::write(d.path().join("a.txt"), "another text\n").unwrap();
-    for key in ["submodule.sub.ignore", "diff.ignoreSubmodules"] {
-        git(d.path(), &["config", key, "all"]);
-        let repo = Repo::discover(d.path()).unwrap();
-        let entries = repo.worktree_status().unwrap();
-        let paths: Vec<_> = entries.into_iter().map(|e| e.path).collect();
-        assert_eq!(paths, ["a.txt"], "{key}");
-        git(d.path(), &["config", "--unset", key]);
-    }
-    // The folder is a link to another place now: it is changed, and not opened.
+    let config = |key: &str, value: Option<&str>| match value {
+        Some(value) => git(d.path(), &["config", key, value]),
+        None => git(d.path(), &["config", "--unset-all", key]),
+    };
+    let check = |state: &str, changed: bool| {
+        for (own, all, ignored) in [
+            (Some("dirty"), None, false),
+            (Some("dirty"), Some("all"), false),
+            (Some("all"), None, true),
+            (Some("all"), Some("none"), true),
+            (None, Some("all"), true),
+        ] {
+            let settings = [
+                ("submodule.sub.ignore", own),
+                ("diff.ignoreSubmodules", all),
+            ];
+            for (key, value) in settings.iter().filter(|s| s.1.is_some()) {
+                config(key, *value);
+            }
+            let from_git = git(d.path(), &["diff", "--name-only"]);
+            let repo = Repo::discover(d.path()).unwrap();
+            let entries = repo.worktree_status().unwrap();
+            let unstaged = entries.into_iter().filter(|e| e.unstaged.is_some());
+            let paths: Vec<_> = unstaged.map(|e| e.path).collect();
+            assert_eq!(paths.join("\n"), from_git, "{state}: {own:?} {all:?}");
+            let listed = paths.contains(&"sub".to_owned());
+            assert_eq!(listed, changed && !ignored, "{state}: {own:?} {all:?}");
+            for (key, _) in settings.iter().filter(|s| s.1.is_some()) {
+                config(key, None);
+            }
+        }
+    };
+    check("clean", false);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "another"]);
+    check("another commit", true);
+    // The configuration of the submodule can say that it has no worktree.
+    git(&sub, &["config", "core.bare", "true"]);
+    check("bare", true);
+    git(&sub, &["config", "core.bare", "false"]);
+    git(&sub, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+    check("no commit", false);
+    fs::write(sub.join(".git"), "gitdir: ../nowhere\n").unwrap();
+    check("a broken pointer", false);
+    fs::remove_dir_all(&sub).unwrap();
+    check("missing", true);
+    fs::write(&sub, "a file\n").unwrap();
+    check("a file", true);
     #[cfg(unix)]
     {
-        fs::remove_dir_all(d.path().join("sub")).unwrap();
-        std::os::unix::fs::symlink(inner.path(), d.path().join("sub")).unwrap();
-        let repo = Repo::discover(d.path()).unwrap();
-        let entries = repo.worktree_status().unwrap();
-        let paths: Vec<_> = entries.into_iter().map(|e| e.path).collect();
-        assert_eq!(paths, ["a.txt", "sub"]);
+        fs::remove_file(&sub).unwrap();
+        std::os::unix::fs::symlink(inner.path(), &sub).unwrap();
+        check("a link", true);
     }
 }
 

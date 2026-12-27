@@ -7,7 +7,7 @@
 pub mod folder;
 pub mod watch;
 
-use gix::bstr::{BString, ByteSlice};
+use gix::bstr::{BStr, BString, ByteSlice};
 use gix::object::tree::diff::Change as TreeChange;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -393,11 +393,16 @@ impl Repo {
     ///
     /// A submodule is changed when its checked-out commit is not the one in the
     /// index. Its files are not read: gix opens it with its own configuration, so
-    /// a filter of the submodule would run. So gix gets no submodule at all.
+    /// a filter of the submodule would run. So gix gets no submodule at all. A
+    /// submodule that the settings ignore is not listed, whatever is in its place.
     pub fn worktree_status(&self) -> Result<Vec<WorktreeEntry>, GitError> {
+        use gix::index::entry::Mode;
+        use gix::status::index_worktree::Item as Changed;
+        use gix::status::plumbing::index_as_worktree::EntryStatus;
         use gix::status::{Item, Submodule, UntrackedFiles, index_worktree::iter::Summary};
         use gix::submodule::config::Ignore;
-        let iter = self
+        let ignored = self.ignored_submodules();
+        let mut iter = self
             .inner
             .status(gix::progress::Discard)
             .map_err(err)?
@@ -409,7 +414,7 @@ impl Repo {
             .into_iter(Vec::<BString>::new())
             .map_err(err)?;
         let mut map: BTreeMap<String, WorktreeEntry> = BTreeMap::new();
-        for item in iter {
+        for item in iter.by_ref() {
             match item.map_err(err)? {
                 Item::TreeIndex(change) => {
                     use gix::diff::index::ChangeRef as C;
@@ -427,6 +432,12 @@ impl Repo {
                     };
                     entry(&mut map, path).staged = Some(kind);
                 }
+                Item::IndexWorktree(Changed::Modification {
+                    entry,
+                    rela_path,
+                    status: EntryStatus::Change(_),
+                    ..
+                }) if entry.mode == Mode::COMMIT && ignored(rela_path.as_ref()) => {}
                 Item::IndexWorktree(item) => {
                     let path = item.rela_path().to_str_lossy().into_owned();
                     match item.summary() {
@@ -451,70 +462,69 @@ impl Repo {
                 }
             }
         }
-        let gone = |path: &str| map.get(path).is_some_and(|e| e.unstaged.is_some());
-        for path in self.changed_submodules(gone)? {
-            entry(&mut map, path).unstaged = Some(WorktreeKind::Modified);
+        // The same index, so an update that comes meanwhile mixes nothing.
+        let index = iter
+            .into_outcome()
+            .ok_or_else(|| GitError::Other("the status did not complete".into()))?
+            .worktree_index;
+        for path in self.moved_submodules(&index, &ignored)? {
+            let e = entry(&mut map, path);
+            // A submodule that is gone, or replaced by a file, is listed so.
+            e.unstaged.get_or_insert(WorktreeKind::Modified);
         }
         Ok(map.into_values().collect())
     }
 
-    /// The submodules with another commit checked out than the one in the index. A
-    /// submodule that the settings ignore is not opened, so a broken one does no harm.
-    /// The same is true for one that is `gone`: a link can be in its place now.
-    fn changed_submodules(&self, gone: impl Fn(&str) -> bool) -> Result<Vec<String>, GitError> {
+    /// The submodules with another commit checked out than the one in the index. As
+    /// in Git, one whose commit cannot be read is not one of them.
+    fn moved_submodules(
+        &self,
+        index: &gix::index::State,
+        ignored: &dyn Fn(&BStr) -> bool,
+    ) -> Result<Vec<String>, GitError> {
         use gix::index::entry::{Flags, Mode, Stage};
+        // Git does not look at the worktree for an entry with one of these.
+        let skipped = Flags::SKIP_WORKTREE | Flags::ASSUME_VALID;
+        let mut moved = Vec::new();
+        for e in index.entries() {
+            let path = e.path(index);
+            if e.mode != Mode::COMMIT
+                || e.stage() != Stage::Unconflicted
+                || e.flags.intersects(skipped)
+                || ignored(path)
+            {
+                continue;
+            }
+            let rel = gix::path::from_bstr(path).map_err(err)?;
+            let recorded = e.id.to_string();
+            if matches!(self.submodule_worktree_commit(&rel), Ok(Some(now)) if now != recorded) {
+                moved.push(path.to_str_lossy().into_owned());
+            }
+        }
+        Ok(moved)
+    }
+
+    /// Tells which submodules Git does not list, by path. As in Git, the `ignore`
+    /// setting of one submodule wins over `diff.ignoreSubmodules`, which a
+    /// repository of another user does not decide, as in gix.
+    fn ignored_submodules(&self) -> impl Fn(&BStr) -> bool {
         use gix::submodule::config::Ignore;
-        // As in Git, a valid `diff.ignoreSubmodules` wins over the setting of one
-        // submodule. A repository of another user does not decide it, as in gix.
         let for_all = self
             .inner
             .config_snapshot()
             .plumbing()
             .string_filter("diff.ignoreSubmodules", gix::config::section::is_trusted)
             .and_then(|value| Ignore::try_from(value.as_bstr()).ok());
-        let ignored = match for_all {
-            Some(Ignore::All) => return Ok(Vec::new()),
-            Some(_) => Default::default(),
-            None => self.ignored_submodules(),
-        };
-        // Git does not look at the worktree for an entry with one of these.
-        let skipped = Flags::SKIP_WORKTREE | Flags::ASSUME_VALID;
-        let index = self.inner.index_or_load_from_head_or_empty().map_err(err)?;
-        let mut changed = Vec::new();
-        for e in index.entries() {
-            let path = e.path(&index);
-            if e.mode != Mode::COMMIT
-                || e.stage() != Stage::Unconflicted
-                || e.flags.intersects(skipped)
-                || ignored.contains(path)
-            {
-                continue;
-            }
-            let shown = path.to_str_lossy();
-            if gone(&shown) {
-                continue;
-            }
-            let rel = gix::path::from_bstr(path).map_err(err)?;
-            let now = self.submodule_worktree_commit(&rel)?;
-            let recorded = e.id.to_string();
-            if now.is_some_and(|now| now != recorded) {
-                changed.push(shown.into_owned());
-            }
-        }
-        Ok(changed)
-    }
-
-    /// The paths of the submodules whose own setting is `ignore = all`, so Git does
-    /// not list them. A submodule whose settings cannot be read is not one of them.
-    fn ignored_submodules(&self) -> std::collections::HashSet<BString> {
-        use gix::submodule::config::Ignore;
-        let submodules = self.inner.submodules().ok().flatten();
-        submodules
+        let own: BTreeMap<BString, Ignore> = self
+            .inner
+            .submodules()
+            .ok()
+            .flatten()
             .into_iter()
             .flatten()
-            .filter(|s| matches!(s.ignore(), Ok(Some(Ignore::All))))
-            .filter_map(|s| s.path().ok())
-            .collect()
+            .filter_map(|s| Some((s.path().ok()?, s.ignore().ok()??)))
+            .collect();
+        move |path| own.get(path).copied().or(for_all) == Some(Ignore::All)
     }
 
     /// The worktree folder, or `None` for a bare repository.
@@ -617,13 +627,9 @@ impl Repo {
         if !own_git {
             return Ok(None);
         }
-        let inner = Repo::discover(&dir)?;
-        // A broken `.git` must not fall back to the outer repository.
-        let own = inner
-            .workdir()
-            .and_then(|w| w.canonicalize().ok())
-            .is_some_and(|w| w == dir);
-        if own { inner.head_commit() } else { Ok(None) }
+        // No search and no `GIT_DIR`: both can lead to the outer repository.
+        let inner = gix::open_opts(dir, gix::open::Options::isolated()).map_err(err)?;
+        Repo { inner }.head_commit()
     }
 
     /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?
