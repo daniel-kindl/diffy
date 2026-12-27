@@ -99,6 +99,22 @@ A target of spec section 18 for this shape needs an owner decision on whether th
 
 Before issue 469 was fixed, a start was slow in a repository with 24,000 small untracked files: `launch_time.py` saw the tab after 0.6 s to 1.1 s in 11 runs and after 13.6 s to 20.2 s in 6 runs (2026-12-07). Most of that time likely came from the measurement. A later series traced each AT-SPI query: in 4 of 6 starts, one query on a scroll pane of the page waited 10.4 s to 13.0 s, and the other 2 found the tab after 0.6 s, before the file list was full. The first series was not traced per query. A screen reader also queries AT-SPI, so it can maybe wait as long. That was not checked with a screen reader. Two causes are in Diffy. First, the review overview read every changed file on the main thread of Rust, 2.5 s for each of its two calls at start (issue 471). It now reads only the files with a reviewed mark or a finding: 7 ms on the same repository. With no AT-SPI query during the start, the main thread of Rust was busy for about 5.4 s before the fix and for 0.3 s after it. Second, the page process (WebKit) was busy for about 7 s while it drew the list: a page node for each file, 121,680 nodes in all (issue 469). The page now draws only the rows near the visible part of the explorer: 158 nodes for the same list (`list_check.mjs`). With no AT-SPI query, the page process is now busy for about 0.6 s. With `launch_time.py`, the tab shows after 977 ms (median) and 1,039 ms (p95) in 10 runs, and in 6 more starts no AT-SPI query waited longer than 0.5 s. The host had a load of about 3 from other work (2026-12-07). A screen reader was not tried.
 
+## Result for v1.0.0
+
+The Rust code of the 1.0 candidate (c4dd0c5) on the reference host, 2026-12-27. It is a release build in an Ubuntu 22.04 container with 4 cores and a low priority. The host also had other work, with a load average between 5 and 20, so read a time as an upper bound.
+
+| Target of spec section 18 | Result | Status |
+|---|---|---|
+| 1 MB diff, p95 under 250 ms | 3.3 ms | Met |
+| 10 MB diff, p95 under 3 s | 162 ms | Met |
+| 1,000-file change list, p95 under 3 s | Open 28.8 ms, list 148.9 ms, review overview 1.5 ms: the highest of 4 series of 10 runs. The first run of a series creates the database on the disk, and that is in the list time | Met |
+| Two folders of 10,000 files each compared, p95 under 3 s (issue 542) | 1,323 ms. The listing takes 6 ms, and a refresh with no change 298 ms. With 90,000 files on each side (3 runs, no target): 10.7 s, 38 ms and 2.3 s | Met |
+| 50 MB stress input and 10,000 changed lines (record memory and time) | 910 ms and 363 MiB; 1,387 ms and 51 MiB | Recorded |
+| Cancel acknowledgement under 250 ms | Median 146 ms, 95th percentile 218 ms, maximum 250 ms over 40 cancels of a live refresh | Met at the 95th percentile |
+| Typical settled live refresh under 500 ms | Median 303 ms, maximum 307 ms over 10 runs, with no window | Met |
+| 60 FPS normal scrolling | 60 FPS and no frame over 17 ms in headless Chromium, at 9f6ffe7 | Met in Chromium |
+| Cold launch, p95 under 2 s | Two small files, until the tab shows: median 933 ms, 95th percentile 1,270 ms (10 runs of `launch_time.py`). The unpacked AppImage of bbe98a7 on a virtual X11 display with software drawing, host load average 30. On Windows 11 (the notebook), until the added line shows on the screen: median 800 ms, maximum 835 ms (10 warm starts of bbe98a7) | Met |
+
 ## CI comparison
 
 The workflow `.github/workflows/bench.yml` runs the canonical benchmark on a pull request that changes the diff crates, the root `Cargo.toml`, `Cargo.lock` or the comparison script. It builds the base and the head on the same runner and runs them in turns: base, head, base, head. `scripts/local/bench-compare.mjs` compares the best median of each case. A case that is more than 25 percent and more than 2 ms slower than the base fails the job, and so does a case that the head lost. The job summary has the table. The runner is shared, so the job shows relative changes only (Q38, Q56). Check a regression on the reference host before you act on it. The job is not a required check. Because of the 2 ms floor, a case under 8 ms fails only when it is more than 2 ms slower: the 1 MB case (about 1.4 ms on the runner) fails at about 3.4 ms. The job compares the canonical diff time only.

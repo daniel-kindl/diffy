@@ -1,6 +1,17 @@
 # Release notes
 
-These are the notes for v0.2.1 and the releases before it. v0.1.0 is the first stable release. The v0.0.x versions before it were pre-releases, from 2026-12-10. Each release has a Linux AppImage and a Windows installer (see map decision Q11).
+These are the notes for v1.0.0 and the releases before it. Each release has a Linux AppImage and a Windows installer (map decision Q11).
+
+## New in v1.0.0
+
+Diffy 1.0 is a stable local workbench: it compares files, folders and repositories, keeps a review and exports it as a report, and updates itself.
+
+- On Windows, `git difftool` opens a new or a deleted file against an empty side (#620).
+- On Windows 11 24H2 and later, no console window opens next to the app (#624).
+- The keyboard focus, the names for a screen reader, contrast themes and small windows work better, above all on Windows (#621).
+- A file that differs only in the line endings of `core.autocrlf` is no longer listed as modified (#614).
+
+An installed v0.1.0 or later updates itself to v1.0.0. The database has no new migration after v0.1.0. The [changelog](../CHANGELOG.md) has the full list.
 
 ## New in v0.2.1
 
@@ -38,45 +49,61 @@ Diffy is local only (map decisions Q96 and Q98). It has no GitHub or OneDev feat
 
 ## Known limitations
 
-These are known and accepted for v0.2.1 and the releases before it.
+These are known and accepted for v1.0.0.
 
 - **SmartScreen (Q6).** The Windows packages are not signed with Authenticode. Windows SmartScreen shows a warning when you run them. The owner decided not to apply for or pay for a certificate.
 - **A replaced open still uses the CPU (Q66, Q92).** While a file opens, you can select another file, and Diffy shows it at once. The work of the first open is not stopped partway: a 50 MB file with many changes keeps one CPU core busy for about 30 s on the reference host, and Diffy then drops its result. At most two opens compute at once. If you select a third file while two large files still compute, Diffy shows "Comparing…" until one of them ends.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
-- **A console window on Windows, in v0.2.1 and before (#624).** A console window opens next to the app window. After an update it can cover the app. A later version opens none on Windows 11 24H2 and later. An older Windows 11 still shows it.
-- **The window on Windows, in v0.2.0 (#609).** On a small screen, the status bar starts behind the task bar. After Maximize, the status bar can be out of the window. v0.2.1 has the fix.
-- The manual QA on Windows covered only a part of the app, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
+- **A console window on Windows 11 before 24H2 (#624).** A console window opens next to the app window. After an update it can cover the app.
+- On Windows, the title bar follows the theme of the system, not the theme that you select in Diffy.
+- In a contrast theme, a changed line has no background. The gutter marks and the underline of the changed words show the change.
+- In a window that is only about 240 px high, the panel of **Options** can go past the edge of the window. You can still scroll to each item.
+- When Diffy refuses to save a report, for example in the folder of the repository, the reason can be below the visible part of the side panel. Scroll the panel down to see it.
+- In a white contrast theme on Windows, the strip of the minimap stays white.
+- Nobody has listened to the app with a screen reader. The names, the roles and the focus were checked through the accessibility interfaces of Windows and Linux. In the Linux AppImage, the closed **Options**, **Sessions** and **Profile** buttons have a name but no role.
+- The [README](../README.md#known-limitations) has the limits of the single features.
 
 ## Release gate
 
-The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the checks in [Not checked](#not-checked) did not run. For v0.2.1, the Rust tests passed on Linux and on Windows 11, without the timing tests, and the app opened a repository, a submodule and linked worktrees in the real window on Windows. The other manual checks did not run.
+The release gate of v1.0.0 passes. [release-gate-v1.0.md](release-gate-v1.0.md) has the result of each item, and [release-gate-v0.1.md](release-gate-v0.1.md) has the gate of v0.1.0.
 
-## Checked on Windows
+## Checked
 
-These checks of v0.2.0 passed on Windows 11 on 2026-12-27, in the real window:
+An AI agent did these checks in the real window on 2026-12-27, with the keyboard and the accessibility interface of the system.
 
-- The update from v0.1.0: the app restarted by itself, and a saved session was still there.
-- Two files, and two folders with the folder dialog, the live refresh, save, and restore after a restart (#541).
-- A review of a repository with a finding, and both exports with the save dialog (#536, #537).
-- `git difftool`, with no window open and with one open (#125).
+**Linux, the 1.0 candidate.** Ubuntu 22.04 with X11, in a container with a virtual display:
+
+- A repository with live refresh, a reviewed file and a finding, both still there after a restart, and both exports.
+- `git difftool` for a modified, a new and a deleted file, with a window open.
+- Two folders with live refresh, and a saved session after a restart.
+- The focus after the Settings and About dialogs.
+
+KDE Wayland, in a virtual session on Bazzite: a repository, a reviewed file, the live refresh and a second start that opens in the running window.
+
+**Linux, v0.2.1.** The updates from v0.1.0 and v0.2.0 with a saved session, a failed update install, a start with no network, pasted text, two revisions, the folder dialog, a view profile, the settings and the portable mode.
+
+**Windows 11 26H2, the 1.0 candidate:**
+
+- No console window after a start from the Start menu, from Explorer or from the installer. The usage and the errors show in cmd, PowerShell and Git Bash.
+- `git difftool` for a modified, a new and a deleted file, with and without a window open.
+- The focus after the dialogs, the names and the read-only state in UI Automation, and a black and a white contrast theme.
+- Two files, pasted text, a repository with live refresh, a reviewed file and a finding, both exports, two folders, and a session, a profile and the theme after a restart.
+- No error in the log after 22 starts.
+
+**Windows 11, v0.2.1.** The updates from v0.1.0 to v0.2.0 and from v0.2.0 to v0.2.1 with a saved session, the settings and the portable mode.
 
 ## Not checked
 
-These manual checks did not run. They are best effort (map decision Q100), and they do not block the release.
+These checks did not run. They are best effort (map decision Q100) and do not block the release.
 
-- The manual QA on the Windows notebook (Q10), other than the checks above.
-- Orca on Fedora and NVDA on Windows (Q37).
-- Windows High Contrast.
-- The features of the editor in WebView2, the engine of the Windows app, in the real window (Q58).
-- Typing with fcitx5 as the KWin virtual keyboard on Fedora (Q57, Q78).
-- The performance measurements on the Windows notebook (Q59, Q79).
-- Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK (`docs/benchmarks.md`).
-- The real file dialog of **Open files**, and the GTK folder dialog of **Open folders** in the AppImage.
-- A comparison of two folders in the KDE Wayland session. On Linux, the AppImage was tried on a virtual display on 2026-12-27: open a file, live refresh, save, and restore after a restart (#541).
-- The focus of the window after a second start on KDE Wayland (#125).
-- A failed NSIS install on Windows. Q77 and its tests cover the retry at the next start.
-- The Settings and About dialogs in the real app window (#564, #565). The page and the stub backend were checked in WebKitGTK.
+- The speech of Orca, Narrator and NVDA (Q37).
+- Typing with fcitx5 on Fedora (Q57, Q78).
+- The focus of the window after a second start in a real KDE Wayland session (#125).
+- A clean Windows 11 machine, with WebView2 from the installer.
+- A failed update install on Windows. Q77 and its tests cover the retry at the next start.
+- The file dialog of **Open files**.
 - **Show** and the links of the About page in a real file manager and browser (#565).
-- A portable `diffy-data` folder and the log file in a real run of the AppImage and the Windows app (#562, #543).
-- A hand-edited `diffy.toml`, and the move of the settings that the web view kept, in a real run of the app (#563).
+- Scrolling in the real app window (Q59, Q79). The scroll was measured in headless Chromium and in WebKitGTK.
+- Windows 11 before 24H2.
+- The other performance targets on Windows, apart from the start.

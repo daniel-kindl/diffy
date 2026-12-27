@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development. v0.2.1 is the current release, and v0.1.0 is the first stable one. The v0.0.x pre-releases before it started with v0.0.1, from 2026-12-10. You can compare two files, two folders, pasted text and the revisions of a Git repository, review a repository's changes with findings, keep the review, and export it as a Markdown or HTML report. Diffy is local only (map decisions Q96 and Q98): it has no GitHub or OneDev features. The repository has no code for them (ADR 0007). The updater is built and has its public key. The release workflow publishes the Linux AppImage and the Windows installer. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the release notes are in [docs/release-notes.md](docs/release-notes.md).
+v1.0.0 is the current release. You can compare two files, two folders, pasted text and the revisions of a Git repository, review a repository's changes with findings, keep the review, and export it as a Markdown or HTML report. Diffy is local only (map decisions Q96 and Q98): it has no GitHub or OneDev features. The repository has no code for them (ADR 0007). Each release has a Linux AppImage and a Windows installer. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -50,6 +50,18 @@ The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 - `diffy --help` and `diffy --version` print the usage and the version.
 
 Diffy does not change a file or a repository. It writes only its own data folder and a report file that you choose.
+
+### Use with Git
+
+`git difftool` passes two paths, so it works with `diffy <local> <remote>`. Set it up once, with the full path of the AppImage or of `diffy-desktop.exe` in place of `diffy`:
+
+```sh
+git config --global diff.tool diffy
+git config --global difftool.diffy.cmd 'diffy "$LOCAL" "$REMOTE"'
+git config --global difftool.prompt false
+```
+
+The older text is on the left and the text of the worktree is on the right. `git difftool` alone compares with the staged text, and `git difftool HEAD` compares with the last commit. A new or a deleted file has an empty side. Git waits for the command of each file: with no Diffy window open, it waits until you close the window. With one open, the file opens in a new tab and Git goes on.
 
 ### Tabs
 
@@ -163,7 +175,7 @@ log_level = "info"          # error, warn, info, debug or trace
 
 Diffy writes a log to `diffy.log` in its data folder (see [Data folder](#data-folder)). It also writes the same lines to the terminal. The log stays on your computer: Diffy never uploads it.
 
-- The log records the start and the stop, the update checks, a database migration, an operation that failed, an error of the live refresh, and the place in the code of a crash. It records no line of a file and no file content. A line that looks like a token or a sensitive header is masked as `[redacted]`.
+- The log records the start and the stop, the update checks, a database migration, an operation that failed, an error of the live refresh, and the place in the code of a panic. It records no line of a file and no file content. A line that looks like a token or a sensitive header is masked as `[redacted]`.
 - The level is `log_level` in [`diffy.toml`](#settings). The default is info.
 - At 1 MiB, the file moves to `diffy.log.1`, which replaces the older copy. So the log takes at most 2 MiB.
 - If Diffy has no data folder, it writes the log to the terminal only.
@@ -199,20 +211,12 @@ Click **Export review as HTML** to save the same report as one HTML page that op
 Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 
 ## Known limitations
-- `git difftool` passes two paths, so it works with `diffy <local> <remote>`. Set it up once:
 
-  ```sh
-  git config --global diff.tool diffy
-  git config --global difftool.diffy.cmd 'diffy "$LOCAL" "$REMOTE"'
-  git config --global difftool.prompt false
-  ```
+The [release notes](docs/release-notes.md#known-limitations) list the limits of the whole app and what nobody has checked. These are the limits of single features:
 
-  A test runs real `git difftool` with a recording command (Git 2.55, Linux). It checks that Diffy's parser and file reader accept what Git passes. The committed text is on the left and the worktree text is on the right. `git difftool` waits for the command of each file. With no Diffy window open, it waits until you close the window. With one open, the new command passes the files on and returns, as the single-instance design intends. On Linux, this was run with the app window open on 2026-12-07: Git exited with 0, and the window showed the file in a new tab (#125). On Windows, both cases were run with 0.2.0 on 2026-12-27. The case with no window open has not been tried on Linux.
-- **Export review as Markdown** and **Export review as HTML** were tried with the GTK save dialog of a Linux build on a virtual display (Ubuntu 22.04, 2026-12-12): save, cancel, and the refusal of a file in the repository. On Windows, the save and the refusal were tried in the real window with 0.2.0 (Windows 11, 2026-12-27), but not the cancel.
-- **Open files** has tests for what happens after the files are chosen, but nobody has used its real file dialog in the app window yet. That means the GTK dialog in the AppImage and the dialog on Windows. A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
-- Only a pair of two folders shows a notice for a binary file: a binary file of a repository, or one that you open directly, still shows as text. The folder dialog of **Open folders** was used on Windows with 0.2.0. Nobody has used the GTK one in the AppImage yet.
-- The AppImage is about 113 MB and is not signed. **Check for updates** looks for a newer version on the stable channel from v0.1.0. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at each start, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
-- A check of 0.2.0 on Windows 11 on 2026-12-27 covered the update from 0.1.0, two files, two folders, a review with both exports, sessions and `git difftool`. The rest of the manual QA has not run there. On Windows 11 before 24H2, a console window opens next to the app window. After an update it can cover the app. Nobody has checked the screen reader, the keyboard focus and the forced colors in the real window. The page itself passes the axe-core check in both themes.
+- Only a pair of two folders shows a notice for a binary file: a binary file of a repository, or one that you open directly, still shows as text.
+- A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
+- The AppImage is about 113 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at each start, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - The live status still reads "Live" while a comparison of two revisions is shown, though the two commits do not change.
 - Diffy opens a file of 64 MiB at most, both on disk and as UTF-8 text. For a larger file it shows an error with the limit. In a review, a file that grows over the limit shows as not reviewed.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.

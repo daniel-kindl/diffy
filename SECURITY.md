@@ -14,4 +14,4 @@ The owner reads each report and answers in the report thread.
 
 ## Supported versions
 
-v0.1.0 is the first stable release of Diffy. The v0.0.x versions before it were pre-releases. Only the latest release gets security fixes.
+Only the latest release gets security fixes.
