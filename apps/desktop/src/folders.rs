@@ -14,7 +14,7 @@ use crate::ipc::{
 use crate::tabs::Tabs;
 use diffy_comparison::text::decode;
 use diffy_comparison::{Snapshot, Source};
-use diffy_git::folder::{self, Kind, ScanError};
+use diffy_git::folder::{self, Kind, ScanError, Stamp};
 use diffy_review::explorer::{ChangedFile, Status};
 use diffy_review::folders::{EmptyFolder, Pair, empty_folders, pair, status_by_name};
 use serde::Serialize;
@@ -59,6 +59,9 @@ struct Outcome {
     /// What each side has for each of the files. The text of a path does not lead
     /// back to its name, so an open looks here.
     pairs: Vec<Pair<SideFile>>,
+    /// The stamps of both files of a pair when they were compared, for each of the
+    /// pairs. A live refresh does not read a pair again that kept them.
+    stamps: Vec<Option<[Stamp; 2]>>,
     /// What the row of a file says besides its status, by path.
     notes: HashMap<String, String>,
     folders: Vec<EmptyFolder>,
@@ -66,18 +69,52 @@ struct Outcome {
     problems: Vec<String>,
 }
 
+impl Outcome {
+    /// Does the page show the same for both?
+    fn shows_same(&self, other: &Outcome) -> bool {
+        self.files == other.files
+            && self.notes == other.notes
+            && self.folders == other.folders
+            && self.problems == other.problems
+    }
+
+    fn add(
+        &mut self,
+        p: &Pair<SideFile>,
+        status: Status,
+        note: Option<String>,
+        stamps: Option<[Stamp; 2]>,
+    ) {
+        if let Some(note) = note {
+            self.notes.insert(p.path.clone(), note);
+        }
+        self.stamps.push(stamps);
+        self.files.push(ChangedFile {
+            path: p.path.clone(),
+            status,
+            generated_attribute: None,
+            reviewed: false,
+        });
+    }
+}
+
 struct Inner {
     base: PathBuf,
     head: PathBuf,
     options: Options,
     state: State,
-    outcome: Outcome,
+    outcome: Arc<Outcome>,
+    /// How long the last refresh read the folders.
+    refresh_took: Duration,
 }
 
 pub struct FolderComparison {
     inner: Mutex<Inner>,
     /// The number of the newest run. A run with another number stores nothing.
     run: AtomicU64,
+    /// Held for a whole refresh, so one that read the folders earlier never stores
+    /// its result after a newer one. It is taken before each other lock.
+    refreshing: Mutex<()>,
 }
 
 /// The number of a run and its input: the two folders and the options.
@@ -102,9 +139,11 @@ impl FolderComparison {
                 head: real(head)?,
                 options: Options::default(),
                 state: State::Listing(0),
-                outcome: Outcome::default(),
+                outcome: Arc::default(),
+                refresh_took: Duration::ZERO,
             }),
             run: AtomicU64::new(0),
+            refreshing: Mutex::default(),
         }))
     }
 
@@ -116,6 +155,12 @@ impl FolderComparison {
     pub fn roots(&self) -> (PathBuf, PathBuf) {
         let inner = self.lock();
         (inner.base.clone(), inner.head.clone())
+    }
+
+    /// How long the last refresh read the folders, without its wait for a run of
+    /// the person or for another refresh.
+    pub fn refresh_took(&self) -> Duration {
+        self.lock().refresh_took
     }
 
     /// End the run that is going, if one is. Its result is not used.
@@ -166,7 +211,7 @@ impl FolderComparison {
         let mut inner = self.lock();
         let mine = self.run.fetch_add(1, Ordering::SeqCst) + 1;
         inner.state = State::Listing(0);
-        inner.outcome = Outcome::default();
+        inner.outcome = Arc::default();
         (mine, inner.base.clone(), inner.head.clone(), inner.options)
     }
 
@@ -183,9 +228,123 @@ impl FolderComparison {
         }
         inner.state = state;
         if let Some(outcome) = outcome {
-            inner.outcome = outcome;
+            inner.outcome = Arc::new(outcome);
         }
         true
+    }
+
+    /// Compare the folders again after a change on disk (FD-03). The page keeps the
+    /// list until the new one is complete, and the open pair is read again. It
+    /// returns whether something that the page shows changed, or `None` when it was
+    /// cancelled.
+    ///
+    /// A run that the person started comes first: this one waits for it, and
+    /// begins again when one comes meanwhile. A comparison that the person stopped
+    /// stays stopped.
+    pub fn refresh(
+        &self,
+        open: &Open,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<bool>, String> {
+        let _one_at_a_time = self
+            .refreshing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if cancelled() {
+                return Ok(None);
+            }
+            let (mine, base, head, options, before, failed) = {
+                let inner = self.lock();
+                let failed = match inner.state {
+                    State::Stopped => return Ok(Some(false)),
+                    State::Listing(_) | State::Comparing(..) => {
+                        drop(inner);
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
+                    State::Done => false,
+                    State::Failed(_) => true,
+                };
+                (
+                    self.run.load(Ordering::SeqCst),
+                    inner.base.clone(),
+                    inner.head.clone(),
+                    inner.options,
+                    Arc::clone(&inner.outcome),
+                    failed,
+                )
+            };
+            let began = Instant::now();
+            let compared = compare_folders(
+                (&base, &head),
+                options,
+                MAX_ENTRIES,
+                Some(&before),
+                &|| !cancelled() && self.is_current(mine),
+                &mut |_| {},
+            );
+            let mut changed = failed;
+            {
+                let mut inner = self.lock();
+                inner.refresh_took = began.elapsed();
+                let same_input = self.is_current(mine)
+                    && inner.options == options
+                    && (&inner.base, &inner.head) == (&base, &head);
+                if cancelled() || !same_input {
+                    continue;
+                }
+                let Some(outcome) = compared? else { continue };
+                changed |= !outcome.shows_same(&before);
+                inner.state = State::Done;
+                inner.outcome = Arc::new(outcome);
+            }
+            match self.refresh_open(open, &|| {
+                !cancelled()
+                    && self.is_current(mine)
+                    && self.roots() == (base.clone(), head.clone())
+            })? {
+                Some(pair) => return Ok(Some(changed || pair)),
+                None => continue,
+            }
+        }
+    }
+
+    /// Read the open pair again. A pair that left the list stays as it was, like a
+    /// file of a repository that is no longer changed. It returns whether the pair
+    /// changed, or `None` when `current` became false.
+    fn refresh_open(
+        &self,
+        open: &Open,
+        current: &dyn Fn() -> bool,
+    ) -> Result<Option<bool>, String> {
+        let lock = || {
+            open.0
+                .lock()
+                .map_err(|_| "the session is locked".to_owned())
+        };
+        let shown = lock()?
+            .as_ref()
+            .and_then(|s| s.folder_path().map(str::to_owned));
+        let Some(listed) = shown.and_then(|path| self.listed(&path).ok()) else {
+            return Ok(Some(false));
+        };
+        // The read holds no lock.
+        let mut new = session_of(&listed);
+        let mut guard = lock()?;
+        // A swap changes the folders and the session under this lock.
+        if !current() {
+            return Ok(None);
+        }
+        match guard.as_mut() {
+            // The person can have opened another file meanwhile.
+            Some(old) if old.folder_path() == Some(&listed.pair.path) && !old.same_inputs(&new) => {
+                new.keep_view_of(old);
+                *old = new;
+                Ok(Some(true))
+            }
+            _ => Ok(Some(false)),
+        }
     }
 
     /// Compare the two folders on this thread, for a run that `begin` gave.
@@ -197,6 +356,7 @@ impl FolderComparison {
             (&base, &head),
             options,
             MAX_ENTRIES,
+            None,
             &|| self.is_current(mine),
             &mut |state| {
                 if told.elapsed() >= PROGRESS_EVERY && self.store(mine, state, None) {
@@ -449,11 +609,47 @@ fn compare_pair(
     }
 }
 
-/// Compare two folders. `None` means that `going` became false.
+/// The results of an earlier comparison with the same options, by path.
+struct Known<'a> {
+    outcome: &'a Outcome,
+    by_path: HashMap<&'a str, usize>,
+}
+
+impl<'a> Known<'a> {
+    fn new(outcome: &'a Outcome) -> Self {
+        let paths = outcome.files.iter().map(|f| f.path.as_str());
+        Self {
+            outcome,
+            by_path: paths.zip(0..).collect(),
+        }
+    }
+
+    /// The status and the note of a pair whose two files did not change.
+    fn result(
+        &self,
+        p: &Pair<SideFile>,
+        now: Option<[Stamp; 2]>,
+    ) -> Option<(Status, Option<String>)> {
+        let at = *self.by_path.get(p.path.as_str())?;
+        let same = now.is_some()
+            && self.outcome.stamps.get(at) == Some(&now)
+            && self.outcome.pairs.get(at)?.renamed_from == p.renamed_from;
+        same.then(|| {
+            (
+                self.outcome.files[at].status,
+                self.outcome.notes.get(&p.path).cloned(),
+            )
+        })
+    }
+}
+
+/// Compare two folders. `None` means that `going` became false. With an outcome
+/// from `before`, a pair that has the same stamps keeps its result.
 fn compare_folders(
     (base, head): (&Path, &Path),
     options: Options,
     limit: usize,
+    before: Option<&Outcome>,
     going: &dyn Fn() -> bool,
     report: &mut dyn FnMut(State),
 ) -> Result<Option<Outcome>, String> {
@@ -492,6 +688,7 @@ fn compare_folders(
         }
     }
 
+    let known = before.map(Known::new);
     let total = files.len();
     for (done, p) in files.iter().enumerate() {
         if !going() {
@@ -500,7 +697,16 @@ fn compare_folders(
         report(State::Comparing(done, total));
         let mut status = status_by_name(p);
         let mut note = None;
+        let mut stamps = None;
         if let (Some(l), Some(r)) = (&p.base, &p.head) {
+            // Before the read: a write during it makes another stamp.
+            stamps = folder::settled_stamp(base, &l.path)
+                .zip(folder::settled_stamp(head, &r.path))
+                .map(|(l, r)| [l, r]);
+            if let Some((was, why)) = known.as_ref().and_then(|k| k.result(p, stamps)) {
+                outcome.add(p, was, why, stamps);
+                continue;
+            }
             match compare_pair((base, head), (l, r), options.view, going) {
                 Ok(None) => return Ok(None),
                 Ok(Some((by_content, why))) => {
@@ -515,6 +721,7 @@ fn compare_folders(
                     status = status.or(Some(by_content));
                 }
                 Err(e) => {
+                    stamps = None;
                     status = Some(Status::Unreadable);
                     note = Some(e.to_string());
                     outcome.problems.push(format!("{}: {e}", p.path));
@@ -529,15 +736,7 @@ fn compare_folders(
                 note = Some("The folder on the other side cannot be read.".to_owned());
             }
         }
-        if let Some(note) = note {
-            outcome.notes.insert(p.path.clone(), note);
-        }
-        outcome.files.push(ChangedFile {
-            path: p.path.clone(),
-            status: status.unwrap_or(Status::Unreadable),
-            generated_attribute: None,
-            reviewed: false,
-        });
+        outcome.add(p, status.unwrap_or(Status::Unreadable), note, stamps);
     }
     outcome.folders = empty_folders(&files, &folders);
     outcome.pairs = files;
@@ -607,7 +806,7 @@ fn session_of(listed: &Listed) -> Session {
         let [left, right] = places
             .clone()
             .map(|p| Snapshot::new(Source::Text(p), Vec::new()));
-        Session::in_folders(left, right, listed.view, Some(notice))
+        Session::in_folders(&pair.path, left, right, listed.view, Some(notice))
     };
     if let Some(why) = &listed.unreadable {
         return with_notice(format!("Not compared: {why}"));
@@ -643,7 +842,7 @@ fn session_of(listed: &Listed) -> Session {
     };
     let [base, head] = sides;
     let (left, right) = (snapshot(base, &places[0]), snapshot(head, &places[1]));
-    Session::in_folders(left, right, listed.view, None)
+    Session::in_folders(&pair.path, left, right, listed.view, None)
 }
 
 /// Open a listed file as the current comparison, like a file of a repository
@@ -745,14 +944,31 @@ pub fn change_view(app: &tauri::AppHandle, change: impl FnOnce(&mut ViewOptions)
     }
 }
 
-/// The sides were swapped: swap the folders of the active tab too.
-pub fn swap(app: &tauri::AppHandle) {
+/// Swap the two folders of the active tab, and the open pair with them. It
+/// returns false when the tab shows no folders.
+pub fn swap(app: &tauri::AppHandle) -> Result<bool, String> {
     use tauri::Emitter;
-    if let Ok(folder) = active(app) {
-        folder.swap();
-        let _ = app.emit("diffy-tabs-changed", ());
-        start(app, folder);
+    let Ok(folder) = active(app) else {
+        return Ok(false);
+    };
+    swap_with_open(&folder, &app.state::<Open>())?;
+    let _ = app.emit("diffy-tabs-changed", ());
+    start(app, folder);
+    Ok(true)
+}
+
+/// Both change under one lock, so a refresh never pairs the old order of the
+/// folders with the new order of the open pair.
+fn swap_with_open(folder: &FolderComparison, open: &Open) -> Result<(), String> {
+    let mut session = open
+        .0
+        .lock()
+        .map_err(|_| "the session is locked".to_owned())?;
+    folder.swap();
+    if let Some(session) = session.as_mut() {
+        session.swap();
     }
+    Ok(())
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
