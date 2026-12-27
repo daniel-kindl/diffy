@@ -27,7 +27,15 @@ pub fn open_chosen<R: tauri::Runtime>(
         return Ok(Opened::Cancelled);
     };
     let read = |path: &PathBuf| {
-        crate::cli::read_snapshot(path).map_err(|e| format!("{}: {e}", path.display()))
+        crate::cli::read_snapshot(path).map_err(|e| {
+            let (error, name) = (e.to_string(), path.display().to_string());
+            // Some errors name the file already.
+            if error.starts_with(&name) {
+                error
+            } else {
+                format!("{name}: {error}")
+            }
+        })
     };
     let start = crate::Startup {
         session: Some(crate::ipc::Session::new(read(&left)?, read(&right)?)),
@@ -147,6 +155,22 @@ mod tests {
         n
     }
 
+    /// Wait until the listeners have each event that was sent before. Tauri puts an
+    /// event in a queue when another thread, such as the watcher of two folders,
+    /// sends one at the same time. An event with a listener empties the queue.
+    fn deliver_events(app: &tauri::App<tauri::test::MockRuntime>) {
+        use tauri::Emitter;
+        let sent = counter(app, "test-flush");
+        for _ in 0..1000 {
+            app.emit("test-flush", ()).unwrap();
+            if sent.load(Ordering::SeqCst) > 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("Tauri delivered no event in 5 s");
+    }
+
     fn files(d: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         for (n, text) in [
             ("a.txt", "a\n"),
@@ -247,6 +271,13 @@ mod tests {
         assert!(named(&err, &missing, &a), "{err}");
         let err = open_chosen(app.handle(), Some((missing.clone(), b.clone()))).unwrap_err();
         assert!(named(&err, &missing, &b), "{err}");
+        // A sparse file, which takes no disk space.
+        let large = d.path().join("large.bin");
+        let file = std::fs::File::create(&large).unwrap();
+        file.set_len(crate::ipc::MAX_SIDE_BYTES as u64 + 1).unwrap();
+        let err = open_chosen(app.handle(), Some((a.clone(), large.clone()))).unwrap_err();
+        let expected = format!("{} is larger than 67108864 bytes", large.display());
+        assert_eq!(err, expected);
         assert_eq!(titles(&app).len(), 1);
         assert_eq!(changed.load(Ordering::SeqCst), 0);
     }
@@ -274,6 +305,7 @@ mod tests {
         );
         assert_eq!(titles(&app), [("old \u{2194} new".to_owned(), true)]);
         // The page drops the file that the tab before showed.
+        deliver_events(&app);
         assert_eq!(changed.load(Ordering::SeqCst), 1);
     }
 

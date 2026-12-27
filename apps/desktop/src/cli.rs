@@ -105,7 +105,7 @@ pub fn read_snapshots(left: &Path, right: &Path) -> std::io::Result<(Snapshot, S
 pub fn read_snapshot(path: &Path) -> std::io::Result<Snapshot> {
     Ok(Snapshot::new(
         Source::File(path.display().to_string()),
-        diffy_git::read_stable(path)?,
+        diffy_git::read_stable(path, crate::ipc::MAX_SIDE_BYTES as u64)?,
     ))
 }
 

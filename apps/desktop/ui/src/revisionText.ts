@@ -16,5 +16,5 @@ export function renameText(o: RenameOutcome): string {
       : o.renames === 1
         ? "1 renamed file with changes was found."
         : `${String(o.renames)} renamed files with changes were found.`;
-  return o.complete ? found : `${found} The search stopped at its limit and may have missed some.`;
+  return o.complete ? found : `${found} The search reached its limit and may have missed some.`;
 }

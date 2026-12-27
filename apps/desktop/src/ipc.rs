@@ -829,7 +829,9 @@ fn lfs_file_is_unchanged(
     if entry.unstaged != Some(WorktreeKind::Modified) {
         return false;
     }
-    let Ok(Some(stored)) = repo.read_file("HEAD", &entry.path) else {
+    // A larger file is not a pointer, so it is not read.
+    let limit = diffy_git::MAX_LFS_POINTER_BYTES;
+    let Ok(Some(stored)) = repo.read_file_up_to("HEAD", &entry.path, limit) else {
         return false;
     };
     repo.lfs_worktree_unchanged(&entry.path, &stored)
@@ -849,11 +851,12 @@ fn filter_limitation(repo: &Repo, path: &str) -> Option<String> {
     let name = filters.get(path)?.as_deref()?;
     if name == "lfs" {
         // A file that was committed before LFS tracking has a real blob in
-        // HEAD, so a content diff is still possible.
-        if let Ok(Some(stored)) = repo.read_file("HEAD", path)
-            && !diffy_git::is_lfs_pointer(&stored)
-        {
-            return None;
+        // HEAD, so a content diff is still possible. An error means that it is
+        // larger than a pointer or cannot be read: the open then says why.
+        match repo.read_file_up_to("HEAD", path, diffy_git::MAX_LFS_POINTER_BYTES) {
+            Ok(None) => {}
+            Ok(Some(stored)) if diffy_git::is_lfs_pointer(&stored) => {}
+            _ => return None,
         }
         Some(format!(
             "{path} is stored with Git LFS. Diffy compares the LFS pointer and shows no content diff."
@@ -970,12 +973,19 @@ impl RepoState {
     }
 
     /// The bytes of a changed file on the head side: the file in the worktree, or
-    /// the file in the head commit when two revisions are compared. `None` when
-    /// the file does not exist there.
+    /// the file in the head commit when two revisions are compared. A file that
+    /// does not exist there has no bytes. `None` when the file is too large to open:
+    /// it is not read.
     pub fn current_bytes(&self, repo: &Repo, path: &str) -> Result<Option<Vec<u8>>, String> {
-        match &self.revisions {
-            Some(r) => repo.read_file(&r.head, path).map_err(|e| e.to_string()),
-            None => repo.read_worktree_file(path).map_err(|e| e.to_string()),
+        let limit = MAX_SIDE_BYTES as u64;
+        let read = match &self.revisions {
+            Some(r) => repo.read_file_up_to(&r.head, path, limit),
+            None => repo.read_worktree_file_up_to(path, limit),
+        };
+        match read {
+            Ok(bytes) => Ok(Some(bytes.unwrap_or_default())),
+            Err(diffy_git::GitError::TooLarge(_)) => Ok(None),
+            Err(e) => Err(e.to_string()),
         }
     }
 
@@ -1001,17 +1011,18 @@ impl RepoState {
             return Err(format!("{path} is not a changed file"));
         }
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        let limit = MAX_SIDE_BYTES as u64;
         if let Some(r) = &self.revisions {
             // Two revisions: both sides come from the commits, and a renamed
             // file has its old path on the base side.
             let from = r.renamed_from.get(path).map_or(path, String::as_str);
             let short = |id: &str| id.chars().take(7).collect::<String>();
             let base = repo
-                .read_file(&r.base, from)
+                .read_file_up_to(&r.base, from, limit)
                 .map_err(|e| e.to_string())?
                 .unwrap_or_default();
             let head = repo
-                .read_file(&r.head, path)
+                .read_file_up_to(&r.head, path, limit)
                 .map_err(|e| e.to_string())?
                 .unwrap_or_default();
             return Ok(Session::new(
@@ -1036,14 +1047,14 @@ impl RepoState {
             let base = match &old {
                 Some(id) => line(id),
                 None => repo
-                    .read_file("HEAD", path)
+                    .read_file_up_to("HEAD", path, limit)
                     .map_err(|e| e.to_string())?
                     .unwrap_or_default(),
             };
             let head = match &new {
                 Some(id) => line(id),
                 None => repo
-                    .read_worktree_file(path)
+                    .read_worktree_file_up_to(path, limit)
                     .map_err(|e| e.to_string())?
                     .unwrap_or_default(),
             };
@@ -1060,11 +1071,11 @@ impl RepoState {
             return Err(limitation);
         }
         let base = repo
-            .read_file("HEAD", path)
+            .read_file_up_to("HEAD", path, limit)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
         let head = repo
-            .read_worktree_file(path)
+            .read_worktree_file_up_to(path, limit)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
         Ok(Session::new(
@@ -1083,6 +1094,37 @@ mod repo_path_tests {
     use super::RepoState;
     use crate::testutil::git;
     use std::os::unix::fs::symlink;
+
+    /// A sparse file takes no disk space. A file of any size must be refused before
+    /// it fills the memory, on both sides and from the command line.
+    #[test]
+    fn a_file_over_the_limit_is_refused_before_it_is_read() {
+        let d = tempfile::tempdir().unwrap();
+        crate::testutil::init_with_a_txt(d.path(), "one\n", "first");
+        let large = |name: &str| {
+            let path = d.path().join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(super::MAX_SIDE_BYTES as u64 + 1).unwrap();
+            path
+        };
+        let path = large("committed.bin");
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "large"]);
+        std::fs::write(&path, "small\n").unwrap();
+        let path = large("new.bin");
+        let state = RepoState::open(d.path()).unwrap();
+        for name in ["committed.bin", "new.bin"] {
+            let e = state.session_for(name).err().unwrap();
+            assert!(e.contains("is larger than 67108864 bytes"), "{name}: {e}");
+        }
+        // A large file that was committed before LFS tracked it is no pointer.
+        std::fs::write(d.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        let state = RepoState::open(d.path()).unwrap();
+        let e = state.session_for("committed.bin").err().unwrap();
+        assert!(e.contains("is larger than 67108864 bytes"), "{e}");
+        let e = crate::cli::read_snapshot(&path).unwrap_err().to_string();
+        assert!(e.contains("is larger than 67108864 bytes"), "{e}");
+    }
 
     #[test]
     fn repository_state_keeps_the_canonical_path_if_a_symlink_moves() {

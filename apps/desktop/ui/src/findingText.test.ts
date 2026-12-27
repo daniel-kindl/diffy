@@ -15,6 +15,11 @@ describe("finding line", () => {
   it("shows the fields of a finding", () => {
     expect(describeReviewFinding(f)).toBe("major tests a.txt:2-3 check it");
   });
+  it("shows a character that reorders the path", () => {
+    expect(describeReviewFinding({ ...f, path: "a\u202Etxt.exe" })).toContain(
+      " a[U+202E]txt.exe:2-3",
+    );
+  });
   it("tags a resolved finding", () => {
     expect(describeReviewFinding({ ...f, resolved: true })).toBe(
       "Resolved: major tests a.txt:2-3 check it",

@@ -16,6 +16,13 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - **Export review as Markdown**: save the whole review of a repository as one Markdown file that you choose in the save dialog (#536). The report has the repository and what it compares, the export time, the overview, the review state of each changed file, and each finding with its anchored text. Diffy refuses a file in the repository.
 - **Export review as HTML**: save the same report as one self-contained HTML page (#537). It has no script, loads nothing from the network, follows the light or dark theme of the system, and shows text from files and findings only as text.
 
+### Fixed
+
+- A file of more than 64 MiB is refused before Diffy reads it (#594). Before, Diffy loaded the whole file and refused it after that, so a very large file could fill the memory.
+- A file or folder name shows each hidden character, and each character that changes the direction of the text, as its code, for example `[U+202E]` (#596). Before, `invoice-<U+202E>txt.exe` looked like another name in the file list, the tabs and the list of saved sessions. The exported reports replace such a character with `�`.
+- The search for renamed files checks the size of each file before it reads it (#598). It leaves out a file that does not fit in the rest of its 256 MiB, and goes on with the others. Before, one very large file could fill the memory.
+- A repository tab with no open file says "Select a file in the list.", or that there are no changed files (#600). Before, it showed a sample text that looked like a change of the repository.
+
 ### Security
 
 - The list of the changed files no longer runs the Git filters that a submodule configures. Diffy still shows a submodule whose commit changed, and it does not show edits inside a submodule.
