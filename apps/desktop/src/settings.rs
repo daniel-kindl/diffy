@@ -475,9 +475,8 @@ fn window_theme(setting: &str) -> Option<tauri::Theme> {
     }
 }
 
-/// Give the title bar the theme of the page. Windows only: on Linux the window
-/// system draws the title bar, and there "no theme" would mean light for GTK,
-/// not the theme of the system.
+/// Give the title bar the theme of the page. Windows only: on Linux the title
+/// bar belongs to the desktop, and it keeps the look of the other windows (#631).
 pub fn apply_theme(app: &tauri::AppHandle, settings: &Settings) {
     if cfg!(windows) {
         app.set_theme(window_theme(&settings.theme));
@@ -510,10 +509,12 @@ pub fn import_browser_settings(
     old: Change,
 ) -> Result<bool, String> {
     let mut store = state.0.lock().map_err(|e| e.to_string())?;
-    let kept = store.import(old)?;
+    let result = store.import(old);
+    // As in `change_settings`: an import that is not saved applies to this run.
+    apply_theme(&app, store.settings());
+    let kept = result?;
     if kept {
         tracing::info!("the settings of the browser storage moved to {FILE_NAME}");
-        apply_theme(&app, store.settings());
     }
     Ok(kept)
 }
