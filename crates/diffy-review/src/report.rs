@@ -208,13 +208,19 @@ fn longest_backtick_run(s: &str) -> usize {
     longest
 }
 
-/// A character that has no width or that changes the direction of the text around
-/// it, so a reader sees another text than the one in the file.
+/// A character that a reader cannot see or that changes the direction of the text
+/// around it: the default ignorable characters of Unicode and the line separators.
+/// The two joiners (U+200C and U+200D) and the variation selectors are not here:
+/// some scripts and emoji need them. `visibleName.ts` has the same list.
 fn misleads(c: char) -> bool {
     matches!(
         c,
-        '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}'
-            | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}' | '\u{180E}' | '\u{200B}' | '\u{200E}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FEFF}'
+            | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E00FF}'
+            | '\u{E01F0}'..='\u{E0FFF}'
     )
 }
 

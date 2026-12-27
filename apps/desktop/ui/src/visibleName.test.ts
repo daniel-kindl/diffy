@@ -10,8 +10,27 @@ describe("a name on the page", () => {
     );
     expect(visibleName("a\nb\u0007\u0085")).toBe("a[U+000A]b[U+0007][U+0085]");
   });
+  it("shows each character that Unicode calls ignorable, except joiners and variation selectors", () => {
+    const missed: string[] = [];
+    for (let code = 0; code <= 0x10ffff; code++) {
+      if (code >= 0xd800 && code <= 0xdfff) continue;
+      const c = String.fromCodePoint(code);
+      if (!/\p{Default_Ignorable_Code_Point}/u.test(c)) continue;
+      const needed = /[\u200C\u200D]|\p{Variation_Selector}/u.test(c);
+      const shown = `[U+${code.toString(16).toUpperCase().padStart(4, "0")}]`;
+      if (visibleName(c) !== (needed ? c : shown)) missed.push(shown);
+    }
+    expect(missed).toEqual([]);
+  });
   it("keeps names of any script, and the joiners that they need", () => {
-    for (const name of ["src/main.rs", "קובץ.txt", "می\u200Cخواهم.md", "👩\u200D💻.png", "a b"]) {
+    for (const name of [
+      "src/main.rs",
+      "קובץ.txt",
+      "می\u200Cخواهم.md",
+      "👩\u200D💻.png",
+      "❤\uFE0F.md",
+      "a b",
+    ]) {
       expect(visibleName(name)).toBe(name);
     }
   });
