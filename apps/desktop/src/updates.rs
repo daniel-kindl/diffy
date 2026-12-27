@@ -133,10 +133,15 @@ fn old_installers(temp: &Path, app: &str, running: &semver::Version) -> Vec<(Pat
 /// installer that still runs cannot be deleted: a later start does it.
 fn delete_old_installers(temp: &Path, app: &str, running: &semver::Version) {
     for (folder, installer) in old_installers(temp, app, running) {
-        let _ = std::fs::remove_file(&installer);
+        if let Err(e) = std::fs::remove_file(&installer)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!("the installer of an earlier update stays: {e}");
+            continue;
+        }
         match std::fs::remove_dir(&folder) {
             Ok(()) => tracing::info!("deleted the installer of an earlier update"),
-            Err(e) => tracing::debug!("the installer of an earlier update stays: {e}"),
+            Err(e) => tracing::debug!("the folder of an earlier update stays: {e}"),
         }
     }
 }
@@ -401,6 +406,18 @@ mod tests {
         assert!(other.join("Diffyx-0.2.0-installer.exe").exists());
         assert!(no_version.join("Diffy-old-installer.exe").exists());
         assert!(file.exists());
+
+        #[cfg(unix)]
+        {
+            // A link to a folder is not a folder of the updater.
+            let target = tempfile::tempdir().unwrap();
+            let installer = target.path().join("Diffy-0.2.0-installer.exe");
+            std::fs::write(&installer, "x").unwrap();
+            let link = temp.path().join("Diffy-0.2.0-updater-i");
+            std::os::unix::fs::symlink(target.path(), &link).unwrap();
+            delete_old_installers(temp.path(), "Diffy", &semver::Version::new(1, 0, 0));
+            assert!(installer.exists());
+        }
 
         // A temp folder that cannot be read is no error.
         delete_old_installers(
