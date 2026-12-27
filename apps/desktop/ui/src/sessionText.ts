@@ -19,6 +19,11 @@ export interface Restore {
   scroll_line: number;
   /** The session is a repository review: the paths are the repository. */
   repository: boolean;
+  /** The session is a comparison of two folders: the paths are the folders. */
+  folders: boolean;
+  /** The search text and the status filter of two folders. */
+  search: string;
+  status: string | null;
   /** The restored repository shows two revisions, not the worktree. */
   revisions: boolean;
   /** The changed file that the review had selected, if it is still changed. */
@@ -31,7 +36,7 @@ export function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-/** A default name for a saved session: the two file names and the time. */
+/** A default name for a saved session: the two file or folder names and the time. */
 export function sessionName(left: string, right: string, now: Date): string {
   // The base of a changed file of a repository is a Git object: HEAD:<path>.
   const repo = left.startsWith("HEAD:");
@@ -54,16 +59,21 @@ export function describeRestore(r: Restore): string {
     if (!r.restored) return `The session was not restored.${note}`;
     return `Repository restored: ${visibleName(r.left_path)}.${note}`;
   }
+  const what = r.folders ? "folder" : "file";
   const problems: string[] = [];
   for (const [side, status, source] of [
     ["Base", r.left, r.left_path],
     ["Head", r.right, r.right_path],
   ] as const) {
     const path = visibleName(source);
-    if (status === "missing") problems.push(`${side} file is missing: ${path}`);
-    if (status === "changed") problems.push(`${side} file changed since it was saved: ${path}`);
+    if (status === "missing") problems.push(`${side} ${what} is missing: ${path}`);
+    if (status === "changed") problems.push(`${side} ${what} changed since it was saved: ${path}`);
   }
   if (!r.restored) return `The session was not restored. ${problems.join(". ")}.`;
+  if (r.folders) {
+    const note = r.note ? ` ${visibleName(r.note)}.` : "";
+    return `Folders restored: ${visibleName(r.left_path)} ↔ ${visibleName(r.right_path)}.${note}`;
+  }
   if (problems.length === 0) return "Session restored.";
   return `Session restored with the current files. ${problems.join(". ")}.`;
 }

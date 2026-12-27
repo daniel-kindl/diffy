@@ -160,6 +160,8 @@ let pendingScroll: number | undefined;
 let pendingScrollLine = 0;
 // The file that a restored repository session had selected, set after the restore.
 let restoredSelection: string | null = null;
+// The list has the file of a restored session, but another change was running.
+let restoredFileWaits = false;
 let last: Comparison | undefined;
 let unifiedMode = false;
 let collapseMode = true;
@@ -215,6 +217,8 @@ function show(c: Comparison): void {
     if (unified) unified.hidden = true;
     if (app) app.hidden = true;
     view = undefined;
+    // A notice has no lines, and the next text is not the restored one.
+    pendingScrollLine = 0;
     return;
   }
   const path = c.sides[1]?.label ?? "";
@@ -657,8 +661,9 @@ function comparisonHasFocus(): boolean {
   return ["app", "unified", "notice"].some((id) => document.getElementById(id)?.contains?.(active));
 }
 
-/** Open a file of the list: of the repository, or of the two folders (FD-02). */
-function openFile(path: string): void {
+/** Open a file of the list: of the repository, or of the two folders (FD-02). The
+ * file of a restored session has its line, and the page opens it by itself. */
+function openFile(path: string, restoredLine?: number): void {
   if (fileRowsOff()) return;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
@@ -676,6 +681,7 @@ function openFile(path: string): void {
   invoke<Comparison | null>(folders ? "open_folder_file" : "open_repository_file", { path })
     .then((c) => {
       if (fileOpen !== token || !c || refreshAfterChange) return;
+      pendingScrollLine = restoredLine ?? 0;
       // The editors that had the focus go away: the new ones take it.
       const focused = comparisonHasFocus();
       show(c);
@@ -689,7 +695,9 @@ function openFile(path: string): void {
     .finally(() => {
       if (fileOpen !== token) return;
       fileOpen = 0;
-      const readAgain = hasFailed && fileOpenReplaced && !refreshAfterChange;
+      // The open of a restored file came before the page showed the new input.
+      const stale = fileOpenReplaced || restoredLine !== undefined;
+      const readAgain = hasFailed && stale && !refreshAfterChange;
       endComparing();
       endComparisonChange();
       if (!hasFailed) return;
@@ -727,11 +735,15 @@ function endComparisonChange(): void {
     refreshAfterChange = false;
     selectFile(undefined);
     refreshComparison();
+    if (restoredFileWaits) refreshListing();
   } else if (liveRefreshAfterChange) {
     liveRefreshAfterChange = false;
     refreshComparison();
     refreshListing();
+  } else if (restoredFileWaits) {
+    refreshListing(false);
   }
+  restoredFileWaits = false;
   updateComparisonControls();
 }
 
@@ -917,6 +929,18 @@ function openFileAgain(info: FolderInfo): void {
   if (!openAgain || isRunning(info)) return;
   openAgain = false;
   if (info.state.kind === "done" && selectedPath !== undefined) openFile(selectedPath);
+}
+
+/** Open the file of a restored session, once the folders are compared. Rust keeps it
+ * with the tab until a file is open. */
+function openRestoredFile(info: FolderInfo): void {
+  if (!info.restored || info.state.kind !== "done") return;
+  if (fileOpen !== 0 || selectedPath !== undefined) return;
+  if (comparisonChangePending) {
+    restoredFileWaits = true;
+    return;
+  }
+  openFile(info.restored.path, info.restored.line);
 }
 
 function renderListing(l: Listing): void {
@@ -1284,7 +1308,10 @@ function refreshListing(overview = true): void {
       if (l) renderListing(l);
       // The active tab has no list: the one of another tab must not stay.
       else if (explorer) explorer.hidden = true;
-      if (info) openFileAgain(info);
+      if (info) {
+        openFileAgain(info);
+        openRestoredFile(info);
+      }
       // The reviewed marks and the changed files moved: count again.
       if (overview) refreshOverview();
     })
@@ -1358,6 +1385,8 @@ themeButton?.addEventListener("click", () => {
 function inputChanged(): void {
   fileOpenPath = "";
   openAgain = false;
+  // The line of a session is not one of the new input.
+  pendingScrollLine = 0;
   selectFile(undefined);
   refreshComparison();
   refreshListing();
@@ -1862,15 +1891,12 @@ deleteSessionButton?.addEventListener("click", () => {
 saveSessionButton?.addEventListener("click", () => {
   const [base, head] = last?.sides ?? [];
   if (comparisonChangePending) return;
-  if (folders) {
-    saySession("The session was not saved: a comparison of two folders cannot be saved yet.");
-    return;
-  }
-  if (!base || !head) {
+  if (!folders && (!base || !head)) {
     saySession("The session was not saved: no comparison is open.");
     return;
   }
-  const name = sessionName(base.label, head.label, new Date());
+  const [from, to] = folders ? [folders.base, folders.head] : [base?.label, head?.label];
+  const name = sessionName(from ?? "", to ?? "", new Date());
   invoke<number>("save_session", {
     input: {
       name,
@@ -1881,6 +1907,8 @@ saveSessionButton?.addEventListener("click", () => {
       show_generated: generated?.checked ?? false,
       generated_globs: parseGlobs(globsInput?.value ?? ""),
       scroll_line: view?.topLine() ?? 0,
+      search: folders ? (search?.value ?? "") : "",
+      status: folders ? parseStatus(statusFilter?.value ?? "") : null,
     },
   })
     .then((id) => {
@@ -1907,18 +1935,26 @@ restoreSessionButton?.addEventListener("click", () => {
       setCollapseMode(r.collapse, false);
       setContextLines(r.context_lines, false);
       setGeneratedSettings(r.show_generated, r.generated_globs);
-      pendingScrollLine = r.scroll_line;
       if (r.repository) {
         // A restored repository replaces the review. The selected file is set
         // after the change is complete, because a refresh that waited for the
         // change clears the selection.
         restoredSelection = r.selected_file;
         inputChanged();
+        pendingScrollLine = r.scroll_line;
         // Two restored revisions look for renamed files again, as a new comparison
         // does. The status of the revision form is not about this restore.
         if (r.revisions) startRenameSearch("Showing the revisions of the session.");
         else sayRevisions("");
+      } else if (r.folders) {
+        // The filters are part of the session, so the list is made with them.
+        offerFolderStatuses(true);
+        if (search) search.value = r.search;
+        if (statusFilter) statusFilter.value = parseStatus(r.status ?? "") ?? "";
+        stopRenameSearch();
+        inputChanged();
       } else {
+        pendingScrollLine = r.scroll_line;
         refreshComparison();
         // The files replace two folders, as pasted text does.
         refreshListing(false);

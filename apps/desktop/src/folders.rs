@@ -8,8 +8,8 @@
 
 use crate::ipc::{
     Comparison, FileOpens, ListInput, ListingDto, MAX_SIDE_BYTES, Open, Repository, SUPERSEDED,
-    Session, ViewOptions, equal_in_view, list_files, parse_status, store_unless_superseded,
-    whitespace_label,
+    Session, Side as IpcSide, ViewOptions, equal_in_view, list_files, parse_status,
+    store_unless_superseded, whitespace_label,
 };
 use crate::tabs::Tabs;
 use diffy_comparison::text::decode;
@@ -78,6 +78,20 @@ impl Outcome {
             && self.problems == other.problems
     }
 
+    /// The place of the file `path` in the list. After a swap, a pair whose two names
+    /// differ in upper and lower case only has the other one as its path.
+    fn find(&self, path: &str) -> Option<usize> {
+        let named = |p: &Pair<SideFile>| p.renamed_from.as_deref() == Some(path);
+        let exact = self.pairs.iter().position(|p| p.path == path);
+        exact.or_else(|| self.pairs.iter().position(named))
+    }
+
+    /// The path that the list has for the file `path`, or `path` when it has none.
+    fn listed_path(&self, path: &str) -> String {
+        let at = self.find(path);
+        at.map_or_else(|| path.to_owned(), |at| self.pairs[at].path.clone())
+    }
+
     fn add(
         &mut self,
         p: &Pair<SideFile>,
@@ -106,6 +120,20 @@ struct Inner {
     outcome: Arc<Outcome>,
     /// How long the last refresh read the folders.
     refresh_took: Duration,
+    /// The file that a restored session had open (#541), until a file is open.
+    restored: Option<RestoredFile>,
+}
+
+/// The file that a saved session had open. The page opens it when the folders are
+/// compared, also when another tab was active meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoredFile {
+    pub path: String,
+    /// The first visible line of the head side, 0 for the top.
+    pub line: u32,
+    /// The labels of the legacy encodings of the base and the head side. An empty
+    /// label is the automatic decoding.
+    pub encodings: [String; 2],
 }
 
 pub struct FolderComparison {
@@ -124,6 +152,16 @@ impl FolderComparison {
     /// A comparison that has not started. The folders are resolved here, so a
     /// link that moves later does not change what is compared.
     pub fn new(base: &Path, head: &Path) -> Result<Arc<Self>, String> {
+        Self::with(base, head, Options::default(), None)
+    }
+
+    /// The same with the options and the open file of a saved session.
+    pub fn with(
+        base: &Path,
+        head: &Path,
+        options: Options,
+        restored: Option<RestoredFile>,
+    ) -> Result<Arc<Self>, String> {
         let real = |p: &Path| {
             let root = p
                 .canonicalize()
@@ -137,10 +175,11 @@ impl FolderComparison {
             inner: Mutex::new(Inner {
                 base: real(base)?,
                 head: real(head)?,
-                options: Options::default(),
+                options,
                 state: State::Listing(0),
                 outcome: Arc::default(),
                 refresh_took: Duration::ZERO,
+                restored,
             }),
             run: AtomicU64::new(0),
             refreshing: Mutex::default(),
@@ -155,6 +194,24 @@ impl FolderComparison {
     pub fn roots(&self) -> (PathBuf, PathBuf) {
         let inner = self.lock();
         (inner.base.clone(), inner.head.clone())
+    }
+
+    pub fn options(&self) -> Options {
+        self.lock().options
+    }
+
+    /// The file that a restored session had open, when no file was opened since.
+    #[cfg(test)]
+    pub fn restored(&self) -> Option<RestoredFile> {
+        self.lock().restored.clone()
+    }
+
+    /// The path that the list has now for the open file `path`, or `None` when the
+    /// comparison is done and leaves the file out, as with new `.gitignore` rules.
+    pub fn listed_path(&self, path: &str) -> Option<String> {
+        let inner = self.lock();
+        let gone = matches!(inner.state, State::Done) && inner.outcome.find(path).is_none();
+        (!gone).then(|| inner.outcome.listed_path(path))
     }
 
     /// How long the last refresh read the folders, without its wait for a run of
@@ -184,18 +241,22 @@ impl FolderComparison {
     fn listed(&self, path: &str) -> Result<Listed, String> {
         let inner = self.lock();
         let gone = || format!("{path} is not in the list of the two folders");
-        let files = &inner.outcome.files;
-        let status = files.iter().find(|f| f.path == path).ok_or_else(gone)?;
-        let pairs = &inner.outcome.pairs;
-        let pair = pairs.iter().find(|p| p.path == path).ok_or_else(gone)?;
-        let unreadable = status.status == Status::Unreadable;
+        let at = inner.outcome.find(path).ok_or_else(gone)?;
+        let pair = &inner.outcome.pairs[at];
+        let unreadable = inner.outcome.files[at].status == Status::Unreadable;
+        let is_restored = |e: &RestoredFile| {
+            e.path == pair.path || pair.renamed_from.as_deref() == Some(e.path.as_str())
+        };
         Ok(Listed {
             base: inner.base.clone(),
             head: inner.head.clone(),
             view: inner.options.view,
             pair: pair.clone(),
+            encodings: (inner.restored.as_ref())
+                .filter(|r| is_restored(r))
+                .map(|r| r.encodings.clone()),
             unreadable: unreadable
-                .then(|| inner.outcome.notes.get(path).cloned())
+                .then(|| inner.outcome.notes.get(&pair.path).cloned())
                 .flatten(),
         })
     }
@@ -203,6 +264,15 @@ impl FolderComparison {
     fn swap(&self) {
         let inner = &mut *self.lock();
         std::mem::swap(&mut inner.base, &mut inner.head);
+        if let Some(file) = &mut inner.restored {
+            file.encodings.reverse();
+        }
+    }
+
+    /// Compare the two folders on this thread, from the start to the end.
+    #[cfg(test)]
+    pub fn run_now(&self) {
+        self.run(self.begin(), &|| {});
     }
 
     /// Begin a run: the old result goes away at once, because it may be wrong
@@ -385,6 +455,8 @@ struct Listed {
     head: PathBuf,
     view: ViewOptions,
     pair: Pair<SideFile>,
+    /// The encodings that the restored session chose for this file.
+    encodings: Option<[String; 2]>,
     /// Why the list says that the file was not compared.
     unreadable: Option<String>,
 }
@@ -855,6 +927,23 @@ fn open_file_in(
     path: &str,
     tab_switched: impl Fn() -> bool,
 ) -> Result<Comparison, String> {
+    let opened = read_and_store(folder, open, opens, mine, path, tab_switched);
+    // From here on the person chooses the file and its encodings. A file that cannot
+    // be opened was said once. An open that a newer one replaced leaves it to that one.
+    if !opened.as_ref().is_err_and(|e| e == SUPERSEDED) {
+        folder.lock().restored = None;
+    }
+    opened
+}
+
+fn read_and_store(
+    folder: &FolderComparison,
+    open: &Open,
+    opens: &FileOpens,
+    mine: u64,
+    path: &str,
+    tab_switched: impl Fn() -> bool,
+) -> Result<Comparison, String> {
     let superseded = || tab_switched() || opens.superseded(mine);
     let Some(_place) = opens.slot(superseded) else {
         return Err(SUPERSEDED.to_owned());
@@ -863,7 +952,11 @@ fn open_file_in(
     // The read can take a while, and the sides can be swapped meanwhile.
     let superseded =
         || superseded() || folder.roots() != (listed.base.clone(), listed.head.clone());
-    let session = session_of(&listed);
+    let mut session = session_of(&listed);
+    if let Some([base, head]) = &listed.encodings {
+        session.set_encoding(IpcSide::Left, base)?;
+        session.set_encoding(IpcSide::Right, head)?;
+    }
     if superseded() {
         return Err(SUPERSEDED.to_owned());
     }
@@ -1003,6 +1096,12 @@ pub struct EmptyFolderDto {
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct RestoredDto {
+    pub path: String,
+    pub line: u32,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct FolderListingDto {
     #[serde(flatten)]
     pub listing: ListingDto,
@@ -1011,6 +1110,8 @@ pub struct FolderListingDto {
     pub notes: HashMap<String, String>,
     pub base: String,
     pub head: String,
+    /// The file to open when the comparison is done, from a restored session.
+    pub restored: Option<RestoredDto>,
     pub state: StateDto,
     /// The count of the paths that could not be read, and the first one.
     pub problems: usize,
@@ -1051,6 +1152,10 @@ fn listing_of(folder: &FolderComparison, input: &ListInput) -> Result<FolderList
         notes: inner.outcome.notes.clone(),
         base: inner.base.display().to_string(),
         head: inner.head.display().to_string(),
+        restored: inner.restored.as_ref().map(|r| RestoredDto {
+            path: inner.outcome.listed_path(&r.path),
+            line: r.line,
+        }),
         state: StateDto {
             kind,
             done,

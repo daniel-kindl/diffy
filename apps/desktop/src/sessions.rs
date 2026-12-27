@@ -1,16 +1,18 @@
-//! Save and restore a two-file comparison (C-08). The frontend sends a name and
+//! Save and restore a comparison of two files, a review of a repository or a
+//! comparison of two folders (C-08). The frontend sends a name and
 //! a view; Rust reads the paths from the open comparison and never sends one
 //! back that the user did not open. A missing or changed file is reported, and
 //! a missing file is never replaced.
 
 use crate::cli;
+use crate::folders::{FolderComparison, Options, RestoredFile};
 use crate::intraline::parse_mode;
-use crate::ipc::{Open, Revisions, Session, Side};
+use crate::ipc::{Open, Revisions, Session, Side, ViewOptions, parse_status};
 use diffy_comparison::profile::{Intraline, Profile};
-use diffy_storage::sessions::{self, InputStatus, Navigation, SavedSession};
+use diffy_storage::sessions::{self, FolderFilters, InputStatus, Navigation, SavedSession};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// The path of the database, set when the app starts.
 #[derive(Default)]
@@ -19,6 +21,8 @@ pub struct Db(pub Mutex<Option<PathBuf>>);
 const MAX_NAME_CHARS: usize = 100;
 /// A larger line number is not a line of any input that is accepted.
 const MAX_SCROLL_LINE: u32 = 100_000_000;
+/// The longest search text of two folders that a session keeps.
+const MAX_SEARCH_CHARS: usize = 1000;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +43,12 @@ pub struct SaveInput {
     pub show_generated: bool,
     #[serde(default)]
     pub generated_globs: Vec<String>,
+    /// The search text and the status filter of the file list. Only a session of
+    /// two folders keeps them (#541).
+    #[serde(default)]
+    pub search: String,
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -70,6 +80,11 @@ pub struct Restore {
     pub scroll_line: u32,
     /// The session is a repository review: the paths above are the repository.
     pub repository: bool,
+    /// The session is a comparison of two folders: the paths above are the folders.
+    pub folders: bool,
+    /// The search text and the status filter of two folders.
+    pub search: String,
+    pub status: Option<String>,
     /// The changed file that the review had selected, if it is still changed.
     pub selected_file: Option<String>,
     /// A thing the person should know, for example a file that is no longer changed.
@@ -120,7 +135,23 @@ pub fn save_in(session: &Session, db: &Path, input: &SaveInput) -> Result<i64, S
     let (left, right) = session
         .file_inputs()
         .ok_or("only a comparison of two files can be saved")?;
-    save_row(db, input, session, left, right, None, String::new())
+    let nav = navigation_of(input, session.encoding_labels(), None);
+    save_row(
+        db,
+        input,
+        view_of(session),
+        [left, right],
+        nav,
+        String::new(),
+    )
+}
+
+fn view_of(session: &Session) -> ViewOptions {
+    ViewOptions {
+        whitespace: session.whitespace(),
+        ignore_cr: session.ignore_cr(),
+        ignore_blank_lines: session.ignore_blank_lines(),
+    }
 }
 
 /// The baseline of a repository session: empty for the worktree (against `HEAD`),
@@ -164,36 +195,95 @@ pub fn save_repo_in(
     save_row(
         db,
         input,
-        session,
-        source.clone(),
-        source,
-        Some(file.to_owned()),
+        view_of(session),
+        [source.clone(), source],
+        navigation_of(input, session.encoding_labels(), Some(file.to_owned())),
         baseline_of(revisions),
     )
+}
+
+/// Save the comparison of two folders (#541): the two folders, the options, the
+/// filters and the file that is open, if one is.
+pub fn save_folders_in(
+    folder: &FolderComparison,
+    session: Option<&Session>,
+    db: &Path,
+    input: &SaveInput,
+) -> Result<i64, String> {
+    // The filter is one that the list knows.
+    input.status.as_deref().map(parse_status).transpose()?;
+    if input.search.chars().count() > MAX_SEARCH_CHARS {
+        return Err(format!(
+            "the search text must have at most {MAX_SEARCH_CHARS} characters"
+        ));
+    }
+    let source = |root: PathBuf| {
+        // The stored source is a text: a name that is not one would not come back.
+        let path = root
+            .to_str()
+            .ok_or_else(|| format!("the name of {} is not valid Unicode", root.display()))?;
+        Ok::<_, String>(sessions::SavedInput {
+            source: sessions::folder_source(path),
+            content_id: String::new(),
+        })
+    };
+    let (base, head) = folder.roots();
+    let options = folder.options();
+    // A restore opens a file of the list. A file that the list leaves out stays open
+    // only until then, so it is not saved.
+    let shown = session.and_then(|s| Some((s, folder.listed_path(s.folder_path()?)?)));
+    let (encodings, file) = shown.map(|(s, path)| (s.encoding_labels(), path)).unzip();
+    let mut nav = navigation_of(input, encodings.unwrap_or_default(), file);
+    nav.folders = Some(FolderFilters {
+        gitignore: options.gitignore,
+        search: input.search.clone(),
+        status: input.status.clone().unwrap_or_default(),
+    });
+    save_row(
+        db,
+        input,
+        options.view,
+        [source(base)?, source(head)?],
+        nav,
+        String::new(),
+    )
+}
+
+fn navigation_of(
+    input: &SaveInput,
+    (left_encoding, right_encoding): (String, String),
+    selected_file: Option<String>,
+) -> Navigation {
+    Navigation {
+        selected_file,
+        scroll_line: input.scroll_line.min(MAX_SCROLL_LINE),
+        view: input.view.clone(),
+        left_encoding,
+        right_encoding,
+        folders: None,
+    }
 }
 
 fn save_row(
     db: &Path,
     input: &SaveInput,
-    session: &Session,
-    left: sessions::SavedInput,
-    right: sessions::SavedInput,
-    selected_file: Option<String>,
+    view: ViewOptions,
+    [left, right]: [sessions::SavedInput; 2],
+    navigation: Navigation,
     baseline: String,
 ) -> Result<i64, String> {
     let name = clean_name(&input.name)?;
     if input.view != "side" && input.view != "unified" {
         return Err("the view must be side or unified".to_owned());
     }
-    let (left_encoding, right_encoding) = session.encoding_labels();
     let saved = SavedSession {
         name: name.to_owned(),
         left,
         right,
         profile: Profile {
-            whitespace: session.whitespace(),
-            ignore_cr_at_eol: session.ignore_cr(),
-            ignore_blank_lines: session.ignore_blank_lines(),
+            whitespace: view.whitespace,
+            ignore_cr_at_eol: view.ignore_cr,
+            ignore_blank_lines: view.ignore_blank_lines,
             intraline: parse_mode(&input.intraline)?,
             collapse_unchanged: input.collapse,
             context_lines: input.context_lines.min(crate::profiles::MAX_CONTEXT_LINES),
@@ -202,13 +292,7 @@ fn save_row(
             ..Profile::default()
         },
         baseline,
-        navigation: Navigation {
-            selected_file,
-            scroll_line: input.scroll_line.min(MAX_SCROLL_LINE),
-            view: input.view.clone(),
-            left_encoding,
-            right_encoding,
-        },
+        navigation,
     };
     sessions::save(&connect(db)?, &saved).map_err(|e| e.to_string())
 }
@@ -232,12 +316,16 @@ pub fn list_in(db: &Path) -> Result<Vec<SessionEntry>, String> {
         .collect())
 }
 
-/// Restore a session. The files are read again, so a changed file shows its
-/// current content and is reported as changed.
-pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
-    let r = sessions::restore(&connect(db)?, id)
+/// Read a saved session and check its inputs.
+fn load(db: &Path, id: i64) -> Result<sessions::Restored, String> {
+    sessions::restore(&connect(db)?, id)
         .map_err(|e| e.to_string())?
-        .ok_or("there is no such saved session")?;
+        .ok_or_else(|| "there is no such saved session".to_owned())
+}
+
+/// Restore a session of two files. The files are read again, so a changed file shows its
+/// current content and is reported as changed.
+fn restore_files(open: &Open, r: &sessions::Restored) -> Result<Restore, String> {
     let left_path = r.session.left.source.clone();
     let right_path = r.session.right.source.clone();
     let mut left_status = status(&r.left);
@@ -283,7 +371,7 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         right: right_status,
         left_path,
         right_path,
-        view: r.session.navigation.view,
+        view: r.session.navigation.view.clone(),
         intraline: mode_label(r.session.profile.intraline),
         collapse: r.session.profile.collapse_unchanged,
         context_lines: r.session.profile.context_lines,
@@ -291,26 +379,97 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         generated_globs: r.session.profile.generated_globs.clone(),
         scroll_line: r.session.navigation.scroll_line,
         repository: false,
+        folders: false,
+        search: String::new(),
+        status: None,
         revisions: false,
         selected_file: None,
         note: None,
     })
 }
 
+/// A session of two folders, read from the database.
+struct SavedFolders {
+    restore: Restore,
+    /// Not started yet, or `None` when a folder is missing: nothing is opened then.
+    folder: Option<Arc<FolderComparison>>,
+}
+
+/// The two folders of a saved session, or `None` for a session of another kind.
+fn folders_of(r: &sessions::Restored) -> Result<Option<SavedFolders>, String> {
+    let s = &r.session;
+    let (Some(base), Some(head)) = (s.left.folder(), s.right.folder()) else {
+        return Ok(None);
+    };
+    let nav = &s.navigation;
+    let filters = nav.folders.clone().unwrap_or_default();
+    let restored = r.left != InputStatus::Missing && r.right != InputStatus::Missing;
+    let mut restore = Restore {
+        restored,
+        left: status(&r.left),
+        right: status(&r.right),
+        left_path: base.to_owned(),
+        right_path: head.to_owned(),
+        view: nav.view.clone(),
+        intraline: mode_label(s.profile.intraline),
+        collapse: s.profile.collapse_unchanged,
+        context_lines: s.profile.context_lines,
+        show_generated: !s.profile.collapse_generated,
+        generated_globs: s.profile.generated_globs.clone(),
+        // The open file waits in the comparison, with its line.
+        scroll_line: 0,
+        repository: false,
+        folders: true,
+        search: filters.search,
+        status: Some(filters.status).filter(|s| !s.is_empty()),
+        revisions: false,
+        selected_file: None,
+        note: None,
+    };
+    if !restored {
+        return Ok(Some(SavedFolders {
+            restore,
+            folder: None,
+        }));
+    }
+    let options = Options {
+        gitignore: filters.gitignore,
+        view: ViewOptions {
+            whitespace: s.profile.whitespace,
+            ignore_cr: s.profile.ignore_cr_at_eol,
+            ignore_blank_lines: s.profile.ignore_blank_lines,
+        },
+    };
+    let file = nav.selected_file.clone().map(|path| RestoredFile {
+        path,
+        line: nav.scroll_line,
+        encodings: [nav.left_encoding.clone(), nav.right_encoding.clone()],
+    });
+    let folder = FolderComparison::with(Path::new(base), Path::new(head), options, file)?;
+    // The saved paths had no link in them. One that came since then leads elsewhere.
+    let (now_base, now_head) = folder.roots();
+    if (now_base.as_path(), now_head.as_path()) != (Path::new(base), Path::new(head)) {
+        restore.note = Some("A saved folder is now a link to another folder".to_owned());
+        restore.left_path = now_base.display().to_string();
+        restore.right_path = now_head.display().to_string();
+    }
+    Ok(Some(SavedFolders {
+        restore,
+        folder: Some(folder),
+    }))
+}
+
 /// Restore a session of either kind. A repository session opens the repository
 /// again, reads its changed files and opens the file that was selected.
-pub fn restore_any_in(
+fn restore_any(
     open: &Open,
     repository: &std::sync::Mutex<Option<crate::ipc::RepoState>>,
     db: &Path,
-    id: i64,
+    r: &sessions::Restored,
     before_replace: impl FnOnce(),
 ) -> Result<Restore, String> {
-    let r = sessions::restore(&connect(db)?, id)
-        .map_err(|e| e.to_string())?
-        .ok_or("there is no such saved session")?;
     let Some(root) = r.session.left.repository().map(str::to_owned) else {
-        return restore_in(open, db, id);
+        return restore_files(open, r);
     };
     let nav = &r.session.navigation;
     let base = Restore {
@@ -327,6 +486,9 @@ pub fn restore_any_in(
         generated_globs: r.session.profile.generated_globs.clone(),
         scroll_line: nav.scroll_line,
         repository: true,
+        folders: false,
+        search: String::new(),
+        status: None,
         revisions: false,
         selected_file: None,
         note: None,
@@ -414,30 +576,47 @@ pub(crate) fn db_path(db: &Db) -> Result<PathBuf, String> {
 pub fn save_session(
     open: tauri::State<'_, Open>,
     repository: tauri::State<'_, crate::ipc::Repository>,
+    tabs: tauri::State<'_, crate::tabs::Tabs>,
     db: tauri::State<'_, Db>,
     input: SaveInput,
 ) -> Result<i64, String> {
-    let path = db_path(&db)?;
-    // The repository lock is taken and freed first: the live refresh takes the
-    // repository, then the open comparison, so the order here must not differ.
-    let root = repository
-        .0
-        .lock()
-        .map_err(|_| "the repository is locked".to_owned())?
-        .as_ref()
-        .map(|r| (r.root.clone(), r.revisions.clone()));
-    let guard = open
-        .0
-        .lock()
-        .map_err(|_| "the session is locked".to_owned())?;
-    let session = guard.as_ref().ok_or("no comparison is open")?;
-    // A changed file of a repository is saved as a repository review.
-    if session.repo_path().is_some() {
-        let (root, revisions) = root.ok_or("the repository is not open")?;
-        // The two commits of a comparison of two revisions are the baseline.
-        return save_repo_in(&root, revisions.as_ref(), session, &path, &input);
-    }
-    save_in(session, &path, &input)
+    save_active(&tabs, &repository.0, &open, &db_path(&db)?, &input)
+}
+
+/// Save what the active tab shows. Its parts are read while no other tab can become
+/// the active one, so a session never mixes two tabs.
+fn save_active(
+    tabs: &crate::tabs::Tabs,
+    repository: &Mutex<Option<crate::ipc::RepoState>>,
+    open: &Open,
+    path: &Path,
+    input: &SaveInput,
+) -> Result<i64, String> {
+    // The order of the locks is the one of a tab switch and of the live refresh: the
+    // tabs, the repository, then the open comparison.
+    tabs.read_active(|folder| {
+        let root = repository
+            .lock()
+            .map_err(|_| "the repository is locked".to_owned())?
+            .as_ref()
+            .map(|r| (r.root.clone(), r.revisions.clone()));
+        // A swap changes the folders and the open file under this lock.
+        let guard = open
+            .0
+            .lock()
+            .map_err(|_| "the session is locked".to_owned())?;
+        if let Some(folder) = folder {
+            return save_folders_in(folder, guard.as_ref(), path, input);
+        }
+        let session = guard.as_ref().ok_or("no comparison is open")?;
+        // A changed file of a repository is saved as a repository review.
+        if session.repo_path().is_some() {
+            let (root, revisions) = root.ok_or("the repository is not open")?;
+            // The two commits of a comparison of two revisions are the baseline.
+            return save_repo_in(&root, revisions.as_ref(), session, path, input);
+        }
+        save_in(session, path, input)
+    })
 }
 
 #[tauri::command]
@@ -458,24 +637,54 @@ pub fn delete_session(db: tauri::State<'_, Db>, id: i64) -> Result<(), String> {
 #[tauri::command]
 pub async fn restore_session(
     app: tauri::AppHandle,
-    open: tauri::State<'_, Open>,
-    repository: tauri::State<'_, crate::ipc::Repository>,
     db: tauri::State<'_, Db>,
     id: i64,
 ) -> Result<Restore, String> {
-    let restore = restore_any_in(&open, &repository.0, &db_path(&db)?, id, || {
-        crate::live::invalidate(&app);
+    restore_in_tab(&app, &db_path(&db)?, id)
+}
+
+/// Restore a session of each kind in the active tab, and watch what it shows.
+fn restore_in_tab<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    db: &Path,
+    id: i64,
+) -> Result<Restore, String> {
+    use tauri::Manager;
+    let open = app.state::<Open>();
+    let repository = app.state::<crate::ipc::Repository>();
+    let tabs = app.state::<crate::tabs::Tabs>();
+    // The read below can take a while, and another input can come meanwhile.
+    let superseded = crate::live::superseded_check(app);
+    let saved = load(db, id)?;
+    if let Some(SavedFolders { restore, folder }) = folders_of(&saved)? {
+        if let Some(folder) = folder {
+            let superseded = || {
+                let newer = superseded();
+                if !newer {
+                    // The jobs of what the tab shows now must not write after this.
+                    crate::live::invalidate(app);
+                }
+                newer
+            };
+            tabs.replace_with_folder(&repository.0, &open, superseded, folder.clone())?;
+            app.state::<crate::revisions::RenameJob>().cancel();
+            crate::folders::start(app, folder);
+            crate::live::watch_active(app);
+        }
+        return Ok(restore);
+    }
+    let restore = restore_any(&open, &repository.0, db, &saved, || {
+        crate::live::invalidate(app);
     })?;
     if restore.restored {
-        use tauri::Manager;
         // The session replaces two folders in the active tab.
-        app.state::<crate::tabs::Tabs>().close_active_folder();
+        tabs.close_active_folder();
     }
     if restore.restored && restore.repository {
         // The restored repository is watched, and the old one is not.
-        crate::live::start(&app, std::path::PathBuf::from(&restore.left_path));
+        crate::live::start(app, std::path::PathBuf::from(&restore.left_path));
     } else if restore.restored {
-        crate::live::watch_active(&app);
+        crate::live::watch_active(app);
     }
     Ok(restore)
 }
@@ -486,6 +695,20 @@ mod tests {
     use crate::testutil::git;
     use diffy_comparison::{Snapshot, Source};
     use std::fs;
+
+    fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
+        restore_files(open, &load(db, id)?)
+    }
+
+    fn restore_any_in(
+        open: &Open,
+        repository: &Mutex<Option<crate::ipc::RepoState>>,
+        db: &Path,
+        id: i64,
+        before_replace: impl FnOnce(),
+    ) -> Result<Restore, String> {
+        restore_any(open, repository, db, &load(db, id)?, before_replace)
+    }
 
     fn setup() -> (tempfile::TempDir, Open) {
         let d = tempfile::tempdir().unwrap();
@@ -505,6 +728,8 @@ mod tests {
             context_lines: 3,
             show_generated: false,
             generated_globs: Vec::new(),
+            search: String::new(),
+            status: None,
         }
     }
 
@@ -1144,5 +1369,280 @@ mod tests {
             ),
             (3, false, 0)
         );
+    }
+
+    mod folders {
+        use super::*;
+        use crate::ipc::{FileOpens, Repository};
+        use crate::tabs::Tabs;
+        use diffy_comparison::profile::Whitespace;
+        use tauri::Manager;
+
+        fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+            let app = tauri::test::mock_app();
+            app.manage(Open::default());
+            app.manage(FileOpens::default());
+            app.manage(Repository::default());
+            app.manage(crate::revisions::RenameJob::default());
+            app.manage(Tabs::default());
+            app.manage(crate::live::Live::default());
+            app
+        }
+
+        /// Two folders with one file that is not UTF-8, and a database.
+        fn trees() -> (tempfile::TempDir, PathBuf) {
+            let d = tempfile::tempdir().unwrap();
+            for side in ["old", "new"] {
+                fs::create_dir(d.path().join(side)).unwrap();
+            }
+            fs::write(d.path().join("old/a.txt"), b"caf\xE9\n").unwrap();
+            fs::write(d.path().join("new/a.txt"), b"cafe\n").unwrap();
+            let db = d.path().join("db");
+            (d, db)
+        }
+
+        fn view() -> ViewOptions {
+            ViewOptions {
+                whitespace: Whitespace::All,
+                ignore_cr: true,
+                ignore_blank_lines: true,
+            }
+        }
+
+        fn compare(d: &tempfile::TempDir) -> Arc<FolderComparison> {
+            let options = Options {
+                gitignore: true,
+                view: view(),
+            };
+            let side = |name| d.path().join(name);
+            FolderComparison::with(&side("old"), &side("new"), options, None).unwrap()
+        }
+
+        /// The open file of the folders, with a chosen encoding of the base side.
+        fn shown() -> Session {
+            let side = |bytes: &[u8]| Snapshot::new(Source::File("x".into()), bytes.to_vec());
+            let mut s = Session::in_folders("a.txt", side(b"\xE9"), side(b"e"), view(), None);
+            s.set_encoding(Side::Left, "windows-1252").unwrap();
+            s
+        }
+
+        fn filtered() -> SaveInput {
+            SaveInput {
+                scroll_line: 7,
+                search: "a.".into(),
+                status: Some("modified".into()),
+                ..input("two folders")
+            }
+        }
+
+        /// The folders and the open file are of one tab: no other tab becomes active
+        /// while they are read.
+        #[test]
+        fn a_save_keeps_the_active_tab_until_it_has_read_it_all() {
+            use std::sync::mpsc::channel;
+            use std::time::Duration;
+            let (d, db) = trees();
+            let app = mock_app();
+            let (repository, open) = (app.state::<Repository>(), app.state::<Open>());
+            let tabs = app.state::<Tabs>();
+            tabs.open_folder_in_tab(&repository.0, &open, compare(&d))
+                .unwrap();
+            *open.0.lock().unwrap() = Some(shown());
+            std::thread::scope(|scope| {
+                let (send, saved) = channel();
+                let (send_tabs, tabs_free) = channel();
+                // The save stops here, before the open file.
+                let guard = open.0.lock().unwrap();
+                let (tabs, repository, open) = (&*tabs, &repository.0, &*open);
+                let db = &db;
+                scope
+                    .spawn(move || send.send(save_active(tabs, repository, open, db, &filtered())));
+                assert!(saved.recv_timeout(Duration::from_millis(200)).is_err());
+                scope.spawn(move || send_tabs.send(tabs.shape().is_ok()));
+                assert!(tabs_free.recv_timeout(Duration::from_millis(200)).is_err());
+                drop(guard);
+                assert!(tabs_free.recv().unwrap());
+                let id = saved.recv().unwrap().unwrap();
+                let file = load(db, id).unwrap().session.navigation.selected_file;
+                assert_eq!(file.as_deref(), Some("a.txt"));
+            });
+        }
+
+        /// The person opened a file, and then the `.gitignore` rules left it out.
+        #[test]
+        fn an_open_file_that_the_list_leaves_out_is_not_saved() {
+            let (d, db) = trees();
+            let folder = compare(&d);
+            let saved = |folder: &FolderComparison| {
+                let id = save_folders_in(folder, Some(&shown()), &db, &filtered()).unwrap();
+                load(&db, id).unwrap().session.navigation
+            };
+            folder.run_now();
+            assert_eq!(saved(&folder).selected_file.as_deref(), Some("a.txt"));
+            for side in ["old", "new"] {
+                fs::write(d.path().join(side).join(".gitignore"), "a.txt\n").unwrap();
+            }
+            folder.run_now();
+            let nav = saved(&folder);
+            assert_eq!(
+                (nav.selected_file, nav.left_encoding),
+                (None, String::new())
+            );
+        }
+
+        #[test]
+        fn two_folders_come_back_with_their_options_filters_and_open_file() {
+            let (d, db) = trees();
+            let folder = compare(&d);
+            let id = save_folders_in(&folder, Some(&shown()), &db, &filtered()).unwrap();
+            // Two folders are in a background tab, and the active tab shows a repository.
+            let app = mock_app();
+            let (repository, open) = (app.state::<Repository>(), app.state::<Open>());
+            let tabs = app.state::<Tabs>();
+            let other = FolderComparison::new(d.path(), &d.path().join("old")).unwrap();
+            tabs.open_folder_in_tab(&repository.0, &open, other.clone())
+                .unwrap();
+            let background = tabs.shape().unwrap().0;
+            tabs.new_tab(&repository.0, &open).unwrap();
+            let active = tabs.shape().unwrap().0;
+            let (_repo, state) = repo_with_changes();
+            *open.0.lock().unwrap() = Some(state.session_for("a.txt").unwrap());
+            *repository.0.lock().unwrap() = Some(state);
+
+            let r = restore_in_tab(app.handle(), &db, id).unwrap();
+            assert!(r.restored && r.folders && !r.repository, "{r:?}");
+            assert_eq!((r.left, r.right), ("unchanged", "unchanged"));
+            let roots = folder.roots();
+            let text = |p: &Path| p.display().to_string();
+            assert_eq!(
+                (&r.left_path, &r.right_path),
+                (&text(&roots.0), &text(&roots.1))
+            );
+            assert_eq!(r.search, "a.");
+            assert_eq!(r.status.as_deref(), Some("modified"));
+            assert_eq!(r.note, None);
+
+            // The folders took the place of the repository, in the same tab.
+            assert_eq!(tabs.shape().unwrap(), (active, 2));
+            assert!(open.0.lock().unwrap().is_none());
+            assert!(repository.0.lock().unwrap().is_none());
+            let shown = tabs.active_folder().unwrap();
+            assert_eq!(shown.roots(), roots);
+            assert_eq!(shown.options(), folder.options());
+            let file = RestoredFile {
+                path: "a.txt".into(),
+                line: 7,
+                encodings: ["windows-1252".into(), String::new()],
+            };
+            assert_eq!(shown.restored(), Some(file));
+            assert!(crate::live::live_status(app.state()).is_some(), "watched");
+            // The tab in the background kept its folders.
+            tabs.select(&repository.0, &open, background).unwrap();
+            assert!(Arc::ptr_eq(&tabs.active_folder().unwrap(), &other));
+        }
+
+        /// An input that a second `diffy` sends while the session is read stays, also
+        /// when it filled the empty tab that the person restores in.
+        #[test]
+        fn a_restore_does_not_replace_what_came_meanwhile() {
+            let (d, _) = trees();
+            let app = mock_app();
+            let (repository, open) = (app.state::<Repository>(), app.state::<Open>());
+            let tabs = app.state::<Tabs>();
+            let superseded = crate::live::superseded_check(app.handle());
+            let newer = FolderComparison::new(d.path(), &d.path().join("old")).unwrap();
+            // As `open_start` does it.
+            crate::live::invalidate(app.handle());
+            crate::folders::open(app.handle(), newer.clone()).unwrap();
+            assert_eq!(tabs.shape().unwrap().1, 1);
+            let replaced = tabs.replace_with_folder(&repository.0, &open, superseded, compare(&d));
+            assert!(replaced.unwrap_err().contains("meanwhile"));
+            assert!(Arc::ptr_eq(&tabs.active_folder().unwrap(), &newer));
+        }
+
+        #[test]
+        fn swapped_folders_come_back_swapped() {
+            let (d, db) = trees();
+            let folder = FolderComparison::new(&d.path().join("new"), &d.path().join("old"));
+            let folder = folder.unwrap();
+            // No file is open, and no filter is set.
+            let id = save_folders_in(&folder, None, &db, &input("s")).unwrap();
+            let app = mock_app();
+            let r = restore_in_tab(app.handle(), &db, id).unwrap();
+            assert!(r.left_path.ends_with("new") && r.right_path.ends_with("old"));
+            assert_eq!(r.status, None);
+            let shown = app.state::<Tabs>().active_folder().unwrap();
+            assert_eq!(shown.restored(), None);
+            assert_eq!(shown.options(), Options::default());
+        }
+
+        #[test]
+        fn a_missing_folder_is_reported_and_the_tab_stays() {
+            let (d, db) = trees();
+            let id = save_folders_in(&compare(&d), None, &db, &input("s")).unwrap();
+            let app = mock_app();
+            let (_repo, state) = repo_with_changes();
+            *app.state::<Repository>().0.lock().unwrap() = Some(state);
+            fs::remove_dir_all(d.path().join("new")).unwrap();
+            let r = restore_in_tab(app.handle(), &db, id).unwrap();
+            assert!(!r.restored && r.folders);
+            assert_eq!((r.left, r.right), ("unchanged", "missing"));
+            assert!(r.right_path.ends_with("new"), "{}", r.right_path);
+            assert!(app.state::<Repository>().0.lock().unwrap().is_some());
+            assert!(app.state::<Tabs>().active_folder().is_none());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_folder_that_is_a_link_now_is_said() {
+            let (d, db) = trees();
+            let id = save_folders_in(&compare(&d), None, &db, &input("s")).unwrap();
+            fs::rename(d.path().join("new"), d.path().join("moved")).unwrap();
+            std::os::unix::fs::symlink("moved", d.path().join("new")).unwrap();
+            let r = restore_in_tab(mock_app().handle(), &db, id).unwrap();
+            assert!(r.restored && r.right_path.ends_with("moved"), "{r:?}");
+            assert!(r.note.unwrap().contains("link"));
+        }
+
+        /// A name that is not Unicode would come back as another name.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn a_folder_whose_name_is_not_unicode_is_not_saved() {
+            use std::os::unix::ffi::OsStrExt;
+            let (d, db) = trees();
+            let odd = d.path().join(std::ffi::OsStr::from_bytes(b"odd\xFF"));
+            fs::create_dir(&odd).unwrap();
+            let folder = FolderComparison::new(&d.path().join("old"), &odd).unwrap();
+            let e = save_folders_in(&folder, None, &db, &input("s")).unwrap_err();
+            assert!(e.contains("Unicode"), "{e}");
+            assert!(!db.exists());
+        }
+
+        #[test]
+        fn a_filter_that_the_list_does_not_know_is_not_saved() {
+            let (d, db) = trees();
+            let bad = |change: fn(&mut SaveInput)| {
+                let mut input = input("s");
+                change(&mut input);
+                save_folders_in(&compare(&d), None, &db, &input).is_err()
+            };
+            assert!(bad(|i| i.status = Some("strange".into())));
+            assert!(bad(|i| i.search = "x".repeat(MAX_SEARCH_CHARS + 1)));
+            assert!(!db.exists());
+        }
+
+        #[test]
+        fn a_session_of_two_files_replaces_restored_folders() {
+            let (d, db) = trees();
+            let app = mock_app();
+            let folders = save_folders_in(&compare(&d), None, &db, &input("s")).unwrap();
+            restore_in_tab(app.handle(), &db, folders).unwrap();
+            let (_files, open) = setup();
+            let files = save_open(&open, &db, "files").unwrap();
+            let r = restore_in_tab(app.handle(), &db, files).unwrap();
+            assert!(r.restored && !r.folders);
+            assert!(app.state::<Tabs>().active_folder().is_none());
+            assert!(crate::live::live_status(app.state()).is_none());
+        }
     }
 }

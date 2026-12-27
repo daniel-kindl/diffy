@@ -465,6 +465,84 @@ fn an_open_compares_on_a_thread_and_tells_the_page_and_a_closed_tab_stops() {
     assert!(!folder.is_current(mine_too));
 }
 
+/// A restored session had one file open, with its encodings (#541). The list names it
+/// until a file is open. After that the person chooses.
+#[test]
+fn the_file_of_a_restored_session_waits_until_a_file_is_open() {
+    let t = Trees::new();
+    for name in ["a", "b"] {
+        fs::write(t.root("base").join(name), b"caf\xE9\n").unwrap();
+        t.write(&format!("head/{name}"), "cafe\n");
+    }
+    let restored = || {
+        let file = RestoredFile {
+            path: "a".into(),
+            line: 7,
+            encodings: ["windows-1252".into(), String::new()],
+        };
+        let (base, head) = (t.root("base"), t.root("head"));
+        let folder = FolderComparison::with(&base, &head, Options::default(), Some(file));
+        let folder = folder.unwrap();
+        folder.run(folder.begin(), &|| {});
+        folder
+    };
+    let (open, opens) = (Open::default(), FileOpens::default());
+    let show = |folder: &FolderComparison, path| {
+        open_file_in(folder, &open, &opens, opens.start(), path, || false).unwrap()
+    };
+    let waiting = |folder: &FolderComparison| {
+        let file = listing_of(folder, &all()).unwrap().restored;
+        file.map(|f| (f.path, f.line))
+    };
+    let folder = restored();
+    assert_eq!(waiting(&folder), Some(("a".to_owned(), 7)));
+    assert_eq!(show(&folder, "a").base, "caf\u{e9}\n");
+    assert_eq!(waiting(&folder), None);
+    assert_ne!(show(&folder, "a").base, "caf\u{e9}\n");
+    // The person opened another file first, or the file cannot be opened.
+    let folder = restored();
+    show(&folder, "b");
+    assert_eq!(waiting(&folder), None);
+    let folder = restored();
+    assert!(open_file_in(&folder, &open, &opens, opens.start(), "gone", || false).is_err());
+    assert_eq!(waiting(&folder), None);
+    // An open that a newer one replaced did not use them.
+    let folder = restored();
+    assert!(open_file_in(&folder, &open, &opens, opens.start(), "a", || true).is_err());
+    assert_eq!(waiting(&folder), Some(("a".to_owned(), 7)));
+    swap_with_open(&folder, &open).unwrap();
+    folder.run(folder.begin(), &|| {});
+    assert_eq!(show(&folder, "a").head, "caf\u{e9}\n");
+}
+
+/// On Windows, a swap gives a pair the name of the other side. The open file keeps
+/// the name that it was opened with.
+#[test]
+fn a_file_is_found_by_both_names_of_a_pair_that_differ_in_case() {
+    let t = Trees::new();
+    t.write("base/a.txt", "1").write("head/a.txt", "2");
+    let folder = t.open();
+    folder.run(folder.begin(), &|| {});
+    {
+        let mut inner = folder.lock();
+        let outcome = Arc::get_mut(&mut inner.outcome).unwrap();
+        outcome.pairs[0].renamed_from = Some("A.txt".into());
+        inner.restored = Some(RestoredFile {
+            path: "A.txt".into(),
+            line: 1,
+            encodings: Default::default(),
+        });
+    }
+    // The page marks the row of the file of a restored session by this path.
+    let restored = listing_of(&folder, &all()).unwrap().restored.unwrap();
+    assert_eq!(restored.path, "a.txt");
+    assert_eq!(folder.listed_path("A.txt").as_deref(), Some("a.txt"));
+    assert_eq!(folder.listed_path("a.txt").as_deref(), Some("a.txt"));
+    assert_eq!(folder.listed_path("gone.txt"), None);
+    assert_eq!(folder.listed("A.txt").unwrap().pair.path, "a.txt");
+    assert!(folder.listed("gone.txt").is_err());
+}
+
 /// Pasted text can end after another tab became the active one. It then closes the
 /// folders that it replaced, and not those of the new tab.
 #[test]

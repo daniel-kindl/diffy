@@ -21,6 +21,17 @@ pub fn repository_source(root: &str) -> String {
     format!("{REPOSITORY_MARKER}{root}")
 }
 
+/// The start of the source of a session of two folders (#541): each of the two
+/// sources is `folder:<path of the folder>`. The filters and the selected file are
+/// in the navigation. No migration is needed, and a build that does not know the
+/// marker finds no such file, so it reports both as missing and opens nothing.
+pub const FOLDER_MARKER: &str = "folder:";
+
+/// The source text of one folder.
+pub fn folder_source(path: &str) -> String {
+    format!("{FOLDER_MARKER}{path}")
+}
+
 /// One input of a saved session: a file path and the identity it had.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedInput {
@@ -33,6 +44,23 @@ impl SavedInput {
     pub fn repository(&self) -> Option<&str> {
         self.source.strip_prefix(REPOSITORY_MARKER)
     }
+
+    /// The path of the folder, when this input is one of two folders.
+    pub fn folder(&self) -> Option<&str> {
+        self.source.strip_prefix(FOLDER_MARKER)
+    }
+}
+
+/// What the list of two folders shows (#541).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderFilters {
+    /// The `.gitignore` files in each folder apply.
+    pub gitignore: bool,
+    /// The text that a path must hold.
+    pub search: String,
+    /// The only status that is listed, or an empty text for all.
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +74,9 @@ pub struct Navigation {
     pub left_encoding: String,
     #[serde(default)]
     pub right_encoding: String,
+    /// Only a session of two folders has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<FolderFilters>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,8 +132,8 @@ pub fn save(conn: &Connection, s: &SavedSession) -> Result<i64, StorageError> {
 }
 
 fn check(input: &SavedInput) -> InputStatus {
-    // A repository has no single content to compare: it is there or it is not.
-    if let Some(root) = input.repository() {
+    // A folder has no single content to compare: it is there or it is not.
+    if let Some(root) = input.repository().or_else(|| input.folder()) {
         return if Path::new(root).is_dir() {
             InputStatus::Unchanged
         } else {
@@ -238,6 +269,7 @@ mod tests {
                 view: "unified".into(),
                 left_encoding: "windows-1252".into(),
                 right_encoding: String::new(),
+                folders: None,
             },
         }
     }
@@ -366,6 +398,58 @@ mod tests {
             content_id: "x".into(),
         };
         assert_eq!(plain.repository(), None);
+    }
+
+    #[test]
+    fn a_session_of_two_folders_keeps_its_filters_and_reports_a_missing_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let conn = crate::open(&d.path().join("db")).unwrap();
+        let folder = |name: &str| {
+            let path = d.path().join(name);
+            fs::create_dir(&path).unwrap();
+            SavedInput {
+                source: folder_source(&path.display().to_string()),
+                content_id: String::new(),
+            }
+        };
+        let mut s = session(d.path());
+        (s.left, s.right) = (folder("old"), folder("new"));
+        s.navigation.folders = Some(FolderFilters {
+            gitignore: true,
+            search: "src/".into(),
+            status: "added".into(),
+        });
+        let id = save(&conn, &s).unwrap();
+        let r = restore(&conn, id).unwrap().unwrap();
+        assert_eq!(r.session, s);
+        assert_eq!(
+            (r.left, r.right),
+            (InputStatus::Unchanged, InputStatus::Unchanged)
+        );
+        assert!(s.left.folder().unwrap().ends_with("old"));
+        assert_eq!(s.left.repository(), None);
+        // A file that took the place of a folder is not the folder.
+        fs::remove_dir(d.path().join("new")).unwrap();
+        fs::write(d.path().join("new"), "a file").unwrap();
+        let r = restore(&conn, id).unwrap().unwrap();
+        assert_eq!(
+            (r.left, r.right),
+            (InputStatus::Unchanged, InputStatus::Missing)
+        );
+    }
+
+    /// The stored text is a format: an older build reads it, and a newer one must.
+    #[test]
+    fn the_navigation_of_two_folders_has_a_fixed_form_and_the_others_do_not_change() {
+        let mut n = Navigation::default();
+        let text = serde_json::to_string(&n).unwrap();
+        assert!(!text.contains("folders"), "{text}");
+        n.folders = Some(FolderFilters::default());
+        let text = serde_json::to_string(&n).unwrap();
+        assert!(
+            text.ends_with(r#""folders":{"gitignore":false,"search":"","status":""}}"#),
+            "{text}"
+        );
     }
 
     #[test]
