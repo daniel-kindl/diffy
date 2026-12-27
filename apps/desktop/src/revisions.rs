@@ -219,19 +219,9 @@ pub fn cancel_renames(job: tauri::State<'_, RenameJob>) {
     job.cancel();
 }
 
-/// The folder of the open repository.
-pub(crate) fn root_of(repository: &Mutex<Option<RepoState>>) -> Result<std::path::PathBuf, String> {
-    repository
-        .lock()
-        .map_err(|_| "the repository is locked".to_owned())?
-        .as_ref()
-        .map(|r| r.root.clone())
-        .ok_or_else(|| "no repository is open".to_owned())
-}
-
 /// Run a switch on a blocking thread (it reads Git). The refresh jobs are made
 /// stale before the state is replaced, and that also ends the watcher, so the
-/// watcher starts again after the switch, whether it worked or not.
+/// watch of the active tab starts again after the switch, whether it worked or not.
 pub(crate) async fn switch<T: Send + 'static>(
     app: tauri::AppHandle,
     run: impl FnOnce(
@@ -246,11 +236,10 @@ pub(crate) async fn switch<T: Send + 'static>(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let repository = app.state::<Repository>();
         let open = app.state::<Open>();
-        let root = root_of(&repository.0)?;
         let mut stale = false;
         let result = run(&repository.0, &open, &mut stale, &app);
         if stale {
-            crate::live::start(&app, root);
+            crate::live::watch_active(&app);
         }
         result
     })

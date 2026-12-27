@@ -686,10 +686,8 @@ fn restore_in_tab<R: tauri::Runtime>(
         // The session replaces two folders in the active tab.
         tabs.close_active_folder();
     }
-    if restore.restored && restore.repository {
-        // The restored repository is watched, and the old one is not.
-        crate::live::start(app, std::path::PathBuf::from(&restore.left_path));
-    } else if restore.restored {
+    if restore.restored {
+        // The restored input is watched, and the old one is not.
         crate::live::watch_active(app);
     }
     Ok(restore)
