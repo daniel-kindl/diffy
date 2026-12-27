@@ -390,6 +390,19 @@ struct Judged {
     overview: diffy_review::overview::Overview,
 }
 
+/// An identity for a file that is too large to open: it differs from the one that
+/// was reviewed, so the file needs review.
+fn not_the_reviewed(session: &ReviewSession, path: &str) -> ContentId {
+    let id = |text: &str| Snapshot::new(Source::Text(String::new()), text.as_bytes().to_vec()).id();
+    let reviewed = session.reviewed_files().find(|(p, _)| *p == path);
+    let (empty, other) = (id(""), id("too large"));
+    if reviewed.is_some_and(|(_, saved)| saved == empty) {
+        other
+    } else {
+        empty
+    }
+}
+
 fn judge(r: &RepoState) -> Result<Judged, String> {
     let (_, session) = load(r)?;
     // Read each judged file once: its identity for the progress, its length for
@@ -403,13 +416,6 @@ fn judge(r: &RepoState) -> Result<Judged, String> {
     // A file with no reviewed mark needs review whatever its content, so its
     // identity is never compared: the identity of no content stands in for it.
     let unread = Snapshot::new(Source::Text(String::new()), Vec::new()).id();
-    // A file that is too large to open cannot be reviewed, so it never has the
-    // identity of a reviewed one. A NUL in the text keeps it apart from a real file.
-    let too_large = Snapshot::new(
-        Source::Text(String::new()),
-        b"\0a file over the limit".to_vec(),
-    )
-    .id();
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     let mut current = std::collections::BTreeMap::new();
     // The length of the files whose anchors can be checked. A deleted file has no
@@ -426,7 +432,7 @@ fn judge(r: &RepoState) -> Result<Judged, String> {
         }
         let Some(bytes) = r.current_bytes(&repo, &f.path)? else {
             // Its findings are not judged, as for a binary file.
-            current.insert(f.path.clone(), too_large);
+            current.insert(f.path.clone(), not_the_reviewed(&session, &f.path));
             continue;
         };
         if f.status != diffy_review::explorer::Status::Deleted && !bytes.contains(&0) {
@@ -791,17 +797,22 @@ mod tests {
     #[test]
     fn a_reviewed_file_that_grows_over_the_limit_needs_review_and_is_not_read() {
         let (d, _db, r) = fixture();
-        mark_reviewed(&r, "a.txt").unwrap();
-        assert_eq!(overview_of(&r).unwrap().files_reviewed, 1);
-        let file = fs::File::options()
-            .write(true)
-            .open(d.path().join("a.txt"))
-            .unwrap();
-        file.set_len(MAX_SIDE_BYTES as u64 + 1).unwrap();
         let repo = Repo::discover(&r.root).unwrap();
-        assert_eq!(r.current_bytes(&repo, "a.txt"), Ok(None));
-        assert!(reviewed_paths(&r).unwrap().is_empty());
-        assert_eq!(overview_of(&r).unwrap().files_reviewed, 0);
+        let path = d.path().join("a.txt");
+        let report = || export_text(Some(&r), r.review_key, ReportFormat::Markdown, utc_now());
+        for reviewed in ["one\nTWO\n", "", "too large"] {
+            fs::write(&path, reviewed).unwrap();
+            mark_reviewed(&r, "a.txt").unwrap();
+            assert_eq!(overview_of(&r).unwrap().files_reviewed, 1);
+            assert!(report().unwrap().contains("- `a.txt`: reviewed\n"));
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            file.set_len(MAX_SIDE_BYTES as u64 + 1).unwrap();
+            assert_eq!(r.current_bytes(&repo, "a.txt"), Ok(None));
+            assert!(reviewed_paths(&r).unwrap().is_empty());
+            assert_eq!(overview_of(&r).unwrap().files_reviewed, 0);
+            let text = report().unwrap();
+            assert!(text.contains("- `a.txt`: changed since it was reviewed\n"));
+        }
         let e = mark_reviewed(&r, "a.txt").unwrap_err();
         assert_eq!(e, "a.txt is larger than 67108864 bytes");
     }
