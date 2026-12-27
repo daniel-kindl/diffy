@@ -422,7 +422,11 @@ impl Repo {
         use gix::status::{Item, Submodule, UntrackedFiles, index_worktree::iter::Summary};
         use gix::submodule::config::Ignore;
         if let Some(root) = self.workdir() {
-            guard::worktree(root)?;
+            guard::worktree(root, &|rel| {
+                let index = self.inner.index_or_empty();
+                let rel = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(rel));
+                index.is_ok_and(|index| index.entry_by_path(rel.as_ref()).is_some())
+            })?;
         }
         let ignored = self.ignored_submodules();
         let mut iter = self

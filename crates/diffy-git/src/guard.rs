@@ -12,8 +12,9 @@
 use crate::{GitError, err};
 use gix::bstr::ByteSlice;
 use std::collections::{BTreeSet, HashSet, VecDeque};
-use std::fs::FileType;
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::fs::{DirEntry, FileType};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 /// The largest file that is accepted where Git has a small text file.
@@ -75,23 +76,25 @@ fn short_look(entry: &Path) -> Result<Option<(PathBuf, PathBuf)>, GitError> {
             let Some(target) = path_in(entry, "gitdir: ")? else {
                 return Ok(None);
             };
-            refuse_network(entry, &target, network)?;
-            beside(entry, &target)
+            let git_dir = beside(entry, &target);
+            refuse_network(entry, &git_dir, network)?;
+            git_dir
         }
         Some(_) => entry.to_path_buf(),
     };
-    if kind_at(&git_dir.join("HEAD"), network)?.is_none() {
+    if !small_file(&git_dir.join("HEAD"), network)? {
         return Ok(None);
     }
     let mut common = git_dir.clone();
     for name in ["commondir", "gitdir"] {
         let file = git_dir.join(name);
-        if kind_at(&file, network)?.is_some_and(|kind| kind.is_file())
+        if small_file(&file, network)?
             && let Some(target) = path_in(&file, "")?
         {
+            let target = beside(&file, &target);
             refuse_network(&file, &target, network)?;
             if name == "commondir" {
-                common = beside(&file, &target);
+                common = target;
             }
         }
     }
@@ -101,7 +104,7 @@ fn short_look(entry: &Path) -> Result<Option<(PathBuf, PathBuf)>, GitError> {
         }
         for name in ["config", "config.worktree"] {
             let file = folder.join(name);
-            if kind_at(&file, network)?.is_some_and(|kind| kind.is_file()) {
+            if small_file(&file, network)? {
                 worktree_setting(&file, network)?;
             }
         }
@@ -120,28 +123,41 @@ fn worktree_setting(file: &Path, network: bool) -> Result<(), GitError> {
     };
     for section in config.sections_by_name("core").into_iter().flatten() {
         for value in section.values("worktree") {
-            refuse_network(file, &to_path(&value)?, network)?;
+            refuse_network(file, &beside(file, &to_path(&value)?), network)?;
         }
     }
     Ok(())
 }
 
-/// Look at each entry of a Git folder. A link to a folder is followed, because gix
-/// follows it.
+/// Look at each entry of a Git folder and of the object folders that it borrows. A link
+/// to a folder is followed, because gix follows it.
 fn git_files(root: &Path) -> Result<(), GitError> {
     let network = opened_from_network(root);
+    // The files with a fixed name first, so that no number of other files hides them.
+    for name in ["index", "packed-refs"] {
+        kind_at(&root.join(name), network)?;
+    }
+    for name in ["shallow", "info/exclude", "info/attributes"] {
+        small_file(&root.join(name), network)?;
+    }
+    let objects = root.join("objects");
+    let mut waiting = VecDeque::from([(root.to_path_buf(), false)]);
+    waiting.extend(
+        borrowed_objects(&objects, network)?
+            .into_iter()
+            .map(|p| (p, false)),
+    );
+    // The refs are small files, also when another link leads to the same folder.
+    waiting.push_back((root.join("refs"), true));
     let mut seen = HashSet::new();
-    // Each folder with its place in the Git folder.
-    let mut waiting = VecDeque::from([(root.to_path_buf(), PathBuf::new())]);
     let mut left = MAX_ENTRIES;
-    while let Some((folder, place)) = waiting.pop_front() {
-        // gix has the message for a folder that it cannot list.
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+    while let Some((folder, small)) = waiting.pop_front() {
+        for entry in entries(&folder)? {
             left -= 1;
             if left == 0 {
                 return Ok(());
             }
-            let (path, place) = (entry.path(), place.join(entry.file_name()));
+            let path = entry.path();
             let Ok(own) = entry.file_type() else { continue };
             let kind = if own.is_symlink() {
                 kind_at(&path, network)?
@@ -149,78 +165,81 @@ fn git_files(root: &Path) -> Result<(), GitError> {
                 refuse_blocking(&path, own)?;
                 Some(own)
             };
-            let Some(kind) = kind else { continue };
-            if kind.is_dir() {
-                let new = !own.is_symlink() || path.canonicalize().is_ok_and(|p| seen.insert(p));
+            if kind.is_some_and(|kind| kind.is_dir()) {
+                let new =
+                    !own.is_symlink() || path.canonicalize().is_ok_and(|p| seen.insert((p, small)));
                 if new {
-                    waiting.push_back((path, place));
+                    waiting.push_back((path, small));
                 }
-                continue;
-            }
-            let alternates = place.ends_with("objects/info/alternates");
-            if alternates || place.starts_with("refs") || place.starts_with("info") {
+            } else if small && kind.is_some() {
                 refuse_large(&path)?;
             }
-            if alternates {
-                for other in other_objects(&path, network)? {
-                    if other.canonicalize().is_ok_and(|p| seen.insert(p)) {
-                        waiting.push_back((other, PathBuf::from("objects")));
-                    }
-                }
-            }
         }
     }
     Ok(())
 }
 
-/// The object folders that an `alternates` file names.
-fn other_objects(file: &Path, network: bool) -> Result<Vec<PathBuf>, GitError> {
-    let bytes = crate::read_stable(file, MAX_TEXT).map_err(err)?;
-    let mut found = Vec::new();
-    for line in bytes.split(|b| *b == b'\n') {
-        match line.first() {
-            None | Some(b'#') => continue,
-            // Git reads a quoted line with escapes. Git itself never writes one.
-            Some(b'"') => return Err(refused(file, "has a quoted path")),
-            Some(_) => {}
+/// The object folders that `objects` borrows from, through each `info/alternates`. gix
+/// starts every relative path at `objects`, also a path in the file of another folder.
+fn borrowed_objects(objects: &Path, network: bool) -> Result<Vec<PathBuf>, GitError> {
+    let mut folders = vec![objects.to_path_buf()];
+    let mut seen = HashSet::new();
+    let mut next = 0;
+    while let Some(folder) = folders.get(next) {
+        next += 1;
+        let file = folder.join("info/alternates");
+        if !folder.canonicalize().is_ok_and(|p| seen.insert(p)) || !small_file(&file, network)? {
+            continue;
         }
-        let other = to_path(line)?;
-        refuse_network(file, &other, network)?;
-        // The path starts at the object folder, two steps above this file.
-        let objects = file.parent().and_then(Path::parent).unwrap_or(file);
-        found.push(objects.join(other));
+        let bytes = crate::read_stable(&file, MAX_TEXT).map_err(err)?;
+        for line in bytes.split(|b| *b == b'\n') {
+            match line.first() {
+                None | Some(b'#') => continue,
+                // Git reads a quoted line with escapes. Git itself never writes one.
+                Some(b'"') => return Err(refused(&file, "has a quoted path")),
+                Some(_) => {}
+            }
+            let other = objects.join(to_path(line)?);
+            refuse_network(&file, &other, network)?;
+            folders.push(other);
+        }
     }
-    Ok(found)
+    folders.remove(0);
+    Ok(folders)
 }
 
-/// Refuse a link on the way to `rel` that leads to the network, before the system
+/// The entries of a folder. gix has the message for a folder that it cannot list. But
+/// gix can open a file by its name in a folder that only denies the list, so such a
+/// folder is refused.
+fn entries(folder: &Path) -> Result<impl Iterator<Item = DirEntry>, GitError> {
+    let list = std::fs::read_dir(folder);
+    if let Err(e) = &list
+        && cfg!(unix)
+        && e.kind() == std::io::ErrorKind::PermissionDenied
+        && std::fs::symlink_metadata(folder.join(".")).is_ok()
+    {
+        return Err(refused(folder, "cannot be listed"));
+    }
+    Ok(list.into_iter().flatten().flatten())
+}
+
+/// Refuse a path in the worktree that a link takes to the network, before the system
 /// follows it.
 pub(crate) fn no_network_link(root: &Path, rel: &Path) -> Result<(), GitError> {
-    if !cfg!(windows) || opened_from_network(root) {
-        return Ok(());
-    }
-    for part in rel.ancestors().filter(|p| !p.as_os_str().is_empty()) {
-        if let Ok(target) = std::fs::read_link(root.join(part))
-            && is_network(&target.to_string_lossy())
-        {
-            return Err(GitError::Other(format!(
-                "{} is a link to a network path",
-                part.display()
-            )));
-        }
-    }
-    Ok(())
+    refuse_network(rel, &root.join(rel), opened_from_network(root))
 }
 
-/// Look at the files that gix reads in the folders of a worktree: the files with rules,
-/// and each nested `.git`, which gix reads to find out whether it is a repository. gix
-/// does not follow a link here.
-pub(crate) fn worktree(root: &Path) -> Result<(), GitError> {
+/// Look at the worktree: the files with rules, and each nested `.git`, which gix reads to
+/// find out whether it is a repository. A tracked file that is a pipe now is refused,
+/// because gix can open it to compare it. On Windows, no link may lead to the network,
+/// because gix looks at what is behind a link.
+pub(crate) fn worktree(root: &Path, is_tracked: &dyn Fn(&Path) -> bool) -> Result<(), GitError> {
     once("worktree", root, |root| {
+        let network = opened_from_network(root);
         let mut waiting = VecDeque::from([root.to_path_buf()]);
         let mut left = MAX_ENTRIES;
         while let Some(folder) = waiting.pop_front() {
-            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            for entry in entries(&folder)? {
                 left -= 1;
                 if left == 0 {
                     return Ok(());
@@ -228,14 +247,21 @@ pub(crate) fn worktree(root: &Path) -> Result<(), GitError> {
                 let Ok(kind) = entry.file_type() else {
                     continue;
                 };
-                let name = entry.file_name();
-                if name == ".git" {
-                    short_look(&entry.path())?;
+                let (name, path) = (entry.file_name(), entry.path());
+                // A file system can ignore the case of a name.
+                if name.eq_ignore_ascii_case(".git") {
+                    short_look(&path)?;
+                } else if kind.is_symlink() {
+                    refuse_network(&path, &path, network)?;
                 } else if kind.is_dir() {
-                    waiting.push_back(entry.path());
-                } else if !kind.is_symlink() && RULES.iter().any(|rules| name == *rules) {
-                    refuse_blocking(&entry.path(), kind)?;
-                    refuse_large(&entry.path())?;
+                    waiting.push_back(path);
+                } else if RULES.iter().any(|rules| name.eq_ignore_ascii_case(rules)) {
+                    refuse_blocking(&path, kind)?;
+                    refuse_large(&path)?;
+                } else if refuse_blocking(&path, kind).is_err()
+                    && path.strip_prefix(root).is_ok_and(is_tracked)
+                {
+                    return Err(refused(&path, "is a pipe or a device"));
                 }
             }
         }
@@ -289,7 +315,7 @@ fn once(
     if ACCEPTED.lock().is_ok_and(|a| a.contains(&key)) {
         return Ok(());
     }
-    look(&key.1)?;
+    look(folder)?;
     if let Ok(mut accepted) = ACCEPTED.lock() {
         accepted.insert(key);
     }
@@ -297,27 +323,23 @@ fn once(
 }
 
 /// The kind of what is at `path`, through a link, or `None` when nothing is there. What
-/// blocks a read, a link to the network and a text file that is too large are refused.
+/// blocks a read and a link to the network are refused.
 fn kind_at(path: &Path, network: bool) -> Result<Option<FileType>, GitError> {
-    if cfg!(windows) && !network {
-        // Look at each link before the system follows it.
-        let mut at = path.to_path_buf();
-        for _ in 0..40 {
-            let Ok(target) = std::fs::read_link(&at) else {
-                break;
-            };
-            refuse_network(path, &target, network)?;
-            at = beside(&at, &target);
-        }
-    }
+    refuse_network(path, path, network)?;
     let Ok(meta) = std::fs::metadata(path) else {
         return Ok(None);
     };
     refuse_blocking(path, meta.file_type())?;
-    if meta.is_file() {
+    Ok(Some(meta.file_type()))
+}
+
+/// Is there a file at `path`? A file that is too large is refused too.
+fn small_file(path: &Path, network: bool) -> Result<bool, GitError> {
+    let is_file = kind_at(path, network)?.is_some_and(|kind| kind.is_file());
+    if is_file {
         refuse_large(path)?;
     }
-    Ok(Some(meta.file_type()))
+    Ok(is_file)
 }
 
 fn refuse_large(path: &Path) -> Result<(), GitError> {
@@ -343,11 +365,63 @@ fn refuse_blocking(_: &Path, _: FileType) -> Result<(), GitError> {
     Ok(())
 }
 
+/// Refuse a path that names the network, or that a link takes there. `file` is the one
+/// that has the path.
 fn refuse_network(file: &Path, target: &Path, network: bool) -> Result<(), GitError> {
-    if cfg!(windows) && !network && is_network(&target.to_string_lossy()) {
-        return Err(refused(file, "names a network path"));
+    if cfg!(windows) && !network && leads_to_network(target) {
+        return Err(refused(file, "leads to a network path"));
     }
     Ok(())
+}
+
+/// Does the path name the network, itself or through a link in any part of it? Each link
+/// is read before the next step, so nothing here goes to the network.
+fn leads_to_network(path: &Path) -> bool {
+    if is_network(&path.to_string_lossy()) {
+        return true;
+    }
+    let mut done = PathBuf::new();
+    let mut left: VecDeque<_> = steps(path);
+    // As many links as Linux follows.
+    let mut links = 40;
+    while let Some(step) = left.pop_front() {
+        let next = done.join(step);
+        match std::fs::read_link(&next) {
+            Ok(target) if is_network(&target.to_string_lossy()) => return true,
+            Ok(target) if links > 0 => {
+                links -= 1;
+                let rest = std::mem::take(&mut left);
+                left = steps(&done.join(target));
+                left.extend(rest);
+                done = PathBuf::new();
+            }
+            _ => done = next,
+        }
+    }
+    false
+}
+
+/// The parts of a path with no `..`. Windows removes a `..` with the name before it, also
+/// when that name is a link.
+fn steps(path: &Path) -> VecDeque<OsString> {
+    let mut steps: VecDeque<OsString> = VecDeque::new();
+    let mut names = 0;
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if names > 0 => {
+                steps.pop_back();
+                names -= 1;
+            }
+            Component::ParentDir => {}
+            Component::Normal(name) => {
+                steps.push_back(name.to_owned());
+                names += 1;
+            }
+            Component::Prefix(_) | Component::RootDir => steps.push_back(part.as_os_str().into()),
+        }
+    }
+    steps
 }
 
 /// The person chose a repository on the network, so its server is known already.
@@ -430,5 +504,34 @@ mod tests {
         ] {
             assert!(!is_network(path), "{path}");
         }
+    }
+
+    /// A link target is only text, so a link to the network can be tested on each system.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_network_is_found_in_each_part_of_a_path() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::create_dir_all(p.join("a/b")).unwrap();
+        symlink("//server/share", p.join("a/net")).unwrap();
+        symlink("a/net", p.join("second")).unwrap();
+        symlink(p.join("second"), p.join("third")).unwrap();
+        symlink("a", p.join("local")).unwrap();
+        symlink("loop", p.join("loop")).unwrap();
+        for path in [
+            "a/net",
+            "a/net/x/y",
+            "second",
+            "third/x",
+            "local/net",
+            "a/b/../net/x",
+        ] {
+            assert!(leads_to_network(&p.join(path)), "{path}");
+        }
+        for path in ["a/b", "local/b", "loop/x", "missing/x", "a/net/../b"] {
+            assert!(!leads_to_network(&p.join(path)), "{path}");
+        }
+        assert!(leads_to_network(Path::new("//server/share/x")));
     }
 }
