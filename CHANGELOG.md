@@ -11,6 +11,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 ### Fixed
 
 - A file that differs from Git only in the line endings that `core.autocrlf` makes is no longer listed as modified (#614). Diffy now takes this one setting from the Git settings of the computer and the user. Git for Windows turns it on for the computer.
+- The message about an update that did not install ends its first sentence before "Nothing was changed." (#545).
 
 ## [0.2.1] - 2026-12-27
 

@@ -90,6 +90,8 @@ describe("update view", () => {
     expect(INSTALLING).toBe(
       "Downloading and checking Diffy. It restarts when the update is installed.",
     );
-    expect(installFailedText("bad signature")).toBe("bad signature Nothing was changed.");
+    for (const error of ["bad signature", "bad signature.", "bad signature\n"]) {
+      expect(installFailedText(error)).toBe("bad signature. Nothing was changed.");
+    }
   });
 });

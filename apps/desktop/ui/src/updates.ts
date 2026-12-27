@@ -68,5 +68,5 @@ export function updateView(check: UpdateCheck, manual: boolean, notInstalled?: s
 
 /** The text of an install that failed. The updater changed nothing (Q55). */
 export function installFailedText(error: string): string {
-  return `${error} Nothing was changed.`;
+  return `${error.trim().replace(/\.$/, "")}. Nothing was changed.`;
 }
