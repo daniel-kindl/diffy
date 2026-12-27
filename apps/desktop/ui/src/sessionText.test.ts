@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, describeRestore, sessionName, type Restore } from "./sessionText";
+import { baseName, describeRestore, sessionName, storedName, type Restore } from "./sessionText";
 
 const ok: Restore = {
   restored: true,
@@ -26,6 +26,11 @@ describe("session text", () => {
     expect(sessionName("/a/one.txt", "C:\\b\\two.txt", new Date(2026, 0, 5, 9, 7))).toBe(
       "one.txt ↔ two.txt (2026-01-05 09:07)",
     );
+  });
+
+  it("trims a new name as Rust does", () => {
+    expect(storedName(" \u0085\tinvoice\u00A0\n")).toBe("invoice");
+    expect(storedName("\uFEFFinvoice ")).toBe("\uFEFFinvoice");
   });
 
   it("says nothing extra when both files are unchanged", () => {

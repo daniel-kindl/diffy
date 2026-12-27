@@ -1,5 +1,7 @@
 // The words of the session controls (C-08). A missing or changed file is said
 // in plain words, never hidden.
+import { visibleName } from "./visibleName";
+
 export interface Restore {
   restored: boolean;
   left: "unchanged" | "changed" | "missing";
@@ -41,17 +43,23 @@ export function sessionName(left: string, right: string, now: Date): string {
   return `${short(baseName(left))} ↔ ${short(baseName(right))} (${when})`;
 }
 
+/** The name as Rust stores it. `trim()` of the page also removes U+FEFF; Rust keeps it. */
+export function storedName(name: string): string {
+  return name.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+}
+
 export function describeRestore(r: Restore): string {
   if (r.repository) {
-    const note = r.note ? ` ${r.note}.` : "";
+    const note = r.note ? ` ${visibleName(r.note)}.` : "";
     if (!r.restored) return `The session was not restored.${note}`;
-    return `Repository restored: ${r.left_path}.${note}`;
+    return `Repository restored: ${visibleName(r.left_path)}.${note}`;
   }
   const problems: string[] = [];
-  for (const [side, status, path] of [
+  for (const [side, status, source] of [
     ["Base", r.left, r.left_path],
     ["Head", r.right, r.right_path],
   ] as const) {
+    const path = visibleName(source);
     if (status === "missing") problems.push(`${side} file is missing: ${path}`);
     if (status === "changed") problems.push(`${side} file changed since it was saved: ${path}`);
   }

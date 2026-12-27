@@ -208,14 +208,40 @@ fn longest_backtick_run(s: &str) -> usize {
     longest
 }
 
-/// One line of text as a code span that the text cannot close. A line break or
-/// another control character, which a path can hold, becomes U+FFFD, so the
-/// text cannot start a new block.
+/// A character that a reader cannot see or that changes the direction of the text
+/// around it: the default ignorable characters of Unicode and the line separators.
+/// The two joiners (U+200C and U+200D) and the variation selectors are not here:
+/// some scripts and emoji need them. `visibleName.ts` has the same list.
+fn misleads(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}' | '\u{180E}' | '\u{200B}' | '\u{200E}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FEFF}'
+            | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E00FF}'
+            | '\u{E01F0}'..='\u{E0FFF}'
+    )
+}
+
+/// A name on one line. A line break, another control character or a character that
+/// misleads, which a path can hold, becomes U+FFFD.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || misleads(c) {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// One line of text as a code span that the text cannot close. It cannot start a
+/// new block (see `one_line`).
 fn code(text: &str) -> String {
-    let text: String = text
-        .chars()
-        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
-        .collect();
+    let text = one_line(text);
     let ticks = "`".repeat(longest_backtick_run(&text) + 1);
     // CommonMark removes one space at each end when both ends have one, so a
     // span that starts or ends with a backtick or a space keeps its text.

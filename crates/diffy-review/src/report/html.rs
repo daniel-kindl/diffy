@@ -8,7 +8,7 @@
 //! of its theme (spec section 15).
 
 use super::{
-    Compared, Report, ReportFinding, category, lines, mark, severity, sorted_files,
+    Compared, Report, ReportFinding, category, lines, mark, one_line, severity, sorted_files,
     sorted_findings, state,
 };
 
@@ -88,14 +88,9 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// One line of text in `<code>`. A control character becomes U+FFFD, as in the
-/// Markdown report.
+/// One line of text in `<code>`, as in the Markdown report.
 fn code(text: &str) -> String {
-    let line: String = text
-        .chars()
-        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
-        .collect();
-    format!("<code>{}</code>", escape(&line))
+    format!("<code>{}</code>", escape(&one_line(text)))
 }
 
 /// Text of several lines in `<pre>`. Line endings become `\n`.
@@ -267,6 +262,21 @@ mod tests {
                 },
             ],
             findings,
+        }
+    }
+
+    #[test]
+    fn a_hidden_character_is_replaced_in_a_name_and_kept_in_a_text() {
+        let mut r = report(vec![finding(1, "a\u{202E}b", Some("if \u{2066}x\u{2069}"))]);
+        r.files[0].path = "invoice-\u{202E}txt\u{2062}.exe".into();
+        let html = html(&r);
+        assert!(html.contains("<code>invoice-\u{FFFD}txt\u{FFFD}.exe</code>"));
+        let markdown = crate::report::markdown(&r);
+        assert!(markdown.contains("- `invoice-\u{FFFD}txt\u{FFFD}.exe`: not reviewed"));
+        // The note and the text of the file are exact in both reports.
+        for report in [html, markdown] {
+            assert!(report.contains("a\u{202E}b"));
+            assert!(report.contains("if \u{2066}x\u{2069}"));
         }
     }
 
