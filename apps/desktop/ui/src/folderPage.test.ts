@@ -132,6 +132,8 @@ const RESTORED = { ...DONE, restored: { path: "src/c.rs", line: 12 } };
 let folder: unknown = DONE;
 let repository: unknown = null;
 let sessions: unknown = [];
+const ONE_TAB = [{ id: 1, title: "old ↔ new", active: true }];
+let tabs = ONE_TAB;
 
 async function start(more: readonly string[] = []) {
   vi.resetModules();
@@ -201,7 +203,7 @@ async function start(more: readonly string[] = []) {
           ignore_blank_lines: false,
         };
       case "list_tabs":
-        return { tabs: [{ id: 1, title: "old ↔ new", active: true }] };
+        return { tabs };
       default:
         return null;
     }
@@ -213,6 +215,7 @@ afterEach(() => {
   folder = DONE;
   repository = null;
   sessions = [];
+  tabs = ONE_TAB;
   notice = null;
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -457,6 +460,25 @@ describe("a comparison of two folders", () => {
         scroll_line: 0,
       }) as unknown,
     });
+  });
+
+  it("clears a session message when another tab becomes active, and only then", async () => {
+    await start(["save-session", "session-status", "tablist"]);
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    const message = () => elements.get("session-status")?.textContent;
+    elements.get("save-session")?.click();
+    await vi.waitFor(() => expect(message()).toMatch(/^Saved: /));
+    // The same tab, listed again with another title.
+    tabs = [{ id: 1, title: "new title", active: true }];
+    listeners.get("diffy-tabs-changed")?.();
+    await vi.waitFor(() => expect(elements.get("tablist")?.text).toBe("new title"));
+    expect(message()).toMatch(/^Saved: /);
+    tabs = [
+      { id: 1, title: "new title", active: false },
+      { id: 2, title: "other", active: true },
+    ];
+    listeners.get("diffy-tabs-changed")?.();
+    await vi.waitFor(() => expect(message()).toBe(""));
   });
 
   it("restores the filters, and the open file when the folders are compared", async () => {

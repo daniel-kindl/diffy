@@ -64,7 +64,7 @@ fn title_of(
     };
     if let Some(r) = repository {
         let folder = r.root.file_name().map_or_else(
-            || r.root.display().to_string(),
+            || crate::shown::shown(&r.root.display().to_string()),
             |n| n.to_string_lossy().into_owned(),
         );
         return match &r.revisions {
@@ -78,7 +78,7 @@ fn title_of(
     }
     if let Some(f) = folder {
         let (l, r) = f.roots();
-        let text = |p: std::path::PathBuf| name(&p.display().to_string());
+        let text = |p: std::path::PathBuf| crate::shown::shown(&name(&p.display().to_string()));
         return format!("{} \u{2194} {}", text(l), text(r));
     }
     match session {

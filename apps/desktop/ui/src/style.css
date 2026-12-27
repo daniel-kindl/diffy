@@ -379,6 +379,9 @@ dialog [role="status"]:empty {
 .app {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* An editor has a fixed height. An automatic row would keep that height when the
+     window gets shorter, and push the status bar out of the window (#609). */
+  grid-template-rows: minmax(0, 1fr);
   gap: 1px;
   background: var(--s-separator);
 }
@@ -432,6 +435,8 @@ dialog [role="status"]:empty {
 }
 
 .explorer {
+  /* The hidden texts of the rows scroll with the list, not with the page. */
+  position: relative;
   grid-row: 2;
   grid-column: 1;
   width: min(17rem, 50vw);

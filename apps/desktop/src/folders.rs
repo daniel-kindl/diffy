@@ -11,6 +11,7 @@ use crate::ipc::{
     Session, Side as IpcSide, ViewOptions, equal_in_view, list_files, parse_status,
     store_unless_superseded, whitespace_label,
 };
+use crate::shown::shown;
 use crate::tabs::Tabs;
 use diffy_comparison::text::decode;
 use diffy_comparison::{Snapshot, Source};
@@ -868,7 +869,7 @@ fn session_of(listed: &Listed) -> Session {
     let place = |root: &Path, own: &Option<SideFile>, other: &Option<SideFile>| {
         let file = own.as_ref().or(other.as_ref());
         let path = file.map_or_else(|| root.to_path_buf(), |f| root.join(&f.path));
-        path.display().to_string()
+        shown(&path.display().to_string())
     };
     let places = [
         place(&listed.base, &pair.base, &pair.head),
@@ -881,13 +882,13 @@ fn session_of(listed: &Listed) -> Session {
         Session::in_folders(&pair.path, left, right, listed.view, Some(notice))
     };
     if let Some(why) = &listed.unreadable {
-        return with_notice(format!("Not compared: {why}"));
+        return with_notice(shown(&format!("Not compared: {why}")));
     }
     let read = read_side(&listed.base, pair.base.as_ref())
         .and_then(|base| Ok([base, read_side(&listed.head, pair.head.as_ref())?]));
     let sides = match read {
         Ok(sides) => sides,
-        Err(e) => return with_notice(format!("This file cannot be shown: {e}")),
+        Err(e) => return with_notice(shown(&format!("This file cannot be shown: {e}"))),
     };
     match &sides {
         [Content::Binary(l), Content::Binary(r) | Content::Text(r)]
@@ -1143,15 +1144,17 @@ fn listing_of(folder: &FolderComparison, input: &ListInput) -> Result<FolderList
         State::Comparing(done, total) => ("comparing", *done, *total, None),
         State::Done => ("done", 0, 0, None),
         State::Stopped => ("stopped", 0, 0, None),
-        State::Failed(e) => ("failed", 0, 0, Some(e.clone())),
+        State::Failed(e) => ("failed", 0, 0, Some(shown(e))),
     };
     let view = inner.options.view;
     Ok(FolderListingDto {
         listing,
         folders,
-        notes: inner.outcome.notes.clone(),
-        base: inner.base.display().to_string(),
-        head: inner.head.display().to_string(),
+        notes: (inner.outcome.notes.iter())
+            .map(|(path, note)| (path.clone(), shown(note)))
+            .collect(),
+        base: shown(&inner.base.display().to_string()),
+        head: shown(&inner.head.display().to_string()),
         restored: inner.restored.as_ref().map(|r| RestoredDto {
             path: inner.outcome.listed_path(&r.path),
             line: r.line,
@@ -1163,7 +1166,7 @@ fn listing_of(folder: &FolderComparison, input: &ListInput) -> Result<FolderList
             message,
         },
         problems: inner.outcome.problems.len(),
-        first_problem: inner.outcome.problems.first().cloned(),
+        first_problem: inner.outcome.problems.first().map(|p| shown(p)),
         gitignore: inner.options.gitignore,
         whitespace: whitespace_label(view.whitespace),
         ignore_cr: view.ignore_cr,
