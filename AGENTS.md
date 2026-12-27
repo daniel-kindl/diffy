@@ -24,7 +24,7 @@ These limits apply to every task. A project rule cannot remove them.
 - Do not push to `main`. Change it only through a reviewed pull request.
 - Do not bypass or change branch protection or a ruleset without the owner's OK.
 - Do not start a production deploy. Only the owner starts one.
-- Do not publish or release. Do not push a release tag. Only the owner releases.
+- Do not publish or release. Do not push a release tag. Only the owner releases. Exception: the `release` workflow, as the rule for it below says.
 - Do not change infrastructure or third-party settings, such as DNS or cloud, without the owner's OK.
 - Do not delete a repository or a branch with unmerged work.
 - Do not disable, skip or lower a quality gate to make a check pass.
