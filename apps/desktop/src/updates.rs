@@ -32,7 +32,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A download waits at most this long. The updater does not pass the check
 /// timeout to the download, and a reqwest timeout covers the whole body, so
-/// this bound is long enough for the AppImage (about 113 MB) on a slow line.
+/// this bound is long enough for the AppImage (about 90 MB) on a slow line.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +95,60 @@ pub fn take_failed_update(dir: &Path, running: &semver::Version) -> Option<Strin
     clear_pending(dir);
     let target = semver::Version::parse(stored.trim()).ok()?;
     (target > *running).then(|| target.to_string())
+}
+
+/// The installers of earlier updates that `temp` still holds, each with its
+/// folder. On Windows the updater keeps the installer in
+/// `<app>-<version>-updater-<random>`, starts it and exits, so nobody deletes
+/// it. A newer version than the running one can belong to an install that
+/// another copy of Diffy starts now, so it is not in the list.
+fn old_installers(temp: &Path, app: &str, running: &semver::Version) -> Vec<(PathBuf, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let (version, _) = name
+                .strip_prefix(app)?
+                .strip_prefix('-')?
+                .rsplit_once("-updater-")?;
+            if semver::Version::parse(version).ok()? > *running {
+                return None;
+            }
+            // Not a link: `file_type` does not follow it.
+            if !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let folder = entry.path();
+            let installer = folder.join(format!("{app}-{version}-installer.exe"));
+            Some((folder, installer))
+        })
+        .collect()
+}
+
+/// Delete the installers of earlier updates (#635). It deletes only the file
+/// that the updater wrote, and its folder when nothing else is in it. An
+/// installer that still runs cannot be deleted: a later start does it.
+fn delete_old_installers(temp: &Path, app: &str, running: &semver::Version) {
+    for (folder, installer) in old_installers(temp, app, running) {
+        let _ = std::fs::remove_file(&installer);
+        match std::fs::remove_dir(&folder) {
+            Ok(()) => tracing::info!("deleted the installer of an earlier update"),
+            Err(e) => tracing::debug!("the installer of an earlier update stays: {e}"),
+        }
+    }
+}
+
+/// At start, on Windows: delete the installers of earlier updates. The temp
+/// folder can have many entries, so the start does not wait for this.
+pub fn clean_up<R: Runtime>(app: &AppHandle<R>) {
+    if cfg!(windows) {
+        let info = app.package_info();
+        let (name, running) = (info.name.clone(), info.version.clone());
+        std::thread::spawn(move || delete_old_installers(&std::env::temp_dir(), &name, &running));
+    }
 }
 
 /// What a check found, for the page. It has no release notes: the manifest is
@@ -313,6 +367,47 @@ mod tests {
         assert_eq!(skipped_at_start(true, false), None, "a manual check runs");
         assert_eq!(skipped_at_start(false, true), None);
         assert_eq!(skipped_at_start(true, true), None);
+    }
+
+    #[test]
+    fn the_installers_of_earlier_updates_are_deleted() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = |name: &str, files: &[&str]| {
+            let path = temp.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            for file in files {
+                std::fs::write(path.join(file), "x").unwrap();
+            }
+            path
+        };
+        let older = folder("Diffy-0.2.0-updater-aB3", &["Diffy-0.2.0-installer.exe"]);
+        let same = folder("Diffy-1.0.0-updater-w70", &["Diffy-1.0.0-installer.exe"]);
+        let empty = folder("Diffy-0.2.1-updater-c", &[]);
+        let more = folder(
+            "Diffy-0.1.0-updater-d",
+            &["Diffy-0.1.0-installer.exe", "notes.txt"],
+        );
+        let newer = folder("Diffy-1.1.0-updater-e", &["Diffy-1.1.0-installer.exe"]);
+        let other = folder("Diffyx-0.2.0-updater-f", &["Diffyx-0.2.0-installer.exe"]);
+        let no_version = folder("Diffy-old-updater-g", &["Diffy-old-installer.exe"]);
+        let file = temp.path().join("Diffy-0.2.0-updater-h");
+        std::fs::write(&file, "x").unwrap();
+
+        delete_old_installers(temp.path(), "Diffy", &semver::Version::new(1, 0, 0));
+
+        assert!(!older.exists() && !same.exists() && !empty.exists());
+        assert!(more.join("notes.txt").exists(), "a file of somebody else");
+        assert!(newer.join("Diffy-1.1.0-installer.exe").exists());
+        assert!(other.join("Diffyx-0.2.0-installer.exe").exists());
+        assert!(no_version.join("Diffy-old-installer.exe").exists());
+        assert!(file.exists());
+
+        // A temp folder that cannot be read is no error.
+        delete_old_installers(
+            &temp.path().join("no"),
+            "Diffy",
+            &semver::Version::new(1, 0, 0),
+        );
     }
 
     #[test]
