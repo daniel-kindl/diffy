@@ -141,6 +141,12 @@ describe("token structure", () => {
     );
   });
 
+  it("gives a primary button a border in forced colors", () => {
+    const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
+    expect(forced).toContain("--c-button-primary-border: ButtonText");
+    expect(style).toContain("border-color: var(--c-button-primary-border)");
+  });
+
   it("forced colors drop the line backgrounds, so the gutter marks carry the meaning", () => {
     const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
     expect(forced).toContain("--c-line-added-bg: transparent");

@@ -37,6 +37,11 @@ export function statusName(status: string): string {
   return own ? own[1] : `${status.charAt(0).toUpperCase()}${status.slice(1)}`;
 }
 
+/** The accessible name of a file in the list: the status, the name and the review. */
+export function fileRowName(file: { status: string; reviewed: boolean }, name: string): string {
+  return `${statusName(file.status)}, ${name}${file.reviewed ? ", reviewed" : ""}`;
+}
+
 /** Does a file with this status have a difference, or can it have one? */
 export function hasDifference(status: string): boolean {
   return status !== "identical" && status !== "equivalent";

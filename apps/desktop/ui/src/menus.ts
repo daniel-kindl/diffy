@@ -7,7 +7,37 @@
 // gives the focus back to the button when the focus was in the panel), and a
 // click outside closes. When the focus moves to a control outside, the panel
 // closes, so it never covers the focused control (WCAG 2.4.11). A dialog that a
-// disclosure opens keeps it open, so the dialog can give the focus back.
+// disclosure opens keeps it open, so the dialog can give the focus back. Settings
+// and About close it with `closeForDialog`. The panel stays inside the window.
+
+/**
+ * Close an open disclosure because one of its buttons opens a dialog. The focus goes
+ * to the button of the disclosure first: a dialog gives the focus back to the element
+ * that had it, and a control in a closed panel cannot take it.
+ */
+export function closeForDialog(menu: HTMLDetailsElement | null): void {
+  if (!menu?.open) return;
+  menu.querySelector("summary")?.focus();
+  menu.open = false;
+}
+
+/** A panel keeps this height in the shortest window, so a control still fits in it. */
+const MIN_PANEL_HEIGHT = 96;
+/** The space between the panel and the edge of the window. */
+const PANEL_MARGIN = 8;
+
+/** The height that a panel can have below `top`, in a window of `windowHeight` pixels. */
+export function panelHeight(top: number, windowHeight: number): number {
+  return Math.max(MIN_PANEL_HEIGHT, Math.floor(windowHeight - top - PANEL_MARGIN));
+}
+
+/** Keep the panel of an open disclosure inside the window. It scrolls when it is longer. */
+function fitPanel(menu: HTMLDetailsElement): void {
+  const panel = menu.querySelector<HTMLElement>(".menu-panel");
+  if (!menu.open || !panel) return;
+  const height = panelHeight(panel.getBoundingClientRect().top, window.innerHeight);
+  panel.style.maxHeight = `${String(height)}px`;
+}
 
 /** Make the disclosures of the page behave as one group. */
 export function setUpMenus(doc: Document = document): void {
@@ -18,6 +48,7 @@ export function setUpMenus(doc: Document = document): void {
     menu.addEventListener("toggle", () => {
       if (!menu.open) return;
       for (const other of menus) if (other !== menu) other.open = false;
+      fitPanel(menu);
     });
     // No target (a click on the panel padding, another window) keeps it open.
     menu.addEventListener("focusout", (e) => {
@@ -26,6 +57,10 @@ export function setUpMenus(doc: Document = document): void {
       menu.open = false;
     });
   }
+
+  window.addEventListener("resize", () => {
+    for (const menu of menus) fitPanel(menu);
+  });
 
   doc.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
