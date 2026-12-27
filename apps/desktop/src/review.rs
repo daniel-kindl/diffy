@@ -787,10 +787,6 @@ mod tests {
         assert!(reviewed_paths(&state).unwrap().is_empty());
     }
 
-    /// The overview reads only the files that it must judge: the files with a
-    /// reviewed mark or a finding. A repository with thousands of untracked files
-    /// stays fast (#469). A file that the overview cannot read shows that.
-    #[cfg(unix)]
     /// #594: a reviewed file can grow. The sparse file takes no disk space.
     #[test]
     fn a_reviewed_file_that_grows_over_the_limit_needs_review_and_is_not_read() {
@@ -810,6 +806,10 @@ mod tests {
         assert_eq!(e, "a.txt is larger than 67108864 bytes");
     }
 
+    /// The overview reads only the files that it must judge: the files with a
+    /// reviewed mark or a finding. A repository with thousands of untracked files
+    /// stays fast (#469). A file that the overview cannot read shows that.
+    #[cfg(unix)]
     #[test]
     fn the_overview_does_not_read_a_file_without_a_mark_or_a_finding() {
         use std::os::unix::fs::PermissionsExt;
