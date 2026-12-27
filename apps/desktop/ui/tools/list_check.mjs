@@ -88,7 +88,7 @@ const seen = await json(`(() => {
   const el = document.elementFromPoint(r.left + 40, r.top + pane.clientHeight / 2);
   const index = Math.floor((pane.scrollTop + pane.clientHeight / 2 - ${size.listTop}) / ${size.row});
   const button = el && el.closest('li') && el.closest('li').querySelector('button');
-  const text = button ? button.textContent.replace('Added, ', '').replace(/[▾▸]\\s*/, '').replace(/ \\(.*\\)$/, '').trim() : null;
+  const text = button ? button.textContent.replace(/[▾▸]\\s*/, '').replace(/ \\(.*\\)$/, '').trim() : null;
   return { index, text };
 })()`);
 expect(
