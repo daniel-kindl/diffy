@@ -36,28 +36,37 @@ These are known and accepted for v0.2.0 and the releases before it.
 - **A replaced open still uses the CPU (Q66, Q92).** While a file opens, you can select another file, and Diffy shows it at once. The work of the first open is not stopped partway: a 50 MB file with many changes keeps one CPU core busy for about 30 s on the reference host, and Diffy then drops its result. At most two opens compute at once. If you select a third file while two large files still compute, Diffy shows "Comparing…" until one of them ends.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
-- **A console window on Windows.** When you start Diffy on Windows, a console window opens next to the app window.
-- Nobody has done the manual QA on Windows, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
+- **A console window on Windows.** When you start Diffy on Windows, a console window opens next to the app window. After an update it can cover the app.
+- **The window on Windows, in v0.2.0 (#609).** On a small screen, the status bar starts behind the task bar. After Maximize, the status bar can be out of the window. The next release has the fix.
+- The manual QA on Windows covered only a part of the app, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
 
 ## Release gate
 
-The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the manual checks below did not run.
+The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the checks in [Not checked](#not-checked) did not run.
+
+## Checked on Windows
+
+These checks of v0.2.0 passed on Windows 11 on 2026-12-27, in the real window:
+
+- The update from v0.1.0: the app restarted by itself, and a saved session was still there.
+- Two files, and two folders with the folder dialog, the live refresh, save, and restore after a restart (#541).
+- A review of a repository with a finding, and both exports with the save dialog (#536, #537).
+- `git difftool`, with no window open and with one open (#125).
 
 ## Not checked
 
 These manual checks did not run. They are best effort (map decision Q100), and they do not block the release.
 
-- Manual QA on the Windows notebook (Q10).
+- The manual QA on the Windows notebook (Q10), other than the checks above.
 - Orca on Fedora and NVDA on Windows (Q37).
 - Windows High Contrast.
-- The page in WebView2, the engine of the Windows app, in the real window (Q58).
+- The features of the editor in WebView2, the engine of the Windows app, in the real window (Q58).
 - Typing with fcitx5 as the KWin virtual keyboard on Fedora (Q57, Q78).
 - The performance measurements on the Windows notebook (Q59, Q79).
 - Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK (`docs/benchmarks.md`).
-- The real file dialog of **Open files** and the folder dialog of **Open folders**: the GTK dialog in the AppImage, and the dialog on Windows.
-- A comparison of two folders in the real app window on Windows. On Linux, the AppImage was tried on a virtual display on 2026-12-27: open a file, live refresh, save, and restore after a restart (#541).
-- **Export review as Markdown** and **Export review as HTML** on Windows (#536, #537).
-- The CLI and `git difftool` on Windows, and the focus of the window after a second start on KDE Wayland (#125).
+- The real file dialog of **Open files**, and the GTK folder dialog of **Open folders** in the AppImage.
+- A comparison of two folders in the KDE Wayland session. On Linux, the AppImage was tried on a virtual display on 2026-12-27: open a file, live refresh, save, and restore after a restart (#541).
+- The focus of the window after a second start on KDE Wayland (#125).
 - A failed NSIS install on Windows. Q77 and its tests cover the retry at the next start.
 - The Settings and About dialogs in the real app window (#564, #565). The page and the stub backend were checked in WebKitGTK.
 - **Show** and the links of the About page in a real file manager and browser (#565).

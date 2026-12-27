@@ -345,6 +345,7 @@ fn a_missing_folder_is_an_error_that_names_it() {
     folder.run(folder.begin(), &|| {});
     let dto = listing_of(&folder, &all()).unwrap();
     assert_eq!(dto.state.kind, "failed");
+    crate::shown::assert_shown(&dto);
     assert!(dto.state.message.unwrap().contains("head"));
 }
 
@@ -811,14 +812,17 @@ fn a_listed_file_opens_against_the_other_side_or_an_empty_one() {
     assert_eq!((c.base.as_str(), c.head.as_str()), ("1\n", "2\n"));
     assert_eq!((c.hunks.len(), c.notice), (1, None));
     let path = t.root("head").join("sub").join("a.txt");
-    assert_eq!(c.sides[1].label, path.display().to_string());
+    assert_eq!(c.sides[1].label, shown(&path.display().to_string()));
     // The encoding of a file can be selected.
     assert_eq!(c.sides[1].encoding_override.as_deref(), Some(""));
 
     let c = open_file(&folder, &open, "old.txt").unwrap();
     assert_eq!((c.base.as_str(), c.head.as_str()), ("old\n", ""));
     let path = t.root("head").join("old.txt");
-    assert_eq!(c.sides[1].label, format!("No file: {}", path.display()));
+    assert_eq!(
+        c.sides[1].label,
+        shown(&format!("No file: {}", path.display()))
+    );
     assert_eq!(c.sides[1].encoding_override, None);
     let c = open_file(&folder, &open, "new.txt").unwrap();
     assert_eq!((c.base.as_str(), c.head.as_str()), ("", "new\n"));

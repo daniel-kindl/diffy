@@ -382,7 +382,10 @@ let activeTab: number | undefined;
 
 function renderTabs(reply: TabsReply): void {
   if (!tabList || !Array.isArray(reply.tabs)) return;
+  const before = activeTab;
   activeTab = reply.tabs.find((t) => t.active)?.id;
+  // A message about a session belongs to the tab that was active.
+  if (before !== undefined && before !== activeTab) saySession("");
   // The same tabs again (each comparison that is shown asks): leave the buttons
   // alone, so the focus of a keyboard user stays where it is.
   const same = JSON.stringify(reply.tabs);

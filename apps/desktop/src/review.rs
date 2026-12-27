@@ -536,7 +536,7 @@ pub fn report_of(r: &RepoState, exported_at: String) -> Result<report::Report, S
         })
         .collect();
     Ok(report::Report {
-        repository: root_key(r),
+        repository: crate::shown::shown(&root_key(r)),
         compared,
         exported_at,
         overview: j.overview,
@@ -1197,7 +1197,12 @@ mod tests {
         assert_eq!(outdated, [(far - 1, false), (far, true)]);
         assert_eq!(report.overview, judge(&state).unwrap().overview);
         assert_eq!(report.overview.outdated, 1);
-        assert_eq!(report.repository, root_key(&state));
+        assert_eq!(report.repository, crate::shown::shown(&root_key(&state)));
+        assert!(
+            !report.repository.starts_with(r"\\?\"),
+            "{}",
+            report.repository
+        );
         assert_eq!(
             report.compared,
             report::Compared::Worktree {

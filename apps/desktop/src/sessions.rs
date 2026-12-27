@@ -64,7 +64,9 @@ pub struct Restore {
     /// "unchanged", "changed" or "missing", for each side.
     pub left: &'static str,
     pub right: &'static str,
+    #[serde(serialize_with = "crate::shown::serialize")]
     pub left_path: String,
+    #[serde(serialize_with = "crate::shown::serialize")]
     pub right_path: String,
     pub view: String,
     /// The intraline mode and the collapse of the saved profile.
@@ -88,6 +90,7 @@ pub struct Restore {
     /// The changed file that the review had selected, if it is still changed.
     pub selected_file: Option<String>,
     /// A thing the person should know, for example a file that is no longer changed.
+    #[serde(serialize_with = "crate::shown::serialize_some")]
     pub note: Option<String>,
 }
 
@@ -640,7 +643,7 @@ pub async fn restore_session(
     db: tauri::State<'_, Db>,
     id: i64,
 ) -> Result<Restore, String> {
-    restore_in_tab(&app, &db_path(&db)?, id)
+    restore_in_tab(&app, &db_path(&db)?, id).map_err(|e| crate::shown::shown(&e))
 }
 
 /// Restore a session of each kind in the active tab, and watch what it shows.
@@ -1220,6 +1223,7 @@ mod tests {
         let r = restore_any_in(&kept, &repository, &db, id, || {}).unwrap();
         assert!(!r.restored && r.repository);
         assert_eq!((r.left, r.right), ("missing", "missing"));
+        crate::shown::assert_shown(&r);
         assert!(r.note.unwrap().contains("folder is missing"));
         assert!(repository.lock().unwrap().is_none(), "nothing was opened");
     }
@@ -1588,6 +1592,7 @@ mod tests {
             assert!(!r.restored && r.folders);
             assert_eq!((r.left, r.right), ("unchanged", "missing"));
             assert!(r.right_path.ends_with("new"), "{}", r.right_path);
+            crate::shown::assert_shown(&r);
             assert!(app.state::<Repository>().0.lock().unwrap().is_some());
             assert!(app.state::<Tabs>().active_folder().is_none());
         }
