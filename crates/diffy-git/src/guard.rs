@@ -138,17 +138,20 @@ fn git_files(root: &Path) -> Result<(), GitError> {
     for name in ["shallow", "info/exclude", "info/attributes"] {
         small_file(&root.join(name), network)?;
     }
-    let objects = root.join("objects");
-    // The refs are small files, also when another link leads to the same folder.
-    let mut waiting = VecDeque::from([(root.join("refs"), true), (root.to_path_buf(), false)]);
-    waiting.extend(
-        borrowed_objects(&objects, network)?
-            .into_iter()
-            .map(|p| (p, false)),
-    );
+    // The refs are small files. They have their own look, so that no other folder hides
+    // them.
+    look_below(vec![root.join("refs")], true, network)?;
+    let mut others = borrowed_objects(&root.join("objects"), network)?;
+    others.insert(0, root.to_path_buf());
+    look_below(others, false, network)
+}
+
+/// Look at each entry in the folders. With `small`, a large file is refused too.
+fn look_below(folders: Vec<PathBuf>, small: bool, network: bool) -> Result<(), GitError> {
+    let mut waiting = VecDeque::from(folders);
     let mut seen = HashSet::new();
     let mut left = MAX_ENTRIES;
-    while let Some((folder, small)) = waiting.pop_front() {
+    while let Some(folder) = waiting.pop_front() {
         for entry in entries(&folder)? {
             left -= 1;
             if left == 0 {
@@ -163,10 +166,8 @@ fn git_files(root: &Path) -> Result<(), GitError> {
                 Some(own)
             };
             if kind.is_some_and(|kind| kind.is_dir()) {
-                let new =
-                    !own.is_symlink() || path.canonicalize().is_ok_and(|p| seen.insert((p, small)));
-                if new {
-                    waiting.push_back((path, small));
+                if !own.is_symlink() || path.canonicalize().is_ok_and(|p| seen.insert(p)) {
+                    waiting.push_back(path);
                 }
             } else if small && kind.is_some() {
                 refuse_large(&path)?;
@@ -239,7 +240,9 @@ pub(crate) fn worktree(root: &Path, is_tracked: &dyn Fn(&Path) -> bool) -> Resul
         while let Some(folder) = waiting.pop_front() {
             let list = match entries(&folder) {
                 Ok(list) => list,
-                Err(e) if folder.strip_prefix(root).is_ok_and(is_tracked) => return Err(e),
+                Err(e) if folder == root || folder.strip_prefix(root).is_ok_and(is_tracked) => {
+                    return Err(e);
+                }
                 // Git knows no file in it, so gix can only try these names.
                 Err(_) => {
                     for name in RULES {
@@ -430,14 +433,17 @@ fn goes_to_network(mut left: VecDeque<OsString>) -> bool {
 /// The parts of `path` as seen from the folder `from`. They are not joined to one path
 /// first, because that removes a `..` from a long Windows path.
 fn steps(from: &Path, path: &Path) -> VecDeque<OsString> {
-    let whole = from.join(path);
-    let (from, path) =
-        if path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_))) {
-            (whole.as_path(), Path::new(""))
-        } else {
-            (from, path)
-        };
+    let is_prefix = |part: &Component| matches!(part, Component::Prefix(_));
+    let before = if path.components().next().as_ref().is_some_and(is_prefix) {
+        0
+    } else if path.has_root() {
+        // A path such as `\work` starts at the drive of `from`.
+        from.components().take_while(is_prefix).count()
+    } else {
+        usize::MAX
+    };
     from.components()
+        .take(before)
         .chain(path.components())
         .filter(|part| *part != Component::CurDir)
         .map(|part| part.as_os_str().to_owned())
@@ -478,9 +484,11 @@ fn is_network(path: &str) -> bool {
             .is_some_and(|v| v.eq_ignore_ascii_case("volume{"));
         volume || matches!(rest.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic())
     };
-    ![r"\\?\", r"\??\", r"\\.\"]
-        .iter()
-        .any(|prefix| path.strip_prefix(prefix).is_some_and(is_local))
+    // Windows can remove the drive with a `..` and go on to the network.
+    path.split('\\').any(|part| part == "..")
+        || ![r"\\?\", r"\??\", r"\\.\"]
+            .iter()
+            .any(|prefix| path.strip_prefix(prefix).is_some_and(is_local))
 }
 
 /// The path that a file has as its content, after `prefix`.
@@ -527,6 +535,9 @@ mod tests {
             r"\??\UNC\server\share",
             r" \\server\share",
             r"\\server@80\share",
+            r"\\.\C:\..\UNC\server\share",
+            "//./C:/../UNC/server/share",
+            "//?/C:/../UNC/server/share",
             r"\\?\GLOBALROOT\Device\Mup\server\share",
         ] {
             assert!(is_network(path), "{path}");

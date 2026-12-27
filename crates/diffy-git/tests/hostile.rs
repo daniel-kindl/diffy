@@ -228,6 +228,15 @@ fn a_folder_that_only_hides_its_list_is_refused() {
         mode(&repo.join(folder), 0o755);
         assert!(answer.is_err(), "{folder}: {answer:?}");
     }
+    // The root itself hides its list, and the pipe is below it.
+    let repo = d.path().join("root");
+    repository(&repo);
+    fs::create_dir(repo.join("sub")).unwrap();
+    pipe(&repo.join("sub/.gitattributes"));
+    mode(&repo, 0o111);
+    let answer = status(&repo);
+    mode(&repo, 0o755);
+    assert!(answer.unwrap_err().contains("cannot be listed"));
     // Git ignores this one and knows no file in it, such as the data of a container.
     let repo = d.path().join("data");
     repository(&repo);
@@ -277,6 +286,11 @@ fn a_repository_that_leads_to_the_network_is_refused() {
     refused("gitdir", &|repo| {
         fs::rename(repo.join(".git"), repo.join("moved")).unwrap();
         fs::write(repo.join(".git"), format!("gitdir: {share}\n")).unwrap();
+    });
+    refused("device", &|repo| {
+        fs::rename(repo.join(".git"), repo.join("moved")).unwrap();
+        let hidden = "gitdir: //./C:/../UNC/server.invalid/share/x\n";
+        fs::write(repo.join(".git"), hidden).unwrap();
     });
     refused("commondir", &|repo| {
         fs::write(repo.join(".git/commondir"), share).unwrap();
