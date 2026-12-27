@@ -428,7 +428,12 @@ impl Repo {
                     return false;
                 };
                 let rel = gix::path::to_unix_separators_on_windows(rel);
-                index.is_ok_and(|index| index.entry_by_path(rel.as_ref()).is_some())
+                index.is_ok_and(|index| {
+                    let mut folder = rel.to_vec();
+                    folder.push(b'/');
+                    index.entry_by_path(rel.as_ref()).is_some()
+                        || index.prefixed_entries(folder.as_bstr()).is_some()
+                })
             })?;
         }
         let ignored = self.ignored_submodules();

@@ -211,6 +211,7 @@ fn a_folder_that_only_hides_its_list_is_refused() {
         (".git/refs/heads", "main"),
         (".git", "index"),
         ("sub", ".gitattributes"),
+        ("tracked", "new-pipe"),
     ]
     .iter()
     .enumerate()
@@ -218,30 +219,24 @@ fn a_folder_that_only_hides_its_list_is_refused() {
         let repo = d.path().join(i.to_string());
         repository(&repo);
         fs::create_dir(repo.join("sub")).unwrap();
+        fs::create_dir(repo.join("tracked")).unwrap();
+        fs::write(repo.join("tracked/b.txt"), "b\n").unwrap();
+        git(&repo, &["add", "tracked"]);
         pipe(&repo.join(folder).join(place));
         mode(&repo.join(folder), 0o111);
         let answer = status(&repo);
         mode(&repo.join(folder), 0o755);
         assert!(answer.is_err(), "{folder}: {answer:?}");
     }
-    // Nothing can be opened in this one, so it does no harm.
-    let repo = d.path().join("closed");
+    // Git ignores this one and knows no file in it, such as the data of a container.
+    let repo = d.path().join("data");
     repository(&repo);
-    fs::create_dir(repo.join("data")).unwrap();
-    mode(&repo.join("data"), 0o000);
-    let guarded = in_time("closed", {
-        let repo = repo.clone();
-        move || {
-            Repo::discover(&repo)
-                .unwrap()
-                .worktree_status()
-                .map_err(|e| e.to_string())
-        }
-    });
-    mode(&repo.join("data"), 0o755);
-    if let Err(e) = guarded {
-        assert!(!e.contains("cannot be listed"), "{e}");
-    }
+    fs::write(repo.join(".gitignore"), "store/\n").unwrap();
+    fs::create_dir(repo.join("store")).unwrap();
+    mode(&repo.join("store"), 0o111);
+    let answer = status(&repo);
+    mode(&repo.join("store"), 0o755);
+    assert_eq!(answer.unwrap(), [".gitignore", "a.txt"]);
 }
 
 /// An index can say that an executable file is empty. gix then opens what is there.
@@ -291,6 +286,10 @@ fn a_repository_that_leads_to_the_network_is_refused() {
     });
     refused("alternates", &|repo| {
         fs::write(repo.join(".git/objects/info/alternates"), share).unwrap();
+    });
+    refused("parent", &|repo| {
+        std::os::windows::fs::symlink_dir(r"\\server.invalid\share\x", repo.join("link")).unwrap();
+        fs::write(repo.join(".git/objects/info/alternates"), "../../link/..").unwrap();
     });
     refused("nested", &|repo| {
         fs::create_dir(repo.join("nested")).unwrap();
@@ -343,6 +342,7 @@ fn a_pipe_in_place_of_a_git_file_is_refused() {
         "ignored/deep/.gitattributes",
         "nested/.git/HEAD",
         "nested/.git/config",
+        ".GIT/.gitignore",
     ]
     .iter()
     .enumerate()
@@ -352,6 +352,7 @@ fn a_pipe_in_place_of_a_git_file_is_refused() {
         fs::write(repo.join(".gitignore"), "ignored/\n").unwrap();
         fs::create_dir_all(repo.join("ignored/deep")).unwrap();
         repository(&repo.join("nested"));
+        fs::create_dir_all(repo.join(place).parent().unwrap()).unwrap();
         pipe(&repo.join(place));
         let e = status(&repo).unwrap_err();
         assert!(e.contains("is a pipe or a device"), "{place}: {e}");
