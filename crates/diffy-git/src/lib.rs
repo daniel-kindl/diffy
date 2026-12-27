@@ -424,7 +424,10 @@ impl Repo {
         if let Some(root) = self.workdir() {
             guard::worktree(root, &|rel| {
                 let index = self.inner.index_or_empty();
-                let rel = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(rel));
+                let Ok(rel) = gix::path::into_bstr(rel) else {
+                    return false;
+                };
+                let rel = gix::path::to_unix_separators_on_windows(rel);
                 index.is_ok_and(|index| index.entry_by_path(rel.as_ref()).is_some())
             })?;
         }

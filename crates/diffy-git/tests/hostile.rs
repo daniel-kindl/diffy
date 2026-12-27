@@ -89,6 +89,13 @@ fn a_worktree_that_belongs_to_the_repository_stays_open() {
         d.path(),
         &["init", "-q", "--separate-git-dir", "store", "apart"],
     );
+    // A second worktree of the submodule.
+    git(
+        &outer.join("sub"),
+        &["worktree", "add", "-q", "../../second"],
+    );
+    fs::write(d.path().join("second/a.txt"), "other\n").unwrap();
+    assert_eq!(status(&d.path().join("second")).unwrap(), ["a.txt"]);
     fs::write(d.path().join("apart/new.txt"), "new\n").unwrap();
     assert_eq!(status(&d.path().join("apart")).unwrap(), ["new.txt"]);
     git(d.path(), &["clone", "-q", "--bare", "inner", "bare.git"]);
@@ -122,6 +129,190 @@ fn a_file_of_rules_outside_the_repository_is_not_read() {
         .filter_attribute(&["new.txt".to_owned()])
         .unwrap();
     assert_eq!(values.get("new.txt").cloned().flatten(), None);
+}
+
+/// The test starts itself again with `GIT_DIR`, because a test cannot set it safely.
+#[test]
+fn the_environment_does_not_choose_the_repository() {
+    if let Some(folder) = std::env::var_os("DIFFY_TEST_FOLDER") {
+        assert_eq!(status(Path::new(&folder)).unwrap(), ["a.txt"]);
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let (repo, other) = (d.path().join("repo"), d.path().join("other"));
+    repository(&repo);
+    repository(&other);
+    fs::write(other.join("other.txt"), "other\n").unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "the_environment_does_not_choose_the_repository"])
+        .env("DIFFY_TEST_FOLDER", &repo)
+        .env("GIT_DIR", other.join(".git"))
+        .env("GIT_WORK_TREE", &other)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_folder_behind_a_link_stays_open() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("repo");
+    repository(&repo);
+    fs::rename(repo.join(".git"), d.path().join("store")).unwrap();
+    std::os::unix::fs::symlink("../store", repo.join(".git")).unwrap();
+    // A large pack behind a link is as good as a large pack.
+    let pack = fs::File::create(d.path().join("large")).unwrap();
+    pack.set_len(17 * 1024 * 1024).unwrap();
+    std::os::unix::fs::symlink("../../../large", d.path().join("store/objects/pack/large"))
+        .unwrap();
+    assert_eq!(status(&repo).unwrap(), ["a.txt"]);
+}
+
+/// The paths of each `alternates` file start at the objects of the repository.
+#[cfg(unix)]
+#[test]
+fn a_pipe_behind_two_steps_of_alternates_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("repo");
+    repository(&repo);
+    fs::create_dir_all(repo.join("x/a/objects/info")).unwrap();
+    fs::create_dir_all(repo.join("b/objects/info")).unwrap();
+    // The walk comes to the folder through this link first.
+    std::os::unix::fs::symlink("../x/a/objects", repo.join(".git/aaa")).unwrap();
+    fs::write(
+        repo.join(".git/objects/info/alternates"),
+        "../../x/a/objects\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("x/a/objects/info/alternates"),
+        "../../b/objects\n",
+    )
+    .unwrap();
+    pipe(&repo.join("b/objects/info/alternates"));
+    let e = status(&repo).unwrap_err();
+    assert!(e.contains("is a pipe or a device"), "{e}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_only_hides_its_list_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for (i, (folder, place)) in [
+        (".git/refs/heads", "main"),
+        (".git", "index"),
+        ("sub", ".gitattributes"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let repo = d.path().join(i.to_string());
+        repository(&repo);
+        fs::create_dir(repo.join("sub")).unwrap();
+        pipe(&repo.join(folder).join(place));
+        mode(&repo.join(folder), 0o111);
+        let answer = status(&repo);
+        mode(&repo.join(folder), 0o755);
+        assert!(answer.is_err(), "{folder}: {answer:?}");
+    }
+    // Nothing can be opened in this one, so it does no harm.
+    let repo = d.path().join("closed");
+    repository(&repo);
+    fs::create_dir(repo.join("data")).unwrap();
+    mode(&repo.join("data"), 0o000);
+    let guarded = in_time("closed", {
+        let repo = repo.clone();
+        move || {
+            Repo::discover(&repo)
+                .unwrap()
+                .worktree_status()
+                .map_err(|e| e.to_string())
+        }
+    });
+    mode(&repo.join("data"), 0o755);
+    if let Err(e) = guarded {
+        assert!(!e.contains("cannot be listed"), "{e}");
+    }
+}
+
+/// An index can say that an executable file is empty. gix then opens what is there.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_a_tracked_file_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("repo");
+    repository(&repo);
+    fs::write(repo.join("tool.sh"), "").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["update-index", "--chmod=+x", "tool.sh"]);
+    git(&repo, &["commit", "-q", "-m", "tool"]);
+    pipe(&repo.join("new-pipe"));
+    // A pipe that Git does not know is not opened.
+    assert!(!status(&repo).unwrap().contains(&"tool.sh".to_owned()));
+    let other = d.path().join("other");
+    git(d.path(), &["clone", "-q", "repo", "other"]);
+    pipe(&other.join("tool.sh"));
+    let e = status(&other).unwrap_err();
+    assert!(e.contains("is a pipe or a device"), "{e}");
+}
+
+/// The server name is reserved and never exists.
+#[cfg(windows)]
+#[test]
+fn a_repository_that_leads_to_the_network_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let share = "//server.invalid/share/x";
+    let refused = |name: &str, change: &dyn Fn(&Path)| {
+        let repo = d.path().join(name);
+        repository(&repo);
+        change(&repo);
+        let e = status(&repo).unwrap_err();
+        assert!(e.contains("leads to a network path"), "{name}: {e}");
+    };
+    refused("gitdir", &|repo| {
+        fs::rename(repo.join(".git"), repo.join("moved")).unwrap();
+        fs::write(repo.join(".git"), format!("gitdir: {share}\n")).unwrap();
+    });
+    refused("commondir", &|repo| {
+        fs::write(repo.join(".git/commondir"), share).unwrap();
+    });
+    refused("worktree", &|repo| {
+        git(repo, &["config", "core.worktree", share]);
+    });
+    refused("alternates", &|repo| {
+        fs::write(repo.join(".git/objects/info/alternates"), share).unwrap();
+    });
+    refused("nested", &|repo| {
+        fs::create_dir(repo.join("nested")).unwrap();
+        fs::write(repo.join("nested/.GIT"), format!("gitdir: {share}\n")).unwrap();
+    });
+    let link = |at: &Path| {
+        std::os::windows::fs::symlink_file(r"\\server.invalid\share\x", at).unwrap();
+    };
+    refused("modules", &|repo| link(&repo.join(".gitmodules")));
+    refused("file", &|repo| link(&repo.join("notes.txt")));
+    refused("exclude", &|repo| {
+        let _ = fs::remove_file(repo.join(".git/info/exclude"));
+        link(&repo.join(".git/info/exclude"));
+    });
+    // A read of one file does not follow the link either.
+    let repo = d.path().join("one");
+    repository(&repo);
+    link(&repo.join("notes.txt"));
+    let e = Repo::discover(&repo)
+        .unwrap()
+        .read_worktree_file("notes.txt")
+        .unwrap_err();
+    assert!(e.to_string().contains("leads to a network path"), "{e}");
 }
 
 #[cfg(unix)]

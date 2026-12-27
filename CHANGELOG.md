@@ -22,11 +22,11 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Security
 
-- Diffy checks the files of a repository before it opens it. It refuses a repository with a pipe, a device or a very large file in the place of a file that Git reads, because the read of it could go on without an end or fill the memory.
+- Diffy checks the files of a repository before it opens it. It refuses a repository with a pipe or a device in the place of a file that Git reads, or with a settings or rules file of more than 16 MiB, because the read of it could go on without an end or fill the memory.
 - Diffy refuses a repository whose `core.worktree` setting names a folder that does not belong to it. A repository from somebody else could show the files of another folder. A submodule and a linked worktree open as before. A repository that has its files in another folder on purpose, such as a bare repository for dotfiles, no longer opens.
 - The settings `core.attributesFile` and `core.excludesFile` of a repository have no effect, because they name a file outside it.
 - The live review does not follow a link in the repository, so it does not watch folders outside it.
-- On Windows, Diffy refuses a repository on a local drive that leads to a network path, because Windows would send the credentials of the user to that server.
+- On Windows, Diffy refuses a repository on a local drive that leads to a network path, also through a link in the worktree, because Windows would send the credentials of the user to that server.
 
 ## [0.2.0] - 2026-12-27
 
