@@ -155,19 +155,19 @@ mod tests {
         n
     }
 
-    /// Wait until the listeners have each event that was sent before. Tauri puts an
-    /// event in a queue when another thread, such as the watcher of two folders,
-    /// sends one at the same time. An event with a listener empties the queue. A
-    /// new listener can wait in the same queue, where no event reaches it, so each
-    /// turn adds one.
-    fn deliver_events(app: &tauri::App<tauri::test::MockRuntime>) {
+    /// Wait until `count` is not zero, for an event that was sent before. Tauri puts
+    /// an event in a queue when another thread, such as the watcher of two folders,
+    /// sends one at the same time. An event with a listener empties the queue. A new
+    /// listener and an event from the queue can wait in the queue again, so each turn
+    /// adds a listener and sends an event.
+    fn wait_for_event(app: &tauri::App<tauri::test::MockRuntime>, count: &AtomicUsize) {
         use tauri::Emitter;
         for _ in 0..1000 {
-            let sent = counter(app, "test-flush");
-            app.emit("test-flush", ()).unwrap();
-            if sent.load(Ordering::SeqCst) > 0 {
+            if count.load(Ordering::SeqCst) > 0 {
                 return;
             }
+            counter(app, "test-flush");
+            app.emit("test-flush", ()).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("Tauri delivered no event in 5 s");
@@ -307,7 +307,7 @@ mod tests {
         );
         assert_eq!(titles(&app), [("old \u{2194} new".to_owned(), true)]);
         // The page drops the file that the tab before showed.
-        deliver_events(&app);
+        wait_for_event(&app, &changed);
         assert_eq!(changed.load(Ordering::SeqCst), 1);
     }
 
