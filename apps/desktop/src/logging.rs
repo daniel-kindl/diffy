@@ -268,7 +268,23 @@ pub fn init(dir: Option<&Path>, level: LevelFilter) -> Option<PathBuf> {
         .with(file_layer)
         .try_init()
         .is_ok();
+    if started {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            log_panic(info.location());
+            default(info);
+        }));
+    }
     path.filter(|_| started)
+}
+
+/// Log the place of a panic. The app on Windows has no console (#624), so without this
+/// nobody sees it. The message is left out: it can quote a part of a file.
+fn log_panic(place: Option<&std::panic::Location<'_>>) {
+    match place {
+        Some(place) => tracing::error!("Diffy panicked at {place}"),
+        None => tracing::error!("Diffy panicked"),
+    }
 }
 
 #[cfg(test)]
@@ -339,6 +355,14 @@ pub(crate) mod tests {
             "{log}"
         );
         assert_eq!(one_line("x"), "x\n");
+    }
+
+    #[test]
+    fn a_panic_is_logged_with_its_place() {
+        let log = logged(|| log_panic(Some(std::panic::Location::caller())));
+        assert!(log.contains("ERROR"), "{log}");
+        assert!(log.contains("Diffy panicked at "), "{log}");
+        assert!(log.contains("logging.rs:"), "{log}");
     }
 
     /// A comparison that fails is logged with its reason, not with the text
