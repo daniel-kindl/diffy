@@ -10,6 +10,7 @@ import {
   type GoToResult,
 } from "./editor";
 import { nextPreference, parsePreference, resolveTheme, type ThemePreference } from "./theme";
+import { comparedPath } from "./language";
 import { LEGACY_ENCODINGS } from "./encodings";
 import {
   hunksKey,
@@ -224,7 +225,7 @@ function show(c: Comparison): void {
     pendingScrollLine = 0;
     return;
   }
-  const path = c.sides[1]?.label ?? "";
+  const path = comparedPath(c.sides.map((x) => x.label));
   const key = viewKey(
     c.sides.map((x) => x.label),
     unifiedMode,

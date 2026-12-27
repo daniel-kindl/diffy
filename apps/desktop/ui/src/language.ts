@@ -47,3 +47,13 @@ export function languageOf(path: string): string {
   if (dot <= 0) return PLAIN_TEXT;
   return BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? PLAIN_TEXT;
 }
+
+// The empty side of a new or a deleted file in `git difftool`. Rust gives this
+// name on each system (NULL_DEVICE in diffy-comparison).
+const NULL_DEVICE = "/dev/null";
+
+/** The path that names the language of a comparison. A deleted file has only an old side. */
+export function comparedPath(labels: readonly string[]): string {
+  const [base = "", head = ""] = labels;
+  return head === NULL_DEVICE ? base : head;
+}
