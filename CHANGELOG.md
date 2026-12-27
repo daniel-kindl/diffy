@@ -13,6 +13,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - After an export, a copy or a failed action of the review panel, the panel scrolls to the message (#627). Before, the reason for a refused export could be out of view.
 - A deleted file in `git difftool` has the syntax colors of its language (#629).
 - On Windows, the title bar follows the theme that you select in Diffy (#631). Before, it always followed the theme of the system.
+- On Windows, Diffy deletes the installers of earlier updates from the temp folder at the start (#635). Before, each update left about 7 MB there.
 
 ## [1.0.0] - 2026-12-27
 
