@@ -92,8 +92,12 @@ def nodes():
 
     desktop = Atspi.get_desktop(0)
     for i in range(desktop.get_child_count()):
-        app = desktop.get_child_at_index(i)
-        if app and "diffy" in (app.get_name() or "").lower():
+        try:
+            app = desktop.get_child_at_index(i)
+            ours = app and "diffy" in (app.get_name() or "").lower()
+        except Exception:  # The app ended during the look.
+            continue
+        if ours:
             yield from walk(app, 0)
 
 

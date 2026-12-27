@@ -41,7 +41,7 @@ The commands run from the repository root. The UI commands run in `apps/desktop/
 - Focused check: `npx vitest run src/<name>.test.ts`, or `cargo test -p <crate> --locked <name>`.
 - Full check of Rust (minutes): `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`. The desktop crate needs the libraries of WebKitGTK. If the host has none, put `apps/desktop/ui/tools/window/container.sh` before the clippy command and before `cargo test -p diffy-desktop --locked`, and run `cargo test --workspace --exclude diffy-desktop --locked` on the host. The container has an old git and runs as root, so three tests of the other crates fail in it.
 - Coverage: `cargo +nightly-2026-11-30 llvm-cov --workspace --locked --branch --no-report`, then the `llvm-cov report` gates in `rust.yml`. The domain crates need 90 percent of lines and 85 percent of branches. The adapters and the desktop app need 75 percent of lines.
-- Only CI runs these: the axe check of the page (`tools/axe_check.py`, in `ui.yml`), and actionlint and gitleaks (in `validate.yml`).
+- Only CI runs these: the axe check of the page (`tools/axe_check.py`, in `ui.yml`), actionlint and gitleaks (in `validate.yml`), and the benchmark against the base branch (in `bench.yml`, for a change of the comparison crates or the Cargo files).
 - Diagnose: a failed window check leaves a screenshot, the accessibility tree and `diffy.log` in `target/window`.
 
 ## Project facts
