@@ -1,0 +1,10 @@
+# The build and run environment of window.sh: the oldest supported Ubuntu, the
+# libraries of the app, and a display that no person sees.
+FROM docker.io/library/ubuntu:22.04
+RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+    build-essential ca-certificates curl git pkg-config \
+    libayatana-appindicator3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev \
+    at-spi2-core dbus-x11 fonts-dejavu-core gir1.2-atspi-2.0 imagemagick openbox python3-gi xdotool xvfb \
+    && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy

@@ -1,0 +1,316 @@
+"""Drive the core jobs of Diffy in its real window. window.sh runs this file in
+its container: it needs Xvfb, openbox, xdotool and AT-SPI.
+
+    python3 check.py <app> <folder for the evidence of a failure>
+
+It uses the accessibility tree, as a screen reader does, and the keyboard. Each
+wait ends after LIMIT seconds, and a failed check does not stop the others.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi  # noqa: E402
+
+LIMIT = 10
+APP, OUT = sys.argv[1], sys.argv[2]
+WORK = tempfile.mkdtemp(prefix="diffy-window-")
+HOME = os.path.join(WORK, "home")
+LOG = os.path.join(HOME, ".local/share/dev.diffy.app/diffy.log")
+failed = []
+
+
+def path(name):
+    return os.path.join(WORK, name)
+
+
+def write(name, text):
+    os.makedirs(os.path.dirname(path(name)), exist_ok=True)
+    with open(path(name), "w") as f:
+        f.write(text)
+
+
+def git(*args):
+    subprocess.run(["git", "-C", path("repo"), *args], check=True, stdout=subprocess.DEVNULL)
+
+
+def fixtures():
+    """A repository with a changed, a new and a deleted file, and two folders."""
+    lines = [f"line {n}\n" for n in range(1, 61)]
+    write("repo/changed.txt", "".join(lines))
+    write("repo/deleted.txt", "gone\n")
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "t")
+    git("config", "user.email", "t@example.com")
+    git("add", ".")
+    git("commit", "-qm", "first")
+    git("commit", "-qm", "second", "--allow-empty")
+    lines[29] = "another line\n"
+    write("repo/changed.txt", "".join(lines))
+    write("repo/new.txt", "new\n")
+    os.remove(path("repo/deleted.txt"))
+    for side, text in (("old", "a\n"), ("new", "b\n")):
+        write(f"{side}/same.txt", "same\n")
+        write(f"{side}/differs.txt", text)
+    write("old/only-old.txt", "x\n")
+
+
+# The accessibility tree.
+
+
+def nodes():
+    """Each node of the window that shows, with its role, its name and its text."""
+
+    def walk(node, depth):
+        if node is None or depth > 60:
+            return
+        try:
+            if node.get_state_set().contains(Atspi.StateType.VISIBLE):
+                yield node, node.get_role_name(), (node.get_name() or "").strip()
+            children = [node.get_child_at_index(i) for i in range(min(node.get_child_count(), 500))]
+        except Exception:  # The page replaced the node during the walk.
+            return
+        for child in children:
+            yield from walk(child, depth + 1)
+
+    desktop = Atspi.get_desktop(0)
+    for i in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(i)
+        if app and "diffy" in (app.get_name() or "").lower():
+            yield from walk(app, 0)
+
+
+def text(node):
+    try:
+        return Atspi.Text.get_text(node, 0, -1) or ""
+    except Exception:
+        return ""
+
+
+def named(name, role=None):
+    """The first node whose name starts with `name`."""
+    for node, its_role, its_name in nodes():
+        if its_name.startswith(name) and role in (None, its_role):
+            return node
+    return None
+
+
+def says(words):
+    """Whether a text of the page, such as a status, has these words."""
+    return any(words in text(node) for node, _, _ in nodes())
+
+
+def wait(check, limit=LIMIT):
+    """The first true answer of `check`, or its last answer at the time limit."""
+    end = time.monotonic() + limit
+    while True:
+        answer = check()
+        if answer or time.monotonic() > end:
+            return answer
+        time.sleep(0.1)
+
+
+def need(name, role=None):
+    node = wait(lambda: named(name, role))
+    if not node:
+        raise AssertionError(f"the window has no {role or 'element'} {name!r}")
+    return node
+
+
+def click(name, role=None):
+    need(name, role).do_action(0)
+
+
+def focus(name, role=None):
+    need(name, role).grab_focus()
+    time.sleep(0.2)
+
+
+def key(*keys):
+    subprocess.run(["xdotool", "key", *keys], check=True)
+    time.sleep(0.2)
+
+
+def type_text(words):
+    subprocess.run(["xdotool", "type", "--delay", "20", words], check=True)
+    time.sleep(0.2)
+
+
+def menu(name, item):
+    """Open a menu of the bar and select an item with the keyboard and the tree."""
+    focus(name)
+    key("space")
+    click(item)
+
+
+# The app.
+
+
+def start(*args):
+    """Start the app and wait for its window. A second start ends by itself."""
+    env = dict(os.environ, HOME=HOME, APPIMAGE_EXTRACT_AND_RUN="1")
+    with open(os.path.join(OUT, "app.log"), "a") as log:
+        process = subprocess.Popen([APP, *args], cwd=WORK, env=env, stdout=log, stderr=log)
+    need("New tab", "push button")
+    # The window needs the focus of the display for the keyboard.
+    windows = subprocess.run(["xdotool", "search", "--name", "^Diffy"], capture_output=True, text=True).stdout.split()
+    subprocess.run(["xdotool", "windowactivate", windows[-1]], stderr=subprocess.DEVNULL)
+    time.sleep(0.5)
+    return process
+
+
+def stop(process):
+    process.terminate()
+    try:
+        process.wait(5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    wait(lambda: not named("New tab"))
+
+
+def check(title):
+    """Run a check now. A failure keeps its evidence and lets the next one run."""
+
+    def run(job):
+        begin = time.monotonic()
+        try:
+            job()
+            print(f"PASS {title} ({time.monotonic() - begin:.1f} s)", flush=True)
+        except Exception as e:
+            failed.append(title)
+            print(f"FAIL {title}: {e or type(e).__name__}", flush=True)
+            name = os.path.join(OUT, f"{len(failed)}-{title.replace(' ', '-')}")
+            subprocess.run(["import", "-window", "root", f"{name}.png"])
+            with open(f"{name}.txt", "w") as f:
+                f.writelines(f"{role} {its!r} {text(node)[:200]!r}\n" for node, role, its in nodes())
+        key("Escape")
+
+    return run
+
+
+def expect(answer, words):
+    if not answer:
+        raise AssertionError(words)
+
+
+def jobs():
+    app = start(path("repo"))
+
+    @check("a repository lists its changed files")
+    def _():
+        for name in ("Modified, changed.txt", "Deleted, deleted.txt", "Added, new.txt"):
+            need(name)
+
+    @check("a changed file opens with both sides")
+    def _():
+        click("Modified, changed.txt")
+        expect(wait(lambda: says("HEAD:changed.txt")), "the status does not name the file")
+        expect(wait(lambda: says("another line")), "the new line does not show")
+
+    @check("the list follows the worktree")
+    def _():
+        write("repo/live.txt", "live\n")
+        need("Added, live.txt")
+
+    @check("a finding and a reviewed file are kept")
+    def _():
+        click("Mark file reviewed")
+        need("Modified, changed.txt, reviewed")
+        focus("Notes")
+        type_text("check this")
+        click("Add finding")
+        need("major correctness")
+
+    @check("a report is saved")
+    def _():
+        click("Export review as Markdown")
+        time.sleep(1.5)  # The dialog of GTK is another window: it has no signal here.
+        key("ctrl+a")
+        type_text(path("report.md"))
+        key("Return")
+        expect(wait(lambda: os.path.exists(path("report.md"))), "there is no report")
+        with open(path("report.md")) as f:
+            expect("check this" in f.read(), "the report does not have the finding")
+
+    @check("a session is saved")
+    def _():
+        menu("Sessions", "Save session")
+        expect(wait(lambda: says("Saved:")), "the status does not say that it is saved")
+
+    @check("two revisions have no live status")
+    def _():
+        need("Pause live")
+        focus("Compare revisions")
+        key("space")
+        key("Tab")
+        type_text("HEAD~1")
+        key("Tab")
+        type_text("HEAD")
+        key("Return")
+        expect(wait(lambda: not named("Pause live")), "the button Pause live still shows")
+        click("Back to the worktree")
+        need("Pause live")
+
+    @check("a second start opens two folders in a tab")
+    def _():
+        start(path("old"), path("new")).wait(LIMIT)
+        need("Modified, differs.txt")
+        need("Deleted, only-old.txt")
+
+    stop(app)
+    app = start()
+
+    @check("a session comes back after a restart")
+    def _():
+        menu("Sessions", "Restore session")
+        need("Modified, changed.txt, reviewed")
+        need("major correctness")
+
+    stop(app)
+
+    @check("the log has no error")
+    def _():
+        with open(LOG) as f:
+            bad = [line.strip() for line in f if " ERROR " in line or " WARN " in line]
+        expect(not bad, "; ".join(bad))
+
+    @check("the repository was not written to")
+    def _():
+        found = subprocess.run(
+            ["git", "-C", path("repo"), "status", "--short"], check=True, capture_output=True, text=True
+        ).stdout.split("\n")
+        expected = [" M changed.txt", " D deleted.txt", "?? live.txt", "?? new.txt", ""]
+        expect(found == expected, f"git status gives {found}")
+
+
+def main():
+    os.makedirs(HOME)
+    os.environ.update(DISPLAY=":9", GTK_MODULES="gail:atk-bridge", LANG="C.UTF-8", LIBGL_ALWAYS_SOFTWARE="1")
+    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    helpers = [subprocess.Popen(["Xvfb", ":9", "-screen", "0", "1400x900x24"], **quiet)]
+    wait(lambda: os.path.exists("/tmp/.X11-unix/X9"))
+    helpers.append(subprocess.Popen(["openbox"], **quiet))
+    helpers.append(subprocess.Popen(["/usr/libexec/at-spi-bus-launcher", "--launch-immediately"], **quiet))
+    time.sleep(1)
+    try:
+        fixtures()
+        jobs()
+    finally:
+        if failed and os.path.exists(LOG):
+            shutil.copy(LOG, OUT)
+        for helper in helpers:
+            helper.terminate()
+        shutil.rmtree(WORK, ignore_errors=True)
+    print(f"{len(failed)} failed", flush=True)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
