@@ -2,9 +2,11 @@
 //!
 //! Each repository opens isolated, so no system, global or environment
 //! configuration applies. The `filter` sections are removed in memory, so no
-//! filter driver command runs. Nothing here writes to the repository.
+//! filter driver command runs. `guard` looks at the files of the repository before
+//! gix opens them. Nothing here writes to the repository.
 
 pub mod folder;
+mod guard;
 pub mod watch;
 
 use gix::bstr::{BStr, BString, ByteSlice};
@@ -155,10 +157,12 @@ pub struct Repo {
 }
 
 impl Repo {
-    /// Discover the repository at or above `path` and open it isolated.
+    /// Discover the repository at or above `path` and open it isolated. `GIT_DIR` and
+    /// the other variables have no effect: the repository is the one of the folder.
     pub fn discover(path: &Path) -> Result<Self, GitError> {
+        guard::before_open(path)?;
         let opts = gix::open::Options::isolated();
-        let mut inner = gix::ThreadSafeRepository::discover_with_environment_overrides_opts(
+        let mut inner = gix::ThreadSafeRepository::discover_opts(
             path,
             gix::discover::upwards::Options::default(),
             move |_, _| opts,
@@ -177,7 +181,22 @@ impl Repo {
             for n in names {
                 config.remove_section("filter", n.as_ref().map(|n| n.as_bstr()));
             }
+            // These two name a file outside the repository, which gix would read.
+            let core: Vec<_> = config
+                .sections_and_ids_by_name("core")
+                .into_iter()
+                .flatten()
+                .map(|(_, id)| id)
+                .collect();
+            for id in core {
+                if let Some(mut section) = config.section_mut_by_id(id) {
+                    for key in ["attributesFile", "excludesFile"] {
+                        while section.remove(key).is_some() {}
+                    }
+                }
+            }
         }
+        guard::own_worktree(path, &inner)?;
         Ok(Self { inner })
     }
 
@@ -402,6 +421,21 @@ impl Repo {
         use gix::status::plumbing::index_as_worktree::EntryStatus;
         use gix::status::{Item, Submodule, UntrackedFiles, index_worktree::iter::Summary};
         use gix::submodule::config::Ignore;
+        if let Some(root) = self.workdir() {
+            guard::worktree(root, &|rel| {
+                let index = self.inner.index_or_empty();
+                let Ok(rel) = gix::path::into_bstr(rel) else {
+                    return false;
+                };
+                let rel = gix::path::to_unix_separators_on_windows(rel);
+                index.is_ok_and(|index| {
+                    let mut folder = rel.to_vec();
+                    folder.push(b'/');
+                    index.entry_by_path(rel.as_ref()).is_some()
+                        || index.prefixed_entries(folder.as_bstr()).is_some()
+                })
+            })?;
+        }
         let ignored = self.ignored_submodules();
         let mut iter = self
             .inner
@@ -596,6 +630,7 @@ impl Repo {
                 "not a path inside the worktree: {rel}"
             )));
         }
+        guard::no_network_link(&root, rel_path)?;
         match root.join(rel_path).canonicalize() {
             Ok(real) if real.starts_with(&root) => Ok(Some(real)),
             Ok(_) => Err(GitError::Other(format!("{rel} leaves the worktree"))),
@@ -651,6 +686,7 @@ impl Repo {
         // This `.git` and nothing else: a search or `GIT_DIR` can lead to the outer
         // repository, and the folder itself can look like a bare one.
         let options = gix::open::Options::isolated().open_path_as_is(true);
+        guard::git_dir_of(&dir.join(".git"))?;
         let inner = gix::open_opts(dir.join(".git"), options).map_err(err)?;
         // The recorded id, also when the repository does not have the commit.
         let head = inner.head().map_err(err)?;

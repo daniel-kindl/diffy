@@ -1,6 +1,14 @@
 # Release notes
 
-These are the notes for v0.2.0 and the releases before it. v0.1.0 is the first stable release. The v0.0.x versions before it were pre-releases, from 2026-12-10. Each release has a Linux AppImage and a Windows installer (see map decision Q11).
+These are the notes for v0.2.1 and the releases before it. v0.1.0 is the first stable release. The v0.0.x versions before it were pre-releases, from 2026-12-10. Each release has a Linux AppImage and a Windows installer (see map decision Q11).
+
+## New in v0.2.1
+
+- Security: Diffy checks a repository before it opens it. In v0.2.0 and before, a crafted repository can stop Diffy or fill its memory, can show files of another folder as its own, and on Windows can make Windows send your credentials to a server. Update to get this fix.
+- A repository that has its files in another folder on purpose, such as a bare repository for dotfiles, no longer opens.
+- On Windows, the first window fits in the screen, the status bar stays in the window, and a path shows without `\\?\` (#609).
+
+An installed v0.1.0 or v0.2.0 updates itself to v0.2.1. The database has no new migration.
 
 ## New in v0.2.0
 
@@ -30,19 +38,19 @@ Diffy is local only (map decisions Q96 and Q98). It has no GitHub or OneDev feat
 
 ## Known limitations
 
-These are known and accepted for v0.2.0 and the releases before it.
+These are known and accepted for v0.2.1 and the releases before it.
 
 - **SmartScreen (Q6).** The Windows packages are not signed with Authenticode. Windows SmartScreen shows a warning when you run them. The owner decided not to apply for or pay for a certificate.
 - **A replaced open still uses the CPU (Q66, Q92).** While a file opens, you can select another file, and Diffy shows it at once. The work of the first open is not stopped partway: a 50 MB file with many changes keeps one CPU core busy for about 30 s on the reference host, and Diffy then drops its result. At most two opens compute at once. If you select a third file while two large files still compute, Diffy shows "Comparing…" until one of them ends.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
 - **A console window on Windows.** When you start Diffy on Windows, a console window opens next to the app window. After an update it can cover the app.
-- **The window on Windows, in v0.2.0 (#609).** On a small screen, the status bar starts behind the task bar. After Maximize, the status bar can be out of the window. The next release has the fix.
+- **The window on Windows, in v0.2.0 (#609).** On a small screen, the status bar starts behind the task bar. After Maximize, the status bar can be out of the window. v0.2.1 has the fix.
 - The manual QA on Windows covered only a part of the app, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
 
 ## Release gate
 
-The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the checks in [Not checked](#not-checked) did not run.
+The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the checks in [Not checked](#not-checked) did not run. For v0.2.1, the Rust tests passed on Linux and on Windows 11, without the timing tests, and the app opened a repository, a submodule and linked worktrees in the real window on Windows. The other manual checks did not run.
 
 ## Checked on Windows
 

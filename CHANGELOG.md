@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
+Security fixes for repositories that somebody else made, and fixes for the window on Windows. Update to this version. The database has no new migration.
+
 ### Changed
 
 - On Windows, the first window opens in the center of the screen and fits in its work area (#609). On Linux, the window system can decide this. Before, the status bar was behind the task bar on a small screen.
@@ -18,6 +22,15 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - On Windows, a path of a repository or of two folders shows as `C:\work`, not as `\\?\C:\work` (#609). This includes the reports.
 - A message about a session goes away when another tab becomes active (#609).
 - **Copy selected findings as Markdown** and **Copy unresolved findings as Markdown** keep each file name in its code span, on its line (#612). A line break or a hidden character in the name shows as `�`. Before, a name with a backtick or a line break could add other Markdown to the copy.
+- `GIT_DIR` and `GIT_WORK_TREE` in the environment no longer change which repository opens. Diffy opens the repository of the folder.
+
+### Security
+
+- Diffy checks the files of a repository before it opens it. It refuses a repository with a pipe or a device in the place of a file that Git reads, or with a settings or rules file of more than 16 MiB, because the read of it could go on without an end or fill the memory.
+- Diffy refuses a repository whose `core.worktree` setting names a folder that does not belong to it. A repository from somebody else could show the files of another folder. A submodule and a linked worktree open as before. A repository that has its files in another folder on purpose, such as a bare repository for dotfiles, no longer opens.
+- The settings `core.attributesFile` and `core.excludesFile` of a repository have no effect, because they name a file outside it.
+- The live review does not follow a link in the repository, so it does not watch folders outside it.
+- On Windows, Diffy refuses a repository on a local drive that leads to a network path, also through a link in the worktree, because Windows would send the credentials of the user to that server.
 
 ## [0.2.0] - 2026-12-27
 
