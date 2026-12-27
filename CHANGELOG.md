@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
+Report export and the comparison of two folders. An installed v0.1.0 updates itself to it on the stable channel (Q72). The database has no new migration.
+
 ### Added
 
 - Compare two folders, with or without Git (#539): `diffy <old-folder> <new-folder>` or **Open folders**. The file list shows each file of both folders as added, deleted, modified, identical, or equal with different bytes, with the counts of each folder. The search and the filters work. `.gitignore` rules apply only when you turn them on. Select a file to open it in the diff view (#540). A binary file shows a notice and no text.
