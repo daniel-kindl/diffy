@@ -327,6 +327,7 @@ fn run_app(launch: cli::Launch) {
             }
             set_session_db(app.handle());
             updates::note_failed_update(app.handle());
+            updates::clean_up(app.handle());
             if let Ok(mut repo) = app.state::<ipc::Repository>().0.lock() {
                 *repo = start.repository.map(|mut r| {
                     attach_db(app.handle(), &mut r);
