@@ -59,6 +59,7 @@ These are known and accepted for v1.0.0.
 - On Windows, the title bar follows the theme of the system, not the theme that you select in Diffy.
 - In a contrast theme, a changed line has no background. The gutter marks and the underline of the changed words show the change.
 - In a window that is only about 240 px high, the panel of **Options** can go past the edge of the window. You can still scroll to each item.
+- When Diffy refuses to save a report, for example in the folder of the repository, the reason can be below the visible part of the side panel. Scroll the panel down to see it.
 - In a white contrast theme on Windows, the strip of the minimap stays white.
 - Nobody has listened to the app with a screen reader. The names, the roles and the focus were checked through the accessibility interfaces of Windows and Linux. In the Linux AppImage, the closed **Options**, **Sessions** and **Profile** buttons have a name but no role.
 - The [README](../README.md#known-limitations) has the limits of the single features.

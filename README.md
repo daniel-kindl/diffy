@@ -61,7 +61,7 @@ git config --global difftool.diffy.cmd 'diffy "$LOCAL" "$REMOTE"'
 git config --global difftool.prompt false
 ```
 
-The committed text is on the left and the text of the worktree is on the right. A new or a deleted file has an empty side. Git waits for the command of each file: with no Diffy window open, it waits until you close the window. With one open, the file opens in a new tab and Git goes on.
+The older text is on the left and the text of the worktree is on the right. `git difftool` alone compares with the staged text, and `git difftool HEAD` compares with the last commit. A new or a deleted file has an empty side. Git waits for the command of each file: with no Diffy window open, it waits until you close the window. With one open, the file opens in a new tab and Git goes on.
 
 ### Tabs
 
