@@ -1884,7 +1884,7 @@ saveSessionButton?.addEventListener("click", () => {
     },
   })
     .then((id) => {
-      saySession(`Saved: ${visibleName(name)}`);
+      saySession(`Saved: ${visibleName(storedName(name))}`);
       refreshSessions(id);
     })
     .catch((e: unknown) => saySession(`The session was not saved: ${String(e)}`));
