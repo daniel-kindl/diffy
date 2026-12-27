@@ -42,7 +42,7 @@ These are known and accepted for v0.2.0 and the releases before it.
 
 ## Release gate
 
-The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the manual checks below did not run.
+The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the checks in [Not checked](#not-checked) did not run.
 
 ## Checked on Windows
 
@@ -60,6 +60,7 @@ These manual checks did not run. They are best effort (map decision Q100), and t
 - The manual QA on the Windows notebook (Q10), other than the checks above.
 - Orca on Fedora and NVDA on Windows (Q37).
 - Windows High Contrast.
+- The features of the editor in WebView2, the engine of the Windows app, in the real window (Q58).
 - Typing with fcitx5 as the KWin virtual keyboard on Fedora (Q57, Q78).
 - The performance measurements on the Windows notebook (Q59, Q79).
 - Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK (`docs/benchmarks.md`).

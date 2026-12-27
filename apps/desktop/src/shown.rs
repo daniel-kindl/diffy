@@ -19,6 +19,21 @@ pub fn serialize<S: Serializer>(text: &str, to: S) -> Result<S::Ok, S::Error> {
     to.serialize_str(&shown(text))
 }
 
+/// The same for a text that can be missing.
+pub fn serialize_some<S: Serializer>(text: &Option<String>, to: S) -> Result<S::Ok, S::Error> {
+    match text {
+        Some(text) => to.serialize_some(&shown(text)),
+        None => to.serialize_none(),
+    }
+}
+
+/// What the page gets has no canonical Windows path. This can fail on Windows only.
+#[cfg(test)]
+pub fn assert_shown(answer: &impl serde::Serialize) {
+    let json = serde_json::to_string(answer).unwrap();
+    assert!(!json.contains(r"\\\\?\\"), "{json}");
+}
+
 fn without_verbatim(text: &str) -> String {
     const PREFIX: &str = r"\\?\";
     let text = text.replace(r"\\?\UNC\", r"\\");

@@ -10,7 +10,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Changed
 
-- The first window opens in the center of the screen and fits in its work area (#609). Before, the status bar was behind the task bar on a small screen.
+- On Windows, the first window opens in the center of the screen and fits in its work area (#609). On Linux, the window system can decide this. Before, the status bar was behind the task bar on a small screen.
 
 ### Fixed
 

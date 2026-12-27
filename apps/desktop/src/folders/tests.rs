@@ -345,6 +345,7 @@ fn a_missing_folder_is_an_error_that_names_it() {
     folder.run(folder.begin(), &|| {});
     let dto = listing_of(&folder, &all()).unwrap();
     assert_eq!(dto.state.kind, "failed");
+    crate::shown::assert_shown(&dto);
     assert!(dto.state.message.unwrap().contains("head"));
 }
 

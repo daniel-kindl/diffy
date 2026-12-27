@@ -49,7 +49,7 @@ impl LiveState {
             status,
             paused: self.paused,
             waiting: self.waiting,
-            error: self.error.clone(),
+            error: self.error.as_deref().map(crate::shown::shown),
         }
     }
 
@@ -514,6 +514,9 @@ mod tests {
     fn the_status_follows_the_changes_the_pause_and_the_errors() {
         let mut s = LiveState::default();
         assert_eq!(s.dto().status, "live");
+        s.on_refreshed(Err(r"\\?\C:\work: gone".into()));
+        crate::shown::assert_shown(&s.dto());
+        s.on_refreshed(Ok(()));
         // A change seen while live: stale until the refresh has run, then live.
         assert!(s.on_change());
         assert_eq!(s.dto().status, "stale");
