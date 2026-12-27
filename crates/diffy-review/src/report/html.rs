@@ -8,8 +8,8 @@
 //! of its theme (spec section 15).
 
 use super::{
-    Compared, Report, ReportFinding, category, lines, mark, severity, sorted_files,
-    sorted_findings, state,
+    Compared, Report, ReportFinding, category, lines, mark, misleads, one_line, severity,
+    sorted_files, sorted_findings, state,
 };
 
 /// The colors of one theme. The tests check the contrast of each text color on
@@ -88,21 +88,23 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// One line of text in `<code>`. A control character becomes U+FFFD, as in the
-/// Markdown report.
+/// One line of text in `<code>`, as in the Markdown report.
 fn code(text: &str) -> String {
-    let line: String = text
-        .chars()
-        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
-        .collect();
-    format!("<code>{}</code>", escape(&line))
+    format!("<code>{}</code>", escape(&one_line(text)))
 }
 
-/// Text of several lines in `<pre>`. Line endings become `\n`.
+/// Text of several lines in `<pre>`. Line endings become `\n`, and a character
+/// that misleads shows as its code, as the editor of the app shows it.
 fn pre(out: &mut String, text: &str) {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     out.push_str("<pre><code>");
-    out.push_str(&escape(&text));
+    for c in escape(&text).chars() {
+        if misleads(c) {
+            out.push_str(&format!("[U+{:04X}]", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
     out.push_str("</code></pre>\n");
 }
 
@@ -268,6 +270,21 @@ mod tests {
             ],
             findings,
         }
+    }
+
+    #[test]
+    fn a_character_that_reorders_the_text_is_visible() {
+        let mut r = report(vec![finding(1, "a\u{202E}b", Some("if \u{2066}x\u{2069}"))]);
+        r.files[0].path = "invoice-\u{202E}txt.exe".into();
+        let html = html(&r);
+        assert!(!html.contains(['\u{202E}', '\u{2066}', '\u{2069}']));
+        assert!(html.contains("<code>invoice-\u{FFFD}txt.exe</code>"));
+        assert!(html.contains("a[U+202E]b"));
+        assert!(html.contains("if [U+2066]x[U+2069]"));
+        let markdown = crate::report::markdown(&r);
+        assert!(markdown.contains("- `invoice-\u{FFFD}txt.exe`: not reviewed"));
+        // The text block of the Markdown report keeps the exact text.
+        assert!(markdown.contains("if \u{2066}x\u{2069}"));
     }
 
     /// The names of the tags in `html`, in order. All text is escaped, so each

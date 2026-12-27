@@ -347,6 +347,19 @@ describe("a comparison of two folders", () => {
     expect(elements.get("f-add")?.disabled).toBe(true);
   });
 
+  it("shows a character that reorders a name, and opens the real file", async () => {
+    const path = "s\u202Erc/invoice-\u202Etxt.exe";
+    const shown = "s[U+202E]rc/invoice-[U+202E]txt.exe";
+    folder = { ...DONE, files: [{ ...DONE.files[1], path }], folders: [], notes: {} };
+    await start(["tabs"]);
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    expect(rows().join("\n")).not.toContain("\u202E");
+    expect(fileRow(path).title).toBe(shown);
+    fileRow(path).click();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("open_folder_file", { path }));
+    await vi.waitFor(() => expect(element("status").textContent).toContain(`/x/new/${shown}`));
+  });
+
   it("shows a notice in place of a binary file, and the text of the next file", async () => {
     await start(["notice", "notice-text", "app"]);
     notice = "This is a binary file.";

@@ -208,14 +208,34 @@ fn longest_backtick_run(s: &str) -> usize {
     longest
 }
 
-/// One line of text as a code span that the text cannot close. A line break or
-/// another control character, which a path can hold, becomes U+FFFD, so the
-/// text cannot start a new block.
+/// A character that has no width or that changes the direction of the text around
+/// it, so a reader sees another text than the one in the file.
+fn misleads(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}'
+            | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+    )
+}
+
+/// A name on one line. A line break, another control character or a character that
+/// misleads, which a path can hold, becomes U+FFFD.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || misleads(c) {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// One line of text as a code span that the text cannot close. It cannot start a
+/// new block (see `one_line`).
 fn code(text: &str) -> String {
-    let text: String = text
-        .chars()
-        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
-        .collect();
+    let text = one_line(text);
     let ticks = "`".repeat(longest_backtick_run(&text) + 1);
     // CommonMark removes one space at each end when both ends have one, so a
     // span that starts or ends with a backtick or a space keeps its text.

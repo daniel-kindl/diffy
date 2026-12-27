@@ -73,6 +73,7 @@ import {
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { setUpMenus } from "./menus";
 import { describeRestore, sessionName, type Restore } from "./sessionText";
+import { visibleName } from "./visibleName";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
 function report(message: string): void {
@@ -123,10 +124,11 @@ async function load(): Promise<Comparison> {
 
 function describe(side: Side | undefined, fallback: string, plain: boolean): string {
   if (!side) return fallback;
-  if (plain) return side.label;
+  const label = visibleName(side.label);
+  if (plain) return label;
   const error =
     side.first_error === null ? "" : ` – invalid bytes from offset ${String(side.first_error)}`;
-  return `${side.label} (${side.encoding})${error}`;
+  return `${label} (${side.encoding})${error}`;
 }
 
 const whitespaceSelect = document.getElementById("whitespace-mode") as HTMLSelectElement | null;
@@ -391,8 +393,8 @@ function renderTabs(reply: TabsReply): void {
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-selected", String(t.active));
       tab.tabIndex = t.active ? 0 : -1;
-      tab.textContent = t.title;
-      tab.title = t.title;
+      tab.textContent = visibleName(t.title);
+      tab.title = visibleName(t.title);
       tab.dataset["tabId"] = String(t.id);
       tab.addEventListener("click", () => switchTab(t.id));
       return tab;
@@ -927,7 +929,7 @@ function renderListing(l: Listing): void {
   // left with a selection that is not in the list.
   if (selectedPath !== undefined && selected) {
     const listed = l.files.some((f) => f.path === selectedPath);
-    selected.textContent = `Selected: ${selectedPath}${listed ? "" : " (not in the list: a filter hides it)"}`;
+    selected.textContent = `Selected: ${visibleName(selectedPath)}${listed ? "" : " (not in the list: a filter hides it)"}`;
   }
   listTree = buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]);
   const focused = focusedEntry();
@@ -961,7 +963,7 @@ function fileText(f: FileEntry, name: string): HTMLElement[] {
   word.className = "sr-only";
   word.textContent = `${status}, `;
   const text = document.createElement("span");
-  text.textContent = name;
+  text.textContent = visibleName(name);
   return [letter, word, text];
 }
 
@@ -978,7 +980,8 @@ function fileButton(f: FileEntry, name: string): HTMLButtonElement {
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
   const note = folderNotes.get(f.path);
-  button.title = note === undefined ? f.path : `${f.path}\n${note}`;
+  const path = visibleName(f.path);
+  button.title = note === undefined ? path : `${path}\n${note}`;
   if (note !== undefined) button.setAttribute("aria-description", note);
   button.setAttribute("aria-current", String(f.path === selectedPath));
   button.disabled = fileRowsOff();
@@ -1002,9 +1005,9 @@ function folderButton(row: FolderRow): HTMLButtonElement {
     empty === undefined
       ? countsText(folderCounts.get(row.path)).replace(/^(?=.)/, ": ")
       : `, ${statusName(empty).toLowerCase()}`;
-  text.textContent = `${row.name}/ (${files}${detail})`;
+  text.textContent = `${visibleName(row.name)}/ (${files}${detail})`;
   // The counts can be longer than the row.
-  if (folders) button.title = `${row.path}/ (${files}${detail})`;
+  if (folders) button.title = `${visibleName(row.path)}/ (${files}${detail})`;
   button.append(mark, text);
   button.addEventListener("click", () => {
     // Open at first: a reviewer should not have to hunt for the changes. A
@@ -1455,7 +1458,8 @@ function say(message: string): void {
 
 function selectFile(path: string | undefined): void {
   selectedPath = path;
-  if (selected) selected.textContent = path === undefined ? "Select a file." : `Selected: ${path}`;
+  if (selected)
+    selected.textContent = path === undefined ? "Select a file." : `Selected: ${visibleName(path)}`;
   for (const row of Array.from(list?.querySelectorAll?.<HTMLElement>("[data-path]") ?? [])) {
     row.setAttribute("aria-current", String(row.dataset["path"] === path));
   }

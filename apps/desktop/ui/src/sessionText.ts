@@ -1,5 +1,7 @@
 // The words of the session controls (C-08). A missing or changed file is said
 // in plain words, never hidden.
+import { visibleName } from "./visibleName";
+
 export interface Restore {
   restored: boolean;
   left: "unchanged" | "changed" | "missing";
@@ -45,13 +47,14 @@ export function describeRestore(r: Restore): string {
   if (r.repository) {
     const note = r.note ? ` ${r.note}.` : "";
     if (!r.restored) return `The session was not restored.${note}`;
-    return `Repository restored: ${r.left_path}.${note}`;
+    return `Repository restored: ${visibleName(r.left_path)}.${note}`;
   }
   const problems: string[] = [];
-  for (const [side, status, path] of [
+  for (const [side, status, source] of [
     ["Base", r.left, r.left_path],
     ["Head", r.right, r.right_path],
   ] as const) {
+    const path = visibleName(source);
     if (status === "missing") problems.push(`${side} file is missing: ${path}`);
     if (status === "changed") problems.push(`${side} file changed since it was saved: ${path}`);
   }
