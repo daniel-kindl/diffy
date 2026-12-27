@@ -114,18 +114,20 @@ struct Inner {
     outcome: Arc<Outcome>,
     /// How long the last refresh read the folders.
     refresh_took: Duration,
-    /// The encodings that a restored session chose for one file (#541), until that
-    /// file is open.
-    encodings: Option<Encodings>,
+    /// The file that a restored session had open (#541), until a file is open.
+    restored: Option<RestoredFile>,
 }
 
-/// The legacy encodings of the two sides of one listed file, by label. An empty
-/// label is the automatic decoding.
+/// The file that a saved session had open. The page opens it when the folders are
+/// compared, also when another tab was active meanwhile.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Encodings {
+pub struct RestoredFile {
     pub path: String,
-    pub base: String,
-    pub head: String,
+    /// The first visible line of the head side, 0 for the top.
+    pub line: u32,
+    /// The labels of the legacy encodings of the base and the head side. An empty
+    /// label is the automatic decoding.
+    pub encodings: [String; 2],
 }
 
 pub struct FolderComparison {
@@ -147,12 +149,12 @@ impl FolderComparison {
         Self::with(base, head, Options::default(), None)
     }
 
-    /// The same with the options and the encodings of a saved session.
+    /// The same with the options and the open file of a saved session.
     pub fn with(
         base: &Path,
         head: &Path,
         options: Options,
-        encodings: Option<Encodings>,
+        restored: Option<RestoredFile>,
     ) -> Result<Arc<Self>, String> {
         let real = |p: &Path| {
             let root = p
@@ -171,7 +173,7 @@ impl FolderComparison {
                 state: State::Listing(0),
                 outcome: Arc::default(),
                 refresh_took: Duration::ZERO,
-                encodings,
+                restored,
             }),
             run: AtomicU64::new(0),
             refreshing: Mutex::default(),
@@ -190,6 +192,12 @@ impl FolderComparison {
 
     pub fn options(&self) -> Options {
         self.lock().options
+    }
+
+    /// The file that a restored session had open, when no file was opened since.
+    #[cfg(test)]
+    pub fn restored(&self) -> Option<RestoredFile> {
+        self.lock().restored.clone()
     }
 
     /// The path that the list has now for the open file `path`.
@@ -232,7 +240,7 @@ impl FolderComparison {
         let at = inner.outcome.find(path).ok_or_else(gone)?;
         let pair = &inner.outcome.pairs[at];
         let unreadable = inner.outcome.files[at].status == Status::Unreadable;
-        let is_saved = |e: &Encodings| {
+        let is_restored = |e: &RestoredFile| {
             e.path == pair.path || pair.renamed_from.as_deref() == Some(e.path.as_str())
         };
         Ok(Listed {
@@ -240,7 +248,9 @@ impl FolderComparison {
             head: inner.head.clone(),
             view: inner.options.view,
             pair: pair.clone(),
-            encodings: inner.encodings.clone().filter(is_saved),
+            encodings: (inner.restored.as_ref())
+                .filter(|r| is_restored(r))
+                .map(|r| r.encodings.clone()),
             unreadable: unreadable
                 .then(|| inner.outcome.notes.get(&pair.path).cloned())
                 .flatten(),
@@ -250,8 +260,8 @@ impl FolderComparison {
     fn swap(&self) {
         let inner = &mut *self.lock();
         std::mem::swap(&mut inner.base, &mut inner.head);
-        if let Some(e) = &mut inner.encodings {
-            std::mem::swap(&mut e.base, &mut e.head);
+        if let Some(file) = &mut inner.restored {
+            file.encodings.reverse();
         }
     }
 
@@ -435,8 +445,8 @@ struct Listed {
     head: PathBuf,
     view: ViewOptions,
     pair: Pair<SideFile>,
-    /// The choice of the restored session for this file.
-    encodings: Option<Encodings>,
+    /// The encodings that the restored session chose for this file.
+    encodings: Option<[String; 2]>,
     /// Why the list says that the file was not compared.
     unreadable: Option<String>,
 }
@@ -907,6 +917,23 @@ fn open_file_in(
     path: &str,
     tab_switched: impl Fn() -> bool,
 ) -> Result<Comparison, String> {
+    let opened = read_and_store(folder, open, opens, mine, path, tab_switched);
+    // From here on the person chooses the file and its encodings. A file that cannot
+    // be opened was said once. An open that a newer one replaced leaves it to that one.
+    if !opened.as_ref().is_err_and(|e| e == SUPERSEDED) {
+        folder.lock().restored = None;
+    }
+    opened
+}
+
+fn read_and_store(
+    folder: &FolderComparison,
+    open: &Open,
+    opens: &FileOpens,
+    mine: u64,
+    path: &str,
+    tab_switched: impl Fn() -> bool,
+) -> Result<Comparison, String> {
     let superseded = || tab_switched() || opens.superseded(mine);
     let Some(_place) = opens.slot(superseded) else {
         return Err(SUPERSEDED.to_owned());
@@ -916,19 +943,15 @@ fn open_file_in(
     let superseded =
         || superseded() || folder.roots() != (listed.base.clone(), listed.head.clone());
     let mut session = session_of(&listed);
-    if let Some(e) = &listed.encodings {
-        session.set_encoding(IpcSide::Left, &e.base)?;
-        session.set_encoding(IpcSide::Right, &e.head)?;
+    if let Some([base, head]) = &listed.encodings {
+        session.set_encoding(IpcSide::Left, base)?;
+        session.set_encoding(IpcSide::Right, head)?;
     }
     if superseded() {
         return Err(SUPERSEDED.to_owned());
     }
     let comparison = session.comparison()?;
     store_unless_superseded(open, session, superseded)?;
-    // From here on the person chooses the encodings, as for each other file.
-    if listed.encodings.is_some() {
-        folder.lock().encodings = None;
-    }
     Ok(comparison)
 }
 
@@ -1063,6 +1086,12 @@ pub struct EmptyFolderDto {
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct RestoredDto {
+    pub path: String,
+    pub line: u32,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct FolderListingDto {
     #[serde(flatten)]
     pub listing: ListingDto,
@@ -1071,6 +1100,8 @@ pub struct FolderListingDto {
     pub notes: HashMap<String, String>,
     pub base: String,
     pub head: String,
+    /// The file to open when the comparison is done, from a restored session.
+    pub restored: Option<RestoredDto>,
     pub state: StateDto,
     /// The count of the paths that could not be read, and the first one.
     pub problems: usize,
@@ -1111,6 +1142,10 @@ fn listing_of(folder: &FolderComparison, input: &ListInput) -> Result<FolderList
         notes: inner.outcome.notes.clone(),
         base: inner.base.display().to_string(),
         head: inner.head.display().to_string(),
+        restored: inner.restored.as_ref().map(|r| RestoredDto {
+            path: r.path.clone(),
+            line: r.line,
+        }),
         state: StateDto {
             kind,
             done,

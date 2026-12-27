@@ -465,23 +465,23 @@ fn an_open_compares_on_a_thread_and_tells_the_page_and_a_closed_tab_stops() {
     assert!(!folder.is_current(mine_too));
 }
 
-/// A restored session chose the encodings of one file (#541). They hold for the first
-/// open of that file, on the side of its folder. After it the person chooses.
+/// A restored session had one file open, with its encodings (#541). The list names it
+/// until a file is open. After that the person chooses.
 #[test]
-fn the_encodings_of_a_restored_session_are_used_for_its_file_once() {
+fn the_file_of_a_restored_session_waits_until_a_file_is_open() {
     let t = Trees::new();
     for name in ["a", "b"] {
         fs::write(t.root("base").join(name), b"caf\xE9\n").unwrap();
         t.write(&format!("head/{name}"), "cafe\n");
     }
     let restored = || {
-        let encodings = Encodings {
+        let file = RestoredFile {
             path: "a".into(),
-            base: "windows-1252".into(),
-            head: String::new(),
+            line: 7,
+            encodings: ["windows-1252".into(), String::new()],
         };
         let (base, head) = (t.root("base"), t.root("head"));
-        let folder = FolderComparison::with(&base, &head, Options::default(), Some(encodings));
+        let folder = FolderComparison::with(&base, &head, Options::default(), Some(file));
         let folder = folder.unwrap();
         folder.run(folder.begin(), &|| {});
         folder
@@ -490,13 +490,26 @@ fn the_encodings_of_a_restored_session_are_used_for_its_file_once() {
     let show = |folder: &FolderComparison, path| {
         open_file_in(folder, &open, &opens, opens.start(), path, || false).unwrap()
     };
+    let waiting = |folder: &FolderComparison| {
+        let file = listing_of(folder, &all()).unwrap().restored;
+        file.map(|f| (f.path, f.line))
+    };
     let folder = restored();
-    assert_ne!(show(&folder, "b").base, "caf\u{e9}\n");
+    assert_eq!(waiting(&folder), Some(("a".to_owned(), 7)));
     assert_eq!(show(&folder, "a").base, "caf\u{e9}\n");
+    assert_eq!(waiting(&folder), None);
     assert_ne!(show(&folder, "a").base, "caf\u{e9}\n");
+    // The person opened another file first, or the file cannot be opened.
+    let folder = restored();
+    show(&folder, "b");
+    assert_eq!(waiting(&folder), None);
+    let folder = restored();
+    assert!(open_file_in(&folder, &open, &opens, opens.start(), "gone", || false).is_err());
+    assert_eq!(waiting(&folder), None);
     // An open that a newer one replaced did not use them.
     let folder = restored();
     assert!(open_file_in(&folder, &open, &opens, opens.start(), "a", || true).is_err());
+    assert_eq!(waiting(&folder), Some(("a".to_owned(), 7)));
     swap_with_open(&folder, &open).unwrap();
     folder.run(folder.begin(), &|| {});
     assert_eq!(show(&folder, "a").head, "caf\u{e9}\n");

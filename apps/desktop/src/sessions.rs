@@ -5,7 +5,7 @@
 //! a missing file is never replaced.
 
 use crate::cli;
-use crate::folders::{Encodings, FolderComparison, Options};
+use crate::folders::{FolderComparison, Options, RestoredFile};
 use crate::intraline::parse_mode;
 use crate::ipc::{Open, Revisions, Session, Side, ViewOptions, parse_status};
 use diffy_comparison::profile::{Intraline, Profile};
@@ -85,8 +85,7 @@ pub struct Restore {
     /// The search text and the status filter of two folders.
     pub search: String,
     pub status: Option<String>,
-    /// The changed file that the review had selected, if it is still changed. For
-    /// two folders, the file to open when they are compared.
+    /// The changed file that the review had selected, if it is still changed.
     pub selected_file: Option<String>,
     /// A thing the person should know, for example a file that is no longer changed.
     pub note: Option<String>,
@@ -418,13 +417,14 @@ fn folders_of(r: &sessions::Restored) -> Result<Option<SavedFolders>, String> {
         context_lines: s.profile.context_lines,
         show_generated: !s.profile.collapse_generated,
         generated_globs: s.profile.generated_globs.clone(),
-        scroll_line: nav.scroll_line,
+        // The open file waits in the comparison, with its line.
+        scroll_line: 0,
         repository: false,
         folders: true,
         search: filters.search,
         status: Some(filters.status).filter(|s| !s.is_empty()),
         revisions: false,
-        selected_file: nav.selected_file.clone(),
+        selected_file: None,
         note: None,
     };
     if !restored {
@@ -441,12 +441,12 @@ fn folders_of(r: &sessions::Restored) -> Result<Option<SavedFolders>, String> {
             ignore_blank_lines: s.profile.ignore_blank_lines,
         },
     };
-    let encodings = nav.selected_file.clone().map(|path| Encodings {
+    let file = nav.selected_file.clone().map(|path| RestoredFile {
         path,
-        base: nav.left_encoding.clone(),
-        head: nav.right_encoding.clone(),
+        line: nav.scroll_line,
+        encodings: [nav.left_encoding.clone(), nav.right_encoding.clone()],
     });
-    let folder = FolderComparison::with(Path::new(base), Path::new(head), options, encodings)?;
+    let folder = FolderComparison::with(Path::new(base), Path::new(head), options, file)?;
     // The saved paths had no link in them. One that came since then leads elsewhere.
     let (now_base, now_head) = folder.roots();
     if (now_base.as_path(), now_head.as_path()) != (Path::new(base), Path::new(head)) {
@@ -646,21 +646,23 @@ fn restore_in_tab<R: tauri::Runtime>(
     let open = app.state::<Open>();
     let repository = app.state::<crate::ipc::Repository>();
     let tabs = app.state::<crate::tabs::Tabs>();
-    // The tab that the person restores in. The read below can take a while.
-    let (tab, _) = tabs.shape()?;
+    // The read below can take a while, and another input can come meanwhile.
+    let superseded = crate::live::superseded_check(app);
     let saved = load(db, id)?;
     if let Some(SavedFolders { restore, folder }) = folders_of(&saved)? {
         if let Some(folder) = folder {
-            // The jobs of what the tab shows now must not write after this.
-            crate::live::invalidate(app);
+            let superseded = || {
+                let newer = superseded();
+                if !newer {
+                    // The jobs of what the tab shows now must not write after this.
+                    crate::live::invalidate(app);
+                }
+                newer
+            };
+            tabs.replace_with_folder(&repository.0, &open, superseded, folder.clone())?;
             app.state::<crate::revisions::RenameJob>().cancel();
-            let replaced = tabs.replace_with_folder(&repository.0, &open, tab, folder.clone());
-            if replaced.is_ok() {
-                crate::folders::start(app, folder);
-            }
-            // Also when nothing was replaced: the watcher of the tab ended above.
+            crate::folders::start(app, folder);
             crate::live::watch_active(app);
-            replaced?;
         }
         return Ok(restore);
     }
@@ -1456,8 +1458,7 @@ mod tests {
             );
             assert_eq!(r.search, "a.");
             assert_eq!(r.status.as_deref(), Some("modified"));
-            assert_eq!(r.selected_file.as_deref(), Some("a.txt"));
-            assert_eq!((r.scroll_line, r.note), (7, None));
+            assert_eq!(r.note, None);
 
             // The folders took the place of the repository, in the same tab.
             assert_eq!(tabs.shape().unwrap(), (active, 2));
@@ -1466,24 +1467,34 @@ mod tests {
             let shown = tabs.active_folder().unwrap();
             assert_eq!(shown.roots(), roots);
             assert_eq!(shown.options(), folder.options());
+            let file = RestoredFile {
+                path: "a.txt".into(),
+                line: 7,
+                encodings: ["windows-1252".into(), String::new()],
+            };
+            assert_eq!(shown.restored(), Some(file));
             assert!(crate::live::live_status(app.state()).is_some(), "watched");
             // The tab in the background kept its folders.
             tabs.select(&repository.0, &open, background).unwrap();
             assert!(Arc::ptr_eq(&tabs.active_folder().unwrap(), &other));
         }
 
-        /// An input that a second `diffy` sends gets a tab while the session is read.
+        /// An input that a second `diffy` sends while the session is read stays, also
+        /// when it filled the empty tab that the person restores in.
         #[test]
-        fn a_restore_does_not_take_a_tab_that_came_meanwhile() {
+        fn a_restore_does_not_replace_what_came_meanwhile() {
             let (d, _) = trees();
-            let (tabs, repository, open) = (Tabs::default(), Mutex::new(None), Open::default());
-            let (tab, _) = tabs.shape().unwrap();
+            let app = mock_app();
+            let (repository, open) = (app.state::<Repository>(), app.state::<Open>());
+            let tabs = app.state::<Tabs>();
+            let superseded = crate::live::superseded_check(app.handle());
             let newer = FolderComparison::new(d.path(), &d.path().join("old")).unwrap();
-            tabs.new_tab(&repository, &open).unwrap();
-            tabs.open_folder_in_tab(&repository, &open, newer.clone())
-                .unwrap();
-            let restored = tabs.replace_with_folder(&repository, &open, tab, compare(&d));
-            assert!(restored.unwrap_err().contains("another tab"));
+            // As `open_start` does it.
+            crate::live::invalidate(app.handle());
+            crate::folders::open(app.handle(), newer.clone()).unwrap();
+            assert_eq!(tabs.shape().unwrap().1, 1);
+            let replaced = tabs.replace_with_folder(&repository.0, &open, superseded, compare(&d));
+            assert!(replaced.unwrap_err().contains("meanwhile"));
             assert!(Arc::ptr_eq(&tabs.active_folder().unwrap(), &newer));
         }
 
@@ -1497,8 +1508,9 @@ mod tests {
             let app = mock_app();
             let r = restore_in_tab(app.handle(), &db, id).unwrap();
             assert!(r.left_path.ends_with("new") && r.right_path.ends_with("old"));
-            assert_eq!((r.selected_file, r.status), (None, None));
+            assert_eq!(r.status, None);
             let shown = app.state::<Tabs>().active_folder().unwrap();
+            assert_eq!(shown.restored(), None);
             assert_eq!(shown.options(), Options::default());
         }
 

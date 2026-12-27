@@ -26,8 +26,7 @@ export interface Restore {
   status: string | null;
   /** The restored repository shows two revisions, not the worktree. */
   revisions: boolean;
-  /** The changed file that the review had selected, if it is still changed. For two
-   * folders, the file to open when they are compared. */
+  /** The changed file that the review had selected, if it is still changed. */
   selected_file: string | null;
   /** A thing to tell the person, for example a file that is no longer changed. */
   note: string | null;

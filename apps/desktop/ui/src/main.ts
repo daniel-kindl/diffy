@@ -160,9 +160,10 @@ let pendingScroll: number | undefined;
 let pendingScrollLine = 0;
 // The file that a restored repository session had selected, set after the restore.
 let restoredSelection: string | null = null;
-// The file and the line that a restored session of two folders had open. The file
-// opens when the folders are compared.
-let restoredFile: { path: string; line: number } | null = null;
+// The list has the file of a restored session, but another change was running.
+let restoredFileWaits = false;
+// The files that the list shows, when there is a list.
+let listedPaths: ReadonlySet<string> | undefined;
 let last: Comparison | undefined;
 let unifiedMode = false;
 let collapseMode = true;
@@ -665,8 +666,6 @@ function openFile(path: string): void {
   if (fileRowsOff()) return;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
-  // The choice of the person counts, not the file of the restored session.
-  restoredFile = null;
   // The line of a restored file is not one of this file.
   pendingScrollLine = 0;
   const token = ++fileOpenTokens;
@@ -738,7 +737,10 @@ function endComparisonChange(): void {
     liveRefreshAfterChange = false;
     refreshComparison();
     refreshListing();
+  } else if (restoredFileWaits) {
+    refreshListing(false);
   }
+  restoredFileWaits = false;
   updateComparisonControls();
 }
 
@@ -926,13 +928,18 @@ function openFileAgain(info: FolderInfo): void {
   if (info.state.kind === "done" && selectedPath !== undefined) openFile(selectedPath);
 }
 
-/** Open the file of a restored session, once the list has it. */
+/** Open the file of a restored session, once the folders are compared. Rust keeps it
+ * with the tab until a file is open. */
 function openRestoredFile(info: FolderInfo): void {
-  if (!restoredFile || info.state.kind !== "done" || fileRowsOff()) return;
-  const { path, line } = restoredFile;
-  openFile(path);
+  if (!info.restored || info.state.kind !== "done") return;
+  if (fileOpen !== 0 || selectedPath !== undefined) return;
+  if (comparisonChangePending) {
+    restoredFileWaits = true;
+    return;
+  }
+  openFile(info.restored.path);
   // The open cleared the line of the comparison before.
-  pendingScrollLine = line;
+  pendingScrollLine = info.restored.line;
 }
 
 function renderListing(l: Listing): void {
@@ -943,10 +950,8 @@ function renderListing(l: Listing): void {
   }
   // A filter can hide the file that is selected. Say so, so the person is not
   // left with a selection that is not in the list.
-  if (selectedPath !== undefined && selected) {
-    const listed = l.files.some((f) => f.path === selectedPath);
-    selected.textContent = `Selected: ${visibleName(selectedPath)}${listed ? "" : " (not in the list: a filter hides it)"}`;
-  }
+  listedPaths = new Set(l.files.map((f) => f.path));
+  if (selectedPath !== undefined && selected) selected.textContent = selectedText(selectedPath);
   listTree = buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]);
   const focused = focusedEntry();
   listRows = treeRows(listTree, closedFolders);
@@ -1377,7 +1382,7 @@ themeButton?.addEventListener("click", () => {
 function inputChanged(): void {
   fileOpenPath = "";
   openAgain = false;
-  restoredFile = null;
+  listedPaths = undefined;
   selectFile(undefined);
   refreshComparison();
   refreshListing();
@@ -1476,10 +1481,14 @@ function say(message: string): void {
   if (reviewStatus) reviewStatus.textContent = message;
 }
 
+function selectedText(path: string): string {
+  const hidden = listedPaths !== undefined && !listedPaths.has(path);
+  return `Selected: ${visibleName(path)}${hidden ? " (not in the list: a filter hides it)" : ""}`;
+}
+
 function selectFile(path: string | undefined): void {
   selectedPath = path;
-  if (selected)
-    selected.textContent = path === undefined ? "Select a file." : `Selected: ${visibleName(path)}`;
+  if (selected) selected.textContent = path === undefined ? "Select a file." : selectedText(path);
   for (const row of Array.from(list?.querySelectorAll?.<HTMLElement>("[data-path]") ?? [])) {
     row.setAttribute("aria-current", String(row.dataset["path"] === path));
   }
@@ -1926,8 +1935,7 @@ restoreSessionButton?.addEventListener("click", () => {
       setCollapseMode(r.collapse, false);
       setContextLines(r.context_lines, false);
       setGeneratedSettings(r.show_generated, r.generated_globs);
-      // The line of two folders waits for their file.
-      pendingScrollLine = r.folders ? 0 : r.scroll_line;
+      pendingScrollLine = r.scroll_line;
       if (r.repository) {
         // A restored repository replaces the review. The selected file is set
         // after the change is complete, because a refresh that waited for the
@@ -1945,9 +1953,6 @@ restoreSessionButton?.addEventListener("click", () => {
         if (statusFilter) statusFilter.value = parseStatus(r.status ?? "") ?? "";
         stopRenameSearch();
         inputChanged();
-        if (r.selected_file !== null) {
-          restoredFile = { path: r.selected_file, line: r.scroll_line };
-        }
       } else {
         refreshComparison();
         // The files replace two folders, as pasted text does.

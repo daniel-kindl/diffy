@@ -365,20 +365,21 @@ impl Tabs {
         }
     }
 
-    /// Show two folders in the tab `id`, in the place of what it shows now, as a
-    /// restored session does. Nothing changes when another tab is active by now: an
-    /// input that came meanwhile has its own tab, which the folders must not take.
+    /// Show two folders in the active tab, in the place of what it shows now, as a
+    /// restored session does. Nothing changes when `superseded` is true: an input
+    /// that came meanwhile stays. It runs under the lock of the tabs, so the next
+    /// input waits.
     pub fn replace_with_folder(
         &self,
         repository: &RepositoryState,
         open: &Open,
-        id: u64,
+        superseded: impl FnOnce() -> bool,
         folder: Arc<FolderComparison>,
     ) -> Result<(), String> {
         let mut list = self.lock()?;
         list.ensure();
-        if list.active != id {
-            return Err("another tab was opened meanwhile".to_owned());
+        if superseded() {
+            return Err("something else was opened meanwhile".to_owned());
         }
         take_active(repository, open)?;
         if let Some(tab) = list.active_tab() {

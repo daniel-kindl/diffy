@@ -116,6 +116,7 @@ const DONE = {
   notes: { "src/c.rs": "The bytes differ." },
   base: "/x/old",
   head: "/x/new",
+  restored: null as { path: string; line: number } | null,
   state: { kind: "done", done: 5, total: 5, message: null },
   problems: 0,
   first_problem: null,
@@ -124,6 +125,9 @@ const DONE = {
   ignore_cr: false,
   ignore_blank_lines: false,
 };
+
+/** The compared folders, with the file that the restored session had open. */
+const RESTORED = { ...DONE, restored: { path: "src/c.rs", line: 12 } };
 
 let folder: unknown = DONE;
 let repository: unknown = null;
@@ -161,6 +165,8 @@ async function start(more: readonly string[] = []) {
   invoke.mockImplementation(async (command: string, args?: { path?: string }) => {
     switch (command) {
       case "open_folder_file": {
+        // Rust forgets the file of a restored session once a file is open.
+        if (folder === RESTORED) folder = DONE;
         const side = (root: string) => ({
           label: `${root}/${args?.path ?? ""}`,
           encoding: "UTF-8",
@@ -256,7 +262,7 @@ async function restoreFolders() {
   sessions = [{ id: 7, name: "s" }];
   folder = null;
   repository = { files: [], total: 0, hidden: 0, generated: 0 };
-  await start(["sessions", "restore-session", "session-status", "search"]);
+  await start(["sessions", "restore-session", "session-status", "search", "swap", "selected"]);
   const scrollToLine = vi.fn();
   const { showComparison } = await import("./editor");
   const view = { scrollToLine, dispose: vi.fn(), setIntraline: vi.fn(), scrollTop: () => 0 };
@@ -275,7 +281,11 @@ async function restoreFolders() {
   invoke.mockImplementation((command: string, args?: unknown) => {
     if (command !== "restore_session") return answer(command, args);
     repository = null;
-    folder = { ...DONE, files: [], state: { kind: "listing", done: 0, total: 0, message: null } };
+    folder = {
+      ...RESTORED,
+      files: [],
+      state: { kind: "listing", done: 0, total: 0, message: null },
+    };
     return Promise.resolve({
       restored: true,
       left: "unchanged",
@@ -288,13 +298,13 @@ async function restoreFolders() {
       context_lines: 3,
       show_generated: false,
       generated_globs: [],
-      scroll_line: 12,
+      scroll_line: 0,
       repository: false,
       folders: true,
       search: "src/",
       status: "equivalent",
       revisions: false,
-      selected_file: "src/c.rs",
+      selected_file: null,
       note: null,
     });
   });
@@ -459,7 +469,7 @@ describe("a comparison of two folders", () => {
     await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
     expect(invoke).not.toHaveBeenCalledWith("open_folder_file", expect.anything());
     // The comparison ends: the file opens once.
-    folder = DONE;
+    folder = RESTORED;
     listeners.get("diffy-folder-changed")?.();
     await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
     invoke.mockClear();
@@ -478,7 +488,7 @@ describe("a comparison of two folders", () => {
     invoke.mockImplementation((command: string, args?: { path?: string }) =>
       args?.path === "src/c.rs" ? new Promise(() => undefined) : answer(command, args),
     );
-    folder = DONE;
+    folder = RESTORED;
     listeners.get("diffy-folder-changed")?.();
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("open_folder_file", { path: "src/c.rs" }),
@@ -486,6 +496,57 @@ describe("a comparison of two folders", () => {
     fileRow("src/b.rs").click();
     await vi.waitFor(() => expect(current()).toEqual(["src/b.rs"]));
     expect(scrollToLine).not.toHaveBeenCalled();
+  });
+
+  it("opens the restored file after the change that was running", async () => {
+    const scrollToLine = await restoreFolders();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    // The comparison ends while a swap runs.
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    let endSwap = (): void => undefined;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === "swap_sides"
+        ? new Promise((done) => {
+            endSwap = () => {
+              done(null);
+            };
+          })
+        : answer(command, args),
+    );
+    elements.get("swap")?.click();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("swap_sides"));
+    folder = RESTORED;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(rows().join()).toContain("c.rs"));
+    expect(invoke).not.toHaveBeenCalledWith("open_folder_file", expect.anything());
+    endSwap();
+    await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
+    expect(scrollToLine.mock.calls).toEqual([[12]]);
+  });
+
+  it("opens the restored file when its tab is active again", async () => {
+    const scrollToLine = await restoreFolders();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    // Another tab, while the folders are compared.
+    folder = null;
+    listeners.get("diffy-changed")?.();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(true));
+    folder = RESTORED;
+    listeners.get("diffy-changed")?.();
+    await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
+    expect(scrollToLine.mock.calls).toEqual([[12]]);
+  });
+
+  it("says that a filter hides the restored file", async () => {
+    await restoreFolders();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    folder = { ...RESTORED, files: DONE.files.slice(0, 2) };
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() =>
+      expect(elements.get("selected")?.textContent).toBe(
+        "Selected: src/c.rs (not in the list: a filter hides it)",
+      ),
+    );
   });
 
   it("shows a notice in place of a binary file, and the text of the next file", async () => {

@@ -11,6 +11,7 @@ import {
 const info = (change: Partial<FolderInfo>): FolderInfo => ({
   base: "/old",
   head: "/new",
+  restored: null,
   folders: [],
   notes: {},
   state: { kind: "done", done: 0, total: 0, message: null },
