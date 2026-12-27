@@ -72,7 +72,7 @@ import {
 } from "./settings";
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { setUpMenus } from "./menus";
-import { describeRestore, sessionName, type Restore } from "./sessionText";
+import { describeRestore, sessionName, storedName, type Restore } from "./sessionText";
 import { visibleName } from "./visibleName";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
@@ -1774,7 +1774,7 @@ renameForm?.addEventListener("submit", (event) => {
   if (renameSave) renameSave.disabled = true;
   invoke("rename_session", { id, name: renameName.value })
     .then(() => {
-      const name = renameName.value.trim();
+      const name = storedName(renameName.value);
       renameDialog?.close();
       saySession(`Renamed: ${visibleName(name)}`);
       return refreshSessions(id);

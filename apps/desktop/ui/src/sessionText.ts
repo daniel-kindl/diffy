@@ -43,6 +43,11 @@ export function sessionName(left: string, right: string, now: Date): string {
   return `${short(baseName(left))} ↔ ${short(baseName(right))} (${when})`;
 }
 
+/** The name as Rust stores it. `trim()` of the page also removes U+FEFF; Rust keeps it. */
+export function storedName(name: string): string {
+  return name.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+}
+
 export function describeRestore(r: Restore): string {
   if (r.repository) {
     const note = r.note ? ` ${visibleName(r.note)}.` : "";
