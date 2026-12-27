@@ -44,7 +44,7 @@ These are known and accepted for v0.2.1 and the releases before it.
 - **A replaced open still uses the CPU (Q66, Q92).** While a file opens, you can select another file, and Diffy shows it at once. The work of the first open is not stopped partway: a 50 MB file with many changes keeps one CPU core busy for about 30 s on the reference host, and Diffy then drops its result. At most two opens compute at once. If you select a third file while two large files still compute, Diffy shows "Comparing…" until one of them ends.
 - **A failed update install on Windows (Q77).** If you select Abort at the installer error dialog, start the app by hand. At the next start, Diffy says that the update did not install and offers a retry.
 - The Linux AppImage and the Windows installer have no OS code signature (Q6, Q11). Both update themselves from v0.0.2 (Q36): install v0.0.1 by hand.
-- **A console window on Windows.** When you start Diffy on Windows, a console window opens next to the app window. After an update it can cover the app.
+- **A console window on Windows, in v0.2.1 and before (#624).** A console window opens next to the app window. After an update it can cover the app. A later version opens none on Windows 11 24H2 and later. An older Windows 11 still shows it.
 - **The window on Windows, in v0.2.0 (#609).** On a small screen, the status bar starts behind the task bar. After Maximize, the status bar can be out of the window. v0.2.1 has the fix.
 - The manual QA on Windows covered only a part of the app, and nobody has checked the app with a screen reader in the real window. See [the README](../README.md#known-limitations) for the full list.
 

@@ -10,6 +10,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Fixed
 
+- Diffy opens no console window on Windows 11 24H2 and later (#624). In a terminal, the usage and the errors still show. An older Windows 11 still opens the console window. The log now records the place in the code when Diffy crashes.
 - A file that differs from Git only in the line endings that `core.autocrlf` makes is no longer listed as modified (#614). Diffy now takes this one setting from the Git settings of the computer and the user. Git for Windows turns it on for the computer.
 - On Windows, `git difftool` opens a new or a deleted file against an empty side (#620). Before, it opened nothing. A saved session with such a side opens again, also on Linux.
 - The message about an update that did not install ends its first sentence before "Nothing was changed." (#621).
