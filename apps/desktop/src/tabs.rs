@@ -365,6 +365,24 @@ impl Tabs {
         }
     }
 
+    /// Show two folders in the active tab, in the place of what it shows now, as a
+    /// restored session does.
+    pub fn replace_with_folder(
+        &self,
+        repository: &RepositoryState,
+        open: &Open,
+        folder: Arc<FolderComparison>,
+    ) -> Result<(), String> {
+        let mut list = self.lock()?;
+        list.ensure();
+        take_active(repository, open)?;
+        if let Some(tab) = list.active_tab() {
+            tab.close_folder();
+            tab.folder = Some(folder);
+        }
+        Ok(())
+    }
+
     fn open_input(
         &self,
         repository: &RepositoryState,

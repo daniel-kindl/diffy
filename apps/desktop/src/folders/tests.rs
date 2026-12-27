@@ -465,6 +465,34 @@ fn an_open_compares_on_a_thread_and_tells_the_page_and_a_closed_tab_stops() {
     assert!(!folder.is_current(mine_too));
 }
 
+/// A restored session chose the encodings of one file (#541). They hold for that
+/// file, on the side of its folder, each time that it opens.
+#[test]
+fn the_encodings_of_a_restored_session_are_used_for_its_file_only() {
+    let t = Trees::new();
+    for name in ["a", "b"] {
+        fs::write(t.root("base").join(name), b"caf\xE9\n").unwrap();
+        t.write(&format!("head/{name}"), "cafe\n");
+    }
+    let encodings = Encodings {
+        path: "a".into(),
+        base: "windows-1252".into(),
+        head: String::new(),
+    };
+    let (base, head) = (t.root("base"), t.root("head"));
+    let folder = FolderComparison::with(&base, &head, Options::default(), Some(encodings)).unwrap();
+    folder.run(folder.begin(), &|| {});
+    let (open, opens) = (Open::default(), FileOpens::default());
+    let show = |path| open_file_in(&folder, &open, &opens, opens.start(), path, || false).unwrap();
+    for _ in 0..2 {
+        assert_eq!(show("a").base, "caf\u{e9}\n");
+        assert_ne!(show("b").base, "caf\u{e9}\n");
+    }
+    swap_with_open(&folder, &open).unwrap();
+    folder.run(folder.begin(), &|| {});
+    assert_eq!(show("a").head, "caf\u{e9}\n");
+}
+
 /// Pasted text can end after another tab became the active one. It then closes the
 /// folders that it replaced, and not those of the new tab.
 #[test]

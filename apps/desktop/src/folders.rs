@@ -8,8 +8,8 @@
 
 use crate::ipc::{
     Comparison, FileOpens, ListInput, ListingDto, MAX_SIDE_BYTES, Open, Repository, SUPERSEDED,
-    Session, ViewOptions, equal_in_view, list_files, parse_status, store_unless_superseded,
-    whitespace_label,
+    Session, Side as IpcSide, ViewOptions, equal_in_view, list_files, parse_status,
+    store_unless_superseded, whitespace_label,
 };
 use crate::tabs::Tabs;
 use diffy_comparison::text::decode;
@@ -106,6 +106,17 @@ struct Inner {
     outcome: Arc<Outcome>,
     /// How long the last refresh read the folders.
     refresh_took: Duration,
+    /// The encodings that a restored session chose for one file (#541).
+    encodings: Option<Encodings>,
+}
+
+/// The legacy encodings of the two sides of one listed file, by label. An empty
+/// label is the automatic decoding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Encodings {
+    pub path: String,
+    pub base: String,
+    pub head: String,
 }
 
 pub struct FolderComparison {
@@ -124,6 +135,16 @@ impl FolderComparison {
     /// A comparison that has not started. The folders are resolved here, so a
     /// link that moves later does not change what is compared.
     pub fn new(base: &Path, head: &Path) -> Result<Arc<Self>, String> {
+        Self::with(base, head, Options::default(), None)
+    }
+
+    /// The same with the options and the encodings of a saved session.
+    pub fn with(
+        base: &Path,
+        head: &Path,
+        options: Options,
+        encodings: Option<Encodings>,
+    ) -> Result<Arc<Self>, String> {
         let real = |p: &Path| {
             let root = p
                 .canonicalize()
@@ -137,10 +158,11 @@ impl FolderComparison {
             inner: Mutex::new(Inner {
                 base: real(base)?,
                 head: real(head)?,
-                options: Options::default(),
+                options,
                 state: State::Listing(0),
                 outcome: Arc::default(),
                 refresh_took: Duration::ZERO,
+                encodings,
             }),
             run: AtomicU64::new(0),
             refreshing: Mutex::default(),
@@ -155,6 +177,10 @@ impl FolderComparison {
     pub fn roots(&self) -> (PathBuf, PathBuf) {
         let inner = self.lock();
         (inner.base.clone(), inner.head.clone())
+    }
+
+    pub fn options(&self) -> Options {
+        self.lock().options
     }
 
     /// How long the last refresh read the folders, without its wait for a run of
@@ -194,6 +220,7 @@ impl FolderComparison {
             head: inner.head.clone(),
             view: inner.options.view,
             pair: pair.clone(),
+            encodings: inner.encodings.clone().filter(|e| e.path == path),
             unreadable: unreadable
                 .then(|| inner.outcome.notes.get(path).cloned())
                 .flatten(),
@@ -203,6 +230,9 @@ impl FolderComparison {
     fn swap(&self) {
         let inner = &mut *self.lock();
         std::mem::swap(&mut inner.base, &mut inner.head);
+        if let Some(e) = &mut inner.encodings {
+            std::mem::swap(&mut e.base, &mut e.head);
+        }
     }
 
     /// Begin a run: the old result goes away at once, because it may be wrong
@@ -385,6 +415,8 @@ struct Listed {
     head: PathBuf,
     view: ViewOptions,
     pair: Pair<SideFile>,
+    /// The choice of the restored session for this file.
+    encodings: Option<Encodings>,
     /// Why the list says that the file was not compared.
     unreadable: Option<String>,
 }
@@ -863,7 +895,11 @@ fn open_file_in(
     // The read can take a while, and the sides can be swapped meanwhile.
     let superseded =
         || superseded() || folder.roots() != (listed.base.clone(), listed.head.clone());
-    let session = session_of(&listed);
+    let mut session = session_of(&listed);
+    if let Some(e) = &listed.encodings {
+        session.set_encoding(IpcSide::Left, &e.base)?;
+        session.set_encoding(IpcSide::Right, &e.head)?;
+    }
     if superseded() {
         return Err(SUPERSEDED.to_owned());
     }

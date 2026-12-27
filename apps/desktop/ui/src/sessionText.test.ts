@@ -15,6 +15,9 @@ const ok: Restore = {
   generated_globs: [],
   scroll_line: 0,
   repository: false,
+  folders: false,
+  search: "",
+  status: null,
   revisions: false,
   selected_file: null,
   note: null,
@@ -58,6 +61,17 @@ describe("session text", () => {
   it("names the session of a changed file of a repository", () => {
     expect(sessionName("HEAD:src/lib.rs", "src/lib.rs", new Date(2026, 0, 5, 9, 7))).toBe(
       "lib.rs in a repository (2026-01-05 09:07)",
+    );
+  });
+
+  it("says what a restore of two folders did", () => {
+    const folders = { ...ok, folders: true, left_path: "/x/old", right_path: "/x/new" };
+    expect(describeRestore(folders)).toBe("Folders restored: /x/old ↔ /x/new.");
+    expect(describeRestore({ ...folders, note: "A saved folder is now a link" })).toBe(
+      "Folders restored: /x/old ↔ /x/new. A saved folder is now a link.",
+    );
+    expect(describeRestore({ ...folders, restored: false, right: "missing" })).toBe(
+      "The session was not restored. Head folder is missing: /x/new.",
     );
   });
 

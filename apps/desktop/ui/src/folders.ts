@@ -6,6 +6,9 @@ export interface FolderFile {
 }
 
 export interface FolderInfo {
+  /** The paths of the two folders. */
+  base: string;
+  head: string;
   /** The folders that hold nothing on either side. */
   folders: FolderFile[];
   /** What a file says besides its status, by path. */

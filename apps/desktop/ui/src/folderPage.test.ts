@@ -25,7 +25,6 @@ class FixtureElement extends EventTarget {
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
   children: FixtureElement[] = [];
-  options: FixtureElement[] = [];
   style: Record<string, string> = {};
   scrollTop = 0;
   clientHeight = 0;
@@ -33,6 +32,9 @@ class FixtureElement extends EventTarget {
     super();
     this.textContent = text;
     this.value = value;
+  }
+  get options(): FixtureElement[] {
+    return this.children;
   }
   get firstElementChild(): FixtureElement | null {
     return this.children[0] ?? null;
@@ -136,6 +138,7 @@ async function start(more: readonly string[] = []) {
   element("folder-tools").hidden = true;
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
+    clearTimeout: vi.fn(),
     localStorage: { getItem: () => null },
     matchMedia: () => ({ matches: false, addEventListener: vi.fn() }),
   });
@@ -373,6 +376,93 @@ describe("a comparison of two folders", () => {
     expect(option?.dataset["name"]).toBe("a\u202Etxt.exe");
   });
 
+  it("saves the folders with the filters", async () => {
+    await start(["save-session", "session-status", "search"]);
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    const field = elements.get("search");
+    if (field) field.value = "src/";
+    element("status-filter").value = "equivalent";
+    // No file is open, and the folders are saved all the same.
+    elements.get("save-session")?.click();
+    const saved = invoke.mock.calls.find(([command]) => command === "save_session");
+    expect(saved?.[1]).toEqual({
+      input: expect.objectContaining({
+        name: expect.stringMatching(/^old ↔ new \(/) as unknown,
+        search: "src/",
+        status: "equivalent",
+        scroll_line: 0,
+      }) as unknown,
+    });
+  });
+
+  it("restores the filters, and the open file when the folders are compared", async () => {
+    sessions = [{ id: 7, name: "s" }];
+    folder = null;
+    repository = { files: [], total: 0, hidden: 0, generated: 0 };
+    await start(["sessions", "restore-session", "session-status", "search"]);
+    const scrollToLine = vi.fn();
+    const { showComparison } = await import("./editor");
+    const view = { scrollToLine, dispose: vi.fn(), setIntraline: vi.fn(), scrollTop: () => 0 };
+    vi.mocked(showComparison).mockReturnValue({
+      ...view,
+      state: () => ({ expanded: [], cursor: null }),
+    } as unknown as ReturnType<typeof showComparison>);
+    vi.stubGlobal("requestAnimationFrame", (draw: () => void) => draw());
+    await vi.waitFor(() => expect(elements.get("sessions")?.options[0]?.textContent).toBe("s"));
+    // The first comparison is there, so the button is on.
+    await vi.waitFor(() => expect(element("status").textContent).not.toBe(""));
+    await vi.waitFor(() => expect(elements.get("restore-session")?.disabled).toBe(false));
+    const select = elements.get("sessions");
+    if (select) select.value = "7";
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    invoke.mockImplementation((command: string, args?: unknown) => {
+      if (command !== "restore_session") return answer(command, args);
+      repository = null;
+      folder = { ...DONE, files: [], state: { kind: "listing", done: 0, total: 0, message: null } };
+      return Promise.resolve({
+        restored: true,
+        left: "unchanged",
+        right: "unchanged",
+        left_path: "/x/old",
+        right_path: "/x/new",
+        view: "side",
+        intraline: "word",
+        collapse: true,
+        context_lines: 3,
+        show_generated: false,
+        generated_globs: [],
+        scroll_line: 12,
+        repository: false,
+        folders: true,
+        search: "src/",
+        status: "equivalent",
+        revisions: false,
+        selected_file: "src/c.rs",
+        note: null,
+      });
+    });
+    elements.get("restore-session")?.click();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("folder_files", {
+        input: expect.objectContaining({ search: "src/", status: "equivalent" }) as unknown,
+      }),
+    );
+    expect(element("status-filter").value).toBe("equivalent");
+    expect(elements.get("session-status")?.textContent).toBe("Folders restored: /x/old ↔ /x/new.");
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    expect(invoke).not.toHaveBeenCalledWith("open_folder_file", expect.anything());
+    // The comparison ends: the file opens once.
+    folder = DONE;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
+    invoke.mockClear();
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("folder_files", expect.anything()));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(invoke).not.toHaveBeenCalledWith("open_folder_file", expect.anything());
+    expect(scrollToLine.mock.calls).toEqual([[12]]);
+  });
+
   it("shows a notice in place of a binary file, and the text of the next file", async () => {
     await start(["notice", "notice-text", "app"]);
     notice = "This is a binary file.";
@@ -534,16 +624,6 @@ describe("a comparison of two folders", () => {
     await vi.waitFor(() => expect(rows().join()).not.toContain("a.rs"));
     expect(invoke).toHaveBeenCalledWith("current_comparison");
     expect(current()).toEqual(["src/b.rs"]);
-  });
-
-  it("does not save a file of two folders as two files", async () => {
-    await start(["save-session", "session-status"]);
-    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
-    await opensFrom(() => fileRow("src/b.rs").click(), "src/b.rs");
-    await vi.waitFor(() => expect(elements.get("save-session")?.disabled).toBe(false));
-    elements.get("save-session")?.click();
-    expect(elements.get("session-status")?.textContent).toContain("two folders cannot be saved");
-    expect(invoke).not.toHaveBeenCalledWith("save_session", expect.anything());
   });
 
   it("gives a file no note that comes from JavaScript", async () => {
