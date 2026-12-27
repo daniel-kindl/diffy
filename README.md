@@ -208,7 +208,7 @@ Click **Export review as Markdown** to save the whole review as one Markdown fil
 
 Click **Export review as HTML** to save the same report as one HTML page that opens in any browser. The page has no script and loads nothing from the network: its styles are inside the file, and it follows the light or dark theme of the system. Text from files and findings is shown as text, never as HTML.
 
-Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language. JSON and unsupported file types use plain text. Highlighting does not change the diff.
+Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language, or the base file name when `git difftool` shows a deleted file. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 
 ## Known limitations
 
@@ -216,7 +216,7 @@ The [release notes](docs/release-notes.md#known-limitations) list the limits of 
 
 - Only a pair of two folders shows a notice for a binary file: a binary file of a repository, or one that you open directly, still shows as text.
 - A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
-- The AppImage is about 113 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at each start, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
+- The AppImage is about 90 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at the start, unless `check_updates` is off, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - The live status still reads "Live" while a comparison of two revisions is shown, though the two commits do not change.
 - Diffy opens a file of 64 MiB at most, both on disk and as UTF-8 text. For a larger file it shows an error with the limit. In a review, a file that grows over the limit shows as not reviewed.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.
