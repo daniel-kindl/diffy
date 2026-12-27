@@ -598,6 +598,17 @@ impl Repo {
         }
     }
 
+    /// Is the worktree entry or one of its folders a symbolic link? Git does not
+    /// follow one to a submodule.
+    fn has_link(&self, rel: &Path) -> bool {
+        let Some(root) = self.workdir() else {
+            return false;
+        };
+        rel.ancestors()
+            .filter(|part| !part.as_os_str().is_empty())
+            .any(|part| root.join(part).is_symlink())
+    }
+
     /// The commit id that a revision records for a submodule at `path`, or `None`
     /// when the path is not a submodule there.
     pub fn submodule_commit(&self, rev: &str, path: &str) -> Result<Option<String>, GitError> {
@@ -609,16 +620,20 @@ impl Repo {
     }
 
     /// The commit that `HEAD` of the checked-out submodule at `rel` points to, or
-    /// `None` when the folder is missing or holds no repository of its own. A
+    /// `None` when the folder is missing, a link, or holds no repository of its own. A
     /// folder without its own `.git` is not opened: the search would find the
     /// outer repository.
     pub fn submodule_worktree_commit(
         &self,
         rel: impl AsRef<Path>,
     ) -> Result<Option<String>, GitError> {
+        let rel = rel.as_ref();
         let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
             return Ok(None);
         };
+        if self.has_link(rel) {
+            return Ok(None);
+        }
         // Only a regular `.git` file or a `.git` folder, or a link to one, as in Git:
         // not a FIFO or a device that could block the read.
         let own_git = std::fs::metadata(dir.join(".git"))

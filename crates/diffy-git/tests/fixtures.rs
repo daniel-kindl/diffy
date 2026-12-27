@@ -315,6 +315,19 @@ fn a_submodule_is_listed_when_git_lists_it() {
         fs::remove_file(&sub).unwrap();
         std::os::unix::fs::symlink(inner.path(), &sub).unwrap();
         check("a link", true);
+        // Git does not follow a link in place of the folder, also not to a folder in
+        // the worktree. A linked `.git` in a folder is followed.
+        let moved = d.path().join("moved");
+        fs::create_dir(&moved).unwrap();
+        std::os::unix::fs::symlink(inner.path().join(".git"), moved.join(".git")).unwrap();
+        fs::remove_file(&sub).unwrap();
+        std::os::unix::fs::symlink("moved", &sub).unwrap();
+        std::os::unix::fs::symlink(".", d.path().join("here")).unwrap();
+        check("a link in the worktree", true);
+        let repo = Repo::discover(d.path()).unwrap();
+        let commit = |path: &str| repo.submodule_worktree_commit(path).unwrap();
+        assert!(commit("moved").is_some());
+        assert_eq!((commit("sub"), commit("here/moved")), (None, None));
     }
 }
 
