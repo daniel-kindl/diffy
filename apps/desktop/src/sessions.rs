@@ -1676,7 +1676,7 @@ mod tests {
             let compared = state.compare_revisions("HEAD~1", "HEAD").unwrap();
             let d = tempfile::tempdir().unwrap();
             let db = d.path().join("diffy.db");
-            let save = |shown: &RepoState, name: &str| {
+            let save = |shown: &crate::ipc::RepoState, name: &str| {
                 let file = shown.session_for("a.txt").unwrap();
                 save_repo_in(
                     &shown.root,
