@@ -311,6 +311,7 @@ fn run_app(launch: cli::Launch) {
             for warning in store.warnings() {
                 tracing::warn!("{warning}");
             }
+            settings::apply_theme(app.handle(), store.settings());
             app.manage(settings::State(std::sync::Mutex::new(store)));
             app.manage(data);
             // Read the inputs into snapshots now (Q74). A bad input is an error.
