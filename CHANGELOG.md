@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
+Report export and the comparison of two folders. An installed v0.1.0 updates itself to it on the stable channel (Q72). The database has no new migration.
+
 ### Added
 
 - Compare two folders, with or without Git (#539): `diffy <old-folder> <new-folder>` or **Open folders**. The file list shows each file of both folders as added, deleted, modified, identical, or equal with different bytes, with the counts of each folder. The search and the filters work. `.gitignore` rules apply only when you turn them on. Select a file to open it in the diff view (#540). A binary file shows a notice and no text.
@@ -23,10 +27,11 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - A file or folder name shows each hidden character, and each character that changes the direction of the text, as its code, for example `[U+202E]` (#596). Before, `invoice-<U+202E>txt.exe` looked like another name in the file list, the tabs and the list of saved sessions. The exported reports replace such a character with `�`.
 - The search for renamed files checks the size of each file before it reads it (#598). It leaves out a file that does not fit in the rest of its 256 MiB, and goes on with the others. Before, one very large file could fill the memory.
 - A repository tab with no open file says "Select a file in the list.", or that there are no changed files (#600). Before, it showed a sample text that looked like a change of the repository.
+- A broken submodule no longer stops the whole list of the changed files (#604). The list follows `diff.ignoreSubmodules` and the `ignore` setting of a submodule, as Git does.
 
 ### Security
 
-- The list of the changed files no longer runs the Git filters that a submodule configures. Diffy still shows a submodule whose commit changed, and it does not show edits inside a submodule.
+- The list of the changed files no longer runs the Git filters that a submodule configures (#604). Before, a crafted repository could run a program on your computer when you opened it in Diffy. Update to this version. Diffy still shows a submodule whose commit changed, and it does not show edits inside a submodule.
 
 ## [0.1.0] - 2026-12-10
 

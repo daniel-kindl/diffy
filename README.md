@@ -4,7 +4,7 @@ Diffy is a local-first diff viewer and code review workbench for Windows and Lin
 
 ## Status
 
-Diffy is in early development. v0.1.0 is its first stable release. The v0.0.x pre-releases before it started with v0.0.1, from 2026-12-10. You can compare two files, pasted text and the revisions of a Git repository, review a repository's changes with findings, keep the review, and export it as a Markdown report. v0.1 is local only (map decision Q96): it has no GitHub or OneDev features. The repository has no code for them (ADR 0007). The updater is built and has its public key. The release workflow publishes the Linux AppImage and the Windows installer. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the release notes are in [docs/release-notes.md](docs/release-notes.md).
+Diffy is in early development. v0.2.0 is the current release, and v0.1.0 is the first stable one. The v0.0.x pre-releases before it started with v0.0.1, from 2026-12-10. You can compare two files, two folders, pasted text and the revisions of a Git repository, review a repository's changes with findings, keep the review, and export it as a Markdown or HTML report. Diffy is local only (map decisions Q96 and Q98): it has no GitHub or OneDev features. The repository has no code for them (ADR 0007). The updater is built and has its public key. The release workflow publishes the Linux AppImage and the Windows installer. The installer has no Authenticode signature (map decision Q6). The plan is in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md), and the release notes are in [docs/release-notes.md](docs/release-notes.md).
 
 ## Install and run
 
@@ -35,7 +35,7 @@ ui/node_modules/.bin/tauri build --bundles nsis --config '{"bundle":{"active":tr
 
 Without the `tauri/custom-protocol` feature, a debug build loads the development server instead of the built page.
 
-These builds are local only, as v0.1 is (map decision Q96).
+These builds are local only, as each release is (map decisions Q96 and Q98).
 
 ## Use
 
