@@ -48,10 +48,10 @@ fn read_up_to(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
         file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
     }
     if !small || bytes.len() as u64 > limit {
-        return Err(std::io::Error::other(too_large(
-            &path.display().to_string(),
-            limit,
-        )));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::FileTooLarge,
+            too_large(&path.display().to_string(), limit),
+        ));
     }
     Ok(bytes)
 }
@@ -87,18 +87,23 @@ fn read_stable_with(
 }
 
 #[derive(Debug)]
-pub struct GitError(pub String);
+pub enum GitError {
+    /// The file has more bytes than the caller accepts. It was not read.
+    TooLarge(String),
+    Other(String),
+}
 
 impl std::fmt::Display for GitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        let (Self::TooLarge(text) | Self::Other(text)) = self;
+        f.write_str(text)
     }
 }
 
 impl std::error::Error for GitError {}
 
 fn err(e: impl std::fmt::Display) -> GitError {
-    GitError(e.to_string())
+    GitError::Other(e.to_string())
 }
 
 /// Where HEAD points.
@@ -439,7 +444,12 @@ impl Repo {
         limit: u64,
     ) -> Result<Option<Vec<u8>>, GitError> {
         match self.worktree_file_path(rel)? {
-            Some(real) => read_stable(&real, limit).map(Some).map_err(err),
+            Some(real) => read_stable(&real, limit)
+                .map(Some)
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::FileTooLarge => GitError::TooLarge(too_large(rel, limit)),
+                    _ => err(e),
+                }),
             None => Ok(None),
         }
     }
@@ -455,7 +465,7 @@ impl Repo {
     fn worktree_real_path(&self, rel: &str) -> Result<Option<std::path::PathBuf>, GitError> {
         let root = self
             .workdir()
-            .ok_or_else(|| GitError("a bare repository has no worktree".into()))?
+            .ok_or_else(|| GitError::Other("a bare repository has no worktree".into()))?
             .canonicalize()
             .map_err(err)?;
         let rel_path = Path::new(rel);
@@ -463,11 +473,13 @@ impl Repo {
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)));
         if rel.is_empty() || !safe {
-            return Err(GitError(format!("not a path inside the worktree: {rel}")));
+            return Err(GitError::Other(format!(
+                "not a path inside the worktree: {rel}"
+            )));
         }
         match root.join(rel_path).canonicalize() {
             Ok(real) if real.starts_with(&root) => Ok(Some(real)),
-            Ok(_) => Err(GitError(format!("{rel} leaves the worktree"))),
+            Ok(_) => Err(GitError::Other(format!("{rel} leaves the worktree"))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(err(e)),
         }
@@ -599,7 +611,7 @@ impl Repo {
                 continue;
             };
             if meta.file_type().is_symlink() || meta.len() > MAX_ATTRIBUTE_FILE_BYTES {
-                return Err(GitError(format!(
+                return Err(GitError::Other(format!(
                     "{} is a symlink or larger than {MAX_ATTRIBUTE_FILE_BYTES} bytes",
                     file.display()
                 )));
@@ -694,7 +706,7 @@ impl Repo {
             return Ok(None);
         };
         if entry.id().header().map_err(err)?.size() > limit {
-            return Err(GitError(too_large(path, limit)));
+            return Err(GitError::TooLarge(too_large(path, limit)));
         }
         let obj = entry.object().map_err(err)?;
         Ok(Some(obj.data.clone()))

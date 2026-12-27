@@ -973,12 +973,19 @@ impl RepoState {
     }
 
     /// The bytes of a changed file on the head side: the file in the worktree, or
-    /// the file in the head commit when two revisions are compared. `None` when
-    /// the file does not exist there.
+    /// the file in the head commit when two revisions are compared. A file that
+    /// does not exist there has no bytes. `None` when the file is too large to open:
+    /// it is not read.
     pub fn current_bytes(&self, repo: &Repo, path: &str) -> Result<Option<Vec<u8>>, String> {
-        match &self.revisions {
-            Some(r) => repo.read_file(&r.head, path).map_err(|e| e.to_string()),
-            None => repo.read_worktree_file(path).map_err(|e| e.to_string()),
+        let limit = MAX_SIDE_BYTES as u64;
+        let read = match &self.revisions {
+            Some(r) => repo.read_file_up_to(&r.head, path, limit),
+            None => repo.read_worktree_file_up_to(path, limit),
+        };
+        match read {
+            Ok(bytes) => Ok(Some(bytes.unwrap_or_default())),
+            Err(diffy_git::GitError::TooLarge(_)) => Ok(None),
+            Err(e) => Err(e.to_string()),
         }
     }
 
