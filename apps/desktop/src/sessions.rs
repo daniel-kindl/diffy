@@ -581,35 +581,43 @@ pub fn save_session(
     db: tauri::State<'_, Db>,
     input: SaveInput,
 ) -> Result<i64, String> {
-    let path = db_path(&db)?;
-    if let Some(folder) = tabs.active_folder() {
+    save_active(&tabs, &repository.0, &open, &db_path(&db)?, &input)
+}
+
+/// Save what the active tab shows. Its parts are read while no other tab can become
+/// the active one, so a session never mixes two tabs.
+fn save_active(
+    tabs: &crate::tabs::Tabs,
+    repository: &Mutex<Option<crate::ipc::RepoState>>,
+    open: &Open,
+    path: &Path,
+    input: &SaveInput,
+) -> Result<i64, String> {
+    // The order of the locks is the one of a tab switch and of the live refresh: the
+    // tabs, the repository, then the open comparison.
+    tabs.read_active(|folder| {
+        let root = repository
+            .lock()
+            .map_err(|_| "the repository is locked".to_owned())?
+            .as_ref()
+            .map(|r| (r.root.clone(), r.revisions.clone()));
         // A swap changes the folders and the open file under this lock.
         let guard = open
             .0
             .lock()
             .map_err(|_| "the session is locked".to_owned())?;
-        return save_folders_in(&folder, guard.as_ref(), &path, &input);
-    }
-    // The repository lock is taken and freed first: the live refresh takes the
-    // repository, then the open comparison, so the order here must not differ.
-    let root = repository
-        .0
-        .lock()
-        .map_err(|_| "the repository is locked".to_owned())?
-        .as_ref()
-        .map(|r| (r.root.clone(), r.revisions.clone()));
-    let guard = open
-        .0
-        .lock()
-        .map_err(|_| "the session is locked".to_owned())?;
-    let session = guard.as_ref().ok_or("no comparison is open")?;
-    // A changed file of a repository is saved as a repository review.
-    if session.repo_path().is_some() {
-        let (root, revisions) = root.ok_or("the repository is not open")?;
-        // The two commits of a comparison of two revisions are the baseline.
-        return save_repo_in(&root, revisions.as_ref(), session, &path, &input);
-    }
-    save_in(session, &path, &input)
+        if let Some(folder) = folder {
+            return save_folders_in(folder, guard.as_ref(), path, input);
+        }
+        let session = guard.as_ref().ok_or("no comparison is open")?;
+        // A changed file of a repository is saved as a repository review.
+        if session.repo_path().is_some() {
+            let (root, revisions) = root.ok_or("the repository is not open")?;
+            // The two commits of a comparison of two revisions are the baseline.
+            return save_repo_in(&root, revisions.as_ref(), session, path, input);
+        }
+        save_in(session, path, input)
+    })
 }
 
 #[tauri::command]
@@ -1426,6 +1434,39 @@ mod tests {
                 status: Some("modified".into()),
                 ..input("two folders")
             }
+        }
+
+        /// The folders and the open file are of one tab: no other tab becomes active
+        /// while they are read.
+        #[test]
+        fn a_save_keeps_the_active_tab_until_it_has_read_it_all() {
+            use std::sync::mpsc::channel;
+            use std::time::Duration;
+            let (d, db) = trees();
+            let app = mock_app();
+            let (repository, open) = (app.state::<Repository>(), app.state::<Open>());
+            let tabs = app.state::<Tabs>();
+            tabs.open_folder_in_tab(&repository.0, &open, compare(&d))
+                .unwrap();
+            *open.0.lock().unwrap() = Some(shown());
+            std::thread::scope(|scope| {
+                let (send, saved) = channel();
+                let (send_tabs, tabs_free) = channel();
+                // The save stops here, before the open file.
+                let guard = open.0.lock().unwrap();
+                let (tabs, repository, open) = (&*tabs, &repository.0, &*open);
+                let db = &db;
+                scope
+                    .spawn(move || send.send(save_active(tabs, repository, open, db, &filtered())));
+                assert!(saved.recv_timeout(Duration::from_millis(200)).is_err());
+                scope.spawn(move || send_tabs.send(tabs.shape().is_ok()));
+                assert!(tabs_free.recv_timeout(Duration::from_millis(200)).is_err());
+                drop(guard);
+                assert!(tabs_free.recv().unwrap());
+                let id = saved.recv().unwrap().unwrap();
+                let file = load(db, id).unwrap().session.navigation.selected_file;
+                assert_eq!(file.as_deref(), Some("a.txt"));
+            });
         }
 
         #[test]

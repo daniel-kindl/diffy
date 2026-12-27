@@ -86,6 +86,12 @@ impl Outcome {
         exact.or_else(|| self.pairs.iter().position(named))
     }
 
+    /// The path that the list has for the file `path`, or `path` when it has none.
+    fn listed_path(&self, path: &str) -> String {
+        let at = self.find(path);
+        at.map_or_else(|| path.to_owned(), |at| self.pairs[at].path.clone())
+    }
+
     fn add(
         &mut self,
         p: &Pair<SideFile>,
@@ -202,12 +208,7 @@ impl FolderComparison {
 
     /// The path that the list has now for the open file `path`.
     pub fn listed_path(&self, path: &str) -> String {
-        let inner = self.lock();
-        let at = inner.outcome.find(path);
-        at.map_or_else(
-            || path.to_owned(),
-            |at| inner.outcome.pairs[at].path.clone(),
-        )
+        self.lock().outcome.listed_path(path)
     }
 
     /// How long the last refresh read the folders, without its wait for a run of
@@ -1143,7 +1144,7 @@ fn listing_of(folder: &FolderComparison, input: &ListInput) -> Result<FolderList
         base: inner.base.display().to_string(),
         head: inner.head.display().to_string(),
         restored: inner.restored.as_ref().map(|r| RestoredDto {
-            path: r.path.clone(),
+            path: inner.outcome.listed_path(&r.path),
             line: r.line,
         }),
         state: StateDto {

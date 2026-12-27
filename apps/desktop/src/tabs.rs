@@ -338,6 +338,17 @@ impl Tabs {
         self.lock().ok()?.active_tab()?.folder.clone()
     }
 
+    /// Read what the active tab shows, with its two folders, if it compares folders.
+    /// No other tab becomes active meanwhile.
+    pub fn read_active<T>(
+        &self,
+        read: impl FnOnce(Option<&FolderComparison>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut list = self.lock()?;
+        let folder = list.active_tab().and_then(|t| t.folder.clone());
+        read(folder.as_deref())
+    }
+
     /// Something else replaced these two folders in their tab, which need not be
     /// the active one any more. It returns whether it is.
     pub fn close_folder(&self, folder: &Arc<FolderComparison>) -> bool {

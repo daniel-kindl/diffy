@@ -524,6 +524,46 @@ describe("a comparison of two folders", () => {
     expect(scrollToLine.mock.calls).toEqual([[12]]);
   });
 
+  it("opens the restored file when a new input came during another change", async () => {
+    await restoreFolders();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    let endSwap = (): void => undefined;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === "swap_sides"
+        ? new Promise((done) => {
+            endSwap = () => {
+              done(null);
+            };
+          })
+        : answer(command, args),
+    );
+    elements.get("swap")?.click();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("swap_sides"));
+    folder = RESTORED;
+    listeners.get("diffy-changed")?.();
+    await vi.waitFor(() => expect(rows().join()).toContain("c.rs"));
+    endSwap();
+    await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
+  });
+
+  it("does not scroll the comparison after a restored file that is binary", async () => {
+    const scrollToLine = await restoreFolders();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    notice = "This is a binary file.";
+    folder = RESTORED;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
+    // A second diffy opens two files.
+    notice = null;
+    folder = null;
+    const status = element("status");
+    status.textContent = "";
+    listeners.get("diffy-changed")?.();
+    await vi.waitFor(() => expect(status.textContent).toContain("↔"));
+    expect(scrollToLine).not.toHaveBeenCalled();
+  });
+
   it("opens the restored file when its tab is active again", async () => {
     const scrollToLine = await restoreFolders();
     await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));

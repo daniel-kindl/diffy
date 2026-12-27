@@ -527,7 +527,15 @@ fn a_file_is_found_by_both_names_of_a_pair_that_differ_in_case() {
         let mut inner = folder.lock();
         let outcome = Arc::get_mut(&mut inner.outcome).unwrap();
         outcome.pairs[0].renamed_from = Some("A.txt".into());
+        inner.restored = Some(RestoredFile {
+            path: "A.txt".into(),
+            line: 1,
+            encodings: Default::default(),
+        });
     }
+    // The page marks the row of the file of a restored session by this path.
+    let restored = listing_of(&folder, &all()).unwrap().restored.unwrap();
+    assert_eq!(restored.path, "a.txt");
     assert_eq!(folder.listed_path("A.txt"), "a.txt");
     assert_eq!(folder.listed_path("a.txt"), "a.txt");
     assert_eq!(folder.listed_path("gone.txt"), "gone.txt");

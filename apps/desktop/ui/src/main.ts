@@ -219,6 +219,8 @@ function show(c: Comparison): void {
     if (unified) unified.hidden = true;
     if (app) app.hidden = true;
     view = undefined;
+    // A notice has no lines, and the next text is not the restored one.
+    pendingScrollLine = 0;
     return;
   }
   const path = c.sides[1]?.label ?? "";
@@ -681,7 +683,12 @@ function openFile(path: string): void {
   let hasFailed = false;
   invoke<Comparison | null>(folders ? "open_folder_file" : "open_repository_file", { path })
     .then((c) => {
-      if (fileOpen !== token || !c || refreshAfterChange) return;
+      if (fileOpen !== token) return;
+      if (!c || refreshAfterChange) {
+        // Another input is shown next: the line of a restored file is not its line.
+        pendingScrollLine = 0;
+        return;
+      }
       // The editors that had the focus go away: the new ones take it.
       const focused = comparisonHasFocus();
       show(c);
@@ -733,6 +740,7 @@ function endComparisonChange(): void {
     refreshAfterChange = false;
     selectFile(undefined);
     refreshComparison();
+    if (restoredFileWaits) refreshListing();
   } else if (liveRefreshAfterChange) {
     liveRefreshAfterChange = false;
     refreshComparison();
