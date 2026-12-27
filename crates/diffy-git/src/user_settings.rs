@@ -41,6 +41,8 @@ pub(crate) fn apply(repo: &mut gix::Repository, env: Env<'_>) {
 /// a full path counts: with an empty `HOME`, a relative one would name a file in the
 /// current folder, which can be a repository of somebody else.
 fn locations(env: Env<'_>) -> Vec<(Source, PathBuf)> {
+    // As in Git, an empty `XDG_CONFIG_HOME` is not set.
+    let env = |name: &str| env(name).filter(|v| name != "XDG_CONFIG_HOME" || !v.is_empty());
     [
         Source::GitInstallation,
         Source::System,
@@ -85,12 +87,17 @@ fn read(repo: &gix::Repository, env: Env<'_>) -> Option<File> {
     File::from_paths_metadata(files, options).ok().flatten()
 }
 
-/// `C:\work` for `\\?\C:\work`. An `includeIf "gitdir:C:/work/"` of the user does not match
-/// the long form, which `canonicalize` gives on Windows.
+/// `C:\work` for `\\?\C:\work`, and `\\server\share` for `\\?\UNC\server\share`. An
+/// `includeIf "gitdir:C:/work/"` of the user does not match the long form, which
+/// `canonicalize` gives on Windows.
 fn without_verbatim_prefix(path: &Path) -> PathBuf {
-    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
-        _ => path.into(),
+    let Some(rest) = path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) else {
+        return path.into();
+    };
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        None => path.into(),
     }
 }
 
@@ -298,8 +305,26 @@ mod tests {
             home.path().join(".gitconfig"),
         ];
         assert_eq!(user_files(home.path(), &home.path().join("x")), expected);
+        let expected = [
+            home.path().join(".config/git/config"),
+            home.path().join(".gitconfig"),
+        ];
+        assert_eq!(user_files(home.path(), Path::new("")), expected);
         let none: [PathBuf; 0] = [];
         assert_eq!(user_files(Path::new(""), Path::new("")), none);
+    }
+
+    #[test]
+    fn a_long_windows_path_gets_its_usual_form() {
+        for (long, usual) in [
+            (r"\\?\C:\work", r"C:\work"),
+            (r"\\?\UNC\server\share", r"\\server\share"),
+            (r"\\?\Volume{0b1d-4c}\work", r"\\?\Volume{0b1d-4c}\work"),
+            ("/work", "/work"),
+        ] {
+            let got = super::without_verbatim_prefix(Path::new(long));
+            assert_eq!(got, Path::new(usual));
+        }
     }
 
     #[test]
