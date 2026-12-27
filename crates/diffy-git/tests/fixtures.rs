@@ -281,10 +281,22 @@ fn a_submodule_is_listed_when_git_lists_it() {
     git(&sub, &["config", "core.bare", "true"]);
     check("bare", true);
     git(&sub, &["config", "core.bare", "false"]);
+    let head = d.path().join(".git/modules/sub/HEAD");
+    fs::write(head, format!("{}\n", "1".repeat(40))).unwrap();
+    check("a commit that is not there", true);
     git(&sub, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
     check("no commit", false);
     fs::write(sub.join(".git"), "gitdir: ../nowhere\n").unwrap();
     check("a broken pointer", false);
+    // The folder itself looks like a bare repository with another commit.
+    git(d.path(), &["clone", "-q", "--bare", url, "bare"]);
+    for item in fs::read_dir(d.path().join("bare")).unwrap() {
+        let item = item.unwrap();
+        fs::rename(item.path(), sub.join(item.file_name())).unwrap();
+    }
+    fs::write(sub.join("HEAD"), format!("{}\n", "1".repeat(40))).unwrap();
+    fs::remove_dir(d.path().join("bare")).unwrap();
+    check("a broken pointer in a bare layout", false);
     fs::remove_dir_all(&sub).unwrap();
     check("missing", true);
     fs::write(&sub, "a file\n").unwrap();

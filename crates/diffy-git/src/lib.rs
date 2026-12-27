@@ -627,9 +627,13 @@ impl Repo {
         if !own_git {
             return Ok(None);
         }
-        // No search and no `GIT_DIR`: both can lead to the outer repository.
-        let inner = gix::open_opts(dir, gix::open::Options::isolated()).map_err(err)?;
-        Repo { inner }.head_commit()
+        // This `.git` and nothing else: a search or `GIT_DIR` can lead to the outer
+        // repository, and the folder itself can look like a bare one.
+        let options = gix::open::Options::isolated().open_path_as_is(true);
+        let inner = gix::open_opts(dir.join(".git"), options).map_err(err)?;
+        // The recorded id, also when the repository does not have the commit.
+        let head = inner.head().map_err(err)?;
+        Ok(head.id().map(|id| id.to_string()))
     }
 
     /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?
