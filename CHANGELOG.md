@@ -11,11 +11,12 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 ### Fixed
 
 - A file that differs from Git only in the line endings that `core.autocrlf` makes is no longer listed as modified (#614). Diffy now takes this one setting from the Git settings of the computer and the user. Git for Windows turns it on for the computer.
+- On Windows, `git difftool` opens a new or a deleted file against an empty side (#620). Before, it opened nothing. A saved session with such a side opens again, also on Linux.
 - The message about an update that did not install ends its first sentence before "Nothing was changed." (#621).
 - After **About** or **Settings** closes, the keyboard focus goes back to **Options** (#621).
 - A screen reader on Windows hears that the comparison editors are read-only. The file list, the findings list, each finding and the About dialog have a name (#621).
-- In a contrast theme of Windows, a primary button has a border, the open file and the focused editor have a mark, and the blank space between changes keeps its hatch (#621).
-- The panel of **Options**, **Sessions** or **Profile** stays inside a small window and scrolls (#621).
+- In a contrast theme of Windows, a primary button has a border, the open file and the focused editor have a mark, only the active tab has an underline, and the blank space between changes keeps its hatch (#621).
+- The panel of **Options**, **Sessions** or **Profile** scrolls when a small window has no room for all of it (#621). Before, it went past the window.
 - A harmless resize message of the browser engine is no longer an error in `diffy.log` (#621).
 
 ## [0.2.1] - 2026-12-27
