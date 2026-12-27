@@ -2,7 +2,7 @@ name: release
 
 # Publishes one release with the Linux AppImage and the Windows NSIS installer
 # (#492; Q11, Q36, Q50, Q52, Q72, Q73).
-# The owner, or an agent that the owner asked, starts it on main. No approval
+# The owner, or an agent as AGENTS.md says, starts it on main. No approval
 # follows: the start publishes.
 # A reviewed pull request sets the version in Cargo.toml, tauri.conf.json and
 # package.json before each release. This workflow only reads it.
