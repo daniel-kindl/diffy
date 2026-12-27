@@ -2,7 +2,8 @@ name: release
 
 # Publishes one release with the Linux AppImage and the Windows NSIS installer
 # (#492; Q11, Q36, Q50, Q52, Q72, Q73).
-# The owner starts it by hand on main. No approval follows: the start publishes.
+# The owner, or an agent that the owner asked, starts it on main. No approval
+# follows: the start publishes.
 # A reviewed pull request sets the version in Cargo.toml, tauri.conf.json and
 # package.json before each release. This workflow only reads it.
 #
@@ -20,8 +21,8 @@ name: release
 # one comes only from a job that uses the `release` environment, because only
 # such a job gets the key, and the environment accepts only main. Today the
 # publish job of this workflow is the only one. GitHub does not tell the owner
-# apart from an agent that uses the owner's token: AGENTS.md forbids agents to
-# start a run.
+# apart from an agent that uses the owner's token: AGENTS.md says when an
+# agent may start a run.
 #
 # A v0.0.x version or a version with a pre-release part is a pre-release (Q36).
 # A stable version has its latest.json on its own release, which becomes the
