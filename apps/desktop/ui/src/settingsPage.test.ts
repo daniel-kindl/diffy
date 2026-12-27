@@ -334,14 +334,14 @@ describe("settings dialog", () => {
     const now = vi.spyOn(performance, "now");
     now.mockReturnValue(1000);
     view.click();
-    expect(view.attributes["aria-pressed"]).toBe("true");
+    expect(view.dataset["armed"]).toBe("true");
     expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
     now.mockReturnValue(2000);
     view.click();
     expect(invoke).toHaveBeenCalledWith("change_settings", {
       change: { view: "side_by_side", context_lines: 3, intraline: "word", generated_globs: [] },
     });
-    expect(view.attributes["aria-pressed"]).toBe("false");
+    expect(view.dataset["armed"]).toBe("false");
     now.mockRestore();
   });
 

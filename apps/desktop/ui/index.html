@@ -217,10 +217,10 @@
         </div>
       </form>
     </dialog>
-    <dialog id="about" class="settings about" aria-labelledby="about-title">
+    <dialog id="about" class="settings about" aria-label="About Diffy">
       <form method="dialog">
         <div class="settings-head">
-          <h2 id="about-title">Diffy</h2>
+          <h2>Diffy</h2>
           <p class="settings-note">
             A local-first diff viewer and code review workbench. It works without Git, an account,
             internet access or an AI service.
@@ -453,7 +453,7 @@
         <p id="overview-text" role="status"></p>
       </section>
       <p id="counts" role="status"></p>
-      <ul id="files" tabindex="-1"></ul>
+      <ul id="files" tabindex="-1" aria-label="Files"></ul>
       <section id="review" aria-label="Review" hidden>
         <h2>Review</h2>
         <p id="selected" role="status">Select a file.</p>
@@ -487,7 +487,7 @@
           <label>Notes <textarea id="f-notes" rows="3" required></textarea></label>
           <button type="submit" id="f-add" disabled>Add finding</button>
         </form>
-        <ul id="findings"></ul>
+        <ul id="findings" aria-label="Findings"></ul>
         <p id="copy-selected-help">Select one or more findings to enable selected copy.</p>
         <button
           id="copy-selected-findings"
