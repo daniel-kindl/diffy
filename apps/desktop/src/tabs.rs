@@ -448,29 +448,17 @@ impl Tabs {
     }
 }
 
-/// The folder that the active tab watches, if it shows a repository.
-fn active_root(repository: &RepositoryState) -> Option<std::path::PathBuf> {
-    repository
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().map(|r| r.root.clone()))
-}
-
 /// After a switch: the search for renames of the tab that went away stops, and the
-/// repository of the tab that came is watched and read again (it was not watched
-/// in the background). A tab with no repository watches nothing, and the page
-/// hides its live controls. The read runs in the background, so the switch does
-/// not wait for the scan of a large repository.
+/// repository or the two folders of the tab that came are watched and read again
+/// (nothing is watched in the background). A tab with something else watches
+/// nothing, and the page hides its live controls. The read runs in the background,
+/// so the switch does not wait for the scan of a large repository.
 pub fn after_switch(app: &tauri::AppHandle) {
     use tauri::Manager;
     app.state::<crate::revisions::RenameJob>().cancel();
-    match active_root(&app.state::<Repository>().0) {
-        Some(root) => {
-            crate::live::start(app, root);
-            let app = app.clone();
-            std::thread::spawn(move || crate::live::refresh_now(&app));
-        }
-        None => crate::live::stop(app),
+    if crate::live::watch_active(app) {
+        let app = app.clone();
+        std::thread::spawn(move || crate::live::refresh_now(&app));
     }
 }
 

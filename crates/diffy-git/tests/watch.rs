@@ -1,4 +1,4 @@
-use diffy_git::watch::{CoalescingQueue, RepoWatcher};
+use diffy_git::watch::{CoalescingQueue, LiveWatcher};
 use std::{
     fs,
     path::PathBuf,
@@ -30,7 +30,7 @@ fn a_full_queue_asks_for_a_rescan() {
     assert!(!q.take(Duration::from_millis(10)).overflow);
 }
 
-fn wait_for(w: &RepoWatcher, name: &str) -> bool {
+fn wait_for(w: &LiveWatcher, name: &str) -> bool {
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
         let b = w.queue.take(Duration::from_millis(200));
@@ -53,7 +53,7 @@ fn sees_a_change_atomic_replace_and_rename_and_skips_ignored_files() {
             .success()
     );
     fs::write(d.path().join(".gitignore"), "ignored.txt\n").unwrap();
-    let w = RepoWatcher::start(d.path(), 1000).unwrap();
+    let w = LiveWatcher::repository(d.path(), 1000).unwrap();
     fs::write(d.path().join("a.txt"), "1").unwrap();
     assert!(wait_for(&w, "a.txt"), "a new file");
     fs::write(d.path().join("tmp"), "2").unwrap();
@@ -187,7 +187,7 @@ fn reading_the_files_and_the_index_is_not_a_change() {
     fs::write(d.path().join("a.txt"), "one\n").unwrap();
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "first"]);
-    let w = RepoWatcher::start(d.path(), 1000).unwrap();
+    let w = LiveWatcher::repository(d.path(), 1000).unwrap();
     // The watcher is installed, and what the commit left is taken away.
     std::thread::sleep(Duration::from_millis(400));
     let _ = w.queue.take(Duration::from_millis(100));
@@ -213,4 +213,61 @@ fn reading_the_files_and_the_index_is_not_a_change() {
     // A write is still a change.
     fs::write(d.path().join("a.txt"), "two\n").unwrap();
     assert!(wait_for(&w, "a.txt"), "a write is still seen");
+}
+
+/// #541: two folders are watched with everything in them, ignored or not.
+#[test]
+fn two_folders_are_watched_on_both_sides() {
+    let d = tempfile::tempdir().unwrap();
+    let top = d.path().canonicalize().unwrap();
+    let (base, head) = (top.join("base"), top.join("head"));
+    fs::create_dir_all(base.join("sub")).unwrap();
+    fs::create_dir(&head).unwrap();
+    fs::write(base.join(".gitignore"), "ignored.txt\n").unwrap();
+    let w = LiveWatcher::folders(&base, &head, 1000).unwrap();
+    fs::write(base.join("sub/ignored.txt"), "1").unwrap();
+    assert!(wait_for(&w, "ignored.txt"));
+    fs::write(head.join("new.txt"), "1").unwrap();
+    assert!(wait_for(&w, "new.txt"));
+    // A folder in the other one, and a folder with itself.
+    for (l, r) in [(&top, &head), (&head, &top), (&head, &head)] {
+        let w = LiveWatcher::folders(l, r, 1000).unwrap();
+        fs::write(head.join("again.txt"), "1").unwrap();
+        assert!(wait_for(&w, "again.txt"));
+    }
+}
+
+/// Make a link to a folder: a junction on Windows, which needs no right.
+fn link_folder(to: &std::path::Path, at: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).unwrap();
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([at, to])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn a_change_behind_a_link_in_a_folder_is_not_seen() {
+    let d = tempfile::tempdir().unwrap();
+    let (base, head) = (d.path().join("base"), d.path().join("head"));
+    let outside = d.path().join("outside");
+    for folder in [&base, &head, &outside] {
+        fs::create_dir(folder).unwrap();
+    }
+    link_folder(&outside, &base.join("link"));
+    let w = LiveWatcher::folders(&base, &head, 1000).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    let _ = w.queue.take(Duration::from_millis(100));
+    fs::write(outside.join("secret.txt"), "1").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let b = w.queue.take(Duration::from_millis(100));
+    assert!(b.paths.is_empty() && !b.overflow, "{b:?}");
+    fs::write(base.join("seen.txt"), "1").unwrap();
+    assert!(wait_for(&w, "seen.txt"));
 }

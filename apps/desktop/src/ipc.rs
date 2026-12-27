@@ -290,9 +290,10 @@ pub struct Session {
     repo_path: Option<String>,
     /// The sides were swapped, so a rebuilt session must swap too.
     swapped: bool,
-    /// A pair of the two folders of the tab (FD-02). It cannot be saved as two
-    /// files, because the tab shows the folders.
-    in_folders: bool,
+    /// The listed path of a pair of the two folders of the tab (FD-02), so a live
+    /// refresh can read it again. It cannot be saved as two files, because the tab
+    /// shows the folders.
+    folder_path: Option<String>,
     /// Why the pair shows no text.
     notice: Option<String>,
 }
@@ -309,7 +310,7 @@ impl Session {
             ignore_blank_lines: false,
             repo_path: None,
             swapped: false,
-            in_folders: false,
+            folder_path: None,
             notice: None,
         }
     }
@@ -317,6 +318,7 @@ impl Session {
     /// A pair of two folders, with the view options of the folders. With a
     /// `notice`, the page shows that text and no comparison.
     pub fn in_folders(
+        path: &str,
         left: Snapshot,
         right: Snapshot,
         view: ViewOptions,
@@ -326,7 +328,7 @@ impl Session {
             whitespace: view.whitespace,
             ignore_cr: view.ignore_cr,
             ignore_blank_lines: view.ignore_blank_lines,
-            in_folders: true,
+            folder_path: Some(path.to_owned()),
             notice,
             ..Self::new(left, right)
         }
@@ -335,6 +337,10 @@ impl Session {
     pub fn with_repo_path(mut self, path: &str) -> Self {
         self.repo_path = Some(path.to_owned());
         self
+    }
+
+    pub fn folder_path(&self) -> Option<&str> {
+        self.folder_path.as_deref()
     }
 
     pub fn repo_path(&self) -> Option<&str> {
@@ -361,6 +367,13 @@ impl Session {
         (self.left.id().to_hex(), self.right.id().to_hex())
     }
 
+    /// Do both show the same inputs, whatever the view options are?
+    pub fn same_inputs(&self, other: &Session) -> bool {
+        self.notice == other.notice
+            && self.labels() == other.labels()
+            && self.content_ids() == other.content_ids()
+    }
+
     /// Keep the view choices of an earlier session: the side order, the
     /// whitespace mode and the encodings of the two sides.
     pub fn keep_choices_of(&mut self, earlier: &Session) {
@@ -368,6 +381,12 @@ impl Session {
         if self.swapped != earlier.swapped {
             self.swap();
         }
+        self.keep_view_of(earlier);
+    }
+
+    /// Keep the whitespace mode and the encodings of an earlier session that has
+    /// its sides in the same order.
+    pub fn keep_view_of(&mut self, earlier: &Session) {
         self.whitespace = earlier.whitespace;
         self.ignore_cr = earlier.ignore_cr;
         self.ignore_blank_lines = earlier.ignore_blank_lines;
@@ -430,7 +449,7 @@ impl Session {
         diffy_storage::sessions::SavedInput,
         diffy_storage::sessions::SavedInput,
     )> {
-        if self.in_folders {
+        if self.folder_path.is_some() {
             return None;
         }
         let input = |s: &Snapshot| match s.source() {
@@ -717,9 +736,11 @@ pub async fn select_ignore_blank_lines(
 
 #[tauri::command]
 pub async fn swap_sides(app: tauri::AppHandle) -> Result<Option<Comparison>, String> {
-    crate::folders::swap(&app);
-    change_open(app, |s| {
-        s.swap();
+    let swapped = crate::folders::swap(&app)?;
+    change_open(app, move |s| {
+        if !swapped {
+            s.swap();
+        }
         Ok(())
     })
     .await
@@ -1564,6 +1585,7 @@ pub async fn open_text(app: tauri::AppHandle, input: CompareInput) -> Result<Com
         // active one by now, so the folders are named.
         if let Some(folder) = folder {
             tabs.close_folder(&folder);
+            crate::live::watch_active(app);
         }
         Ok(comparison)
     })

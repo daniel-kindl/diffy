@@ -7,7 +7,7 @@
 //! the Git index and the refs.
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -45,6 +45,16 @@ impl CoalescingQueue {
             capacity,
             state: Arc::default(),
         }
+    }
+
+    /// Events were lost: ask for a full rescan.
+    fn push_overflow(&self) {
+        let (lock, cv) = &*self.state;
+        let mut s = lock.lock().unwrap();
+        s.last_push = Some(Instant::now());
+        s.paths.clear();
+        s.overflow = true;
+        cv.notify_all();
     }
 
     pub fn push(&self, path: PathBuf) {
@@ -143,14 +153,15 @@ fn relevant(root: &Path, ignore: &Gitignore, path: &Path) -> bool {
         .is_ignore()
 }
 
-/// Watches one worktree. Dropping it stops the watcher.
-pub struct RepoWatcher {
+/// Watches a worktree or two folders. Dropping it stops the watcher.
+pub struct LiveWatcher {
     _watcher: RecommendedWatcher,
     pub queue: CoalescingQueue,
 }
 
-impl RepoWatcher {
-    pub fn start(root: &Path, capacity: usize) -> notify::Result<Self> {
+impl LiveWatcher {
+    /// Watch the worktree of a repository, without its ignored files.
+    pub fn repository(root: &Path, capacity: usize) -> notify::Result<Self> {
         let root = root.canonicalize()?;
         let mut builder = GitignoreBuilder::new(&root);
         builder.add(root.join(".gitignore"));
@@ -158,32 +169,58 @@ impl RepoWatcher {
         let ignore = builder
             .build()
             .map_err(|e| notify::Error::generic(&e.to_string()))?;
+        let watched = root.clone();
+        Self::watch(&[root], Config::default(), capacity, move |p| {
+            relevant(&watched, &ignore, p)
+        })
+    }
+
+    /// Watch two folders with everything in them (FD-03, #541). A link in them is
+    /// not followed, so a change outside the folders is not seen.
+    pub fn folders(base: &Path, head: &Path, capacity: usize) -> notify::Result<Self> {
+        // A folder in the other one is watched with it.
+        let roots = if head.starts_with(base) {
+            vec![base.to_path_buf()]
+        } else if base.starts_with(head) {
+            vec![head.to_path_buf()]
+        } else {
+            vec![base.to_path_buf(), head.to_path_buf()]
+        };
+        let config = Config::default().with_follow_symlinks(false);
+        Self::watch(&roots, config, capacity, |_| true)
+    }
+
+    fn watch(
+        roots: &[PathBuf],
+        config: Config,
+        capacity: usize,
+        keep: impl Fn(&Path) -> bool + Send + 'static,
+    ) -> notify::Result<Self> {
         let queue = CoalescingQueue::new(capacity);
         let q = queue.clone();
-        let r = root.clone();
-        let mut watcher =
-            notify::recommended_watcher(move |res: notify::Result<Event>| match res {
-                Ok(ev) => {
-                    // Reading a file or the index is not a change. The refresh that
-                    // a change starts reads them, so counting an access would make
-                    // each refresh start the next one, for ever.
-                    if matches!(ev.kind, EventKind::Access(_)) {
-                        return;
-                    }
-                    for p in ev.paths {
-                        if relevant(&r, &ignore, &p) {
-                            q.push(p);
-                        }
+        let handler = move |res: notify::Result<Event>| match res {
+            // The system dropped events, and does not say for which paths.
+            Ok(ev) if ev.need_rescan() => q.push_overflow(),
+            Ok(ev) => {
+                // Reading a file or the index is not a change. The refresh that
+                // a change starts reads them, so counting an access would make
+                // each refresh start the next one, for ever.
+                if matches!(ev.kind, EventKind::Access(_)) {
+                    return;
+                }
+                for p in ev.paths {
+                    if keep(&p) {
+                        q.push(p);
                     }
                 }
-                // A notification error may hide events: ask for a rescan.
-                Err(_) => {
-                    let mut s = q.state.0.lock().unwrap();
-                    s.paths.clear();
-                    s.overflow = true;
-                }
-            })?;
-        watcher.watch(&root, RecursiveMode::Recursive)?;
+            }
+            // A notification error may hide events: ask for a rescan.
+            Err(_) => q.push_overflow(),
+        };
+        let mut watcher = RecommendedWatcher::new(handler, config)?;
+        for root in roots {
+            watcher.watch(root, RecursiveMode::Recursive)?;
+        }
         Ok(Self {
             _watcher: watcher,
             queue,

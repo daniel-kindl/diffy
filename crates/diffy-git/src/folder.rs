@@ -368,6 +368,48 @@ fn stamp(file: &File) -> std::io::Result<(u64, Option<std::time::SystemTime>)> {
     Ok((m.len(), m.modified().ok()))
 }
 
+/// How old a change must be before the stamp of a file is trusted. A second write
+/// at once can keep the time, because some file systems count in steps of 2 s.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What changes when a file is written or replaced, also when its size stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    len: u64,
+    modified: std::time::SystemTime,
+    /// The inode and the time of its last change: a program can set the
+    /// modification time, but not this one.
+    #[cfg(unix)]
+    node: (u64, i64, i64),
+}
+
+/// The stamp of a regular file in the folder. `None` when it is something else,
+/// or when it changed so recently that the stamp proves nothing. Take it before
+/// the file is read.
+pub fn settled_stamp(root: &Path, rel: &Path) -> Option<Stamp> {
+    if probe(root, rel).ok()? != Some(Kind::File) {
+        return None;
+    }
+    let m = std::fs::symlink_metadata(root.join(rel)).ok()?;
+    let modified = m.modified().ok()?;
+    let old = |t: std::time::SystemTime| t.elapsed().is_ok_and(|age| age >= SETTLED);
+    #[cfg(unix)]
+    let node = {
+        use std::os::unix::fs::MetadataExt;
+        let seconds = std::time::Duration::from_secs(u64::try_from(m.ctime()).ok()?);
+        if !old(std::time::UNIX_EPOCH + seconds) {
+            return None;
+        }
+        (m.ino(), m.ctime(), m.ctime_nsec())
+    };
+    old(modified).then_some(Stamp {
+        len: m.len(),
+        modified,
+        #[cfg(unix)]
+        node,
+    })
+}
+
 /// Give a program that writes the file a moment before the next attempt.
 fn pause_before(attempt: u32) {
     if attempt > 0 {

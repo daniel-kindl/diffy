@@ -224,8 +224,7 @@ fn open_start<R: tauri::Runtime>(
     if let Some(folder) = start.folder {
         live::invalidate(app);
         was_new = folders::open(app, folder);
-        // Two folders are not watched.
-        live::stop(app);
+        live::watch_active(app);
         let _ = app.emit("diffy-tabs-changed", ());
     }
     // The running refresh jobs of the tab that was active are made stale
@@ -245,21 +244,9 @@ fn open_start<R: tauri::Runtime>(
         // The repository of the active tab is watched, and the old one is not.
         // A tab that was selected, not opened, was not watched in the background:
         // it is read again. A tab with no repository watches nothing.
-        let root = app
-            .state::<ipc::Repository>()
-            .0
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|r| r.root.clone()));
-        match root {
-            Some(root) => {
-                live::start(app, root);
-                if matches!(was_new, Ok(false)) {
-                    let app = app.clone();
-                    std::thread::spawn(move || live::refresh_now(&app));
-                }
-            }
-            None => live::stop(app),
+        if live::watch_active(app) && matches!(was_new, Ok(false)) {
+            let app = app.clone();
+            std::thread::spawn(move || live::refresh_now(&app));
         }
         let _ = app.emit("diffy-tabs-changed", ());
     }
@@ -344,18 +331,10 @@ fn run_app(launch: cli::Launch) {
                     r
                 });
             }
-            let root = app
-                .state::<ipc::Repository>()
-                .0
-                .lock()
-                .ok()
-                .and_then(|g| g.as_ref().map(|r| r.root.clone()));
-            if let Some(root) = root {
-                live::start(app.handle(), root);
-            }
             if let Some(folder) = start.folder {
                 folders::open(app.handle(), folder)?;
             }
+            live::watch_active(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

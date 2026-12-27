@@ -32,6 +32,7 @@ impl Trees {
             (&self.root("base"), &self.root("head")),
             options,
             1000,
+            None,
             &|| true,
             &mut |_| {},
         )
@@ -285,6 +286,7 @@ fn a_cancel_gives_no_result_and_a_large_folder_is_an_error() {
             roots,
             Options::default(),
             10,
+            None,
             &|| {
                 asked.set(asked.get() + 1);
                 asked.get() < stop_after
@@ -295,7 +297,8 @@ fn a_cancel_gives_no_result_and_a_large_folder_is_an_error() {
     }
     assert!(seen.borrow().contains(&State::Listing(5)));
     assert!(seen.borrow().contains(&State::Comparing(0, 4)));
-    let err = compare_folders(roots, Options::default(), 3, &|| true, &mut |_| {}).unwrap_err();
+    let err =
+        compare_folders(roots, Options::default(), 3, None, &|| true, &mut |_| {}).unwrap_err();
     assert!(err.contains("more than 3 entries"), "{err}");
 }
 
@@ -924,6 +927,181 @@ mod opened_on_unix {
             assert_eq!(c.head, text, "{path}");
         }
     }
+}
+
+fn listed_statuses(folder: &FolderComparison) -> Vec<(String, String)> {
+    let files = listing_of(folder, &all()).unwrap().listing.files;
+    files.into_iter().map(|f| (f.path, f.status)).collect()
+}
+
+fn text_of(open: &Open) -> (String, String) {
+    let c = open.0.lock().unwrap().as_ref().unwrap().comparison();
+    let c = c.unwrap();
+    (c.base, c.head)
+}
+
+/// #541: a refresh reads the list and the open pair, and keeps the view.
+#[test]
+fn a_refresh_shows_what_changed_and_keeps_the_view() {
+    let t = Trees::new();
+    t.write("base/a", "1")
+        .write("head/a", "2")
+        .write("base/b", "1");
+    let folder = compared(&t, Options::default());
+    let open = Open::default();
+    open_file(&folder, &open, "a").unwrap();
+    let choose = |s: &mut Session| {
+        s.set_whitespace(Whitespace::All);
+        s.set_encoding(crate::ipc::Side::Right, "windows-1252")
+    };
+    choose(open.0.lock().unwrap().as_mut().unwrap()).unwrap();
+    let refresh = || folder.refresh(&open, &|| false);
+    assert_eq!(refresh(), Ok(Some(false)), "nothing changed");
+
+    t.write("head/a", "3").write("head/c", "1");
+    fs::remove_file(t.root("base").join("b")).unwrap();
+    assert_eq!(refresh(), Ok(Some(true)));
+    let list = |l: &[(&str, &str)]| -> Vec<(String, String)> {
+        l.iter().map(|(p, s)| ((*p).into(), (*s).into())).collect()
+    };
+    assert_eq!(
+        listed_statuses(&folder),
+        list(&[("a", "modified"), ("c", "added")])
+    );
+    assert_eq!(text_of(&open), ("1".into(), "3".into()));
+    let kept = open.0.lock().unwrap().clone().unwrap();
+    assert_eq!(kept.whitespace(), Whitespace::All);
+    assert_eq!(kept.encoding_labels().1, "windows-1252");
+    assert_eq!(refresh(), Ok(Some(false)));
+
+    // Only the open pair changed: the status in the list is the same.
+    t.write("head/a", "4");
+    assert_eq!(refresh(), Ok(Some(true)));
+    // It becomes binary, and then the file goes away on both sides.
+    t.write("head/a", "\0");
+    assert_eq!(refresh(), Ok(Some(true)));
+    assert!(
+        open.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap()
+            .notice
+            .is_some()
+    );
+    t.write("head/a", "5");
+    assert_eq!(refresh(), Ok(Some(true)));
+    fs::remove_file(t.root("base").join("a")).unwrap();
+    fs::remove_file(t.root("head").join("a")).unwrap();
+    assert_eq!(refresh(), Ok(Some(true)));
+    assert_eq!(
+        text_of(&open),
+        ("1".into(), "5".into()),
+        "it stays as it was"
+    );
+}
+
+#[test]
+fn a_refresh_after_a_swap_keeps_the_new_order() {
+    let t = Trees::new();
+    t.write("base/a", "1").write("head/a", "2");
+    let folder = compared(&t, Options::default());
+    let open = Open::default();
+    open_file(&folder, &open, "a").unwrap();
+    swap_with_open(&folder, &open).unwrap();
+    assert_eq!(text_of(&open), ("2".into(), "1".into()));
+    folder.run(folder.begin(), &|| {});
+    assert_eq!(folder.refresh(&open, &|| false), Ok(Some(false)));
+    t.write("base/a", "3");
+    assert_eq!(folder.refresh(&open, &|| false), Ok(Some(true)));
+    assert_eq!(text_of(&open), ("2".into(), "3".into()));
+}
+
+#[test]
+fn a_refresh_leaves_a_stop_an_error_and_a_cancel_as_they_are() {
+    let t = Trees::new();
+    t.write("base/a", "1");
+    let folder = compared(&t, Options::default());
+    let open = Open::default();
+    // A cancel stores nothing.
+    t.write("base/b", "1");
+    let asked = Cell::new(0);
+    let cancelled = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    assert_eq!(folder.refresh(&open, &cancelled), Ok(None));
+    assert_eq!(listed_statuses(&folder).len(), 1);
+    // A folder that is gone is an error, and the last list stays.
+    let away = t.dir.path().join("away");
+    fs::rename(t.root("base"), &away).unwrap();
+    assert!(folder.refresh(&open, &|| false).is_err());
+    assert_eq!(listed_statuses(&folder).len(), 1);
+    // A run of the person fails too. The refresh shows the folders when they are back.
+    folder.run(folder.begin(), &|| {});
+    let kind = || listing_of(&folder, &all()).unwrap().state.kind;
+    assert_eq!(kind(), "failed");
+    fs::rename(&away, t.dir.path().join("base")).unwrap();
+    assert_eq!(folder.refresh(&open, &|| false), Ok(Some(true)));
+    assert_eq!((kind(), listed_statuses(&folder).len()), ("done", 2));
+    // The person stopped the comparison: a change does not start it again.
+    folder.begin();
+    folder.stop();
+    assert_eq!(folder.refresh(&open, &|| false), Ok(Some(false)));
+    assert_eq!(kind(), "stopped");
+}
+
+/// A run that the person starts wins, and the refresh reads after it.
+#[test]
+fn a_refresh_waits_for_the_run_of_the_person() {
+    let t = Trees::new();
+    t.write("base/a", "1");
+    let folder = compared(&t, Options::default());
+    let run = folder.begin();
+    let open = Open::default();
+    std::thread::scope(|scope| {
+        let refresh = scope.spawn(|| folder.refresh(&open, &|| false));
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(!refresh.is_finished());
+        t.write("base/b", "1");
+        folder.run(run, &|| {});
+        assert_eq!(refresh.join().unwrap(), Ok(Some(false)));
+    });
+    assert_eq!(listed_statuses(&folder).len(), 2);
+}
+
+/// A large tree must not be read whole at each change: a pair whose files kept
+/// their stamps keeps its result.
+#[test]
+fn a_pair_that_did_not_change_is_not_read_again() {
+    let t = Trees::new();
+    for name in ["kept", "written"] {
+        t.write(&format!("base/{name}"), "1")
+            .write(&format!("head/{name}"), "1");
+    }
+    let roots = (t.root("base"), t.root("head"));
+    let compare = |before: Option<&Outcome>| {
+        let roots = (roots.0.as_path(), roots.1.as_path());
+        compare_folders(roots, Options::default(), 10, before, &|| true, &mut |_| {})
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(compare(None).stamps, [None, None], "too new to trust");
+    std::thread::sleep(Duration::from_millis(3_100));
+    let mut before = compare(None);
+    assert!(before.stamps.iter().all(Option::is_some));
+    // A mark that only a reused result has.
+    for file in &mut before.files {
+        file.status = Status::Renamed;
+    }
+    t.write("head/written", "2");
+    let after = compare(Some(&before));
+    assert_eq!(
+        statuses(&after),
+        [("kept", Status::Renamed), ("written", Status::Modified)]
+    );
 }
 
 /// The names of the folders that cannot be read follow the same rule as the pairs.
