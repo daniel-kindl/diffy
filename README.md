@@ -170,7 +170,7 @@ Diffy writes a log to `diffy.log` in its data folder (see [Data folder](#data-fo
 
 ### Files that Git filters, and submodules
 
-Diffy runs no filter and no `git-lfs` program. A file that Git stores with LFS counts as unchanged when the pointer that Diffy builds from the worktree file equals the stored pointer. A changed LFS file, and a file with any other `filter` attribute, opens with a limitation and no content diff. A changed submodule opens as its two commit ids, as `git diff` shows it.
+Diffy runs no filter and no `git-lfs` program. A file that Git stores with LFS counts as unchanged when the pointer that Diffy builds from the worktree file equals the stored pointer. A changed LFS file, and a file with any other `filter` attribute, opens with a limitation and no content diff. A submodule counts as changed when another commit is checked out in it, and it opens as its two commit ids, as `git diff` shows it. Diffy does not read the files in a submodule: open its folder to see them.
 
 For a side, you can select a legacy encoding in **Options**. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. **Swap sides** swaps the sides, and each source stays with its input.
 

@@ -7,7 +7,7 @@
 pub mod folder;
 pub mod watch;
 
-use gix::bstr::{BString, ByteSlice};
+use gix::bstr::{BStr, BString, ByteSlice};
 use gix::object::tree::diff::Change as TreeChange;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -390,17 +390,31 @@ impl Repo {
     /// The staged, unstaged and untracked files. It only reads. It runs no
     /// filter, because the `filter` sections are removed when the repository
     /// opens. A bare repository has no worktree and returns an error.
+    ///
+    /// A submodule is changed when its checked-out commit is not the one in the
+    /// index. Its files are not read: gix opens it with its own configuration, so
+    /// a filter of the submodule would run. So gix gets no submodule at all. A
+    /// submodule that the settings ignore is not listed, whatever is in its place.
     pub fn worktree_status(&self) -> Result<Vec<WorktreeEntry>, GitError> {
-        use gix::status::{Item, UntrackedFiles, index_worktree::iter::Summary};
-        let iter = self
+        use gix::index::entry::Mode;
+        use gix::status::index_worktree::Item as Changed;
+        use gix::status::plumbing::index_as_worktree::EntryStatus;
+        use gix::status::{Item, Submodule, UntrackedFiles, index_worktree::iter::Summary};
+        use gix::submodule::config::Ignore;
+        let ignored = self.ignored_submodules();
+        let mut iter = self
             .inner
             .status(gix::progress::Discard)
             .map_err(err)?
             .untracked_files(UntrackedFiles::Files)
+            .index_worktree_submodules(Submodule::Given {
+                ignore: Ignore::All,
+                check_dirty: false,
+            })
             .into_iter(Vec::<BString>::new())
             .map_err(err)?;
         let mut map: BTreeMap<String, WorktreeEntry> = BTreeMap::new();
-        for item in iter {
+        for item in iter.by_ref() {
             match item.map_err(err)? {
                 Item::TreeIndex(change) => {
                     use gix::diff::index::ChangeRef as C;
@@ -418,6 +432,12 @@ impl Repo {
                     };
                     entry(&mut map, path).staged = Some(kind);
                 }
+                Item::IndexWorktree(Changed::Modification {
+                    entry,
+                    rela_path,
+                    status: EntryStatus::Change(_),
+                    ..
+                }) if entry.mode == Mode::COMMIT && ignored(rela_path.as_ref()) => {}
                 Item::IndexWorktree(item) => {
                     let path = item.rela_path().to_str_lossy().into_owned();
                     match item.summary() {
@@ -442,7 +462,69 @@ impl Repo {
                 }
             }
         }
+        // The same index, so an update that comes meanwhile mixes nothing.
+        let index = iter
+            .into_outcome()
+            .ok_or_else(|| GitError::Other("the status did not complete".into()))?
+            .worktree_index;
+        for path in self.moved_submodules(&index, &ignored)? {
+            let e = entry(&mut map, path);
+            // A submodule that is gone, or replaced by a file, is listed so.
+            e.unstaged.get_or_insert(WorktreeKind::Modified);
+        }
         Ok(map.into_values().collect())
+    }
+
+    /// The submodules with another commit checked out than the one in the index. As
+    /// in Git, one whose commit cannot be read is not one of them.
+    fn moved_submodules(
+        &self,
+        index: &gix::index::State,
+        ignored: &dyn Fn(&BStr) -> bool,
+    ) -> Result<Vec<String>, GitError> {
+        use gix::index::entry::{Flags, Mode, Stage};
+        // Git does not look at the worktree for an entry with one of these.
+        let skipped = Flags::SKIP_WORKTREE | Flags::ASSUME_VALID;
+        let mut moved = Vec::new();
+        for e in index.entries() {
+            let path = e.path(index);
+            if e.mode != Mode::COMMIT
+                || e.stage() != Stage::Unconflicted
+                || e.flags.intersects(skipped)
+                || ignored(path)
+            {
+                continue;
+            }
+            let rel = gix::path::from_bstr(path).map_err(err)?;
+            let recorded = e.id.to_string();
+            if matches!(self.submodule_worktree_commit(&rel), Ok(Some(now)) if now != recorded) {
+                moved.push(path.to_str_lossy().into_owned());
+            }
+        }
+        Ok(moved)
+    }
+
+    /// Tells which submodules Git does not list, by path. As in Git, the `ignore`
+    /// setting of one submodule wins over `diff.ignoreSubmodules`, which a
+    /// repository of another user does not decide, as in gix.
+    fn ignored_submodules(&self) -> impl Fn(&BStr) -> bool {
+        use gix::submodule::config::Ignore;
+        let for_all = self
+            .inner
+            .config_snapshot()
+            .plumbing()
+            .string_filter("diff.ignoreSubmodules", gix::config::section::is_trusted)
+            .and_then(|value| Ignore::try_from(value.as_bstr()).ok());
+        let own: BTreeMap<BString, Ignore> = self
+            .inner
+            .submodules()
+            .ok()
+            .flatten()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| Some((s.path().ok()?, s.ignore().ok()??)))
+            .collect();
+        move |path| own.get(path).copied().or(for_all) == Some(Ignore::All)
     }
 
     /// The worktree folder, or `None` for a bare repository.
@@ -489,17 +571,21 @@ impl Repo {
 
     /// The real path of a worktree entry, or `None` when it does not exist. The
     /// path must be relative and stay inside the worktree.
-    fn worktree_real_path(&self, rel: &str) -> Result<Option<std::path::PathBuf>, GitError> {
+    fn worktree_real_path(
+        &self,
+        rel: impl AsRef<Path>,
+    ) -> Result<Option<std::path::PathBuf>, GitError> {
         let root = self
             .workdir()
             .ok_or_else(|| GitError::Other("a bare repository has no worktree".into()))?
             .canonicalize()
             .map_err(err)?;
-        let rel_path = Path::new(rel);
+        let rel_path = rel.as_ref();
+        let rel = rel_path.display();
         let safe = rel_path
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)));
-        if rel.is_empty() || !safe {
+        if rel_path.as_os_str().is_empty() || !safe {
             return Err(GitError::Other(format!(
                 "not a path inside the worktree: {rel}"
             )));
@@ -510,6 +596,17 @@ impl Repo {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(err(e)),
         }
+    }
+
+    /// Is the worktree entry or one of its folders a symbolic link? Git does not
+    /// follow one to a submodule.
+    fn has_link(&self, rel: &Path) -> bool {
+        let Some(root) = self.workdir() else {
+            return false;
+        };
+        rel.ancestors()
+            .filter(|part| !part.as_os_str().is_empty())
+            .any(|part| root.join(part).is_symlink())
     }
 
     /// The commit id that a revision records for a submodule at `path`, or `None`
@@ -523,28 +620,35 @@ impl Repo {
     }
 
     /// The commit that `HEAD` of the checked-out submodule at `rel` points to, or
-    /// `None` when the folder is missing or holds no repository of its own. A
+    /// `None` when the folder is missing, a link, or holds no repository of its own. A
     /// folder without its own `.git` is not opened: the search would find the
     /// outer repository.
-    pub fn submodule_worktree_commit(&self, rel: &str) -> Result<Option<String>, GitError> {
+    pub fn submodule_worktree_commit(
+        &self,
+        rel: impl AsRef<Path>,
+    ) -> Result<Option<String>, GitError> {
+        let rel = rel.as_ref();
         let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
             return Ok(None);
         };
-        // Only a regular `.git` file or a `.git` folder: not a link, and not a
-        // FIFO or a device that could block the read.
-        let own_git = std::fs::symlink_metadata(dir.join(".git"))
+        if self.has_link(rel) {
+            return Ok(None);
+        }
+        // Only a regular `.git` file or a `.git` folder, or a link to one, as in Git:
+        // not a FIFO or a device that could block the read.
+        let own_git = std::fs::metadata(dir.join(".git"))
             .map(|m| m.is_dir() || m.is_file())
             .unwrap_or(false);
         if !own_git {
             return Ok(None);
         }
-        let inner = Repo::discover(&dir)?;
-        // A broken `.git` must not fall back to the outer repository.
-        let own = inner
-            .workdir()
-            .and_then(|w| w.canonicalize().ok())
-            .is_some_and(|w| w == dir);
-        if own { inner.head_commit() } else { Ok(None) }
+        // This `.git` and nothing else: a search or `GIT_DIR` can lead to the outer
+        // repository, and the folder itself can look like a bare one.
+        let options = gix::open::Options::isolated().open_path_as_is(true);
+        let inner = gix::open_opts(dir.join(".git"), options).map_err(err)?;
+        // The recorded id, also when the repository does not have the commit.
+        let head = inner.head().map_err(err)?;
+        Ok(head.id().map(|id| id.to_string()))
     }
 
     /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?

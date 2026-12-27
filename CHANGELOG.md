@@ -24,6 +24,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - The search for renamed files checks the size of each file before it reads it (#598). It leaves out a file that does not fit in the rest of its 256 MiB, and goes on with the others. Before, one very large file could fill the memory.
 - A repository tab with no open file says "Select a file in the list.", or that there are no changed files (#600). Before, it showed a sample text that looked like a change of the repository.
 
+### Security
+
+- The list of the changed files no longer runs the Git filters that a submodule configures. Diffy still shows a submodule whose commit changed, and it does not show edits inside a submodule.
+
 ## [0.1.0] - 2026-12-10
 
 The first stable release. It checks the stable channel for updates (Q72). An installed v0.0.x pre-release updates itself to it.
