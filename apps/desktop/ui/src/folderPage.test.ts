@@ -46,6 +46,7 @@ class FixtureElement extends EventTarget {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
   focus() {}
+  scrollIntoView = vi.fn();
   close() {
     this.open = false;
   }
@@ -130,6 +131,9 @@ const DONE = {
 const RESTORED = { ...DONE, restored: { path: "src/c.rs", line: 12 } };
 
 let folder: unknown = DONE;
+let findings: unknown = null;
+let exportReview: () => Promise<unknown> = async () => "saved";
+let markReviewed: () => Promise<unknown> = async () => null;
 let repository: unknown = null;
 let sessions: unknown = [];
 const ONE_TAB = [{ id: 1, title: "old ↔ new", active: true }];
@@ -166,6 +170,7 @@ async function start(more: readonly string[] = []) {
   });
   invoke.mockImplementation(async (command: string, args?: { path?: string }) => {
     switch (command) {
+      case "open_repository_file":
       case "open_folder_file": {
         // Rust forgets the file of a restored session once a file is open.
         if (folder === RESTORED) folder = DONE;
@@ -190,6 +195,13 @@ async function start(more: readonly string[] = []) {
         return repository;
       case "list_sessions":
         return sessions;
+      case "review_findings":
+        if (findings instanceof Error) throw findings;
+        return findings;
+      case "mark_file_reviewed":
+        return markReviewed();
+      case "export_review":
+        return exportReview();
       case "folder_files":
         return folder;
       case "compare_text":
@@ -213,6 +225,9 @@ async function start(more: readonly string[] = []) {
 
 afterEach(() => {
   folder = DONE;
+  findings = null;
+  exportReview = async () => "saved";
+  markReviewed = async () => null;
   repository = null;
   sessions = [];
   tabs = ONE_TAB;
@@ -900,5 +915,70 @@ describe("a comparison of two folders", () => {
     );
     expect(filter.value).toBe("");
     expect(filter.children).toEqual([]);
+  });
+});
+
+// The side panel scrolls, and its last line has the message of an action (#627).
+describe("the message of the review panel", () => {
+  const more = ["review", "review-status", "export-review", "mark-reviewed", "retry-findings"];
+  const at = (id: string) => {
+    const found = elements.get(id);
+    if (!found) throw Error(`missing test element ${id}`);
+    return found;
+  };
+
+  async function exports(result: () => Promise<unknown>, message: string): Promise<void> {
+    findings = { review_key: 1, findings: [] };
+    exportReview = result;
+    await start(more);
+    await vi.waitFor(() => expect(at("export-review").disabled).toBe(false));
+    await vi.waitFor(() => expect(at("review").hidden).toBe(false));
+    at("review-status").scrollIntoView.mockClear();
+    at("export-review").click();
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe(message));
+  }
+
+  it("scrolls into view when Diffy refuses to save a report", async () => {
+    await exports(() => Promise.reject(Error("in the repository")), "Error: in the repository");
+    expect(at("review-status").scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("scrolls into view when a report is saved", async () => {
+    await exports(async () => "saved", "The review is exported.");
+    expect(at("review-status").scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  async function marks(result: () => Promise<unknown>, message: string): Promise<void> {
+    findings = { review_key: 1, findings: [] };
+    markReviewed = result;
+    folder = null;
+    const file = { path: "src/b.rs", status: "modified", generated: false, reviewed: false };
+    repository = { files: [file], total: 1, hidden: 0, generated: 0 };
+    await start(more);
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    fileRow("src/b.rs").click();
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe(message));
+  }
+
+  it("scrolls into view when an action fails", async () => {
+    await marks(() => Promise.reject(Error("no database")), "Error: no database");
+    expect(at("review-status").scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("does not scroll away from the button of an action that worked", async () => {
+    await marks(async () => null, "Marked as reviewed.");
+    expect(at("review-status").scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("scrolls into view when a retry fails, but not when the first load fails", async () => {
+    findings = Error("no database");
+    await start(more);
+    await vi.waitFor(() => expect(at("review-status").textContent).toContain("no database"));
+    expect(at("review-status").scrollIntoView).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(at("retry-findings").hidden).toBe(false));
+    at("retry-findings").click();
+    await vi.waitFor(() => expect(at("review-status").scrollIntoView).toHaveBeenCalled());
   });
 });

@@ -1481,6 +1481,13 @@ function say(message: string): void {
   if (reviewStatus) reviewStatus.textContent = message;
 }
 
+// The message is the last line of a panel that scrolls, so it can be below the
+// visible part. An error and the result of a copy or an export must be seen.
+function sayInView(message: string): void {
+  say(message);
+  reviewStatus?.scrollIntoView({ block: "nearest" });
+}
+
 function selectFile(path: string | undefined): void {
   selectedPath = path;
   if (selected)
@@ -1541,8 +1548,8 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
       toggle.textContent = f.resolved ? "Reopen" : "Resolve";
       toggle.addEventListener("click", () => {
         invoke("resolve_finding", { id: f.id, resolved: !f.resolved })
-          .then(refreshFindings)
-          .catch((e: unknown) => say(String(e)));
+          .then(() => refreshFindings())
+          .catch((e: unknown) => sayInView(String(e)));
       });
       li.append(toggle);
       return li;
@@ -1556,7 +1563,8 @@ let findingsRequest = 0;
 /** The start of the message that a failed load of the findings shows. */
 const LOAD_ERROR = "Could not load review findings:";
 
-function refreshFindings(): void {
+/** Read the findings again. Only a retry of the person scrolls to an error. */
+function refreshFindings(retry = false): void {
   // A finding was added or resolved: the counts move.
   refreshOverview();
   const request = ++findingsRequest;
@@ -1586,14 +1594,14 @@ function refreshFindings(): void {
     .catch((e: unknown) => {
       if (request !== findingsRequest) return;
       if (review) review.hidden = false;
-      say(`${LOAD_ERROR} ${String(e)}. Retry to try again.`);
       if (retryFindingsButton) retryFindingsButton.hidden = false;
+      (retry ? sayInView : say)(`${LOAD_ERROR} ${String(e)}. Retry to try again.`);
     });
 }
 
 retryFindingsButton?.addEventListener("click", () => {
   if (retryFindingsButton) retryFindingsButton.hidden = true;
-  refreshFindings();
+  refreshFindings(true);
 });
 
 markButton?.addEventListener("click", () => {
@@ -1603,7 +1611,7 @@ markButton?.addEventListener("click", () => {
       say("Marked as reviewed.");
       refreshListing();
     })
-    .catch((e: unknown) => say(String(e)));
+    .catch((e: unknown) => sayInView(String(e)));
 });
 
 document.getElementById("finding-form")?.addEventListener("submit", (event) => {
@@ -1626,7 +1634,7 @@ document.getElementById("finding-form")?.addEventListener("submit", (event) => {
       say("Finding added.");
       refreshFindings();
     })
-    .catch((e: unknown) => say(String(e)));
+    .catch((e: unknown) => sayInView(String(e)));
 });
 
 function copyFindings(ids: number[] | null): void {
@@ -1646,15 +1654,15 @@ function copyFindings(ids: number[] | null): void {
       if (result.kind === "manual") {
         if (manualCopy) manualCopy.hidden = false;
         if (manualCopyText) manualCopyText.value = result.markdown;
-        say("Clipboard access failed. Copy the Markdown shown below manually.");
+        sayInView("Clipboard access failed. Copy the Markdown shown below manually.");
       } else {
         if (manualCopy) manualCopy.hidden = true;
         if (manualCopyText) manualCopyText.value = "";
-        say(result.message);
+        sayInView(result.message);
       }
     })
     .catch((e: unknown) => {
-      if (isCurrent()) say(String(e));
+      if (isCurrent()) sayInView(String(e));
     });
 }
 
@@ -1679,10 +1687,10 @@ function exportReview(format: "markdown" | "html"): void {
   updateSelectedCopy();
   invoke<"saved" | "cancelled">("export_review", { reviewKey: key, format })
     .then((result) => {
-      if (isCurrent() && result === "saved") say("The review is exported.");
+      if (isCurrent() && result === "saved") sayInView("The review is exported.");
     })
     .catch((e: unknown) => {
-      if (isCurrent()) say(String(e));
+      if (isCurrent()) sayInView(String(e));
     })
     .finally(() => {
       exportBusy = false;
