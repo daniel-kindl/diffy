@@ -829,7 +829,9 @@ fn lfs_file_is_unchanged(
     if entry.unstaged != Some(WorktreeKind::Modified) {
         return false;
     }
-    let Ok(Some(stored)) = repo.read_file("HEAD", &entry.path) else {
+    // A larger file is not a pointer, so it is not read.
+    let limit = diffy_git::MAX_LFS_POINTER_BYTES;
+    let Ok(Some(stored)) = repo.read_file_up_to("HEAD", &entry.path, limit) else {
         return false;
     };
     repo.lfs_worktree_unchanged(&entry.path, &stored)
@@ -849,11 +851,12 @@ fn filter_limitation(repo: &Repo, path: &str) -> Option<String> {
     let name = filters.get(path)?.as_deref()?;
     if name == "lfs" {
         // A file that was committed before LFS tracking has a real blob in
-        // HEAD, so a content diff is still possible.
-        if let Ok(Some(stored)) = repo.read_file("HEAD", path)
-            && !diffy_git::is_lfs_pointer(&stored)
-        {
-            return None;
+        // HEAD, so a content diff is still possible. An error means that it is
+        // larger than a pointer or cannot be read: the open then says why.
+        match repo.read_file_up_to("HEAD", path, diffy_git::MAX_LFS_POINTER_BYTES) {
+            Ok(None) => {}
+            Ok(Some(stored)) if diffy_git::is_lfs_pointer(&stored) => {}
+            _ => return None,
         }
         Some(format!(
             "{path} is stored with Git LFS. Diffy compares the LFS pointer and shows no content diff."
@@ -1107,6 +1110,11 @@ mod repo_path_tests {
             let e = state.session_for(name).err().unwrap();
             assert!(e.contains("is larger than 67108864 bytes"), "{name}: {e}");
         }
+        // A large file that was committed before LFS tracked it is no pointer.
+        std::fs::write(d.path().join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        let state = RepoState::open(d.path()).unwrap();
+        let e = state.session_for("committed.bin").err().unwrap();
+        assert!(e.contains("is larger than 67108864 bytes"), "{e}");
         let e = crate::cli::read_snapshot(&path).unwrap_err().to_string();
         assert!(e.contains("is larger than 67108864 bytes"), "{e}");
     }

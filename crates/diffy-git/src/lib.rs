@@ -523,7 +523,7 @@ impl Repo {
         let mut file = std::fs::File::open(&real).map_err(err)?;
         let len = file.metadata().map_err(err)?.len();
         // The file was not smudged: it holds the pointer itself.
-        if len <= 1024 {
+        if len <= MAX_LFS_POINTER_BYTES {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes).map_err(err)?;
             return Ok(lfs_unchanged(stored, &bytes));
@@ -741,6 +741,9 @@ pub fn is_lfs_pointer(bytes: &[u8]) -> bool {
     parse_lfs_pointer(bytes).is_some()
 }
 
+/// A Git LFS pointer is never larger than this. Anything larger is content.
+pub const MAX_LFS_POINTER_BYTES: u64 = 1024;
+
 const LFS_VERSION: &str = "https://git-lfs.github.com/spec/v1";
 
 /// The Git LFS pointer of some content, built in this process from its SHA-256
@@ -760,7 +763,7 @@ pub fn lfs_pointer(content: &[u8]) -> Vec<u8> {
 /// are not a pointer of version 1.
 fn parse_lfs_pointer(bytes: &[u8]) -> Option<(String, u64)> {
     // A pointer is small. Anything larger is content.
-    if bytes.len() > 1024 {
+    if bytes.len() as u64 > MAX_LFS_POINTER_BYTES {
         return None;
     }
     let text = std::str::from_utf8(bytes).ok()?;

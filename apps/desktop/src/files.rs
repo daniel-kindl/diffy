@@ -153,9 +153,14 @@ mod tests {
     fn deliver_events(app: &tauri::App<tauri::test::MockRuntime>) {
         use tauri::Emitter;
         let sent = counter(app, "test-flush");
-        while sent.load(Ordering::SeqCst) == 0 {
+        for _ in 0..1000 {
             app.emit("test-flush", ()).unwrap();
+            if sent.load(Ordering::SeqCst) > 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        panic!("Tauri delivered no event in 5 s");
     }
 
     fn files(d: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
