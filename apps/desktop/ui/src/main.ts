@@ -1772,11 +1772,12 @@ renameForm?.addEventListener("submit", (event) => {
   if (id === null || !Number.isInteger(id) || !renameName || renaming) return;
   renaming = true;
   if (renameSave) renameSave.disabled = true;
-  invoke("rename_session", { id, name: renameName.value })
+  // The field can change before the answer comes.
+  const name = renameName.value;
+  invoke("rename_session", { id, name })
     .then(() => {
-      const name = storedName(renameName.value);
       renameDialog?.close();
-      saySession(`Renamed: ${visibleName(name)}`);
+      saySession(`Renamed: ${visibleName(storedName(name))}`);
       return refreshSessions(id);
     })
     .catch((e: unknown) => {
