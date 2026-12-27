@@ -262,14 +262,16 @@ async function restoreFolders() {
   sessions = [{ id: 7, name: "s" }];
   folder = null;
   repository = { files: [], total: 0, hidden: 0, generated: 0 };
-  await start(["sessions", "restore-session", "session-status", "search", "swap", "selected"]);
+  await start(["sessions", "restore-session", "session-status", "search", "swap", "context-lines"]);
   const scrollToLine = vi.fn();
   const { showComparison } = await import("./editor");
   const view = { scrollToLine, dispose: vi.fn(), setIntraline: vi.fn(), scrollTop: () => 0 };
-  vi.mocked(showComparison).mockReturnValue({
-    ...view,
-    state: () => ({ expanded: [], cursor: null }),
-  } as unknown as ReturnType<typeof showComparison>);
+  vi.mocked(showComparison).mockImplementation(
+    () =>
+      ({ ...view, state: () => ({ expanded: [], cursor: null }) }) as unknown as ReturnType<
+        typeof showComparison
+      >,
+  );
   vi.stubGlobal("requestAnimationFrame", (draw: () => void) => draw());
   await vi.waitFor(() => expect(elements.get("sessions")?.options[0]?.textContent).toBe("s"));
   // The first comparison is there, so the button is on.
@@ -577,16 +579,64 @@ describe("a comparison of two folders", () => {
     expect(scrollToLine.mock.calls).toEqual([[12]]);
   });
 
-  it("says that a filter hides the restored file", async () => {
-    await restoreFolders();
+  it("does not scroll a comparison that came before the restored line was used", async () => {
+    const frames: (() => void)[] = [];
+    const scrollToLine = await restoreFolders();
+    vi.stubGlobal("requestAnimationFrame", (draw: () => void) => frames.push(draw));
     await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
-    folder = { ...RESTORED, files: DONE.files.slice(0, 2) };
+    folder = RESTORED;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
+    // A second diffy opens two files before the first frame.
+    folder = null;
+    const status = element("status");
+    status.textContent = "";
+    listeners.get("diffy-changed")?.();
+    await vi.waitFor(() => expect(status.textContent).toContain("↔"));
+    for (const draw of frames) draw();
+    expect(scrollToLine).not.toHaveBeenCalled();
+  });
+
+  it("keeps the restored line when the old comparison is drawn during the open", async () => {
+    const scrollToLine = await restoreFolders();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    let endOpen = (): void => undefined;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === "open_folder_file"
+        ? new Promise((done) => {
+            endOpen = () => {
+              done(answer(command, args));
+            };
+          })
+        : answer(command, args),
+    );
+    folder = RESTORED;
     listeners.get("diffy-folder-changed")?.();
     await vi.waitFor(() =>
-      expect(elements.get("selected")?.textContent).toBe(
-        "Selected: src/c.rs (not in the list: a filter hides it)",
-      ),
+      expect(invoke).toHaveBeenCalledWith("open_folder_file", { path: "src/c.rs" }),
     );
+    elements.get("context-lines")?.dispatchEvent(new Event("change"));
+    expect(scrollToLine).not.toHaveBeenCalled();
+    endOpen();
+    await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
+    expect(scrollToLine.mock.calls).toEqual([[12]]);
+  });
+
+  it("does not keep the comparison from before when the restored file is gone", async () => {
+    await restoreFolders();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === "open_folder_file" ? Promise.reject(Error("gone")) : answer(command, args),
+    );
+    invoke.mockClear();
+    folder = RESTORED;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("gone"));
+    folder = DONE;
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("current_comparison"));
+    await vi.waitFor(() => expect(element("status").textContent).toContain("gone"));
   });
 
   it("shows a notice in place of a binary file, and the text of the next file", async () => {

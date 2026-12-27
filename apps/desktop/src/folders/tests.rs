@@ -536,9 +536,9 @@ fn a_file_is_found_by_both_names_of_a_pair_that_differ_in_case() {
     // The page marks the row of the file of a restored session by this path.
     let restored = listing_of(&folder, &all()).unwrap().restored.unwrap();
     assert_eq!(restored.path, "a.txt");
-    assert_eq!(folder.listed_path("A.txt"), "a.txt");
-    assert_eq!(folder.listed_path("a.txt"), "a.txt");
-    assert_eq!(folder.listed_path("gone.txt"), "gone.txt");
+    assert_eq!(folder.listed_path("A.txt").as_deref(), Some("a.txt"));
+    assert_eq!(folder.listed_path("a.txt").as_deref(), Some("a.txt"));
+    assert_eq!(folder.listed_path("gone.txt"), None);
     assert_eq!(folder.listed("A.txt").unwrap().pair.path, "a.txt");
     assert!(folder.listed("gone.txt").is_err());
 }

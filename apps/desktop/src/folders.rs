@@ -206,9 +206,12 @@ impl FolderComparison {
         self.lock().restored.clone()
     }
 
-    /// The path that the list has now for the open file `path`.
-    pub fn listed_path(&self, path: &str) -> String {
-        self.lock().outcome.listed_path(path)
+    /// The path that the list has now for the open file `path`, or `None` when the
+    /// comparison is done and leaves the file out, as with new `.gitignore` rules.
+    pub fn listed_path(&self, path: &str) -> Option<String> {
+        let inner = self.lock();
+        let gone = matches!(inner.state, State::Done) && inner.outcome.find(path).is_none();
+        (!gone).then(|| inner.outcome.listed_path(path))
     }
 
     /// How long the last refresh read the folders, without its wait for a run of
@@ -264,6 +267,12 @@ impl FolderComparison {
         if let Some(file) = &mut inner.restored {
             file.encodings.reverse();
         }
+    }
+
+    /// Compare the two folders on this thread, from the start to the end.
+    #[cfg(test)]
+    pub fn run_now(&self) {
+        self.run(self.begin(), &|| {});
     }
 
     /// Begin a run: the old result goes away at once, because it may be wrong

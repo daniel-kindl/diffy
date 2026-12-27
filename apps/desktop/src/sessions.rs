@@ -229,12 +229,11 @@ pub fn save_folders_in(
     };
     let (base, head) = folder.roots();
     let options = folder.options();
-    let shown = session.filter(|s| s.folder_path().is_some());
-    let mut nav = navigation_of(
-        input,
-        shown.map(Session::encoding_labels).unwrap_or_default(),
-        shown.and_then(|s| s.folder_path().map(|path| folder.listed_path(path))),
-    );
+    // A restore opens a file of the list. A file that the list leaves out stays open
+    // only until then, so it is not saved.
+    let shown = session.and_then(|s| Some((s, folder.listed_path(s.folder_path()?)?)));
+    let (encodings, file) = shown.map(|(s, path)| (s.encoding_labels(), path)).unzip();
+    let mut nav = navigation_of(input, encodings.unwrap_or_default(), file);
     nav.folders = Some(FolderFilters {
         gitignore: options.gitignore,
         search: input.search.clone(),
@@ -1467,6 +1466,28 @@ mod tests {
                 let file = load(db, id).unwrap().session.navigation.selected_file;
                 assert_eq!(file.as_deref(), Some("a.txt"));
             });
+        }
+
+        /// The person opened a file, and then the `.gitignore` rules left it out.
+        #[test]
+        fn an_open_file_that_the_list_leaves_out_is_not_saved() {
+            let (d, db) = trees();
+            let folder = compare(&d);
+            let saved = |folder: &FolderComparison| {
+                let id = save_folders_in(folder, Some(&shown()), &db, &filtered()).unwrap();
+                load(&db, id).unwrap().session.navigation
+            };
+            folder.run_now();
+            assert_eq!(saved(&folder).selected_file.as_deref(), Some("a.txt"));
+            for side in ["old", "new"] {
+                fs::write(d.path().join(side).join(".gitignore"), "a.txt\n").unwrap();
+            }
+            folder.run_now();
+            let nav = saved(&folder);
+            assert_eq!(
+                (nav.selected_file, nav.left_encoding),
+                (None, String::new())
+            );
         }
 
         #[test]

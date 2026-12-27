@@ -102,7 +102,7 @@ These settings change what the view shows. They never change the canonical diff 
 - **Changes in a line**: words, characters or off.
 - **Context**: collapse the unchanged lines or show all. **Context lines** sets how many unchanged lines stay around a change (0 to 50, 3 by default).
 - **Profile**: save the settings under a name, apply them later and delete them. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
-- **Save session**: keep a comparison of two files, a comparison of two folders, or a changed file of a repository with its review, and restore, rename or delete it later. A session of two folders keeps the folders, the view settings, the filters of the list and the open file, and compares the folders again when you restore it. If a folder is missing, Diffy says which one and opens nothing. An older version of Diffy lists such a session but cannot open it. A comparison of pasted text cannot be saved yet.
+- **Save session**: keep a comparison of two files, a comparison of two folders, or a changed file of a repository with its review, and restore, rename or delete it later. A session of two folders keeps the folders, the view settings, the filters of the list and the open file, if the list has it, and compares the folders again when you restore it. If a folder is missing, Diffy says which one and opens nothing. An older version of Diffy lists such a session but cannot open it. A comparison of pasted text cannot be saved yet.
 
 ### Updates
 
