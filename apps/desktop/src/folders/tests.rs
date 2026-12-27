@@ -1286,3 +1286,55 @@ fn a_case_only_rename_is_a_rename_on_windows() {
         "The name was A.txt. The content is different."
     );
 }
+
+/// The timing of a comparison of two large folders (#542: 10,000 files on each side,
+/// p95 under 3 s). It is not part of the normal run:
+/// `cargo test --release -p diffy-desktop -- --ignored --nocapture perf_two_folders`
+#[test]
+#[ignore = "a timing, run it in release mode"]
+fn perf_two_folders() {
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let p95 = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[(v.len() * 95).div_ceil(100) - 1]
+    };
+    // The second case is close to the limit of 100,000 entries in a folder.
+    for (files, runs) in [(10_000, 10), (90_000, 3)] {
+        let t = Trees::new();
+        for i in 0..files {
+            // 4 KB. One file in ten differs in its last line and keeps its size, so
+            // each pair is read to its end.
+            let path = format!("dir{}/f{i}.txt", i % (files / 100));
+            let text = format!("line of the file {i:06}\n").repeat(170);
+            let end = if i % 10 == 0 { "new\n" } else { "old\n" };
+            t.write(&format!("base/{path}"), &(text.clone() + "old\n"))
+                .write(&format!("head/{path}"), &(text + end));
+        }
+        // A live refresh trusts the stamps of files that are not new.
+        std::thread::sleep(Duration::from_millis(3_100));
+        let (mut compare_ms, mut list_ms, mut refresh_ms) = (vec![], vec![], vec![]);
+        for _ in 0..runs {
+            let folder = t.open();
+            let began = Instant::now();
+            folder.run_now();
+            compare_ms.push(ms(began));
+            let began = Instant::now();
+            let list = listing_of(&folder, &all()).unwrap();
+            list_ms.push(ms(began));
+            assert_eq!((list.state.kind, list.listing.total), ("done", files));
+            let modified = |f: &&ChangedFile| f.status == Status::Modified;
+            let outcome = Arc::clone(&folder.lock().outcome);
+            assert_eq!(outcome.files.iter().filter(modified).count(), files / 10);
+            let began = Instant::now();
+            let changed = folder.refresh(&Open::default(), &|| false).unwrap();
+            refresh_ms.push(ms(began));
+            assert_eq!(changed, Some(false));
+        }
+        println!(
+            "{{\"case\":\"two_folders_{files}\",\"runs\":{runs},\"compare_ms_p95\":{:.0},\"list_ms_p95\":{:.0},\"refresh_ms_p95\":{:.0}}}",
+            p95(&mut compare_ms),
+            p95(&mut list_ms),
+            p95(&mut refresh_ms)
+        );
+    }
+}
