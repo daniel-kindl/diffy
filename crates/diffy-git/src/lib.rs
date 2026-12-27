@@ -33,8 +33,8 @@ fn stamp(path: &Path) -> std::io::Result<(u64, Option<std::time::SystemTime>, bo
 /// file that reports the size 0 (`/proc` files), have no size to check against.
 /// They are read once, as before, because a second read of a pipe gives nothing.
 ///
-/// A file of more than `limit` bytes is an error, and no more than that is ever
-/// read, also from a pipe or a file that grows.
+/// A file of more than `limit` bytes is an error. At most one byte more than that
+/// is ever read, also from a pipe or a file that grows.
 pub fn read_stable(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     read_stable_with(path, STABLE_READ_ATTEMPTS, |p| read_up_to(p, limit))
 }
@@ -520,13 +520,17 @@ impl Repo {
         let Some(real) = self.worktree_file_path(rel)? else {
             return Ok(false);
         };
-        let mut file = std::fs::File::open(&real).map_err(err)?;
+        let file = std::fs::File::open(&real).map_err(err)?;
         let len = file.metadata().map_err(err)?.len();
         // The file was not smudged: it holds the pointer itself.
         if len <= MAX_LFS_POINTER_BYTES {
             let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes).map_err(err)?;
-            return Ok(lfs_unchanged(stored, &bytes));
+            // The file can grow during the read. A longer one has changed.
+            file.take(MAX_LFS_POINTER_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(err)?;
+            let whole = bytes.len() as u64 <= MAX_LFS_POINTER_BYTES;
+            return Ok(whole && lfs_unchanged(stored, &bytes));
         }
         if len != size {
             return Ok(false);
