@@ -7,8 +7,8 @@
 //! the list at the end.
 
 use crate::ipc::{
-    Comparison, FileOpens, ListInput, ListingDto, MAX_SIDE_BYTES, Open, SUPERSEDED, Session,
-    ViewOptions, equal_in_view, list_files, parse_status, store_unless_superseded,
+    Comparison, FileOpens, ListInput, ListingDto, MAX_SIDE_BYTES, Open, Repository, SUPERSEDED,
+    Session, ViewOptions, equal_in_view, list_files, parse_status, store_unless_superseded,
     whitespace_label,
 };
 use crate::tabs::Tabs;
@@ -890,14 +890,30 @@ pub async fn open_folder_file(app: tauri::AppHandle, path: String) -> Result<Com
     .await
 }
 
-/// What a tab with two folders shows before the person selects a file.
-pub fn nothing_selected(app: &tauri::AppHandle) -> Option<Comparison> {
-    let folder = app.state::<Tabs>().active_folder()?;
-    Some(nothing_of(&folder))
+/// What a tab with a file list shows before the person selects a file. A tab with
+/// no list has nothing to say.
+pub fn nothing_selected<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Comparison> {
+    if let Some(folder) = app.state::<Tabs>().active_folder() {
+        return Some(nothing_of(&folder));
+    }
+    let repository = app.state::<Repository>();
+    let guard = repository.0.lock().ok()?;
+    let notice = if guard.as_ref()?.files.is_empty() {
+        "There are no changed files."
+    } else {
+        SELECT_A_FILE
+    };
+    Some(nothing_with(ViewOptions::default(), notice))
 }
+
+const SELECT_A_FILE: &str = "Select a file in the list.";
 
 fn nothing_of(folder: &FolderComparison) -> Comparison {
     let view = folder.lock().options.view;
+    nothing_with(view, SELECT_A_FILE)
+}
+
+fn nothing_with(view: ViewOptions, notice: &str) -> Comparison {
     Comparison {
         base: String::new(),
         head: String::new(),
@@ -906,7 +922,7 @@ fn nothing_of(folder: &FolderComparison) -> Comparison {
         whitespace: whitespace_label(view.whitespace),
         ignore_cr: view.ignore_cr,
         ignore_blank_lines: view.ignore_blank_lines,
-        notice: Some("Select a file in the list.".to_owned()),
+        notice: Some(notice.to_owned()),
     }
 }
 

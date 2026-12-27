@@ -775,6 +775,28 @@ fn a_file_opens_with_the_view_options_of_the_folders() {
     assert_eq!(c.notice.as_deref(), Some("Select a file in the list."));
 }
 
+/// #600: a repository with no open file must not show the sample text of the page.
+#[test]
+fn a_repository_says_what_to_do_before_the_first_select() {
+    let app = tauri::test::mock_app();
+    app.manage(Tabs::default());
+    app.manage(Repository::default());
+    let notice = || nothing_selected(app.handle()).map(|c| c.notice.unwrap());
+    assert_eq!(notice(), None, "an empty tab keeps the sample");
+
+    let d = tempfile::tempdir().unwrap();
+    crate::testutil::init_with_a_txt(d.path(), "one\n", "first");
+    let open = || {
+        let state = crate::ipc::RepoState::open(d.path()).unwrap();
+        *app.state::<Repository>().0.lock().unwrap() = Some(state);
+    };
+    open();
+    assert_eq!(notice().as_deref(), Some("There are no changed files."));
+    fs::write(d.path().join("a.txt"), "two\n").unwrap();
+    open();
+    assert_eq!(notice().as_deref(), Some("Select a file in the list."));
+}
+
 #[test]
 fn a_file_opens_after_a_swap_with_its_sides_swapped() {
     let t = Trees::new();
