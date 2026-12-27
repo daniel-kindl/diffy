@@ -63,11 +63,12 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Launch, CliError> {
             o if o.starts_with('-') && o.len() > 1 => {
                 return Err(CliError::UnknownOption(o.into()));
             }
+            p if is_null_device(p, cfg!(windows)) => paths.push(PathBuf::from(NULL_DEVICE)),
             p => paths.push(cwd.join(p)),
         }
     }
     for p in &paths {
-        if !p.exists() {
+        if p != Path::new(NULL_DEVICE) && !p.exists() {
             return Err(CliError::NotFound(p.clone()));
         }
     }
@@ -97,8 +98,9 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Launch, CliError> {
 
 /// Is this argument the null device, which Git passes for a new or a deleted file?
 /// Git for Windows gives `nul`. On Linux that is the name of a normal file.
-fn is_null_device(argument: &str, _windows: bool) -> bool {
+fn is_null_device(argument: &str, windows: bool) -> bool {
     argument == NULL_DEVICE
+        || windows && ["nul", r"\\.\nul"].contains(&argument.to_ascii_lowercase().as_str())
 }
 
 /// Read both files into snapshots, with the default Rust share mode. Call it
@@ -107,11 +109,17 @@ pub fn read_snapshots(left: &Path, right: &Path) -> std::io::Result<(Snapshot, S
     Ok((read_snapshot(left)?, read_snapshot(right)?))
 }
 
-/// Read one file into a snapshot, with the default Rust share mode (Q75).
+/// Read one file into a snapshot, with the default Rust share mode (Q75). The null
+/// device is an empty file, and nothing opens it.
 pub fn read_snapshot(path: &Path) -> std::io::Result<Snapshot> {
+    let bytes = if path == Path::new(NULL_DEVICE) {
+        Vec::new()
+    } else {
+        diffy_git::read_stable(path, crate::ipc::MAX_SIDE_BYTES as u64)?
+    };
     Ok(Snapshot::new(
         Source::File(path.display().to_string()),
-        diffy_git::read_stable(path, crate::ipc::MAX_SIDE_BYTES as u64)?,
+        bytes,
     ))
 }
 

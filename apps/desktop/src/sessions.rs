@@ -336,6 +336,9 @@ fn restore_files(open: &Open, r: &sessions::Restored) -> Result<Restore, String>
     let restored = left_status != "missing" && right_status != "missing";
     if restored {
         for path in [&left_path, &right_path] {
+            if path == diffy_comparison::NULL_DEVICE {
+                continue;
+            }
             let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
             if !meta.is_file() || meta.len() > crate::ipc::MAX_SIDE_BYTES as u64 {
                 return Err(format!(
