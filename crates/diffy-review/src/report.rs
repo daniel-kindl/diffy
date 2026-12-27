@@ -240,7 +240,7 @@ fn one_line(text: &str) -> String {
 
 /// One line of text as a code span that the text cannot close. It cannot start a
 /// new block (see `one_line`).
-fn code(text: &str) -> String {
+pub(crate) fn code(text: &str) -> String {
     let text = one_line(text);
     let ticks = "`".repeat(longest_backtick_run(&text) + 1);
     // CommonMark removes one space at each end when both ends have one, so a
