@@ -27,10 +27,11 @@ Report export and the comparison of two folders. An installed v0.1.0 updates its
 - A file or folder name shows each hidden character, and each character that changes the direction of the text, as its code, for example `[U+202E]` (#596). Before, `invoice-<U+202E>txt.exe` looked like another name in the file list, the tabs and the list of saved sessions. The exported reports replace such a character with `�`.
 - The search for renamed files checks the size of each file before it reads it (#598). It leaves out a file that does not fit in the rest of its 256 MiB, and goes on with the others. Before, one very large file could fill the memory.
 - A repository tab with no open file says "Select a file in the list.", or that there are no changed files (#600). Before, it showed a sample text that looked like a change of the repository.
+- A broken submodule no longer stops the whole list of the changed files (#604). The list follows `diff.ignoreSubmodules` and the `ignore` setting of a submodule, as Git does.
 
 ### Security
 
-- The list of the changed files no longer runs the Git filters that a submodule configures. Diffy still shows a submodule whose commit changed, and it does not show edits inside a submodule.
+- The list of the changed files no longer runs the Git filters that a submodule configures (#604). Before, a crafted repository could run a program on your computer when you opened it in Diffy. Update to this version. Diffy still shows a submodule whose commit changed, and it does not show edits inside a submodule.
 
 ## [0.1.0] - 2026-12-10
 

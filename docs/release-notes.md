@@ -6,7 +6,7 @@ These are the notes for v0.2.0 and the releases before it. v0.1.0 is the first s
 
 - Export a review as a Markdown file or as one self-contained HTML page (#536, #537).
 - Compare two folders, with or without Git (#539). You can open a file pair, save and restore the comparison in a session, and see changes to the files live (#540, #541).
-- Security: the list of the changed files no longer runs the Git filters that a submodule configures (#604). Update from v0.1.0 to get this fix. Diffy does not show edits inside a submodule.
+- Security: the list of the changed files no longer runs the Git filters that a submodule configures (#604). In v0.1.0 and before, a crafted repository can run a program on your computer when you open it in Diffy. Update to get this fix. Diffy does not show edits inside a submodule.
 
 An installed v0.1.0 updates itself to v0.2.0. The database has no new migration. v0.1.0 cannot open a session of two folders that v0.2.0 saved. The [changelog](../CHANGELOG.md) has the full list.
 
@@ -41,7 +41,7 @@ These are known and accepted for v0.2.0 and the releases before it.
 
 ## Release gate
 
-The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item.
+The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the manual checks below did not run.
 
 ## Not checked
 
