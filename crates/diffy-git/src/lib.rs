@@ -295,7 +295,8 @@ impl Repo {
     /// A deleted and an added file are a rename when at least half of the bytes
     /// of the larger one are in lines that both have (Git's default similarity
     /// of 50 percent). Each file is used once, the most similar pairs first. The
-    /// search stops at `RENAME_BYTE_BUDGET` bytes read and says it is incomplete.
+    /// search reads at most `RENAME_BYTE_BUDGET` bytes. It leaves out a file that
+    /// does not fit in the rest of them, and says it is incomplete.
     pub fn find_renames(
         &self,
         base: &str,
@@ -303,18 +304,31 @@ impl Repo {
         changes: &[Change],
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<RenameSearch>, GitError> {
-        let mut read = 0usize;
+        self.find_renames_within(base, head, changes, cancelled, RENAME_BYTE_BUDGET)
+    }
+
+    fn find_renames_within(
+        &self,
+        base: &str,
+        head: &str,
+        changes: &[Change],
+        cancelled: &dyn Fn() -> bool,
+        mut budget: u64,
+    ) -> Result<Option<RenameSearch>, GitError> {
         let mut complete = true;
         let mut signature = |rev: &str, path: &str| -> Result<Option<LineSignature>, GitError> {
             if cancelled() {
                 return Ok(None);
             }
-            if read > RENAME_BYTE_BUDGET {
-                complete = false;
-                return Ok(Some(LineSignature::default()));
-            }
-            let bytes = self.read_file(rev, path)?.unwrap_or_default();
-            read += bytes.len();
+            let bytes = match self.read_file_up_to(rev, path, budget) {
+                Ok(bytes) => bytes.unwrap_or_default(),
+                Err(GitError::TooLarge(_)) => {
+                    complete = false;
+                    return Ok(Some(LineSignature::default()));
+                }
+                Err(e) => return Err(e),
+            };
+            budget = budget.saturating_sub(bytes.len() as u64);
             Ok(Some(LineSignature::of(&bytes)))
         };
         let mut deleted = Vec::new();
@@ -825,7 +839,7 @@ pub fn lfs_unchanged(stored: &[u8], worktree: &[u8]) -> bool {
 
 /// The bytes that the similarity rename search reads at most (Q67). A larger
 /// change list is searched in part, and the result says so.
-const RENAME_BYTE_BUDGET: usize = 256 * 1024 * 1024;
+const RENAME_BYTE_BUDGET: u64 = 256 * 1024 * 1024;
 
 /// The most pairs of an added and a deleted file that are compared (Q67): the
 /// rename limit of Git, 1000 files each way. A larger change is not searched.
@@ -839,7 +853,8 @@ const RENAME_MIN_SCORE: f64 = 0.5;
 pub struct RenameSearch {
     /// The old path and the new path of each rename found, by old path.
     pub renames: Vec<(String, String)>,
-    /// `false` when the search stopped at its byte budget.
+    /// `false` when a file did not fit in the byte budget, or when there were too
+    /// many pairs to search.
     pub complete: bool,
 }
 
@@ -1045,6 +1060,43 @@ mod git_dirs_tests {
             .unwrap()
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn the_rename_search_leaves_out_a_file_that_is_over_its_budget() {
+        let d = tempfile::tempdir().unwrap();
+        let commit = |message: &str| {
+            git(d.path(), &["add", "-A"]);
+            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            git(
+                d.path(),
+                &[&who[..], &["commit", "-q", "-m", message]].concat(),
+            );
+        };
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        // The large file comes first in the list.
+        for (folder, end) in [("old", "one\n"), ("new", "two\n")] {
+            let _ = std::fs::remove_dir_all(d.path().join("old"));
+            std::fs::create_dir(d.path().join(folder)).unwrap();
+            for (name, lines) in [("a_large.txt", 100), ("small.txt", 5)] {
+                let text = "the same line\n".repeat(lines) + end;
+                std::fs::write(d.path().join(folder).join(name), text).unwrap();
+            }
+            commit(folder);
+        }
+        let repo = Repo::discover(d.path()).unwrap();
+        let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+        let search = |budget| {
+            let found = repo
+                .find_renames_within("HEAD~1", "HEAD", &changes, &|| false, budget)
+                .unwrap()
+                .unwrap();
+            (found.renames, found.complete)
+        };
+        let pair = |name: &str| (format!("old/{name}"), format!("new/{name}"));
+        let small = pair("small.txt");
+        assert_eq!(search(1000), (vec![small.clone()], false));
+        assert_eq!(search(10_000), (vec![pair("a_large.txt"), small], true));
     }
 
     #[test]
