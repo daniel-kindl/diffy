@@ -157,11 +157,13 @@ mod tests {
 
     /// Wait until the listeners have each event that was sent before. Tauri puts an
     /// event in a queue when another thread, such as the watcher of two folders,
-    /// sends one at the same time. An event with a listener empties the queue.
+    /// sends one at the same time. An event with a listener empties the queue. A
+    /// new listener can wait in the same queue, where no event reaches it, so each
+    /// turn adds one.
     fn deliver_events(app: &tauri::App<tauri::test::MockRuntime>) {
         use tauri::Emitter;
-        let sent = counter(app, "test-flush");
         for _ in 0..1000 {
+            let sent = counter(app, "test-flush");
             app.emit("test-flush", ()).unwrap();
             if sent.load(Ordering::SeqCst) > 0 {
                 return;
