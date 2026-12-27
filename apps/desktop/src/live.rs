@@ -228,7 +228,8 @@ fn active_folder<R: tauri::Runtime>(
     app.try_state::<crate::tabs::Tabs>()?.active_folder()
 }
 
-/// Watch what the active tab shows: its two folders, its repository or nothing. It
+/// Watch what the active tab shows: its two folders, its repository or nothing. Two
+/// revisions are two commits, which never change, so nothing is watched for them. It
 /// returns whether the caller must read a tab again that comes from the
 /// background. Only a repository needs that: the watcher of two folders reads them
 /// when it starts.
@@ -239,11 +240,11 @@ pub fn watch_active<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
         return false;
     }
     let repository = app.state::<Repository>();
-    let root = repository
-        .0
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().map(|r| r.root.clone()));
+    let root = repository.0.lock().ok().and_then(|g| {
+        g.as_ref()
+            .filter(|r| r.revisions.is_none())
+            .map(|r| r.root.clone())
+    });
     match root {
         Some(root) => {
             start(app, root);
@@ -435,7 +436,7 @@ pub fn invalidate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         .fetch_add(1, Ordering::SeqCst);
 }
 
-/// The status, or `None` when no repository is watched.
+/// The status, or `None` when nothing is watched.
 #[tauri::command]
 pub fn live_status(live: tauri::State<'_, Live>) -> Option<LiveDto> {
     live.state.lock().ok()?.as_ref().map(LiveState::dto)
@@ -1139,6 +1140,25 @@ mod tests {
                 "a stopped watcher must stay silent"
             );
             assert!(status(&app).is_none());
+        }
+
+        /// Two commits do not change, so their comparison has no live status. The
+        /// worktree gets it back.
+        #[test]
+        fn two_revisions_are_not_watched_and_the_worktree_is_again() {
+            let d = clean_repo();
+            let app = mock_app();
+            open_in(&app, d.path());
+            assert!(watch_active(app.handle()));
+            assert!(status(&app).is_some());
+            let (repository, open) = (app.state::<Repository>(), app.state::<Open>());
+            crate::revisions::compare_in(&repository.0, &open, "HEAD", "HEAD", || {}).unwrap();
+            assert!(!watch_active(app.handle()));
+            assert_eq!(status(&app), None);
+            crate::revisions::worktree_in(&repository.0, &open, || {}).unwrap();
+            assert!(watch_active(app.handle()));
+            assert!(status(&app).is_some());
+            stop(app.handle());
         }
 
         /// The time from a write to the list that shows it (the settle of 300 ms

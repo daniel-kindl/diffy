@@ -14,6 +14,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - A deleted file in `git difftool` has the syntax colors of its language (#629).
 - On Windows, the title bar follows the theme that you select in Diffy (#631). Before, it always followed the theme of the system.
 - On Windows, Diffy deletes the installers of earlier updates from the temp folder at the start (#635). Before, each update left about 7 MB there.
+- A comparison of two revisions shows no live status and no **Pause live** button (#639). Before, the status said "Live", though two commits do not change.
 
 ## [1.0.0] - 2026-12-27
 

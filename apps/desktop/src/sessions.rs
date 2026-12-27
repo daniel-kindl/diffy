@@ -685,11 +685,7 @@ fn restore_in_tab<R: tauri::Runtime>(
     if restore.restored {
         // The session replaces two folders in the active tab.
         tabs.close_active_folder();
-    }
-    if restore.restored && restore.repository {
-        // The restored repository is watched, and the old one is not.
-        crate::live::start(app, std::path::PathBuf::from(&restore.left_path));
-    } else if restore.restored {
+        // The restored input is watched, and the old one is not.
         crate::live::watch_active(app);
     }
     Ok(restore)
@@ -1670,6 +1666,47 @@ mod tests {
             assert!(r.restored && !r.folders);
             assert!(app.state::<Tabs>().active_folder().is_none());
             assert!(crate::live::live_status(app.state()).is_none());
+        }
+
+        /// #639: two commits do not change, so they have no live status. The worktree
+        /// has one.
+        #[test]
+        fn a_restored_worktree_is_live_and_two_restored_revisions_are_not() {
+            let (_repo, state) = repo_with_two_commits();
+            let compared = state.compare_revisions("HEAD~1", "HEAD").unwrap();
+            let d = tempfile::tempdir().unwrap();
+            let db = d.path().join("diffy.db");
+            let save = |shown: &crate::ipc::RepoState, name: &str| {
+                let file = shown.session_for("a.txt").unwrap();
+                save_repo_in(
+                    &shown.root,
+                    shown.revisions.as_ref(),
+                    &file,
+                    &db,
+                    &input(name),
+                )
+            };
+            let worktree = save(&state, "worktree").unwrap();
+            let revisions = save(&compared, "revisions").unwrap();
+            let app = mock_app();
+            assert!(
+                restore_in_tab(app.handle(), &db, worktree)
+                    .unwrap()
+                    .restored
+            );
+            assert!(crate::live::live_status(app.state()).is_some());
+            assert!(
+                restore_in_tab(app.handle(), &db, revisions)
+                    .unwrap()
+                    .revisions
+            );
+            assert!(crate::live::live_status(app.state()).is_none());
+            assert!(
+                restore_in_tab(app.handle(), &db, worktree)
+                    .unwrap()
+                    .restored
+            );
+            assert!(crate::live::live_status(app.state()).is_some());
         }
     }
 }
