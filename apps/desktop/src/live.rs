@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The state of the live refresh, apart from the threads, so it is tested alone.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -228,14 +228,15 @@ fn active_folder<R: tauri::Runtime>(
     app.try_state::<crate::tabs::Tabs>()?.active_folder()
 }
 
-/// Watch what the active tab shows: its two folders or its repository. It returns
-/// false when the tab shows something else, so nothing is watched.
+/// Watch what the active tab shows: its two folders, its repository or nothing. It
+/// returns whether the caller must read a tab again that comes from the
+/// background. Only a repository needs that: the watcher of two folders reads them
+/// when it starts.
 pub fn watch_active<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     use tauri::Manager;
     if let Some(folder) = active_folder(app) {
-        let (base, head) = folder.roots();
-        watch(app, Watched::Folders(base, head));
-        return true;
+        watch(app, Watched::Folders(folder));
+        return false;
     }
     let repository = app.state::<Repository>();
     let root = repository
@@ -263,7 +264,7 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, root: PathBuf) {
 /// What a watcher thread watches.
 enum Watched {
     Repository(PathBuf),
-    Folders(PathBuf, PathBuf),
+    Folders(std::sync::Arc<crate::folders::FolderComparison>),
 }
 
 impl Watched {
@@ -271,25 +272,39 @@ impl Watched {
         match self {
             Self::Repository(root) => LiveWatcher::repository(root, 4096)
                 .map_err(|e| format!("cannot watch the repository: {e}")),
-            Self::Folders(base, head) => LiveWatcher::folders(base, head, 4096)
-                .map_err(|e| format!("cannot watch the folders: {e}")),
+            Self::Folders(folder) => {
+                let (base, head) = folder.roots();
+                LiveWatcher::folders(&base, &head, 4096)
+                    .map_err(|e| format!("cannot watch the folders: {e}"))
+            }
         }
     }
 
     /// A quiet 300 ms, at most 2 s for a steady stream, and a full reconcile
     /// after 30 s of calm, in case an event was lost. Two folders can be of any
     /// size, so a refresh that takes long comes less often.
-    fn pace(&self, last: Duration) -> [Duration; 3] {
-        let base = [300, 2_000, 30_000].map(Duration::from_millis);
+    fn pace(&self) -> [Duration; 3] {
         match self {
-            Self::Repository(_) => base,
-            Self::Folders(..) => [
-                base[0].max(last.min(base[1])),
-                base[1].max(last * 4),
-                base[2].max(last * 20),
-            ],
+            Self::Repository(_) => PACE,
+            Self::Folders(folder) => slowed(folder.refresh_took()),
         }
     }
+}
+
+const PACE: [Duration; 3] = [
+    Duration::from_millis(300),
+    Duration::from_secs(2),
+    Duration::from_secs(30),
+];
+
+/// The pace after a refresh that took `last`.
+fn slowed(last: Duration) -> [Duration; 3] {
+    let [quiet, longest, calm] = PACE;
+    [
+        quiet.max(last.min(longest)),
+        longest.max(last * 4),
+        calm.max(last * 20),
+    ]
 }
 
 fn watch<R: tauri::Runtime>(app: &tauri::AppHandle<R>, watched: Watched) {
@@ -305,7 +320,13 @@ fn watch<R: tauri::Runtime>(app: &tauri::AppHandle<R>, watched: Watched) {
     let app = app.clone();
     std::thread::spawn(move || {
         let live = app.state::<Live>();
-        let watcher = match watched.watcher() {
+        let watcher = watched.watcher();
+        if matches!(watched, Watched::Folders(_)) {
+            // A change between the read of the folders and this watch, or while the
+            // tab was in the background. It comes also when the watch failed.
+            refresh_and_tell(&app, generation, false);
+        }
+        let watcher = match watcher {
             Ok(w) => w,
             Err(e) => {
                 // A newer tab or repository owns the state now.
@@ -321,18 +342,8 @@ fn watch<R: tauri::Runtime>(app: &tauri::AppHandle<R>, watched: Watched) {
                 return;
             }
         };
-        let refresh = |announce| {
-            let began = Instant::now();
-            refresh_and_tell(&app, generation, announce);
-            began.elapsed()
-        };
-        let mut last = Duration::ZERO;
-        if matches!(watched, Watched::Folders(..)) {
-            // A change between the read of the folders and this watch.
-            last = refresh(false);
-        }
         loop {
-            let [quiet, longest, calm] = watched.pace(last);
+            let [quiet, longest, calm] = watched.pace();
             let batch = watcher.queue.take_settled(quiet, longest, calm);
             if live.generation.load(Ordering::SeqCst) != generation {
                 return;
@@ -368,8 +379,8 @@ fn watch<R: tauri::Runtime>(app: &tauri::AppHandle<R>, watched: Watched) {
             };
             match step {
                 Step::Skip => {}
-                Step::Quiet => last = refresh(false),
-                Step::Loud => last = refresh(true),
+                Step::Quiet => refresh_and_tell(&app, generation, false),
+                Step::Loud => refresh_and_tell(&app, generation, true),
             }
         }
     });
@@ -957,7 +968,8 @@ mod tests {
             let folder =
                 FolderComparison::new(&d.path().join("old"), &d.path().join("new")).unwrap();
             crate::folders::open(app.handle(), folder).unwrap();
-            assert!(watch_active(app.handle()));
+            assert!(!watch_active(app.handle()), "the watcher reads them");
+            assert!(status(&app).is_some());
             let refreshed = |limit| wait_until(limit, || told.try_recv().is_ok()).is_some();
             assert!(!refreshed(Duration::from_secs(1)), "nothing changed");
             std::fs::write(d.path().join("new/a.txt"), "1").unwrap();
@@ -980,6 +992,11 @@ mod tests {
             state.state.lock().unwrap().as_mut().unwrap().resume();
             refresh_now(app.handle());
             assert!(refreshed(Duration::from_secs(1)));
+            // What changed while the tab was in the background shows after the switch.
+            stop(app.handle());
+            std::fs::write(d.path().join("old/c.txt"), "1").unwrap();
+            assert!(!watch_active(app.handle()));
+            assert!(refreshed(Duration::from_secs(5)));
             // Pasted text or a session replaces the folders.
             app.state::<Tabs>().close_active_folder();
             assert!(!watch_active(app.handle()));
@@ -988,15 +1005,9 @@ mod tests {
 
         #[test]
         fn a_slow_refresh_of_two_folders_comes_less_often() {
-            let folders = Watched::Folders("a".into(), "b".into());
-            let seconds =
-                |w: &Watched, last| w.pace(Duration::from_secs(last)).map(|d| d.as_secs_f32());
-            assert_eq!(seconds(&folders, 0), [0.3, 2.0, 30.0]);
-            assert_eq!(seconds(&folders, 10), [2.0, 40.0, 200.0]);
-            assert_eq!(
-                seconds(&Watched::Repository("a".into()), 10),
-                [0.3, 2.0, 30.0]
-            );
+            let after = |last| slowed(Duration::from_secs(last)).map(|d| d.as_secs_f32());
+            assert_eq!(after(0), [0.3, 2.0, 30.0]);
+            assert_eq!(after(10), [2.0, 40.0, 200.0]);
         }
 
         #[test]

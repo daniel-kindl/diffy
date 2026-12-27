@@ -383,6 +383,15 @@ pub struct Stamp {
     node: (u64, i64, i64),
 }
 
+/// The time that the system gives in two parts. Without the nanoseconds, a change
+/// would look up to 1 s older than it is.
+#[cfg(unix)]
+fn since_epoch(seconds: i64, nanoseconds: i64) -> Option<std::time::SystemTime> {
+    let seconds = u64::try_from(seconds).ok()?;
+    let nanoseconds = u32::try_from(nanoseconds).ok()?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::new(seconds, nanoseconds))
+}
+
 /// The stamp of a regular file in the folder. `None` when it is something else,
 /// or when it changed so recently that the stamp proves nothing. Take it before
 /// the file is read.
@@ -396,8 +405,7 @@ pub fn settled_stamp(root: &Path, rel: &Path) -> Option<Stamp> {
     #[cfg(unix)]
     let node = {
         use std::os::unix::fs::MetadataExt;
-        let seconds = std::time::Duration::from_secs(u64::try_from(m.ctime()).ok()?);
-        if !old(std::time::UNIX_EPOCH + seconds) {
+        if !old(since_epoch(m.ctime(), m.ctime_nsec())?) {
             return None;
         }
         (m.ino(), m.ctime(), m.ctime_nsec())
@@ -506,6 +514,16 @@ pub fn same_content(
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn the_time_of_a_change_keeps_its_nanoseconds() {
+        let after = std::time::Duration::from_millis(1_999);
+        assert_eq!(
+            since_epoch(1, 999_000_000),
+            Some(std::time::UNIX_EPOCH + after)
+        );
+        assert_eq!(since_epoch(-1, 0), None);
+    }
 
     /// What another program can put in place after `probe` looked: the open alone
     /// must refuse it.

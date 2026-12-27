@@ -479,7 +479,7 @@ fn the_replaced_folders_are_closed_in_their_own_tab() {
     }
     let (old_run, ..) = replaced.begin();
     let (new_run, ..) = newer.begin();
-    tabs.close_folder(&replaced);
+    assert!(!tabs.close_folder(&replaced), "its tab is not active");
     assert!(!replaced.is_current(old_run));
     assert!(newer.is_current(new_run));
     assert!(Arc::ptr_eq(&tabs.active_folder().unwrap(), &newer));
@@ -491,6 +491,7 @@ fn the_replaced_folders_are_closed_in_their_own_tab() {
         .map(|t| t.title)
         .collect();
     assert_eq!(titles, ["New tab", "base \u{2194} head"]);
+    assert!(tabs.close_folder(&newer));
 }
 
 /// A stop directly after the start: the thread may not have begun yet.
@@ -1068,6 +1069,45 @@ fn a_refresh_waits_for_the_run_of_the_person() {
         t.write("base/b", "1");
         folder.run(run, &|| {});
         assert_eq!(refresh.join().unwrap(), Ok(Some(false)));
+    });
+    // The wait does not count, or the next refreshes come too seldom.
+    assert!(folder.refresh_took() < Duration::from_millis(100));
+    assert!(folder.refresh_took() > Duration::ZERO);
+    assert_eq!(listed_statuses(&folder).len(), 2);
+}
+
+/// The watcher and a resume or a tab switch can refresh at the same time. The one
+/// that read the folders first must not store its result last.
+#[test]
+fn a_refresh_does_not_replace_the_result_of_a_newer_one() {
+    let t = Trees::new();
+    t.write("base/a", "1").write("head/a", "2");
+    let folder = compared(&t, Options::default());
+    let open = Open::default();
+    let asked = Cell::new(0);
+    let count = || {
+        asked.set(asked.get() + 1);
+        false
+    };
+    folder.refresh(&open, &count).unwrap();
+    // The last question comes with the store, and the one before it with the read.
+    let while_reading = asked.replace(0) - 1;
+    std::thread::scope(|scope| {
+        let newer = Cell::new(None);
+        let older = || {
+            if asked.replace(asked.get() + 1) + 1 == while_reading {
+                t.write("head/b", "1");
+                let started = scope.spawn(|| folder.refresh(&open, &|| false));
+                let limit = Instant::now() + Duration::from_millis(500);
+                while !started.is_finished() && Instant::now() < limit {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                newer.set(Some(started));
+            }
+            false
+        };
+        folder.refresh(&open, &older).unwrap();
+        newer.take().unwrap().join().unwrap().unwrap();
     });
     assert_eq!(listed_statuses(&folder).len(), 2);
 }

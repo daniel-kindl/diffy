@@ -104,12 +104,17 @@ struct Inner {
     options: Options,
     state: State,
     outcome: Arc<Outcome>,
+    /// How long the last refresh read the folders.
+    refresh_took: Duration,
 }
 
 pub struct FolderComparison {
     inner: Mutex<Inner>,
     /// The number of the newest run. A run with another number stores nothing.
     run: AtomicU64,
+    /// Held for a whole refresh, so one that read the folders earlier never stores
+    /// its result after a newer one. It is taken before each other lock.
+    refreshing: Mutex<()>,
 }
 
 /// The number of a run and its input: the two folders and the options.
@@ -135,8 +140,10 @@ impl FolderComparison {
                 options: Options::default(),
                 state: State::Listing(0),
                 outcome: Arc::default(),
+                refresh_took: Duration::ZERO,
             }),
             run: AtomicU64::new(0),
+            refreshing: Mutex::default(),
         }))
     }
 
@@ -148,6 +155,12 @@ impl FolderComparison {
     pub fn roots(&self) -> (PathBuf, PathBuf) {
         let inner = self.lock();
         (inner.base.clone(), inner.head.clone())
+    }
+
+    /// How long the last refresh read the folders, without its wait for a run of
+    /// the person or for another refresh.
+    pub fn refresh_took(&self) -> Duration {
+        self.lock().refresh_took
     }
 
     /// End the run that is going, if one is. Its result is not used.
@@ -233,6 +246,10 @@ impl FolderComparison {
         open: &Open,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<bool>, String> {
+        let _one_at_a_time = self
+            .refreshing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         loop {
             if cancelled() {
                 return Ok(None);
@@ -258,6 +275,7 @@ impl FolderComparison {
                     failed,
                 )
             };
+            let began = Instant::now();
             let compared = compare_folders(
                 (&base, &head),
                 options,
@@ -269,6 +287,7 @@ impl FolderComparison {
             let mut changed = failed;
             {
                 let mut inner = self.lock();
+                inner.refresh_took = began.elapsed();
                 let same_input = self.is_current(mine)
                     && inner.options == options
                     && (&inner.base, &inner.head) == (&base, &head);

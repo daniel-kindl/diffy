@@ -1583,8 +1583,7 @@ pub async fn open_text(app: tauri::AppHandle, input: CompareInput) -> Result<Com
         let comparison = open_text_in(&app.state::<Open>(), input, superseded)?;
         // The texts replace the two folders of this tab. Another tab can be the
         // active one by now, so the folders are named.
-        if let Some(folder) = folder {
-            tabs.close_folder(&folder);
+        if folder.is_some_and(|folder| tabs.close_folder(&folder)) {
             crate::live::watch_active(app);
         }
         Ok(comparison)
