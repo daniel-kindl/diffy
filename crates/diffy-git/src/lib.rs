@@ -40,20 +40,33 @@ pub fn read_stable(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
 }
 
 fn read_up_to(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
     let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    read_limited(file, len, limit).and_then(|bytes| {
+        bytes.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                too_large(&path.display().to_string(), limit),
+            )
+        })
+    })
+}
+
+/// The bytes of a file that reports the length `len`, or `None` when they are more
+/// than `limit`. A length over the limit reads nothing. A pipe reports no length, so
+/// the read stops one byte after the limit.
+fn read_limited(
+    file: impl std::io::Read,
+    len: u64,
+    limit: u64,
+) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    if len > limit {
+        return Ok(None);
+    }
     let mut bytes = Vec::new();
-    let small = file.metadata()?.len() <= limit;
-    if small {
-        file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
-    }
-    if !small || bytes.len() as u64 > limit {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::FileTooLarge,
-            too_large(&path.display().to_string(), limit),
-        ));
-    }
-    Ok(bytes)
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
 fn too_large(name: &str, limit: u64) -> String {
@@ -987,6 +1000,29 @@ mod stable_read_tests {
         // Its size says nothing, so the bytes are counted.
         let e = read_stable(Path::new("/proc/self/status"), 10).unwrap_err();
         assert!(e.to_string().contains("is larger than 10 bytes"), "{e}");
+    }
+
+    /// A file without an end that counts the bytes it gives.
+    struct Endless(u64);
+
+    impl std::io::Read for Endless {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.0 += buffer.len() as u64;
+            Ok(buffer.len())
+        }
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_not_read() {
+        let mut file = Endless(0);
+        assert_eq!(read_limited(&mut file, 101, 100).unwrap(), None);
+        assert_eq!(file.0, 0, "the length alone refuses it");
+        // The length can be wrong: the file grew, or it is a pipe.
+        for len in [0, 100] {
+            let mut file = Endless(0);
+            assert_eq!(read_limited(&mut file, len, 100).unwrap(), None);
+            assert_eq!(file.0, 101, "it stops one byte after the limit");
+        }
     }
 
     #[test]
