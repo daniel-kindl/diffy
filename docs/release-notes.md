@@ -50,7 +50,7 @@ These are known and accepted for v0.2.1 and the releases before it.
 
 ## Release gate
 
-The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the checks in [Not checked](#not-checked) did not run.
+The release gate of v0.1.0 passes, without the manual checks. [release-gate-v0.1.md](release-gate-v0.1.md) has the result of each item. The full gate applies to v0.1.0 (Q11). For v0.2.0, the checks of the CI passed, and the checks in [Not checked](#not-checked) did not run. For v0.2.1, the Rust tests passed on Linux and on Windows 11, without the timing tests, and the app opened a repository, a submodule and linked worktrees in the real window on Windows. The other manual checks did not run.
 
 ## Checked on Windows
 
