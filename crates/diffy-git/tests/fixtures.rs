@@ -1,4 +1,4 @@
-use diffy_git::{ChangeKind, Head, Repo};
+use diffy_git::{ChangeKind, GitError, Head, Repo};
 use std::{fs, path::Path, process::Command};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -72,6 +72,37 @@ fn lists_changes_with_exact_renames() {
         6,
         "git lists old.txt and new.txt apart"
     );
+}
+
+/// The object is cut off after its header, so a read of its content fails. The size
+/// limit must answer from the header alone.
+#[test]
+fn a_committed_file_over_the_limit_is_not_read() {
+    let d = fixture();
+    // Numbers that do not compress to a few bytes, so the header is not all there is.
+    let mut n = 1u32;
+    let noise: Vec<u8> = (0..200_000)
+        .map(|_| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            n.to_be_bytes()[0]
+        })
+        .collect();
+    fs::write(d.path().join("large.dat"), noise).unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "large"]);
+    let id = git(d.path(), &["rev-parse", "HEAD:large.dat"]);
+    let object = d.path().join(".git/objects").join(&id[..2]).join(&id[2..]);
+    let bytes = fs::read(&object).unwrap();
+    // Git makes the object read-only: replace it.
+    let cut = object.with_extension("cut");
+    fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    fs::remove_file(&object).unwrap();
+    fs::rename(&cut, &object).unwrap();
+
+    let repo = Repo::discover(d.path()).unwrap();
+    let read = |limit| repo.read_file_up_to("HEAD", "large.dat", limit);
+    assert!(matches!(read(199_999), Err(GitError::TooLarge(_))));
+    assert!(matches!(read(200_000), Err(GitError::Other(_))));
 }
 
 #[test]

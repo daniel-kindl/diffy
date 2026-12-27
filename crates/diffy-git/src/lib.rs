@@ -32,8 +32,45 @@ fn stamp(path: &Path) -> std::io::Result<(u64, Option<std::time::SystemTime>, bo
 /// A path that is not a regular file (a pipe from `<(command)`, a device), and a
 /// file that reports the size 0 (`/proc` files), have no size to check against.
 /// They are read once, as before, because a second read of a pipe gives nothing.
-pub fn read_stable(path: &Path) -> std::io::Result<Vec<u8>> {
-    read_stable_with(path, STABLE_READ_ATTEMPTS, |p| std::fs::read(p))
+///
+/// A file of more than `limit` bytes is an error. At most one byte more than that
+/// is ever read, also from a pipe or a file that grows.
+pub fn read_stable(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    read_stable_with(path, STABLE_READ_ATTEMPTS, |p| read_up_to(p, limit))
+}
+
+fn read_up_to(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    read_limited(file, len, limit).and_then(|bytes| {
+        bytes.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                too_large(&path.display().to_string(), limit),
+            )
+        })
+    })
+}
+
+/// The bytes of a file that reports the length `len`, or `None` when they are more
+/// than `limit`. A length over the limit reads nothing. A pipe reports no length, so
+/// the read stops one byte after the limit.
+fn read_limited(
+    file: impl std::io::Read,
+    len: u64,
+    limit: u64,
+) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    if len > limit {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
+}
+
+fn too_large(name: &str, limit: u64) -> String {
+    format!("{name} is larger than {limit} bytes")
 }
 
 fn read_stable_with(
@@ -63,18 +100,23 @@ fn read_stable_with(
 }
 
 #[derive(Debug)]
-pub struct GitError(pub String);
+pub enum GitError {
+    /// The file has more bytes than the caller accepts. It was not read.
+    TooLarge(String),
+    Other(String),
+}
 
 impl std::fmt::Display for GitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        let (Self::TooLarge(text) | Self::Other(text)) = self;
+        f.write_str(text)
     }
 }
 
 impl std::error::Error for GitError {}
 
 fn err(e: impl std::fmt::Display) -> GitError {
-    GitError(e.to_string())
+    GitError::Other(e.to_string())
 }
 
 /// Where HEAD points.
@@ -405,8 +447,22 @@ impl Repo {
     /// an absolute path, or a symbolic link that leaves the worktree is an
     /// error. A file is read as it is, with no filter.
     pub fn read_worktree_file(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
+        self.read_worktree_file_up_to(rel, u64::MAX)
+    }
+
+    /// The same, and a file of more than `limit` bytes is an error. It is not read.
+    pub fn read_worktree_file_up_to(
+        &self,
+        rel: &str,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, GitError> {
         match self.worktree_file_path(rel)? {
-            Some(real) => read_stable(&real).map(Some).map_err(err),
+            Some(real) => read_stable(&real, limit)
+                .map(Some)
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::FileTooLarge => GitError::TooLarge(too_large(rel, limit)),
+                    _ => err(e),
+                }),
             None => Ok(None),
         }
     }
@@ -422,7 +478,7 @@ impl Repo {
     fn worktree_real_path(&self, rel: &str) -> Result<Option<std::path::PathBuf>, GitError> {
         let root = self
             .workdir()
-            .ok_or_else(|| GitError("a bare repository has no worktree".into()))?
+            .ok_or_else(|| GitError::Other("a bare repository has no worktree".into()))?
             .canonicalize()
             .map_err(err)?;
         let rel_path = Path::new(rel);
@@ -430,11 +486,13 @@ impl Repo {
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)));
         if rel.is_empty() || !safe {
-            return Err(GitError(format!("not a path inside the worktree: {rel}")));
+            return Err(GitError::Other(format!(
+                "not a path inside the worktree: {rel}"
+            )));
         }
         match root.join(rel_path).canonicalize() {
             Ok(real) if real.starts_with(&root) => Ok(Some(real)),
-            Ok(_) => Err(GitError(format!("{rel} leaves the worktree"))),
+            Ok(_) => Err(GitError::Other(format!("{rel} leaves the worktree"))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(err(e)),
         }
@@ -487,13 +545,17 @@ impl Repo {
         let Some(real) = self.worktree_file_path(rel)? else {
             return Ok(false);
         };
-        let mut file = std::fs::File::open(&real).map_err(err)?;
+        let file = std::fs::File::open(&real).map_err(err)?;
         let len = file.metadata().map_err(err)?.len();
         // The file was not smudged: it holds the pointer itself.
-        if len <= 1024 {
+        if len <= MAX_LFS_POINTER_BYTES {
             let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes).map_err(err)?;
-            return Ok(lfs_unchanged(stored, &bytes));
+            // The file can grow during the read. A longer one has changed.
+            file.take(MAX_LFS_POINTER_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(err)?;
+            let whole = bytes.len() as u64 <= MAX_LFS_POINTER_BYTES;
+            return Ok(whole && lfs_unchanged(stored, &bytes));
         }
         if len != size {
             return Ok(false);
@@ -562,7 +624,7 @@ impl Repo {
                 continue;
             };
             if meta.file_type().is_symlink() || meta.len() > MAX_ATTRIBUTE_FILE_BYTES {
-                return Err(GitError(format!(
+                return Err(GitError::Other(format!(
                     "{} is a symlink or larger than {MAX_ATTRIBUTE_FILE_BYTES} bytes",
                     file.display()
                 )));
@@ -642,10 +704,23 @@ impl Repo {
 
     /// The raw bytes of a file at a revision, or `None` when it is absent.
     pub fn read_file(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
+        self.read_file_up_to(rev, path, u64::MAX)
+    }
+
+    /// The same, and a file of more than `limit` bytes is an error. It is not read.
+    pub fn read_file_up_to(
+        &self,
+        rev: &str,
+        path: &str,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, GitError> {
         let tree = self.tree(rev)?;
         let Some(entry) = tree.lookup_entry_by_path(path).map_err(err)? else {
             return Ok(None);
         };
+        if entry.id().header().map_err(err)?.size() > limit {
+            return Err(GitError::TooLarge(too_large(path, limit)));
+        }
         let obj = entry.object().map_err(err)?;
         Ok(Some(obj.data.clone()))
     }
@@ -695,6 +770,9 @@ pub fn is_lfs_pointer(bytes: &[u8]) -> bool {
     parse_lfs_pointer(bytes).is_some()
 }
 
+/// A Git LFS pointer is never larger than this. Anything larger is content.
+pub const MAX_LFS_POINTER_BYTES: u64 = 1024;
+
 const LFS_VERSION: &str = "https://git-lfs.github.com/spec/v1";
 
 /// The Git LFS pointer of some content, built in this process from its SHA-256
@@ -714,7 +792,7 @@ pub fn lfs_pointer(content: &[u8]) -> Vec<u8> {
 /// are not a pointer of version 1.
 fn parse_lfs_pointer(bytes: &[u8]) -> Option<(String, u64)> {
     // A pointer is small. Anything larger is content.
-    if bytes.len() > 1024 {
+    if bytes.len() as u64 > MAX_LFS_POINTER_BYTES {
         return None;
     }
     let text = std::str::from_utf8(bytes).ok()?;
@@ -826,7 +904,8 @@ mod stable_read_tests {
         })
         .unwrap();
         assert_eq!((bytes.as_slice(), reads), (&b"hello\n"[..], 1));
-        assert_eq!(read_stable(&p).unwrap(), b"hello\n");
+        assert!(read_stable(&p, 5).is_err());
+        assert_eq!(read_stable(&p, 6).unwrap(), b"hello\n");
     }
 
     #[test]
@@ -907,7 +986,7 @@ mod stable_read_tests {
             let fifo = fifo.clone();
             std::thread::spawn(move || std::fs::write(fifo, "from a pipe\n").unwrap())
         };
-        assert_eq!(read_stable(&fifo).unwrap(), b"from a pipe\n");
+        assert_eq!(read_stable(&fifo, 100).unwrap(), b"from a pipe\n");
         writer.join().unwrap();
     }
 
@@ -916,14 +995,40 @@ mod stable_read_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_file_that_reports_size_zero_is_read_without_a_stability_error() {
-        let bytes = read_stable(Path::new("/proc/self/status")).unwrap();
+        let bytes = read_stable(Path::new("/proc/self/status"), 100_000).unwrap();
         assert!(!bytes.is_empty());
+        // Its size says nothing, so the bytes are counted.
+        let e = read_stable(Path::new("/proc/self/status"), 10).unwrap_err();
+        assert!(e.to_string().contains("is larger than 10 bytes"), "{e}");
+    }
+
+    /// A file without an end that counts the bytes it gives.
+    struct Endless(u64);
+
+    impl std::io::Read for Endless {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.0 += buffer.len() as u64;
+            Ok(buffer.len())
+        }
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_not_read() {
+        let mut file = Endless(0);
+        assert_eq!(read_limited(&mut file, 101, 100).unwrap(), None);
+        assert_eq!(file.0, 0, "the length alone refuses it");
+        // The length can be wrong: the file grew, or it is a pipe.
+        for len in [0, 100] {
+            let mut file = Endless(0);
+            assert_eq!(read_limited(&mut file, len, 100).unwrap(), None);
+            assert_eq!(file.0, 101, "it stops one byte after the limit");
+        }
     }
 
     #[test]
     fn a_missing_file_is_an_error_of_the_metadata_not_a_retry() {
         let d = tempfile::tempdir().unwrap();
-        let e = read_stable(&d.path().join("none")).unwrap_err();
+        let e = read_stable(&d.path().join("none"), 100).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
     }
 }

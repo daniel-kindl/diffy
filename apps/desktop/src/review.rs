@@ -2,7 +2,7 @@
 //! saved in the SQLite store (R-03 to R-05, R-08). The frontend names a file
 //! only by a path that Rust checks, and sends text that Rust validates.
 
-use crate::ipc::{RepoState, Repository};
+use crate::ipc::{MAX_SIDE_BYTES, RepoState, Repository};
 use diffy_comparison::{ContentId, Snapshot, Source};
 use diffy_git::Repo;
 use diffy_review::{
@@ -140,7 +140,9 @@ fn repository_id(r: &RepoState) -> RepositoryId {
 /// of empty content, so a deleted file can be reviewed.
 fn content_id(r: &RepoState, path: &str) -> Result<ContentId, String> {
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
-    let bytes = r.current_bytes(&repo, path)?.unwrap_or_default();
+    let bytes = r
+        .current_bytes(&repo, path)?
+        .ok_or_else(|| format!("{path} is larger than {MAX_SIDE_BYTES} bytes"))?;
     Ok(Snapshot::new(Source::File(path.to_owned()), bytes).id())
 }
 
@@ -188,7 +190,10 @@ pub fn reviewed_paths(r: &RepoState) -> Result<HashSet<String>, String> {
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     let mut out = HashSet::new();
     for (path, saved) in marked {
-        let bytes = r.current_bytes(&repo, path)?.unwrap_or_default();
+        // A file that is too large to open is not the one that was reviewed.
+        let Some(bytes) = r.current_bytes(&repo, path)? else {
+            continue;
+        };
         if Snapshot::new(Source::File(path.to_owned()), bytes).id() == saved {
             out.insert(path.to_owned());
         }
@@ -385,6 +390,19 @@ struct Judged {
     overview: diffy_review::overview::Overview,
 }
 
+/// An identity for a file that is too large to open: it differs from the one that
+/// was reviewed, so the file needs review.
+fn not_the_reviewed(session: &ReviewSession, path: &str) -> ContentId {
+    let id = |text: &str| Snapshot::new(Source::Text(String::new()), text.as_bytes().to_vec()).id();
+    let reviewed = session.reviewed_files().find(|(p, _)| *p == path);
+    let (empty, other) = (id(""), id("too large"));
+    if reviewed.is_some_and(|(_, saved)| saved == empty) {
+        other
+    } else {
+        empty
+    }
+}
+
 fn judge(r: &RepoState) -> Result<Judged, String> {
     let (_, session) = load(r)?;
     // Read each judged file once: its identity for the progress, its length for
@@ -412,7 +430,11 @@ fn judge(r: &RepoState) -> Result<Judged, String> {
             current.insert(f.path.clone(), unread);
             continue;
         }
-        let bytes = r.current_bytes(&repo, &f.path)?.unwrap_or_default();
+        let Some(bytes) = r.current_bytes(&repo, &f.path)? else {
+            // Its findings are not judged, as for a binary file.
+            current.insert(f.path.clone(), not_the_reviewed(&session, &f.path));
+            continue;
+        };
         if f.status != diffy_review::explorer::Status::Deleted && !bytes.contains(&0) {
             lengths.insert(f.path.clone(), line_count(&bytes));
         }
@@ -769,6 +791,30 @@ mod tests {
         assert!(reviewed_paths(&state).unwrap().contains("a.txt"));
         fs::write(d.path().join("a.txt"), "one\nTHREE\n").unwrap();
         assert!(reviewed_paths(&state).unwrap().is_empty());
+    }
+
+    /// #594: a reviewed file can grow. The sparse file takes no disk space.
+    #[test]
+    fn a_reviewed_file_that_grows_over_the_limit_needs_review_and_is_not_read() {
+        let (d, _db, r) = fixture();
+        let repo = Repo::discover(&r.root).unwrap();
+        let path = d.path().join("a.txt");
+        let report = || export_text(Some(&r), r.review_key, ReportFormat::Markdown, utc_now());
+        for reviewed in ["one\nTWO\n", "", "too large"] {
+            fs::write(&path, reviewed).unwrap();
+            mark_reviewed(&r, "a.txt").unwrap();
+            assert_eq!(overview_of(&r).unwrap().files_reviewed, 1);
+            assert!(report().unwrap().contains("- `a.txt`: reviewed\n"));
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            file.set_len(MAX_SIDE_BYTES as u64 + 1).unwrap();
+            assert_eq!(r.current_bytes(&repo, "a.txt"), Ok(None));
+            assert!(reviewed_paths(&r).unwrap().is_empty());
+            assert_eq!(overview_of(&r).unwrap().files_reviewed, 0);
+            let text = report().unwrap();
+            assert!(text.contains("- `a.txt`: changed since it was reviewed\n"));
+        }
+        let e = mark_reviewed(&r, "a.txt").unwrap_err();
+        assert_eq!(e, "a.txt is larger than 67108864 bytes");
     }
 
     /// The overview reads only the files that it must judge: the files with a
