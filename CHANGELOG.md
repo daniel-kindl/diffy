@@ -10,7 +10,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Fixed
 
-- When an export, a copy or another action of the review panel ends with a message, the panel scrolls to it (#627). Before, the reason for a refused export could be out of view.
+- After an export, a copy or a failed action of the review panel, the panel scrolls to the message (#627). Before, the reason for a refused export could be out of view.
 
 ## [1.0.0] - 2026-12-27
 

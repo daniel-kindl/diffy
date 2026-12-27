@@ -1548,7 +1548,7 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
       toggle.textContent = f.resolved ? "Reopen" : "Resolve";
       toggle.addEventListener("click", () => {
         invoke("resolve_finding", { id: f.id, resolved: !f.resolved })
-          .then(refreshFindings)
+          .then(() => refreshFindings())
           .catch((e: unknown) => sayInView(String(e)));
       });
       li.append(toggle);
@@ -1563,7 +1563,8 @@ let findingsRequest = 0;
 /** The start of the message that a failed load of the findings shows. */
 const LOAD_ERROR = "Could not load review findings:";
 
-function refreshFindings(): void {
+/** Read the findings again. Only a retry of the person scrolls to an error. */
+function refreshFindings(retry = false): void {
   // A finding was added or resolved: the counts move.
   refreshOverview();
   const request = ++findingsRequest;
@@ -1593,14 +1594,14 @@ function refreshFindings(): void {
     .catch((e: unknown) => {
       if (request !== findingsRequest) return;
       if (review) review.hidden = false;
-      say(`${LOAD_ERROR} ${String(e)}. Retry to try again.`);
       if (retryFindingsButton) retryFindingsButton.hidden = false;
+      (retry ? sayInView : say)(`${LOAD_ERROR} ${String(e)}. Retry to try again.`);
     });
 }
 
 retryFindingsButton?.addEventListener("click", () => {
   if (retryFindingsButton) retryFindingsButton.hidden = true;
-  refreshFindings();
+  refreshFindings(true);
 });
 
 markButton?.addEventListener("click", () => {
