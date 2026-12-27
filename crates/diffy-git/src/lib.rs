@@ -853,7 +853,8 @@ const RENAME_MIN_SCORE: f64 = 0.5;
 pub struct RenameSearch {
     /// The old path and the new path of each rename found, by old path.
     pub renames: Vec<(String, String)>,
-    /// `false` when the search stopped at its byte budget.
+    /// `false` when a file did not fit in the byte budget, or when there were too
+    /// many pairs to search.
     pub complete: bool,
 }
 

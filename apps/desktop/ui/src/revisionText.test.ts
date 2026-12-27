@@ -16,7 +16,7 @@ describe("renameText", () => {
     expect(renameText(outcome({ renames: 3 }))).toBe("3 renamed files with changes were found.");
   });
 
-  it("says when the search stopped at its limit", () => {
+  it("says when the search reached its limit", () => {
     expect(renameText(outcome({ renames: 2, complete: false }))).toContain("may have missed some");
   });
 

@@ -116,7 +116,7 @@ impl RenameJob {
 pub struct RenameOutcome {
     /// The renames that were applied to the list.
     pub renames: usize,
-    /// `false` when the search stopped at its limit and may have missed some.
+    /// `false` when the search reached its limit and may have missed some.
     pub complete: bool,
     /// The search was cancelled or became stale: nothing was changed.
     pub cancelled: bool,
