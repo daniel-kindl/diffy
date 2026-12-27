@@ -36,7 +36,8 @@ fn stamp(path: &Path) -> std::io::Result<(u64, Option<std::time::SystemTime>, bo
 /// A file of more than `limit` bytes is an error. At most one byte more than that
 /// is ever read, also from a pipe or a file that grows.
 pub fn read_stable(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
-    read_stable_with(path, STABLE_READ_ATTEMPTS, |p| read_up_to(p, limit))
+    let name = path.display().to_string();
+    read_stable_with(path, &name, STABLE_READ_ATTEMPTS, |p| read_up_to(p, limit))
 }
 
 fn read_up_to(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
@@ -75,6 +76,7 @@ fn too_large(name: &str, limit: u64) -> String {
 
 fn read_stable_with(
     path: &Path,
+    name: &str,
     attempts: u32,
     mut read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
 ) -> std::io::Result<Vec<u8>> {
@@ -94,8 +96,7 @@ fn read_stable_with(
         }
     }
     Err(std::io::Error::other(format!(
-        "{} changed while it was read",
-        path.display()
+        "{name} changed while it was read"
     )))
 }
 
@@ -553,12 +554,17 @@ impl Repo {
         limit: u64,
     ) -> Result<Option<Vec<u8>>, GitError> {
         match self.worktree_file_path(rel)? {
-            Some(real) => read_stable(&real, limit)
-                .map(Some)
-                .map_err(|e| match e.kind() {
-                    std::io::ErrorKind::FileTooLarge => GitError::TooLarge(too_large(rel, limit)),
-                    _ => err(e),
-                }),
+            // The errors name `rel`: the real path has a `\\?\` prefix on Windows.
+            Some(real) => {
+                read_stable_with(&real, rel, STABLE_READ_ATTEMPTS, |p| read_up_to(p, limit))
+                    .map(Some)
+                    .map_err(|e| match e.kind() {
+                        std::io::ErrorKind::FileTooLarge => {
+                            GitError::TooLarge(too_large(rel, limit))
+                        }
+                        _ => err(e),
+                    })
+            }
             None => Ok(None),
         }
     }
@@ -1017,7 +1023,7 @@ mod stable_read_tests {
         let p = d.path().join("f.txt");
         std::fs::write(&p, "hello\n").unwrap();
         let mut reads = 0;
-        let bytes = read_stable_with(&p, 3, |p| {
+        let bytes = read_stable_with(&p, "f", 3, |p| {
             reads += 1;
             std::fs::read(p)
         })
@@ -1033,7 +1039,7 @@ mod stable_read_tests {
         let p = d.path().join("f.txt");
         std::fs::write(&p, "one\n").unwrap();
         let mut reads = 0;
-        let bytes = read_stable_with(&p, 3, |p| {
+        let bytes = read_stable_with(&p, "f", 3, |p| {
             reads += 1;
             let bytes = std::fs::read(p)?;
             if reads == 1 {
@@ -1053,7 +1059,7 @@ mod stable_read_tests {
         let p = d.path().join("f.txt");
         std::fs::write(&p, "x").unwrap();
         let mut size = 1;
-        let e = read_stable_with(&p, 3, |p| {
+        let e = read_stable_with(&p, "f", 3, |p| {
             let bytes = std::fs::read(p)?;
             size += 1;
             std::fs::write(p, "x".repeat(size))?;
@@ -1069,8 +1075,9 @@ mod stable_read_tests {
         let p = d.path().join("f.txt");
         std::fs::write(&p, "abcdef").unwrap();
         // A reader that gets a torn result (3 of 6 bytes) every time must fail.
-        let e = read_stable_with(&p, 2, |_| Ok(b"abc".to_vec())).unwrap_err();
-        assert!(e.to_string().contains("changed while it was read"));
+        let e = read_stable_with(&p, "f", 2, |_| Ok(b"abc".to_vec())).unwrap_err();
+        // The name that the caller gives, not the path that was read.
+        assert_eq!(e.to_string(), "f changed while it was read");
     }
 
     #[test]
@@ -1079,7 +1086,7 @@ mod stable_read_tests {
         let p = d.path().join("empty");
         std::fs::write(&p, "").unwrap();
         let mut reads = 0;
-        let bytes = read_stable_with(&p, 3, |p| {
+        let bytes = read_stable_with(&p, "f", 3, |p| {
             reads += 1;
             std::fs::read(p)
         })
