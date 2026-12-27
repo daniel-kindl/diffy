@@ -291,8 +291,11 @@ impl ReviewSession {
                 format!("{a}-{b}")
             };
             out.push_str(&format!(
-                "- **{:?}** ({:?}) `{}:{}` at `{}`\n",
-                f.severity, f.category, f.anchor.path, lines, f.anchor.revision
+                "- **{:?}** ({:?}) {} at {}\n",
+                f.severity,
+                f.category,
+                report::code(&format!("{}:{lines}", f.anchor.path)),
+                report::code(&f.anchor.revision)
             ));
             for line in f.notes.lines() {
                 out.push_str(&format!("  {line}\n"));
@@ -333,6 +336,25 @@ impl ReviewSession {
 mod tests {
     use super::*;
     use diffy_comparison::{Snapshot, Source};
+
+    /// A repository can have a file with any name. The name must stay in its code
+    /// span, on its line.
+    #[test]
+    fn a_file_name_cannot_add_markdown_to_the_copied_findings() {
+        let mut s = session();
+        let anchor = Anchor {
+            path: "a`b\n- [x](https://example.com)`.rs".into(),
+            ..anchor()
+        };
+        s.add_finding(anchor, Severity::Nit, Category::Style, "note".into());
+        let md = s.findings_markdown(None);
+        let first = md.lines().next().unwrap();
+        assert!(
+            first.contains("``a`b\u{FFFD}- [x](https://example.com)`.rs:4-5``"),
+            "{md}"
+        );
+        assert_eq!(md.lines().count(), 2, "{md}");
+    }
 
     fn id(s: &str) -> ContentId {
         Snapshot::new(Source::Text("t".into()), s.as_bytes().to_vec()).id()

@@ -17,6 +17,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - When the window gets shorter, the editors follow and the status bar stays in the window (#609). Before, the editors kept their height and the page scrolled.
 - On Windows, a path of a repository or of two folders shows as `C:\work`, not as `\\?\C:\work` (#609). This includes the reports.
 - A message about a session goes away when another tab becomes active (#609).
+- **Copy selected findings as Markdown** and **Copy unresolved findings as Markdown** keep each file name in its code span, on its line (#612). A line break or a hidden character in the name shows as `�`. Before, a name with a backtick or a line break could add other Markdown to the copy.
 
 ## [0.2.0] - 2026-12-27
 
