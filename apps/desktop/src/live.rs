@@ -1142,8 +1142,8 @@ mod tests {
             assert!(status(&app).is_none());
         }
 
-        /// Two commits do not change, so their comparison has no live status, also after
-        /// a tab switch. The worktree gets it back.
+        /// Two commits do not change, so their comparison has no live status. The
+        /// worktree gets it back.
         #[test]
         fn two_revisions_are_not_watched_and_the_worktree_is_again() {
             let d = clean_repo();
