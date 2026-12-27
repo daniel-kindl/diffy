@@ -474,6 +474,8 @@ pub async fn restore_session(
     if restore.restored && restore.repository {
         // The restored repository is watched, and the old one is not.
         crate::live::start(&app, std::path::PathBuf::from(&restore.left_path));
+    } else if restore.restored {
+        crate::live::watch_active(&app);
     }
     Ok(restore)
 }

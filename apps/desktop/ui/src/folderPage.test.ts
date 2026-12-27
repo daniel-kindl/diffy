@@ -498,6 +498,18 @@ describe("a comparison of two folders", () => {
     await opensFrom(() => listeners.get("diffy-folder-changed")?.(), "src/b.rs");
   });
 
+  it("follows a live refresh and keeps the selected file", async () => {
+    await start();
+    await opensFrom(() => fileRow("src/b.rs").click(), "src/b.rs");
+    await vi.waitFor(() => expect(element("swap").disabled).toBe(false));
+    invoke.mockClear();
+    folder = { ...DONE, files: DONE.files.filter((f) => f.path !== "src/a.rs"), total: 4 };
+    listeners.get("diffy-live-refreshed")?.();
+    await vi.waitFor(() => expect(rows().join()).not.toContain("a.rs"));
+    expect(invoke).toHaveBeenCalledWith("current_comparison");
+    expect(current()).toEqual(["src/b.rs"]);
+  });
+
   it("does not save a file of two folders as two files", async () => {
     await start(["save-session", "session-status"]);
     await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
