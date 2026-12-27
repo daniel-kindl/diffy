@@ -252,8 +252,9 @@ fn a_pipe_in_place_of_a_tracked_file_is_refused() {
     let repo = d.path().join("repo");
     repository(&repo);
     fs::write(repo.join("tool.sh"), "").unwrap();
+    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(repo.join("tool.sh"), executable).unwrap();
     git(&repo, &["add", "."]);
-    git(&repo, &["update-index", "--chmod=+x", "tool.sh"]);
     git(&repo, &["commit", "-q", "-m", "tool"]);
     pipe(&repo.join("new-pipe"));
     // A pipe that Git does not know is not opened.
