@@ -12,6 +12,7 @@ mod review;
 mod revisions;
 mod sessions;
 mod settings;
+mod shown;
 mod tabs;
 mod updates;
 

@@ -64,7 +64,9 @@ pub struct Restore {
     /// "unchanged", "changed" or "missing", for each side.
     pub left: &'static str,
     pub right: &'static str,
+    #[serde(serialize_with = "crate::shown::serialize")]
     pub left_path: String,
+    #[serde(serialize_with = "crate::shown::serialize")]
     pub right_path: String,
     pub view: String,
     /// The intraline mode and the collapse of the saved profile.

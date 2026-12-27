@@ -36,10 +36,20 @@ document.querySelector('#files button[data-path="{}"]').click();
 await new Promise((r) => setTimeout(r, 500));
 if (document.getElementById('notice').hidden !== {}) throw new Error('the file does not show');
 if (!document.querySelector('#files button[aria-current="true"]')) throw new Error('no row is marked');"""
+# A window that gets shorter (#609): the editors follow, and the hidden texts of the
+# file list scroll with it, so they never make the page taller. The height of the page stands in for the window.
+SHORTER = """const bottom = (s) => document.querySelector(s).getBoundingClientRect().bottom;
+document.documentElement.style.height = '480px';
+await new Promise((r) => setTimeout(r, 1000));
+for (const s of ['#left .monaco-editor', '#right .monaco-editor'])
+  if (bottom(s) > document.querySelector('.statusbar').getBoundingClientRect().top + 1) throw new Error(s + ' covers the status bar');
+const hidden = document.querySelector('#files .sr-only');
+if (!document.getElementById('explorer').contains(hidden.offsetParent)) throw new Error('the hidden texts of the list make the page taller');"""
 # The states that are checked: the page as it opens, the folded section of the
 # patterns open, each disclosure of the bar open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
     ("page", ""),
+    ("shorter window", SHORTER),
     ("patterns open", "document.querySelector('#explorer > details:not(#revisions)').open = true;"),
     ("revisions open", "document.getElementById('revisions').open = true;"),
     ("options open", "document.getElementById('options-menu').open = true;"),

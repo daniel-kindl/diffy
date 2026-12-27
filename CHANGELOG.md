@@ -8,6 +8,16 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Changed
+
+- The first window opens in the center of the screen and fits in its work area (#609). Before, the status bar was behind the task bar on a small screen.
+
+### Fixed
+
+- When the window gets shorter, the editors follow and the status bar stays in the window (#609). Before, the editors kept their height and the page scrolled.
+- On Windows, a path of a repository or of two folders shows as `C:\work`, not as `\\?\C:\work` (#609). This includes the reports.
+- A message about a session goes away when another tab becomes active (#609).
+
 ## [0.2.0] - 2026-12-27
 
 Report export and the comparison of two folders. An installed v0.1.0 updates itself to it on the stable channel (Q72). The database has no new migration.
