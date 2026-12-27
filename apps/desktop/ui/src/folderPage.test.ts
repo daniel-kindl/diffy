@@ -132,6 +132,7 @@ const RESTORED = { ...DONE, restored: { path: "src/c.rs", line: 12 } };
 
 let folder: unknown = DONE;
 let findings: unknown = null;
+let compared: unknown = null;
 let exportReview: () => Promise<unknown> = async () => "saved";
 let markReviewed: () => Promise<unknown> = async () => null;
 let repository: unknown = null;
@@ -193,6 +194,8 @@ async function start(more: readonly string[] = []) {
       }
       case "repository_files":
         return repository;
+      case "current_comparison":
+        return compared;
       case "list_sessions":
         return sessions;
       case "review_findings":
@@ -226,6 +229,7 @@ async function start(more: readonly string[] = []) {
 afterEach(() => {
   folder = DONE;
   findings = null;
+  compared = null;
   exportReview = async () => "saved";
   markReviewed = async () => null;
   repository = null;
@@ -981,4 +985,27 @@ describe("the message of the review panel", () => {
     at("retry-findings").click();
     await vi.waitFor(() => expect(at("review-status").scrollIntoView).toHaveBeenCalled());
   });
+});
+
+// `git difftool` compares a deleted file with an empty side (#629).
+it("gives the editors the name of a deleted file, for its language", async () => {
+  const side = (label: string) => ({
+    label,
+    encoding: "UTF-8",
+    encoding_override: null,
+    first_error: null,
+  });
+  compared = {
+    base: "fn main() {}",
+    head: "",
+    hunks: [],
+    sides: [side("/tmp/git-blob-1/main.rs"), side("/dev/null")],
+    whitespace: "exact",
+    ignore_cr: false,
+    ignore_blank_lines: false,
+  };
+  await start();
+  const { showComparison } = await import("./editor");
+  await vi.waitFor(() => expect(showComparison).toHaveBeenCalled());
+  expect(vi.mocked(showComparison).mock.calls[0]?.[5]).toBe("/tmp/git-blob-1/main.rs");
 });
