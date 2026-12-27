@@ -16,6 +16,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - **Export review as Markdown**: save the whole review of a repository as one Markdown file that you choose in the save dialog (#536). The report has the repository and what it compares, the export time, the overview, the review state of each changed file, and each finding with its anchored text. Diffy refuses a file in the repository.
 - **Export review as HTML**: save the same report as one self-contained HTML page (#537). It has no script, loads nothing from the network, follows the light or dark theme of the system, and shows text from files and findings only as text.
 
+### Fixed
+
+- A file of more than 64 MiB is refused before Diffy reads it (#594). Before, Diffy loaded the whole file and refused it after that, so a very large file could fill the memory.
+
 ## [0.1.0] - 2026-12-10
 
 The first stable release. It checks the stable channel for updates (Q72). An installed v0.0.x pre-release updates itself to it.

@@ -32,8 +32,32 @@ fn stamp(path: &Path) -> std::io::Result<(u64, Option<std::time::SystemTime>, bo
 /// A path that is not a regular file (a pipe from `<(command)`, a device), and a
 /// file that reports the size 0 (`/proc` files), have no size to check against.
 /// They are read once, as before, because a second read of a pipe gives nothing.
-pub fn read_stable(path: &Path) -> std::io::Result<Vec<u8>> {
-    read_stable_with(path, STABLE_READ_ATTEMPTS, |p| std::fs::read(p))
+///
+/// A file of more than `limit` bytes is an error, and no more than that is ever
+/// read, also from a pipe or a file that grows.
+pub fn read_stable(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    read_stable_with(path, STABLE_READ_ATTEMPTS, |p| read_up_to(p, limit))
+}
+
+fn read_up_to(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    let small = file.metadata()?.len() <= limit;
+    if small {
+        file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    }
+    if !small || bytes.len() as u64 > limit {
+        return Err(std::io::Error::other(too_large(
+            &path.display().to_string(),
+            limit,
+        )));
+    }
+    Ok(bytes)
+}
+
+fn too_large(name: &str, limit: u64) -> String {
+    format!("{name} is larger than {limit} bytes")
 }
 
 fn read_stable_with(
@@ -405,8 +429,17 @@ impl Repo {
     /// an absolute path, or a symbolic link that leaves the worktree is an
     /// error. A file is read as it is, with no filter.
     pub fn read_worktree_file(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
+        self.read_worktree_file_up_to(rel, u64::MAX)
+    }
+
+    /// The same, and a file of more than `limit` bytes is an error. It is not read.
+    pub fn read_worktree_file_up_to(
+        &self,
+        rel: &str,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, GitError> {
         match self.worktree_file_path(rel)? {
-            Some(real) => read_stable(&real).map(Some).map_err(err),
+            Some(real) => read_stable(&real, limit).map(Some).map_err(err),
             None => Ok(None),
         }
     }
@@ -642,10 +675,23 @@ impl Repo {
 
     /// The raw bytes of a file at a revision, or `None` when it is absent.
     pub fn read_file(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
+        self.read_file_up_to(rev, path, u64::MAX)
+    }
+
+    /// The same, and a file of more than `limit` bytes is an error. It is not read.
+    pub fn read_file_up_to(
+        &self,
+        rev: &str,
+        path: &str,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, GitError> {
         let tree = self.tree(rev)?;
         let Some(entry) = tree.lookup_entry_by_path(path).map_err(err)? else {
             return Ok(None);
         };
+        if entry.id().header().map_err(err)?.size() > limit {
+            return Err(GitError(too_large(path, limit)));
+        }
         let obj = entry.object().map_err(err)?;
         Ok(Some(obj.data.clone()))
     }
@@ -826,7 +872,8 @@ mod stable_read_tests {
         })
         .unwrap();
         assert_eq!((bytes.as_slice(), reads), (&b"hello\n"[..], 1));
-        assert_eq!(read_stable(&p).unwrap(), b"hello\n");
+        assert!(read_stable(&p, 5).is_err());
+        assert_eq!(read_stable(&p, 6).unwrap(), b"hello\n");
     }
 
     #[test]
@@ -907,7 +954,7 @@ mod stable_read_tests {
             let fifo = fifo.clone();
             std::thread::spawn(move || std::fs::write(fifo, "from a pipe\n").unwrap())
         };
-        assert_eq!(read_stable(&fifo).unwrap(), b"from a pipe\n");
+        assert_eq!(read_stable(&fifo, 100).unwrap(), b"from a pipe\n");
         writer.join().unwrap();
     }
 
@@ -916,14 +963,17 @@ mod stable_read_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_file_that_reports_size_zero_is_read_without_a_stability_error() {
-        let bytes = read_stable(Path::new("/proc/self/status")).unwrap();
+        let bytes = read_stable(Path::new("/proc/self/status"), 100_000).unwrap();
         assert!(!bytes.is_empty());
+        // Its size says nothing, so the bytes are counted.
+        let e = read_stable(Path::new("/proc/self/status"), 10).unwrap_err();
+        assert!(e.to_string().contains("is larger than 10 bytes"), "{e}");
     }
 
     #[test]
     fn a_missing_file_is_an_error_of_the_metadata_not_a_retry() {
         let d = tempfile::tempdir().unwrap();
-        let e = read_stable(&d.path().join("none")).unwrap_err();
+        let e = read_stable(&d.path().join("none"), 100).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
     }
 }

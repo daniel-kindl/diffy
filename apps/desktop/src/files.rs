@@ -147,6 +147,17 @@ mod tests {
         n
     }
 
+    /// Wait until the listeners have each event that was sent before. Tauri puts an
+    /// event in a queue when another thread, such as the watcher of two folders,
+    /// sends one at the same time. An event with a listener empties the queue.
+    fn deliver_events(app: &tauri::App<tauri::test::MockRuntime>) {
+        use tauri::Emitter;
+        let sent = counter(app, "test-flush");
+        while sent.load(Ordering::SeqCst) == 0 {
+            app.emit("test-flush", ()).unwrap();
+        }
+    }
+
     fn files(d: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         for (n, text) in [
             ("a.txt", "a\n"),
@@ -274,6 +285,7 @@ mod tests {
         );
         assert_eq!(titles(&app), [("old \u{2194} new".to_owned(), true)]);
         // The page drops the file that the tab before showed.
+        deliver_events(&app);
         assert_eq!(changed.load(Ordering::SeqCst), 1);
     }
 

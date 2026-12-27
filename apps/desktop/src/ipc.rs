@@ -1001,17 +1001,18 @@ impl RepoState {
             return Err(format!("{path} is not a changed file"));
         }
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        let limit = MAX_SIDE_BYTES as u64;
         if let Some(r) = &self.revisions {
             // Two revisions: both sides come from the commits, and a renamed
             // file has its old path on the base side.
             let from = r.renamed_from.get(path).map_or(path, String::as_str);
             let short = |id: &str| id.chars().take(7).collect::<String>();
             let base = repo
-                .read_file(&r.base, from)
+                .read_file_up_to(&r.base, from, limit)
                 .map_err(|e| e.to_string())?
                 .unwrap_or_default();
             let head = repo
-                .read_file(&r.head, path)
+                .read_file_up_to(&r.head, path, limit)
                 .map_err(|e| e.to_string())?
                 .unwrap_or_default();
             return Ok(Session::new(
@@ -1036,14 +1037,14 @@ impl RepoState {
             let base = match &old {
                 Some(id) => line(id),
                 None => repo
-                    .read_file("HEAD", path)
+                    .read_file_up_to("HEAD", path, limit)
                     .map_err(|e| e.to_string())?
                     .unwrap_or_default(),
             };
             let head = match &new {
                 Some(id) => line(id),
                 None => repo
-                    .read_worktree_file(path)
+                    .read_worktree_file_up_to(path, limit)
                     .map_err(|e| e.to_string())?
                     .unwrap_or_default(),
             };
@@ -1060,11 +1061,11 @@ impl RepoState {
             return Err(limitation);
         }
         let base = repo
-            .read_file("HEAD", path)
+            .read_file_up_to("HEAD", path, limit)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
         let head = repo
-            .read_worktree_file(path)
+            .read_worktree_file_up_to(path, limit)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
         Ok(Session::new(
@@ -1083,6 +1084,32 @@ mod repo_path_tests {
     use super::RepoState;
     use crate::testutil::git;
     use std::os::unix::fs::symlink;
+
+    /// A sparse file takes no disk space. A file of any size must be refused before
+    /// it fills the memory, on both sides and from the command line.
+    #[test]
+    fn a_file_over_the_limit_is_refused_before_it_is_read() {
+        let d = tempfile::tempdir().unwrap();
+        crate::testutil::init_with_a_txt(d.path(), "one\n", "first");
+        let large = |name: &str| {
+            let path = d.path().join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(super::MAX_SIDE_BYTES as u64 + 1).unwrap();
+            path
+        };
+        let path = large("committed.bin");
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "large"]);
+        std::fs::write(&path, "small\n").unwrap();
+        let path = large("new.bin");
+        let state = RepoState::open(d.path()).unwrap();
+        for name in ["committed.bin", "new.bin"] {
+            let e = state.session_for(name).err().unwrap();
+            assert!(e.contains("is larger than 67108864 bytes"), "{name}: {e}");
+        }
+        let e = crate::cli::read_snapshot(&path).unwrap_err().to_string();
+        assert!(e.contains("is larger than 67108864 bytes"), "{e}");
+    }
 
     #[test]
     fn repository_state_keeps_the_canonical_path_if_a_symlink_moves() {
