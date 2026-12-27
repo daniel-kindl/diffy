@@ -667,6 +667,8 @@ function openFile(path: string): void {
   if (fileOpen !== 0 && path === fileOpenPath) return;
   // The choice of the person counts, not the file of the restored session.
   restoredFile = null;
+  // The line of a restored file is not one of this file.
+  pendingScrollLine = 0;
   const token = ++fileOpenTokens;
   fileOpenPath = path;
   fileOpenReplaced = fileOpen !== 0;

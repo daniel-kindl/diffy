@@ -234,7 +234,7 @@ pub fn save_folders_in(
     let mut nav = navigation_of(
         input,
         shown.map(Session::encoding_labels).unwrap_or_default(),
-        shown.and_then(|s| s.folder_path().map(str::to_owned)),
+        shown.and_then(|s| s.folder_path().map(|path| folder.listed_path(path))),
     );
     nav.folders = Some(FolderFilters {
         gitignore: options.gitignore,
@@ -318,12 +318,16 @@ pub fn list_in(db: &Path) -> Result<Vec<SessionEntry>, String> {
         .collect())
 }
 
-/// Restore a session. The files are read again, so a changed file shows its
-/// current content and is reported as changed.
-pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
-    let r = sessions::restore(&connect(db)?, id)
+/// Read a saved session and check its inputs.
+fn load(db: &Path, id: i64) -> Result<sessions::Restored, String> {
+    sessions::restore(&connect(db)?, id)
         .map_err(|e| e.to_string())?
-        .ok_or("there is no such saved session")?;
+        .ok_or_else(|| "there is no such saved session".to_owned())
+}
+
+/// Restore a session of two files. The files are read again, so a changed file shows its
+/// current content and is reported as changed.
+fn restore_files(open: &Open, r: &sessions::Restored) -> Result<Restore, String> {
     let left_path = r.session.left.source.clone();
     let right_path = r.session.right.source.clone();
     let mut left_status = status(&r.left);
@@ -369,7 +373,7 @@ pub fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
         right: right_status,
         left_path,
         right_path,
-        view: r.session.navigation.view,
+        view: r.session.navigation.view.clone(),
         intraline: mode_label(r.session.profile.intraline),
         collapse: r.session.profile.collapse_unchanged,
         context_lines: r.session.profile.context_lines,
@@ -458,18 +462,15 @@ fn folders_of(r: &sessions::Restored) -> Result<Option<SavedFolders>, String> {
 
 /// Restore a session of either kind. A repository session opens the repository
 /// again, reads its changed files and opens the file that was selected.
-pub fn restore_any_in(
+fn restore_any(
     open: &Open,
     repository: &std::sync::Mutex<Option<crate::ipc::RepoState>>,
     db: &Path,
-    id: i64,
+    r: &sessions::Restored,
     before_replace: impl FnOnce(),
 ) -> Result<Restore, String> {
-    let r = sessions::restore(&connect(db)?, id)
-        .map_err(|e| e.to_string())?
-        .ok_or("there is no such saved session")?;
     let Some(root) = r.session.left.repository().map(str::to_owned) else {
-        return restore_in(open, db, id);
+        return restore_files(open, r);
     };
     let nav = &r.session.navigation;
     let base = Restore {
@@ -645,21 +646,25 @@ fn restore_in_tab<R: tauri::Runtime>(
     let open = app.state::<Open>();
     let repository = app.state::<crate::ipc::Repository>();
     let tabs = app.state::<crate::tabs::Tabs>();
-    let saved = sessions::restore(&connect(db)?, id)
-        .map_err(|e| e.to_string())?
-        .ok_or("there is no such saved session")?;
+    // The tab that the person restores in. The read below can take a while.
+    let (tab, _) = tabs.shape()?;
+    let saved = load(db, id)?;
     if let Some(SavedFolders { restore, folder }) = folders_of(&saved)? {
         if let Some(folder) = folder {
             // The jobs of what the tab shows now must not write after this.
             crate::live::invalidate(app);
             app.state::<crate::revisions::RenameJob>().cancel();
-            tabs.replace_with_folder(&repository.0, &open, folder.clone())?;
-            crate::folders::start(app, folder);
+            let replaced = tabs.replace_with_folder(&repository.0, &open, tab, folder.clone());
+            if replaced.is_ok() {
+                crate::folders::start(app, folder);
+            }
+            // Also when nothing was replaced: the watcher of the tab ended above.
             crate::live::watch_active(app);
+            replaced?;
         }
         return Ok(restore);
     }
-    let restore = restore_any_in(&open, &repository.0, db, id, || {
+    let restore = restore_any(&open, &repository.0, db, &saved, || {
         crate::live::invalidate(app);
     })?;
     if restore.restored {
@@ -681,6 +686,20 @@ mod tests {
     use crate::testutil::git;
     use diffy_comparison::{Snapshot, Source};
     use std::fs;
+
+    fn restore_in(open: &Open, db: &Path, id: i64) -> Result<Restore, String> {
+        restore_files(open, &load(db, id)?)
+    }
+
+    fn restore_any_in(
+        open: &Open,
+        repository: &Mutex<Option<crate::ipc::RepoState>>,
+        db: &Path,
+        id: i64,
+        before_replace: impl FnOnce(),
+    ) -> Result<Restore, String> {
+        restore_any(open, repository, db, &load(db, id)?, before_replace)
+    }
 
     fn setup() -> (tempfile::TempDir, Open) {
         let d = tempfile::tempdir().unwrap();
@@ -1412,11 +1431,19 @@ mod tests {
             let (d, db) = trees();
             let folder = compare(&d);
             let id = save_folders_in(&folder, Some(&shown()), &db, &filtered()).unwrap();
-            // The tab shows something else now, and another tab is in the background.
+            // Two folders are in a background tab, and the active tab shows a repository.
             let app = mock_app();
+            let (repository, open) = (app.state::<Repository>(), app.state::<Open>());
+            let tabs = app.state::<Tabs>();
+            let other = FolderComparison::new(d.path(), &d.path().join("old")).unwrap();
+            tabs.open_folder_in_tab(&repository.0, &open, other.clone())
+                .unwrap();
+            let background = tabs.shape().unwrap().0;
+            tabs.new_tab(&repository.0, &open).unwrap();
+            let active = tabs.shape().unwrap().0;
             let (_repo, state) = repo_with_changes();
-            *app.state::<Open>().0.lock().unwrap() = Some(state.session_for("a.txt").unwrap());
-            *app.state::<Repository>().0.lock().unwrap() = Some(state);
+            *open.0.lock().unwrap() = Some(state.session_for("a.txt").unwrap());
+            *repository.0.lock().unwrap() = Some(state);
 
             let r = restore_in_tab(app.handle(), &db, id).unwrap();
             assert!(r.restored && r.folders && !r.repository, "{r:?}");
@@ -1433,14 +1460,31 @@ mod tests {
             assert_eq!((r.scroll_line, r.note), (7, None));
 
             // The folders took the place of the repository, in the same tab.
-            let tabs = app.state::<Tabs>();
-            assert_eq!(tabs.shape().unwrap().1, 1);
-            assert!(app.state::<Open>().0.lock().unwrap().is_none());
-            assert!(app.state::<Repository>().0.lock().unwrap().is_none());
+            assert_eq!(tabs.shape().unwrap(), (active, 2));
+            assert!(open.0.lock().unwrap().is_none());
+            assert!(repository.0.lock().unwrap().is_none());
             let shown = tabs.active_folder().unwrap();
             assert_eq!(shown.roots(), roots);
             assert_eq!(shown.options(), folder.options());
             assert!(crate::live::live_status(app.state()).is_some(), "watched");
+            // The tab in the background kept its folders.
+            tabs.select(&repository.0, &open, background).unwrap();
+            assert!(Arc::ptr_eq(&tabs.active_folder().unwrap(), &other));
+        }
+
+        /// An input that a second `diffy` sends gets a tab while the session is read.
+        #[test]
+        fn a_restore_does_not_take_a_tab_that_came_meanwhile() {
+            let (d, _) = trees();
+            let (tabs, repository, open) = (Tabs::default(), Mutex::new(None), Open::default());
+            let (tab, _) = tabs.shape().unwrap();
+            let newer = FolderComparison::new(d.path(), &d.path().join("old")).unwrap();
+            tabs.new_tab(&repository, &open).unwrap();
+            tabs.open_folder_in_tab(&repository, &open, newer.clone())
+                .unwrap();
+            let restored = tabs.replace_with_folder(&repository, &open, tab, compare(&d));
+            assert!(restored.unwrap_err().contains("another tab"));
+            assert!(Arc::ptr_eq(&tabs.active_folder().unwrap(), &newer));
         }
 
         #[test]

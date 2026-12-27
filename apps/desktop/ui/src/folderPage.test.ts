@@ -250,6 +250,58 @@ async function opensFrom(action: () => void, path: string): Promise<void> {
 
 const rows = () => element("files").children.map((li) => li.text);
 
+/** Restore a session of two folders that had src/c.rs open at line 12. The folders
+ * are not compared yet. It gives the spy for the scroll. */
+async function restoreFolders() {
+  sessions = [{ id: 7, name: "s" }];
+  folder = null;
+  repository = { files: [], total: 0, hidden: 0, generated: 0 };
+  await start(["sessions", "restore-session", "session-status", "search"]);
+  const scrollToLine = vi.fn();
+  const { showComparison } = await import("./editor");
+  const view = { scrollToLine, dispose: vi.fn(), setIntraline: vi.fn(), scrollTop: () => 0 };
+  vi.mocked(showComparison).mockReturnValue({
+    ...view,
+    state: () => ({ expanded: [], cursor: null }),
+  } as unknown as ReturnType<typeof showComparison>);
+  vi.stubGlobal("requestAnimationFrame", (draw: () => void) => draw());
+  await vi.waitFor(() => expect(elements.get("sessions")?.options[0]?.textContent).toBe("s"));
+  // The first comparison is there, so the button is on.
+  await vi.waitFor(() => expect(element("status").textContent).not.toBe(""));
+  await vi.waitFor(() => expect(elements.get("restore-session")?.disabled).toBe(false));
+  const select = elements.get("sessions");
+  if (select) select.value = "7";
+  const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+  invoke.mockImplementation((command: string, args?: unknown) => {
+    if (command !== "restore_session") return answer(command, args);
+    repository = null;
+    folder = { ...DONE, files: [], state: { kind: "listing", done: 0, total: 0, message: null } };
+    return Promise.resolve({
+      restored: true,
+      left: "unchanged",
+      right: "unchanged",
+      left_path: "/x/old",
+      right_path: "/x/new",
+      view: "side",
+      intraline: "word",
+      collapse: true,
+      context_lines: 3,
+      show_generated: false,
+      generated_globs: [],
+      scroll_line: 12,
+      repository: false,
+      folders: true,
+      search: "src/",
+      status: "equivalent",
+      revisions: false,
+      selected_file: "src/c.rs",
+      note: null,
+    });
+  });
+  elements.get("restore-session")?.click();
+  return scrollToLine;
+}
+
 describe("a comparison of two folders", () => {
   it("lists both trees with a status, and the counts of each folder", async () => {
     await start();
@@ -396,52 +448,7 @@ describe("a comparison of two folders", () => {
   });
 
   it("restores the filters, and the open file when the folders are compared", async () => {
-    sessions = [{ id: 7, name: "s" }];
-    folder = null;
-    repository = { files: [], total: 0, hidden: 0, generated: 0 };
-    await start(["sessions", "restore-session", "session-status", "search"]);
-    const scrollToLine = vi.fn();
-    const { showComparison } = await import("./editor");
-    const view = { scrollToLine, dispose: vi.fn(), setIntraline: vi.fn(), scrollTop: () => 0 };
-    vi.mocked(showComparison).mockReturnValue({
-      ...view,
-      state: () => ({ expanded: [], cursor: null }),
-    } as unknown as ReturnType<typeof showComparison>);
-    vi.stubGlobal("requestAnimationFrame", (draw: () => void) => draw());
-    await vi.waitFor(() => expect(elements.get("sessions")?.options[0]?.textContent).toBe("s"));
-    // The first comparison is there, so the button is on.
-    await vi.waitFor(() => expect(element("status").textContent).not.toBe(""));
-    await vi.waitFor(() => expect(elements.get("restore-session")?.disabled).toBe(false));
-    const select = elements.get("sessions");
-    if (select) select.value = "7";
-    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
-    invoke.mockImplementation((command: string, args?: unknown) => {
-      if (command !== "restore_session") return answer(command, args);
-      repository = null;
-      folder = { ...DONE, files: [], state: { kind: "listing", done: 0, total: 0, message: null } };
-      return Promise.resolve({
-        restored: true,
-        left: "unchanged",
-        right: "unchanged",
-        left_path: "/x/old",
-        right_path: "/x/new",
-        view: "side",
-        intraline: "word",
-        collapse: true,
-        context_lines: 3,
-        show_generated: false,
-        generated_globs: [],
-        scroll_line: 12,
-        repository: false,
-        folders: true,
-        search: "src/",
-        status: "equivalent",
-        revisions: false,
-        selected_file: "src/c.rs",
-        note: null,
-      });
-    });
-    elements.get("restore-session")?.click();
+    const scrollToLine = await restoreFolders();
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("folder_files", {
         input: expect.objectContaining({ search: "src/", status: "equivalent" }) as unknown,
@@ -461,6 +468,24 @@ describe("a comparison of two folders", () => {
     await new Promise((done) => setTimeout(done, 20));
     expect(invoke).not.toHaveBeenCalledWith("open_folder_file", expect.anything());
     expect(scrollToLine.mock.calls).toEqual([[12]]);
+  });
+
+  it("does not scroll another file to the line of the restored one", async () => {
+    const scrollToLine = await restoreFolders();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    // The restored file opens slowly, and the person selects another one meanwhile.
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    invoke.mockImplementation((command: string, args?: { path?: string }) =>
+      args?.path === "src/c.rs" ? new Promise(() => undefined) : answer(command, args),
+    );
+    folder = DONE;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("open_folder_file", { path: "src/c.rs" }),
+    );
+    fileRow("src/b.rs").click();
+    await vi.waitFor(() => expect(current()).toEqual(["src/b.rs"]));
+    expect(scrollToLine).not.toHaveBeenCalled();
   });
 
   it("shows a notice in place of a binary file, and the text of the next file", async () => {

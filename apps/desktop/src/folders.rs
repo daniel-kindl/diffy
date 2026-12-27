@@ -78,6 +78,14 @@ impl Outcome {
             && self.problems == other.problems
     }
 
+    /// The place of the file `path` in the list. After a swap, a pair whose two names
+    /// differ in upper and lower case only has the other one as its path.
+    fn find(&self, path: &str) -> Option<usize> {
+        let named = |p: &Pair<SideFile>| p.renamed_from.as_deref() == Some(path);
+        let exact = self.pairs.iter().position(|p| p.path == path);
+        exact.or_else(|| self.pairs.iter().position(named))
+    }
+
     fn add(
         &mut self,
         p: &Pair<SideFile>,
@@ -106,7 +114,8 @@ struct Inner {
     outcome: Arc<Outcome>,
     /// How long the last refresh read the folders.
     refresh_took: Duration,
-    /// The encodings that a restored session chose for one file (#541).
+    /// The encodings that a restored session chose for one file (#541), until that
+    /// file is open.
     encodings: Option<Encodings>,
 }
 
@@ -183,6 +192,16 @@ impl FolderComparison {
         self.lock().options
     }
 
+    /// The path that the list has now for the open file `path`.
+    pub fn listed_path(&self, path: &str) -> String {
+        let inner = self.lock();
+        let at = inner.outcome.find(path);
+        at.map_or_else(
+            || path.to_owned(),
+            |at| inner.outcome.pairs[at].path.clone(),
+        )
+    }
+
     /// How long the last refresh read the folders, without its wait for a run of
     /// the person or for another refresh.
     pub fn refresh_took(&self) -> Duration {
@@ -210,19 +229,20 @@ impl FolderComparison {
     fn listed(&self, path: &str) -> Result<Listed, String> {
         let inner = self.lock();
         let gone = || format!("{path} is not in the list of the two folders");
-        let files = &inner.outcome.files;
-        let status = files.iter().find(|f| f.path == path).ok_or_else(gone)?;
-        let pairs = &inner.outcome.pairs;
-        let pair = pairs.iter().find(|p| p.path == path).ok_or_else(gone)?;
-        let unreadable = status.status == Status::Unreadable;
+        let at = inner.outcome.find(path).ok_or_else(gone)?;
+        let pair = &inner.outcome.pairs[at];
+        let unreadable = inner.outcome.files[at].status == Status::Unreadable;
+        let is_saved = |e: &Encodings| {
+            e.path == pair.path || pair.renamed_from.as_deref() == Some(e.path.as_str())
+        };
         Ok(Listed {
             base: inner.base.clone(),
             head: inner.head.clone(),
             view: inner.options.view,
             pair: pair.clone(),
-            encodings: inner.encodings.clone().filter(|e| e.path == path),
+            encodings: inner.encodings.clone().filter(is_saved),
             unreadable: unreadable
-                .then(|| inner.outcome.notes.get(path).cloned())
+                .then(|| inner.outcome.notes.get(&pair.path).cloned())
                 .flatten(),
         })
     }
@@ -905,6 +925,10 @@ fn open_file_in(
     }
     let comparison = session.comparison()?;
     store_unless_superseded(open, session, superseded)?;
+    // From here on the person chooses the encodings, as for each other file.
+    if listed.encodings.is_some() {
+        folder.lock().encodings = None;
+    }
     Ok(comparison)
 }
 
