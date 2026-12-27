@@ -1701,7 +1701,7 @@ const renameSave = document.getElementById("rename-save") as HTMLButtonElement |
 const sessionStatus = document.getElementById("session-status");
 
 function saySession(message: string): void {
-  if (sessionStatus) sessionStatus.textContent = message;
+  if (sessionStatus) sessionStatus.textContent = visibleName(message);
 }
 
 // With no saved session the list says so, in words. Its value is not a number, so
@@ -1726,8 +1726,9 @@ function refreshSessions(select?: number): Promise<void> {
         ...(entries.length === 0
           ? [placeholder]
           : entries.map((e) => {
-              const option = new Option(e.name, String(e.id));
-              // The stored name, exact: option.text collapses white space.
+              const option = new Option(visibleName(e.name), String(e.id));
+              // The stored name, exact: option.text collapses white space and shows
+              // hidden characters as codes.
               option.dataset["name"] = e.name;
               return option;
             })),

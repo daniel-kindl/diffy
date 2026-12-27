@@ -125,6 +125,7 @@ const DONE = {
 
 let folder: unknown = DONE;
 let repository: unknown = null;
+let sessions: unknown = [];
 
 async function start(more: readonly string[] = []) {
   vi.resetModules();
@@ -176,6 +177,8 @@ async function start(more: readonly string[] = []) {
       }
       case "repository_files":
         return repository;
+      case "list_sessions":
+        return sessions;
       case "folder_files":
         return folder;
       case "compare_text":
@@ -200,6 +203,7 @@ async function start(more: readonly string[] = []) {
 afterEach(() => {
   folder = DONE;
   repository = null;
+  sessions = [];
   notice = null;
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -358,6 +362,15 @@ describe("a comparison of two folders", () => {
     fileRow(path).click();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("open_folder_file", { path }));
     await vi.waitFor(() => expect(element("status").textContent).toContain(`/x/new/${shown}`));
+  });
+
+  it("shows a character that reorders a name in the list of saved sessions", async () => {
+    sessions = [{ id: 7, name: "a\u202Etxt.exe" }];
+    await start(["sessions", "restore-session"]);
+    await vi.waitFor(() => expect(elements.get("sessions")?.children).toHaveLength(1));
+    const option = elements.get("sessions")?.children[0];
+    expect(option?.textContent).toBe("a[U+202E]txt.exe");
+    expect(option?.dataset["name"]).toBe("a\u202Etxt.exe");
   });
 
   it("shows a notice in place of a binary file, and the text of the next file", async () => {

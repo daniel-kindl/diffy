@@ -19,7 +19,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 ### Fixed
 
 - A file of more than 64 MiB is refused before Diffy reads it (#594). Before, Diffy loaded the whole file and refused it after that, so a very large file could fill the memory.
-- A file or folder name shows each hidden character, and each character that changes the direction of the text, as its code, for example `[U+202E]` (#596). Before, `invoice-<U+202E>txt.exe` looked like another name in the file list, the tabs and the reports.
+- A file or folder name shows each hidden character, and each character that changes the direction of the text, as its code, for example `[U+202E]` (#596). Before, `invoice-<U+202E>txt.exe` looked like another name in the file list, the tabs and the list of saved sessions. The exported reports replace such a character with `�`.
 
 ## [0.1.0] - 2026-12-10
 
