@@ -232,6 +232,38 @@ fn reading_the_status_runs_no_filter_of_a_submodule() {
     assert!(!marker.exists(), "a filter command ran");
 }
 
+/// A submodule that the settings ignore is not opened: a broken one must not hide
+/// the changes of the repository.
+#[test]
+fn a_broken_submodule_that_is_ignored_does_not_stop_the_list() {
+    let inner = fixture();
+    let d = fixture();
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    let url = inner.path().to_str().unwrap();
+    git(d.path(), &[&add[..], &[url, "sub"]].concat());
+    git(d.path(), &["commit", "-q", "-m", "a submodule"]);
+    fs::write(d.path().join("sub/.git"), "gitdir: ../nowhere\n").unwrap();
+    fs::write(d.path().join("a.txt"), "another text\n").unwrap();
+    for key in ["submodule.sub.ignore", "diff.ignoreSubmodules"] {
+        git(d.path(), &["config", key, "all"]);
+        let repo = Repo::discover(d.path()).unwrap();
+        let entries = repo.worktree_status().unwrap();
+        let paths: Vec<_> = entries.into_iter().map(|e| e.path).collect();
+        assert_eq!(paths, ["a.txt"], "{key}");
+        git(d.path(), &["config", "--unset", key]);
+    }
+    // The folder is a link to another place now: it is changed, and not opened.
+    #[cfg(unix)]
+    {
+        fs::remove_dir_all(d.path().join("sub")).unwrap();
+        std::os::unix::fs::symlink(inner.path(), d.path().join("sub")).unwrap();
+        let repo = Repo::discover(d.path()).unwrap();
+        let entries = repo.worktree_status().unwrap();
+        let paths: Vec<_> = entries.into_iter().map(|e| e.path).collect();
+        assert_eq!(paths, ["a.txt", "sub"]);
+    }
+}
+
 /// An old entry of `.gitmodules` can name a path that is an ordinary file now.
 #[test]
 fn an_ignored_submodule_that_is_a_file_now_is_still_listed() {
