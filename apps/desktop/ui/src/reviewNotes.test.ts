@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Hunk } from "./hunks";
-import { collapseSideBySide } from "./collapse";
+import { collapseSideBySide, rowLines } from "./collapse";
 import {
   flipped,
   headLine,
   linesOfRows,
   linesText,
   movedLines,
-  rangesBeside,
   rowBeside,
   rowForLine,
-  rowRanges,
+  type FileRow,
+  type LineRange,
 } from "./reviewNotes";
+import { collapseUnchanged, unifiedLines } from "./unified";
 
 const hunk = (base: [number, number], head: [number, number]): Hunk => ({
   base: { start: base[0], end: base[1] },
@@ -39,14 +40,18 @@ describe("the lines of a finding", () => {
 });
 
 describe("the lines of selected rows", () => {
+  const textOf = (count: number) =>
+    Array.from({ length: count }, (_, i) => `line ${String(i + 1)}\n`).join("");
+  const own = (ranges: LineRange[]): FileRow[] => ranges.map((range) => ({ own: range }));
+
   // 120 lines with changes at 20 and at 80: the rows are a fold of 1–16, the lines 17–23, a
   // fold of 24–76, 77–83 and a fold of 84–120.
-  const text = Array.from({ length: 120 }, (_, i) => `line ${String(i + 1)}\n`).join("");
+  const text = textOf(120);
   const hunks = [hunk([19, 20], [19, 20]), hunk([79, 80], [79, 80])];
-  const { headNumbers } = collapseSideBySide(text, text, hunks);
-  const ranges = rangesBeside(rowRanges(headNumbers, 120), 120, []);
+  const { headNumbers, markers } = collapseSideBySide(text, text, hunks);
+  const rows = own(rowLines(headNumbers, markers, "head"));
   const rowOfLine = (line: number) => headNumbers.indexOf(line) + 1;
-  const lines = (start: number, end: number) => linesOfRows(ranges, { start, end });
+  const lines = (start: number, end: number) => linesOfRows(rows, { start, end }, 120, []);
   const last = headNumbers.length;
 
   it("has all the lines of a fold", () => {
@@ -60,35 +65,45 @@ describe("the lines of selected rows", () => {
     expect(lines(rowOfLine(22), rowOfLine(23))).toEqual({ start: 22, end: 23 });
   });
 
+  it("knows each of two folds with only a deletion between them", () => {
+    // Line 20 of 60 goes away, and no line shows beside the change.
+    const [before, after] = [textOf(60), textOf(59)];
+    const removed = [hunk([19, 20], [19, 19])];
+    const folds = [
+      { start: 1, end: 19 },
+      { start: 20, end: 59 },
+    ];
+    const side = collapseSideBySide(before, after, removed, 0);
+    expect(rowLines(side.headNumbers, side.markers, "head")).toEqual(folds);
+    expect([5, 19, 20, 40].map((line) => rowForLine(own(folds), line))).toEqual([1, 1, 2, 2]);
+    const column = collapseUnchanged(unifiedLines(before, after, removed), 0);
+    expect(column.map((l) => l.folded?.head)).toEqual([folds[0], undefined, folds[1]]);
+    expect(column.map((l) => l.folded?.base)).toEqual([
+      { start: 1, end: 19 },
+      undefined,
+      { start: 21, end: 60 },
+    ]);
+  });
+
   it("is in the file, also when that is empty or has no fold", () => {
-    expect(linesOfRows(rangesBeside(rowRanges([1], 0), 0, []), { start: 1, end: 1 })).toEqual({
+    const all = { start: 1, end: 3 };
+    expect(linesOfRows([], all, 0, [])).toEqual({ start: 1, end: 1 });
+    expect(linesOfRows(own(rowLines([1, 2, 3], [], "head")), all, 2, [])).toEqual({
       start: 1,
-      end: 1,
+      end: 2,
     });
-    expect(linesOfRows(rangesBeside(rowRanges([1, 2, 3], 2), 2, []), { start: 1, end: 3 })).toEqual(
-      { start: 1, end: 2 },
-    );
   });
 
   it("gives the new lines for rows of the old file, and the other way after a swap", () => {
     // Line 2 goes away, and two lines come after line 4.
     const changes = [hunk([1, 2], [1, 1]), hunk([4, 4], [3, 5])];
-    const old = rowRanges([1, 2, 3, 4, 5], 5);
-    expect(rangesBeside(old, 6, changes).map((r) => r.start)).toEqual([1, 1, 2, 3, 6]);
-    const swapped = rowRanges([1, 2, 3, 4, 5, 6], 6);
-    expect(rangesBeside(swapped, 5, flipped(changes)).map((r) => r.start)).toEqual([
-      1, 3, 4, 4, 4, 5,
-    ]);
-  });
-
-  it("knows a row with no line of the file", () => {
-    expect(rowRanges([null, 3, 0, 4, null], 9)).toEqual([
-      { start: 1, end: 2 },
-      { start: 3, end: 3 },
-      undefined,
-      { start: 4, end: 4 },
-      { start: 5, end: 9 },
-    ]);
+    const beside = (count: number, total: number, toOwn: typeof changes) =>
+      Array.from({ length: count }, (_, i) => {
+        const other = rowLines([i + 1], [], "base").map((range) => ({ other: range }));
+        return linesOfRows(other, { start: 1, end: 1 }, total, toOwn).start;
+      });
+    expect(beside(5, 6, changes)).toEqual([1, 1, 2, 3, 6]);
+    expect(beside(6, 5, flipped(changes))).toEqual([1, 3, 4, 4, 4, 5]);
   });
 });
 
@@ -108,19 +123,23 @@ describe("the lines after a refresh", () => {
     expect(moved(["x", "}", "}", "y"], 3)).toBeUndefined();
     expect(moved(["a", "b", "}", "changed", "d", "}"], 4)).toBeUndefined();
     expect(moved([], 1)).toBeUndefined();
+    // The finding of an empty file is at line 1, which the file did not have.
+    expect(movedLines([], ["x", "y"], { start: 1, end: 1 })).toBeUndefined();
   });
 });
 
 describe("the place of a card", () => {
   it("is the row of the line, or the row of the fold that hides it", () => {
-    const numbers = [1, 2, null, 10, 11];
-    expect([1, 2, 5, 10, 11].map((n) => rowForLine(numbers, n))).toEqual([1, 2, 3, 4, 5]);
+    const row = (start: number, end = start): FileRow => ({ own: { start, end } });
+    const rows = [row(1), row(2), row(3, 9), row(10), row(11)];
+    expect([1, 2, 5, 10, 11].map((n) => rowForLine(rows, n))).toEqual([1, 2, 3, 4, 5]);
     // The file got shorter after the finding.
-    expect(rowForLine(numbers, 40)).toBe(5);
+    expect(rowForLine(rows, 40)).toBe(5);
     expect(rowForLine([], 1)).toBe(1);
     // The rows of deleted lines, as the one column has them.
-    expect(rowForLine([1, 0, 0, 2, null, 9], 1)).toBe(1);
-    expect(rowForLine([null, 7, 0, 8], 3)).toBe(1);
+    const deleted: FileRow = { other: { start: 2, end: 2 } };
+    expect(rowForLine([row(1), deleted, deleted, row(2)], 1)).toBe(1);
+    expect(rowForLine([row(1, 6), row(7), deleted, row(8)], 3)).toBe(1);
   });
 
   it("is at the same height on the other side", () => {
