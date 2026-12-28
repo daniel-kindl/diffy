@@ -87,6 +87,7 @@ def fixtures():
         write(f"{side}/same.txt", "same\n")
         write(f"{side}/differs.txt", text)
     write("old/only-old.txt", "x\n")
+    os.symlink(path("repo"), path("home/repo"))  # For the dialog, which starts at home.
 
 
 # The accessibility tree.
@@ -375,12 +376,12 @@ def jobs():
     def _():
         menu("New comparison")
         click("Open project")
-        need("Choose the project folder")
-        time.sleep(1)  # As for the files above.
-        key("ctrl+l")
-        key("ctrl+a")
-        type_text(path("repo"))
-        key("Return")
+        # The dialog starts in the home folder, where a link leads to the repository.
+        box = need("repo", "table cell").get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+        subprocess.run(["xdotool", "mousemove", str(box.x + 20), str(box.y + box.height // 2), "click", "1"], check=True)
+        time.sleep(0.3)
+        # "Open project" of the window starts with the same word.
+        next(node for node, role, name in nodes() if name == "Open" and role == "push button").do_action(0)
         expect(gone("Choose the project folder"), "the dialog does not close")
         need("Modified, changed.txt")
 

@@ -191,7 +191,15 @@ pub async fn choose_side(
 #[tauri::command]
 pub async fn open_project(app: tauri::AppHandle) -> Result<Chosen, String> {
     crate::ipc::off_main_thread(app, |app| {
-        let folder = dialog(app, "Choose the project folder")
+        let mut dialog = dialog(app, "Choose the project folder");
+        // The dialog of GTK starts in its list of recent files, which has no folder to open.
+        // Windows starts in the last folder.
+        if cfg!(target_os = "linux")
+            && let Ok(home) = tauri::Manager::path(app).home_dir()
+        {
+            dialog = dialog.set_directory(home);
+        }
+        let folder = dialog
             .blocking_pick_folder()
             .and_then(|path| path.into_path().ok());
         open_folder_as_project(app, folder, crate::review_db(app).as_deref())
