@@ -9,6 +9,11 @@ export interface Picture {
 
 type Side = "Base" | "Head";
 
+/** The limit of Rust (`MAX_IMAGE_PIXELS`), for a file whose header the web view reads
+ * in another way. It knows the size before it decodes the picture. */
+const MAX_PIXELS = 64_000_000;
+const TOO_LARGE = "This image is too large to show.";
+
 const count = (n: number): string => n.toLocaleString("en-US");
 
 /** The caption of a side: its name, and the size of its image. */
@@ -43,18 +48,21 @@ function showImage(side: Side, image: Picture | null): void {
   say("");
   if (image === null) return;
   if (image.url === null) {
-    say(
-      image.size === null
-        ? "No image can be read from this version."
-        : "This image is too large to show.",
-    );
+    say(image.size === null ? "No image can be read from this version." : TOO_LARGE);
     return;
   }
   const picture = document.createElement("img");
   current[side] = picture;
   picture.alt = `${side} image`;
   picture.onload = () => {
-    if (current[side] === picture) place.replaceChildren(picture);
+    if (current[side] !== picture) return;
+    if (picture.naturalWidth * picture.naturalHeight > MAX_PIXELS) {
+      picture.removeAttribute("src");
+      current[side] = null;
+      say(TOO_LARGE);
+      return;
+    }
+    place.replaceChildren(picture);
   };
   picture.onerror = () => {
     if (current[side] !== picture) return;

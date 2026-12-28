@@ -27,7 +27,9 @@ pub fn read(raw: &[u8]) -> Option<Image> {
     let (mime, size, frames) = if raw.starts_with(b"\x89PNG\r\n\x1a\n") {
         ("image/png", png_size(raw), png_frames(raw))
     } else if raw.starts_with(b"GIF87a") || raw.starts_with(b"GIF89a") {
-        ("image/gif", gif_size(raw), gif_frames(raw))
+        let frames = gif_frames(raw);
+        let size = gif_size(raw).filter(|_| frames.is_some());
+        ("image/gif", size, frames.unwrap_or(1))
     } else if raw.starts_with(b"\xff\xd8\xff") {
         ("image/jpeg", jpeg_size(raw), 1)
     } else if raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP") {
@@ -103,30 +105,78 @@ fn gif_blocks(raw: &[u8], mut at: usize) -> Option<usize> {
     }
 }
 
-/// The place of the next frame, after the extensions before it.
-fn gif_frame(raw: &[u8], mut at: usize) -> Option<usize> {
-    while raw.get(at) == Some(&0x21) {
-        at = gif_blocks(raw, at + 2)?;
-    }
-    (raw.get(at) == Some(&0x2c)).then_some(at)
+/// What follows a place between two frames of a GIF.
+enum GifNext {
+    Frame(usize),
+    End,
+    /// An extension that is shorter than its kind allows. A web view can read more
+    /// bytes than the length says, and then it finds other frames than this code.
+    Odd,
 }
 
-fn gif_frames(raw: &[u8]) -> u32 {
+fn gif_next(raw: &[u8], mut at: usize) -> GifNext {
+    while raw.get(at) == Some(&0x21) {
+        let body = raw.get(at + 1..).unwrap_or_default();
+        let odd = match body {
+            [0xf9, length, ..] => *length < 4,
+            [0xff, 11, rest @ ..]
+                if rest.starts_with(b"NETSCAPE2.0") || rest.starts_with(b"ANIMEXTS1.0") =>
+            {
+                gif_has_short_block(&rest[11..])
+            }
+            _ => false,
+        };
+        if odd {
+            return GifNext::Odd;
+        }
+        match gif_blocks(raw, at + 2) {
+            Some(after) => at = after,
+            None => return GifNext::End,
+        }
+    }
+    if raw.get(at) == Some(&0x2c) {
+        GifNext::Frame(at)
+    } else {
+        GifNext::End
+    }
+}
+
+/// Whether a block before the end has fewer than the 3 bytes of a loop count.
+fn gif_has_short_block(raw: &[u8]) -> bool {
+    let mut at = 0;
+    while let Some(length @ 1..) = raw.get(at) {
+        if *length < 3 {
+            return true;
+        }
+        at += 1 + usize::from(*length);
+    }
+    false
+}
+
+/// The number of frames, or `None` for a file with an odd extension.
+fn gif_frames(raw: &[u8]) -> Option<u32> {
     let mut frames = 0;
     let mut next = raw.get(10).map(|flags| 13 + gif_table(*flags));
-    while let Some(at) = next.and_then(|at| gif_frame(raw, at)) {
+    while let Some(place) = next {
+        let at = match gif_next(raw, place) {
+            GifNext::Frame(at) => at,
+            GifNext::End => break,
+            GifNext::Odd => return None,
+        };
         frames += 1;
         // The frame, its color table, the size of a code and the picture.
         next = (raw.get(at + 9)).and_then(|flags| gif_blocks(raw, at + 11 + gif_table(*flags)));
     }
-    frames
+    Some(frames)
 }
 
-/// The size that a web view gives a GIF: the first frame makes the screen larger
-/// when it does not fit, so the size of the screen alone can be far too small.
+/// The size of the screen, or more when the first frame does not fit. A web view
+/// makes the picture larger then, so the screen alone can be far too small.
 fn gif_size(raw: &[u8]) -> Option<(u32, u32)> {
     let screen = raw.get(6..13)?;
-    let at = gif_frame(raw, 13 + gif_table(screen[4]))?;
+    let GifNext::Frame(at) = gif_next(raw, 13 + gif_table(screen[4])) else {
+        return None;
+    };
     let frame = raw.get(at..at + 9)?;
     Some((
         le16(screen).max(le16(&frame[1..]) + le16(&frame[5..])),
@@ -138,10 +188,9 @@ fn gif_size(raw: &[u8]) -> Option<(u32, u32)> {
 fn jpeg_size(raw: &[u8]) -> Option<(u32, u32)> {
     let mut at = 2;
     loop {
-        // A marker is 0xFF, any number of fill bytes 0xFF, and its kind.
-        if raw.get(at) != Some(&0xff) {
-            return None;
-        }
+        // A marker is 0xFF, any number of fill bytes 0xFF, and its kind. A decoder
+        // skips other bytes between two segments.
+        at += raw.get(at..)?.iter().position(|byte| *byte == 0xff)?;
         while raw.get(at) == Some(&0xff) {
             at += 1;
         }
@@ -154,9 +203,9 @@ fn jpeg_size(raw: &[u8]) -> Option<(u32, u32)> {
                 return Some((be16(&size[2..]), be16(size)));
             }
             // The picture starts or ends, and there was no frame.
-            0xd8..=0xda | 0x00 => return None,
+            0xd8..=0xda => return None,
             // These have no length.
-            0x01 | 0xd0..=0xd7 => at += 1,
+            0x00 | 0x01 | 0xd0..=0xd7 => at += 1,
             _ => {
                 let length = be16(segment.get(..2)?) as usize;
                 if length < 2 {
@@ -268,7 +317,7 @@ mod tests {
             // A table of 4 colors and two extensions come before the frame.
             (
                 gif(
-                    b"\x2c\x01\x14\0\x81\0\0abcdefghijkl\x21\xf9\x02ab\0\x21\xfe\x01,\x01,\0",
+                    b"\x2c\x01\x14\0\x81\0\0abcdefghijkl\x21\xf9\x04abcd\0\x21\xfe\x01,\x01,\0",
                     [1, 1],
                 ),
                 "image/gif",
@@ -278,6 +327,12 @@ mod tests {
             (gif(b"\x05\0\x05\0\0\0\0", [299, 18]), "image/gif", wide),
             // A segment and a table come before the frame, and a fill byte.
             (JPEG.to_vec(), "image/jpeg", (30, 20)),
+            // Bytes between two segments do not count.
+            (
+                [&JPEG[..2], b"\xff\xe0\0\x04ab\0\0\xff\0", &JPEG[2..]].concat(),
+                "image/jpeg",
+                (30, 20),
+            ),
             (
                 webp(b"VP8X", [0, 0, 0, 0, 0x2b, 1, 0, 0x13, 0, 0]),
                 "image/webp",
@@ -319,7 +374,7 @@ mod tests {
         let screen = b"\x01\0\x01\0\0\0\0";
         // A table of 2 colors, the size of a code, a block of 1 byte and the end.
         let frame = b"\x2c\0\0\0\0\x01\0\x01\0\x80abcdef\x02\x01x\0";
-        let pause = b"\x21\xf9\x01a\0";
+        let pause = b"\x21\xf9\x04abcd\0";
         let gif = [
             b"GIF89a",
             &screen[..],
@@ -354,6 +409,29 @@ mod tests {
         assert_eq!(read(&animated).unwrap().frames, 5);
         let long = [&png(2, 2)[..], b"\x08\x02\0\0\0-sum\xff\xff\xff\xfffcTL"].concat();
         assert_eq!(read(&long).unwrap().frames, 1);
+    }
+
+    /// WebKit reads at least 4 bytes of a pause and 3 of a loop count, so it finds the
+    /// picture of 9000 x 9000 pixels that hides behind the short extension.
+    #[test]
+    fn a_gif_with_a_short_extension_has_no_size() {
+        let hidden = b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\xff\x21\xf9\0\x2c\0\0\0\0\x2c\0\x01\0\0\x28\x23\x28\x23\0\x02\x02\x44\x01\0\x3b";
+        let screen = b"\x01\0\x01\0\0\0\0";
+        let frame = b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x01x\0";
+        let gif = |more: &[u8]| [b"GIF89a", &screen[..], frame, more, frame, b";"].concat();
+        assert_eq!(read(hidden).unwrap().size, None);
+        for (more, good) in [
+            (&b"\x21\xf9\x04abcd\0"[..], true),
+            (b"\x21\xf9\x03abc\0", false),
+            (b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0", true),
+            (b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\x02ab\0", false),
+            (b"\x21\xff\x0bANIMEXTS1.0\x01\x01\0", false),
+            (b"\x21\xff\x0bXMP DataXMP\x01x\0", true),
+        ] {
+            let image = read(&gif(more)).unwrap();
+            assert_eq!(image.size, good.then_some((1, 1)), "{more:?}");
+            assert_eq!(image.frames, if good { 2 } else { 1 }, "{more:?}");
+        }
     }
 
     #[test]

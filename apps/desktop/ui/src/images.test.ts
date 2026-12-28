@@ -9,9 +9,14 @@ class Part {
   textContent = "";
   alt = "";
   src = "";
+  naturalWidth = 10;
+  naturalHeight = 10;
   children: Part[] = [];
   onload: () => void = () => undefined;
   onerror: () => void = () => undefined;
+  removeAttribute(): void {
+    this.src = "";
+  }
   replaceChildren(...children: Part[]): void {
     this.children = children;
   }
@@ -83,6 +88,15 @@ describe("showImages", () => {
     expect(part("image-head-why").hidden).toBe(true);
     request(1).onload();
     expect(part("image-head").children).toEqual([request(1)]);
+  });
+
+  it("does not show a picture that is larger than its header says", () => {
+    showImages([null, OTHER]);
+    request(0).naturalWidth = request(0).naturalHeight = 8001;
+    request(0).onload();
+    expect(part("image-head").children).toEqual([]);
+    expect(request(0).src).toBe("");
+    expect(part("image-head-why").textContent).toBe("This image is too large to show.");
   });
 
   it("never shows an earlier image or its error with the facts of the next one", () => {
