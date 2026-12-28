@@ -68,7 +68,7 @@ The bar has the name of the open file, the number of changes with a button for t
 
 The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options** and **Review** open a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
-When Diffy cannot read what a tab shows, the tab gives the reason and **Try again**.
+When Diffy cannot compare the input of a tab, the tab gives the reason. **Try again** reads the files again.
 
 ### Tabs
 

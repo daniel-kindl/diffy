@@ -118,8 +118,9 @@ pub fn choose<R: tauri::Runtime>(
             Ok(Chosen::Opened)
         }
         _ => {
+            // Only the root of a drive or of a share has no name. The page never gets a path.
             let name = choice.path.file_name().map_or_else(
-                || choice.path.display().to_string(),
+                || "The whole drive".to_owned(),
                 |name| name.to_string_lossy().into_owned(),
             );
             *waiting.0.lock().map_err(|e| e.to_string())? = Some(choice);
