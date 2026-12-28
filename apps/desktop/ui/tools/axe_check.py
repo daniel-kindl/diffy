@@ -132,7 +132,7 @@ def check(theme, state, setup, done):
   // The page is ready when it has its theme, its file list and the colors of the code.
   await until(() => document.documentElement.hasAttribute('data-theme')
     && document.querySelector('#files button[data-path]')
-    && document.querySelector('.monaco-editor .view-line span.mtk1 ~ span, .monaco-editor .view-line span:not(.mtk1)[class^="mtk"]'),
+    && document.querySelector('.monaco-editor .view-line span:not(.mtk1)[class^="mtk"]'),
     'the page is not ready');
   await new Promise((r) => setTimeout(r, 500));
   // The page takes the theme from the settings (A-02): check that it shows
