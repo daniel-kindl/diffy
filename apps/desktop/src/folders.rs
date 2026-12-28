@@ -993,6 +993,7 @@ fn nothing_with(view: ViewOptions, notice: &str) -> Comparison {
         ignore_blank_lines: view.ignore_blank_lines,
         notice: Some(notice.to_owned()),
         images: None,
+        swapped: false,
     }
 }
 

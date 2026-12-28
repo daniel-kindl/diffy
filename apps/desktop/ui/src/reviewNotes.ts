@@ -43,6 +43,78 @@ export function headLine(baseLine: number, hunks: readonly Hunk[]): number {
   return Math.max(1, baseLine + shift);
 }
 
+/** The hunks with the two sides changed: for a comparison that the person swapped. */
+export function flipped(hunks: readonly Hunk[]): Hunk[] {
+  return hunks.map(({ base, head, ...rest }) => ({ ...rest, base: head, head: base }));
+}
+
+/**
+ * The lines that each row of an editor stands for, in a file of `total` lines. A row of
+ * folded lines stands for all of them. `numbers` has the line of each row, null for a
+ * fold, and 0 for a row with no line of this file.
+ */
+export function rowRanges(
+  numbers: readonly (number | null)[],
+  total: number,
+): (LineRange | undefined)[] {
+  const inFile = (line: number) => Math.max(1, Math.min(line, total));
+  let before = 0;
+  return numbers.map((n, i) => {
+    if (n === 0) return undefined;
+    if (n !== null) {
+      before = n;
+      return { start: inFile(n), end: inFile(n) };
+    }
+    const next = numbers.slice(i + 1).find((later) => later !== null && later > 0);
+    return { start: inFile(before + 1), end: inFile((next ?? total + 1) - 1) };
+  });
+}
+
+/** The lines of the reviewed file for the rows of the other file in its own editor. */
+export function rangesBeside(
+  ranges: readonly (LineRange | undefined)[],
+  total: number,
+  hunks: readonly Hunk[],
+): LineRange[] {
+  const line = (n: number) => Math.max(1, Math.min(headLine(n, hunks), total));
+  return ranges.map((r) => ({ start: line(r?.start ?? 1), end: line(r?.end ?? 1) }));
+}
+
+/** The lines for a selection of rows. An editor can have an empty row after the last line. */
+export function linesOfRows(ranges: readonly LineRange[], rows: LineRange): LineRange {
+  const at = (row: number) => ranges[Math.min(row, ranges.length) - 1];
+  const start = at(rows.start)?.start ?? 1;
+  return { start, end: Math.max(start, at(rows.end)?.end ?? start) };
+}
+
+/**
+ * Where lines are after their file changed, or undefined when that is not certain. What
+ * stands before or after the whole change moves with it. Inside it, the same text must
+ * be there exactly once.
+ */
+export function movedLines(
+  before: readonly string[],
+  after: readonly string[],
+  at: LineRange,
+): LineRange | undefined {
+  const least = Math.min(before.length, after.length);
+  let top = 0;
+  while (top < least && before[top] === after[top]) top++;
+  if (at.end <= top) return at;
+  let bottom = 0;
+  const same = () => before[before.length - 1 - bottom] === after[after.length - 1 - bottom];
+  while (bottom < least - top && same()) bottom++;
+  const shift = after.length - before.length;
+  if (at.start > before.length - bottom) return { start: at.start + shift, end: at.end + shift };
+  const text = before.slice(at.start - 1, at.end);
+  const found = after.flatMap((_, i) =>
+    text.every((line, k) => after[i + k] === line) ? [i] : [],
+  );
+  const [first] = found;
+  if (first === undefined || found.length > 1) return undefined;
+  return { start: first + 1, end: first + text.length };
+}
+
 /**
  * The 1-based row of the editor for a line of its side. `numbers` has the line of each
  * row, and null for a row of folded lines. A line in a fold gives the row of the fold,
