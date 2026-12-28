@@ -151,7 +151,7 @@ def make_stub(theme=""):
         // An image: a new version of 1 × 1 pixel, and a head that is too large to show.
         if (args.path === 'logo.png') {
           c.notice = 'This is an image. The bytes of the two files are different.';
-          c.images = [{ width: 1, height: 1, bytes: 43, url: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }, { width: 9000, height: 9000, bytes: 50000000, url: null }];
+          c.images = [{ size: [1, 1], bytes: 43, url: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }, { size: [9000, 9000], bytes: 50000000, url: null }];
         }
         return c;
       }

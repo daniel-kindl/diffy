@@ -1,39 +1,65 @@
 /** One version of an image, as Rust read it. */
 export interface Picture {
-  width: number;
-  height: number;
+  /** The width and the height. Null for a damaged header. */
+  size: [number, number] | null;
   bytes: number;
-  /** The file as a `data:` URL. Null for an image that is too large to show. */
+  /** The file as a `data:` URL. Null for an image that Diffy does not show. */
   url: string | null;
 }
+
+type Side = "Base" | "Head";
 
 const count = (n: number): string => n.toLocaleString("en-US");
 
 /** The caption of a side: its name, and the size of its image. */
-export function imageFacts(side: "Base" | "Head", image: Picture | null): string {
+export function imageFacts(side: Side, image: Picture | null): string {
   if (image === null) return `${side}: no image`;
-  return `${side}: ${count(image.width)} × ${count(image.height)} pixels, ${count(image.bytes)} bytes`;
+  const bytes = `${count(image.bytes)} bytes`;
+  if (image.size === null) return `${side}: ${bytes}`;
+  const [width, height] = image.size;
+  return `${side}: ${count(width)} × ${count(height)} pixels, ${bytes}`;
 }
 
-function showImage(side: "Base" | "Head", image: Picture | null): void {
+// The image that each side waits for or shows. An answer of an older one is late.
+const current: Record<Side, HTMLImageElement | null> = { Base: null, Head: null };
+
+function showImage(side: Side, image: Picture | null): void {
   const id = `image-${side.toLowerCase()}`;
   const facts = document.getElementById(`${id}-facts`);
-  const picture = document.getElementById(id) as HTMLImageElement | null;
+  const place = document.getElementById(id);
   const why = document.getElementById(`${id}-why`);
-  if (!facts || !picture || !why) return;
-  facts.textContent = imageFacts(side, image);
-  const url = image?.url ?? null;
-  picture.hidden = url === null;
-  picture.alt = `${side} image`;
-  why.hidden = image === null || url !== null;
-  why.textContent = why.hidden ? "" : "This image is too large to show.";
-  picture.onerror = () => {
-    picture.hidden = true;
-    why.hidden = false;
-    why.textContent = "This image cannot be shown: its data is damaged.";
+  if (!facts || !place || !why) return;
+  const say = (reason: string): void => {
+    why.textContent = reason;
+    why.hidden = reason === "";
   };
-  if (url === null) picture.removeAttribute("src");
-  else picture.src = url;
+  facts.textContent = imageFacts(side, image);
+  // The same file again, for example after a change of a view option.
+  if (image?.url && current[side]?.src === image.url) return;
+  // A new element for each image: a used one shows its old picture until the new
+  // one is there.
+  place.replaceChildren();
+  current[side] = null;
+  say("");
+  if (image === null) return;
+  if (image.url === null) {
+    say(
+      image.size === null
+        ? "The header of this image is damaged."
+        : "This image is too large to show.",
+    );
+    return;
+  }
+  const picture = document.createElement("img");
+  current[side] = picture;
+  picture.alt = `${side} image`;
+  picture.onload = () => {
+    if (current[side] === picture) place.replaceChildren(picture);
+  };
+  picture.onerror = () => {
+    if (current[side] === picture) say("This image cannot be decoded.");
+  };
+  picture.src = image.url;
 }
 
 /** Show both versions of an image. With null, the page has no image and keeps none. */

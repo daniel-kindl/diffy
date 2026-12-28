@@ -64,11 +64,11 @@ pub struct Comparison {
 /// One version of an image.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct ImageDto {
-    pub width: u32,
-    pub height: u32,
+    /// The width and the height. `None` for a damaged header.
+    pub size: Option<(u32, u32)>,
     pub bytes: usize,
     /// The file as a `data:` URL, so the page reads no file. `None` for an image
-    /// that is too large to show.
+    /// that is too large to show and for one with a damaged header.
     pub url: Option<String>,
 }
 
@@ -77,7 +77,15 @@ pub struct ImageDto {
 const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 
-/// The images of the two sides, when each side that has bytes is an image.
+/// What the header of a file says. A pasted text and the target of a link are text.
+fn image_of(side: &Snapshot) -> Option<diffy_comparison::image::Image> {
+    if matches!(side.source(), Source::Text(_)) {
+        return None;
+    }
+    diffy_comparison::image::read(side.raw())
+}
+
+/// The images of the two sides, when each side that has bytes is an image file.
 fn images_of(sides: [&Snapshot; 2]) -> Option<[Option<ImageDto>; 2]> {
     use base64::Engine;
     let mut images = [None, None];
@@ -86,20 +94,16 @@ fn images_of(sides: [&Snapshot; 2]) -> Option<[Option<ImageDto>; 2]> {
         if raw.is_empty() {
             continue;
         }
-        let diffy_comparison::image::Image {
-            mime,
-            width,
-            height,
-        } = diffy_comparison::image::read(raw)?;
+        let diffy_comparison::image::Image { mime, size } = image_of(side)?;
         let shown = raw.len() <= MAX_IMAGE_BYTES
-            && u64::from(width) * u64::from(height) <= MAX_IMAGE_PIXELS;
+            && size.is_some_and(|(w, h)| u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS);
         *image = Some(ImageDto {
-            width,
-            height,
+            size,
             bytes: raw.len(),
             url: shown.then(|| {
-                let data = base64::engine::general_purpose::STANDARD.encode(raw);
-                format!("data:{mime};base64,{data}")
+                let mut url = format!("data:{mime};base64,");
+                base64::engine::general_purpose::STANDARD.encode_string(raw, &mut url);
+                url
             }),
         });
     }
@@ -556,12 +560,13 @@ impl Session {
         Ok(comparison)
     }
 
-    /// Whether a side is a file that is not text: it has a NUL after the decoding,
-    /// in the sense of `equal_in_view`. A file in an old encoding stays a text,
+    /// Whether a side is a file that is not text: an image with a size, or it has a
+    /// NUL after the decoding, in the sense of `equal_in_view`. A file in an old encoding stays a text,
     /// because the person can select its encoding. A pasted text is always a text.
     fn is_binary(&self, base: &str, head: &str) -> bool {
         let binary = |side: &Snapshot, text: &str| {
-            !matches!(side.source(), Source::Text(_)) && text.contains('\0')
+            !matches!(side.source(), Source::Text(_))
+                && (text.contains('\0') || image_of(side).is_some_and(|i| i.size.is_some()))
         };
         binary(&self.left, base) || binary(&self.right, head)
     }
@@ -1413,14 +1418,13 @@ mod repo_path_tests {
         assert_eq!((c.base + &c.head, c.hunks.len()), (String::new(), 0));
         let [base, head] = c.images.unwrap();
         let first = ImageDto {
-            width: 2,
-            height: 3,
+            size: Some((2, 3)),
             bytes: 24,
             url: Some("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAD".into()),
         };
         assert_eq!(base, Some(first));
         let head = head.unwrap();
-        assert_eq!((head.width, head.height, head.bytes), (4, 5, 27));
+        assert_eq!((head.size, head.bytes), (Some((4, 5)), 27));
 
         // A new image has one side.
         let c = compared(file(b""), file(&png(2, 3, 24)));
@@ -1436,6 +1440,29 @@ mod repo_path_tests {
             .images
             .unwrap();
         assert!(head.unwrap().url.is_some());
+
+        // A damaged version does not hide the good one.
+        let c = compared(file(&png(2, 3, 24)), file(&png(4, 5, 24)[..12]));
+        let [base, head] = c.images.unwrap();
+        assert!(base.unwrap().url.is_some());
+        let head = head.unwrap();
+        assert_eq!((head.size, head.bytes, head.url), (None, 12, None));
+
+        // An image is one without a NUL too, and only in a file.
+        let jpeg = b"\xff\xd8\xff\xc0\x01\x0b\x08\x01\x14\x01\x1e\x03";
+        let c = compared(file(jpeg), file(b""));
+        assert_eq!(
+            c.images.unwrap()[0].as_ref().unwrap().size,
+            Some((286, 276))
+        );
+        let link = Snapshot::new(Source::Text("Symbolic link: a".into()), b"GIF89a".to_vec());
+        let c = compared(file(jpeg), link);
+        assert!(c.images.is_none());
+        assert!(c.notice.unwrap().starts_with("This is a binary file"));
+
+        // A text that starts like an image stays text.
+        let c = compared(file(b"GIF89a is a format\n"), file(b"BMP is one too\n"));
+        assert_eq!(c.notice, None);
 
         // An image against another file is a binary file.
         let c = compared(file(&png(2, 3, 24)), file(b"text"));

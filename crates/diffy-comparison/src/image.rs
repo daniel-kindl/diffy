@@ -2,44 +2,33 @@
 //! the web view does that. The size is known first, so a small file that claims a
 //! huge picture never reaches the web view.
 
-/// The format and the size of an image, read from its header.
+/// The format of an image and its size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Image {
     pub mime: &'static str,
-    /// The stored size. A JPEG can ask for a turn, which changes only the view.
-    pub width: u32,
-    pub height: u32,
+    /// The stored width and height. A JPEG can ask for a turn, which changes only
+    /// the view. `None` for a header that is damaged, cut off or that has no size.
+    pub size: Option<(u32, u32)>,
 }
 
 /// Read the header of a PNG, JPEG, GIF, WebP or BMP file. The name of a file does
-/// not count. `None` for another file and for a header that is cut off or that has
-/// no size.
+/// not count. `None` for another file.
 pub fn read(raw: &[u8]) -> Option<Image> {
-    let (mime, width, height) = if raw.starts_with(b"\x89PNG\r\n\x1a\n") {
-        let size = raw
-            .get(16..24)
-            .filter(|_| raw.get(12..16) == Some(b"IHDR"))?;
-        ("image/png", be32(size), be32(&size[4..]))
+    let (mime, size) = if raw.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ("image/png", png_size(raw))
     } else if raw.starts_with(b"GIF87a") || raw.starts_with(b"GIF89a") {
-        let size = raw.get(6..10)?;
-        ("image/gif", le16(size), le16(&size[2..]))
+        ("image/gif", gif_size(raw))
     } else if raw.starts_with(b"\xff\xd8\xff") {
-        let (width, height) = jpeg_size(raw)?;
-        ("image/jpeg", width, height)
+        ("image/jpeg", jpeg_size(raw))
     } else if raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP") {
-        let (width, height) = webp_size(raw)?;
-        ("image/webp", width, height)
-    } else if raw.starts_with(b"BM") {
-        let (width, height) = bmp_size(raw)?;
-        ("image/bmp", width, height)
+        ("image/webp", webp_size(raw))
+    } else if raw.starts_with(b"BM") && bmp_header(raw).is_some() {
+        ("image/bmp", bmp_size(raw))
     } else {
         return None;
     };
-    (width > 0 && height > 0).then_some(Image {
-        mime,
-        width,
-        height,
-    })
+    let size = size.filter(|&(width, height)| width > 0 && height > 0);
+    Some(Image { mime, size })
 }
 
 // Each caller passes at least the bytes that are read.
@@ -57,6 +46,43 @@ fn le24(b: &[u8]) -> u32 {
 
 fn be32(b: &[u8]) -> u32 {
     be16(b) << 16 | be16(&b[2..])
+}
+
+fn png_size(raw: &[u8]) -> Option<(u32, u32)> {
+    let size = raw
+        .get(16..24)
+        .filter(|_| raw.get(12..16) == Some(b"IHDR"))?;
+    Some((be32(size), be32(&size[4..])))
+}
+
+/// The size that a web view gives a GIF: the first frame makes the screen larger
+/// when it does not fit, so the size of the screen alone can be far too small.
+fn gif_size(raw: &[u8]) -> Option<(u32, u32)> {
+    let screen = raw.get(6..13)?;
+    // A color table has 3 bytes for each of 2, 4, 8 and up to 256 colors.
+    let colors = if screen[4] & 0x80 == 0 {
+        0
+    } else {
+        3 << ((screen[4] & 7) + 1)
+    };
+    let mut at = 13 + colors;
+    // The extensions before the frame: a label, then blocks with their length. A
+    // block of no bytes ends them.
+    while raw.get(at) == Some(&0x21) {
+        at += 2;
+        loop {
+            let length = usize::from(*raw.get(at)?);
+            at += 1 + length;
+            if length == 0 {
+                break;
+            }
+        }
+    }
+    let frame = raw.get(at..at + 9).filter(|frame| frame[0] == 0x2c)?;
+    Some((
+        le16(screen).max(le16(&frame[1..]) + le16(&frame[5..])),
+        le16(&screen[2..]).max(le16(&frame[3..]) + le16(&frame[7..])),
+    ))
 }
 
 /// A JPEG has its size in the first start-of-frame segment.
@@ -108,18 +134,23 @@ fn webp_size(raw: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+/// The length of the second header. "BM" alone can start a text, so a file with
+/// another length is no image.
+fn bmp_header(raw: &[u8]) -> Option<u32> {
+    let length = raw.get(14..18)?;
+    Some(le16(length) | le16(&length[2..]) << 16).filter(|n| *n == 12 || (40..=124).contains(n))
+}
+
 fn bmp_size(raw: &[u8]) -> Option<(u32, u32)> {
-    let header = raw.get(14..26)?;
-    match le16(header) | le16(&header[2..]) << 16 {
-        12 => Some((le16(&header[4..]), le16(&header[6..]))),
-        40..=124 => {
-            let number = |b: &[u8]| (le16(b) | le16(&b[2..]) << 16).cast_signed();
-            // A negative height means that the rows go from the top to the bottom.
-            let width = u32::try_from(number(&header[4..])).ok()?;
-            Some((width, number(&header[8..]).unsigned_abs()))
-        }
-        _ => None,
+    if bmp_header(raw)? == 12 {
+        let size = raw.get(18..22)?;
+        return Some((le16(size), le16(&size[2..])));
     }
+    let size = raw.get(18..26)?;
+    let number = |b: &[u8]| (le16(b) | le16(&b[2..]) << 16).cast_signed();
+    // A negative height means that the rows go from the top to the bottom.
+    let width = u32::try_from(number(size)).ok()?;
+    Some((width, number(&size[4..]).unsigned_abs()))
 }
 
 #[cfg(test)]
@@ -145,6 +176,14 @@ mod tests {
         [b"RIFF\0\0\0\0WEBP", &kind[..], b"\0\0\0\0", &body].concat()
     }
 
+    /// The screen and what follows it, and a frame at 1, 2 of this size.
+    fn gif(screen: &[u8], [width, height]: [u16; 2]) -> Vec<u8> {
+        let mut raw = [b"GIF89a", screen, b"\x2c\x01\0\x02\0"].concat();
+        raw.extend(width.to_le_bytes());
+        raw.extend(height.to_le_bytes());
+        raw
+    }
+
     const JPEG: &[u8] =
         b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x02\xff\xff\xc2\0\x0b\x08\0\x14\0\x1e\x03";
 
@@ -153,8 +192,18 @@ mod tests {
         let wide = (300, 20);
         for (raw, mime, size) in [
             (png(300, 20), "image/png", wide),
-            (b"GIF89a\x2c\x01\x14\0".to_vec(), "image/gif", wide),
-            (b"GIF87a\x2c\x01\x14\0".to_vec(), "image/gif", wide),
+            (gif(b"\x2c\x01\x14\0\0\0\0", [1, 1]), "image/gif", wide),
+            // A table of 4 colors and two extensions come before the frame.
+            (
+                gif(
+                    b"\x2c\x01\x14\0\x81\0\0abcdefghijkl\x21\xf9\x02ab\0\x21\xfe\x01,\x01,\0",
+                    [1, 1],
+                ),
+                "image/gif",
+                wide,
+            ),
+            // The frame starts at 1, 2 and does not fit the screen of 5 x 5.
+            (gif(b"\x05\0\x05\0\0\0\0", [299, 18]), "image/gif", wide),
             // A segment and a table come before the frame, and a fill byte.
             (JPEG.to_vec(), "image/jpeg", (30, 20)),
             (
@@ -179,16 +228,15 @@ mod tests {
             // The rows go from the top to the bottom: the height is -20.
             (bmp(124, b"\x2c\x01\0\0\xec\xff\xff\xff"), "image/bmp", wide),
         ] {
-            let (width, height) = size;
             let image = Image {
                 mime,
-                width,
-                height,
+                size: Some(size),
             };
             assert_eq!(read(&raw), Some(image));
             // No cut of the header stops the program or gives another size.
             for end in 0..raw.len() {
-                assert!(read(&raw[..end]).is_none_or(|i| i == image), "{mime} {end}");
+                let cut = read(&raw[..end]).and_then(|i| i.size);
+                assert!(cut.is_none_or(|s| s == size), "{mime} {end}");
             }
         }
     }
@@ -201,6 +249,17 @@ mod tests {
             b"BMW is a car, and this is a text",
             b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
             b"RIFF\0\0\0\0WAVEfmt \0\0\0\0\0\0\0\0\0\0\0\0",
+        ] {
+            assert_eq!(read(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_image_has_no_size() {
+        for raw in [
+            &b"\x89PNG\r\n\x1a\n\0"[..],
+            b"GIF89a is the start of this text",
+            b"RIFF\0\0\0\0WEBP",
             // A JPEG whose picture starts with no frame, and a segment of no length.
             b"\xff\xd8\xff\xda\0\x02",
             b"\xff\xd8\xff\xe0\0\0\xff\xe0\0\0",
@@ -208,7 +267,7 @@ mod tests {
             &png(0, 5),
             &bmp(40, b"\xff\xff\xff\xff\x14\0\0\0"),
         ] {
-            assert_eq!(read(raw), None, "{raw:?}");
+            assert_eq!(read(raw).map(|i| i.size), Some(None), "{raw:?}");
         }
     }
 }

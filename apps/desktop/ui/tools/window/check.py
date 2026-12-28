@@ -284,8 +284,9 @@ def jobs():
         expect(wait(lambda: says("Head: 96 × 96 pixels")), "the size of the head image does not show")
         for name, color in (("Base image", "#C80000"), ("Head image", "#0000C8")):
             expect(wait(lambda: shows(need(name), color)), f"the {name} does not show its color")
-        write_png("repo/logo.png", 32, (0, 0, 200))
-        expect(wait(lambda: says("Head: 32 × 32 pixels")), "the image does not follow the file")
+        write_png("repo/logo.png", 32, (0, 200, 0))
+        expect(wait(lambda: says("Head: 32 × 32 pixels")), "the size does not follow the file")
+        expect(wait(lambda: shows(need("Head image"), "#00C800")), "the image does not follow the file")
         click("Modified, changed.txt")
         expect(wait(lambda: says("another line")), "the text does not come back")
 
