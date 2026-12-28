@@ -55,9 +55,11 @@ void test('a shared link has a title, a text and an image', () => {
 });
 
 void test('each download goes to the latest release, never to one version', () => {
-  const releases = attributes(html(), 'href').filter((href) => href.includes('/releases/'));
-  assert.ok(releases.length >= 2);
-  for (const href of releases) {
-    assert.equal(href, 'https://github.com/daniel-kindl/diffy/releases/latest');
+  const buttons = html().match(/<a\b[^>]*\bdata-download\b[^>]*>/g) ?? [];
+  assert.equal(buttons.length, 4);
+  for (const button of buttons) {
+    assert.deepEqual(attributes(button, 'href'), [
+      'https://github.com/daniel-kindl/diffy/releases/latest',
+    ]);
   }
 });
