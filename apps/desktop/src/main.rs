@@ -365,6 +365,7 @@ fn run_app(launch: cli::Launch) {
             sessions::delete_session,
             sessions::restore_session,
             files::choose_side,
+            files::open_project,
             folders::folder_files,
             folders::open_folder_file,
             folders::set_folder_gitignore,

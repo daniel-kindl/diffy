@@ -46,6 +46,7 @@ The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 - `diffy <left> <right>` compares two files or [two folders](#compare-two-folders).
 - `diffy <repo-path>` opens a Git repository and lists its changed files. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** in the menu freezes what you see until you resume. The status shows live, paused, stale or error.
 - `diffy` with no path opens the start screen. **New comparison** in the menu (**⋯**) opens it too.
+  - **Open project** opens the folder of a Git repository, like `diffy <repo-path>`.
   - It has a half for each side, **Before** and **After**. Choose a **File** or a **Folder** in each half, in any order. When both sides are there, they open like a second `diffy <left> <right>`. A file and a folder do not compare, so the newer choice stays.
   - **Paste** compares two texts that you paste.
 - `diffy --help` and `diffy --version` print the usage and the version.
@@ -76,7 +77,7 @@ When Diffy cannot compare the input of a tab, the tab gives the reason. **Try ag
 
 The window has one tab for each comparison or review (Q25). The tabs show when there is more than one. **New comparison** opens an empty tab. **Close comparison** closes the active one, and the last tab is emptied instead of removed.
 
-A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected. Two files or two folders from the start screen open in the same way.
+A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected. A project, two files or two folders from the start screen open in the same way.
 
 What you open from inside the window replaces what the active tab shows. That means pasted text, a restored session and a revision comparison. A tab in the background keeps its comparison and its review. Diffy watches the repository or the two folders of the active tab only, and reads it again when you select the tab.
 

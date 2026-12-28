@@ -371,6 +371,19 @@ def jobs():
                 expect(wait(lambda: says("differs.txt")), "the half does not name its file")
         need("differs.txt", "document frame")
 
+    @check("the start screen opens a project")
+    def _():
+        menu("New comparison")
+        click("Open project")
+        need("Choose the project folder")
+        time.sleep(1)  # As for the files above.
+        key("ctrl+l")
+        key("ctrl+a")
+        type_text(path("repo"))
+        key("Return")
+        expect(gone("Choose the project folder"), "the dialog does not close")
+        need("Modified, changed.txt")
+
     @check("a session comes back after a restart")
     def _():
         menu("Sessions")

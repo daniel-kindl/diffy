@@ -3,7 +3,7 @@
 //!
 //! Rust opens the dialog. The page has no dialog permission and never names a
 //! path: it asks Rust to choose a side, and Rust keeps it until the other side
-//! is there. Then Rust opens the comparison.
+//! is there. Then Rust opens the comparison. The folder of a project opens alone.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -95,6 +95,21 @@ fn open_two_folders<R: tauri::Runtime>(
     crate::open_start(app, start, None).map(|_| ())
 }
 
+/// Show the project in the chosen folder like a second `diffy <repo-path>`. `db` is the
+/// database for its review.
+pub fn open_folder_as_project<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    folder: Option<PathBuf>,
+    db: Option<&Path>,
+) -> Result<Chosen, String> {
+    let Some(folder) = folder else {
+        return Ok(Chosen::Cancelled);
+    };
+    let start = crate::startup_for(crate::cli::Launch::Repository(folder))?;
+    crate::open_start(app, start, db)?;
+    Ok(Chosen::Opened)
+}
+
 /// Take a chosen side. With the other side of the same kind it opens the comparison.
 /// Alone it waits: a file and a folder do not compare, so the newer choice stays. When
 /// the two do not open, the side that waited still waits.
@@ -167,6 +182,19 @@ pub async fn choose_side(
             .and_then(|path| path.into_path().ok())
             .map(|path| Choice { side, folder, path });
         choose(app, &waiting, choice)
+    })
+    .await
+}
+
+/// The page asks Rust to open a project: a folder with a Git repository, which the person
+/// chooses in the dialog of the system. It sends no path (Q87).
+#[tauri::command]
+pub async fn open_project(app: tauri::AppHandle) -> Result<Chosen, String> {
+    crate::ipc::off_main_thread(app, |app| {
+        let folder = dialog(app, "Choose the project folder")
+            .blocking_pick_folder()
+            .and_then(|path| path.into_path().ok());
+        open_folder_as_project(app, folder, crate::review_db(app).as_deref())
     })
     .await
 }
@@ -386,6 +414,30 @@ mod tests {
         // The page drops the file that the tab before showed.
         wait_for_event(&app, &changed);
         assert_eq!(changed.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_project_opens_with_its_review_database() {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("shop");
+        std::fs::create_dir(&project).unwrap();
+        crate::testutil::init_with_a_txt(&project, "one\n", "first");
+        std::fs::write(project.join("a.txt"), "two\n").unwrap();
+        let db = d.path().join("diffy.db");
+        let app = mock_app();
+        let open = |folder| open_folder_as_project(app.handle(), folder, Some(&db));
+        assert_eq!(open(Some(project)), Ok(Chosen::Opened));
+        assert_eq!(titles(&app), [("shop".to_owned(), true)]);
+        let repository = app.state::<ipc::Repository>();
+        let kept = repository.0.lock().unwrap().as_ref().unwrap().db.clone();
+        assert_eq!(kept, Some(db.clone()));
+        // A cancel and a folder with no repository change nothing.
+        assert_eq!(open(None), Ok(Chosen::Cancelled));
+        let empty = d.path().join("notes");
+        std::fs::create_dir(&empty).unwrap();
+        let error = open(Some(empty)).unwrap_err();
+        assert!(error.contains("notes"), "{error}");
+        assert_eq!(titles(&app), [("shop".to_owned(), true)]);
     }
 
     #[test]

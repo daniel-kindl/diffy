@@ -487,6 +487,14 @@ dialog [role="status"]:empty {
   background: none;
   box-shadow: none;
 }
+.start {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+#open-project {
+  grid-column: 1 / -1;
+  justify-self: center;
+  margin-block: var(--space-4);
+}
 .start .half {
   display: grid;
   align-content: center;

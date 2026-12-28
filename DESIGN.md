@@ -37,7 +37,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - A review has a bar below the comparison with its actions. A finding is a card below its line, on the After side. The other side stays level.
 - Options and the list of all findings are panels beside the comparison.
 - Settings, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
-- The start screen has a half for each side. A side that is chosen shows its name.
+- The start screen has **Open project** at the top, its one filled button, and a half for each side. A side that is chosen shows its name.
 
 ## Rules
 
@@ -53,5 +53,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2026-12-28, approved: full pages for Settings, About and Sessions, and a start screen with one half for each side (#651).
 - 2026-12-28, approved: the findings of a review at their lines (#652).
 - 2026-12-28, approved: the logo Fold, a letter D folded from one sheet, on violet `#5b3df5`.
+- 2026-12-28, approved: **Open project** on the start screen.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.
