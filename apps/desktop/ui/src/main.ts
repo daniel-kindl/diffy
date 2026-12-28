@@ -78,7 +78,7 @@ import {
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { changeText, sourceText, titleText } from "./headings";
 import { closeForDialog, setUpMenus } from "./menus";
-import { closePanels, setUpPanels } from "./panels";
+import { closePanels, focusLeaves, setUpPanels } from "./panels";
 import { isHarmless } from "./pageErrors";
 import { describeRestore, sessionName, storedName, type Restore } from "./sessionText";
 import { visibleName } from "./visibleName";
@@ -145,7 +145,12 @@ const ignoreBlank = document.getElementById("ignore-blank") as HTMLInputElement 
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 setUpMenus();
-setUpPanels();
+setUpPanels({
+  narrow: () => narrowWindow.matches,
+  opened: () => {
+    if (narrowWindow.matches) setFilesOpen(false);
+  },
+});
 const status = document.getElementById("status");
 const noticeBox = document.getElementById("notice");
 const noticeText = document.getElementById("notice-text");
@@ -178,6 +183,8 @@ let last: Comparison | undefined;
 let unifiedMode = false;
 let viewChosen = false;
 const narrowWindow = window.matchMedia("(max-width: 62rem)");
+// The view that the page has drawn.
+let drawnUnified = false;
 function isUnified(): boolean {
   return unifiedMode || (!viewChosen && narrowWindow.matches);
 }
@@ -218,6 +225,9 @@ const moreOpen = document.getElementById("more-open");
 const filesToggle = document.getElementById("files-toggle");
 // The list of the active tab: undefined until Rust has answered, null when it has none.
 let listing: Listing | null | undefined;
+// What Rust answered when no file is open: a tab with a list, or a tab with no input.
+// Undefined until it has answered, so a comparison that loads shows no start screen.
+let nothingOpen: "list" | "no input" | undefined;
 // A dialog of the start screen opened an input: what shows next takes the focus.
 let focusNext = false;
 
@@ -251,17 +261,20 @@ function focusContent(): void {
 /** Show the parts that fit what is open: a comparison, a list or nothing. */
 function updateSurroundings(): void {
   const open = last !== undefined;
-  const hasInput = open || (listing !== null && listing !== undefined);
+  const hasInput = open || nothingOpen === "list" || (listing ?? null) !== null;
   for (const item of document.querySelectorAll<HTMLElement>("[data-needs]")) {
     item.hidden = !(item.dataset["needs"] === "comparison" ? open : hasInput);
   }
-  if (sidesBox) sidesBox.hidden = !open || isUnified();
+  if (sidesBox) {
+    sidesBox.hidden = !open;
+    sidesBox.dataset["row"] = String(isUnified());
+  }
   if (!view) {
     for (const part of [changeCount, previousChange, nextChange]) if (part) part.hidden = true;
   }
   const revisionsOpen = document.getElementById("revisions-open");
   if (revisionsOpen) revisionsOpen.hidden = !listing || folders !== null;
-  if (filesToggle) filesToggle.hidden = !listing;
+  if (filesToggle) filesToggle.hidden = explorer?.hidden ?? true;
   if (!open) showEmpty();
   else if (startBox) startBox.hidden = true;
 }
@@ -269,7 +282,7 @@ function updateSurroundings(): void {
 /** No file is open: say so beside a list, or offer the start screen without one. */
 function showEmpty(): void {
   if (fileTitle) fileTitle.textContent = "Diffy";
-  if (startBox) startBox.hidden = listing !== null;
+  if (startBox) startBox.hidden = nothingOpen !== "no input" || Boolean(listing);
   const text = !listing
     ? ""
     : folders && isRunning(folders)
@@ -286,7 +299,10 @@ function showEmpty(): void {
 }
 
 /** The active tab has no open comparison. */
-function showNothing(): void {
+function showNothing(kind: "list" | "no input"): void {
+  // A live refresh of a list with no open file leaves the list and a panel as they are.
+  if (last || nothingOpen !== kind) setFilesOpen(true);
+  nothingOpen = kind;
   last = undefined;
   view?.dispose();
   view = undefined;
@@ -300,25 +316,44 @@ function showNothing(): void {
     const part = document.getElementById(id);
     if (part) part.hidden = true;
   }
-  setFilesOpen(true);
   updateComparisonControls();
+  updateSurroundings();
+}
+
+/** An input could not open and the tab shows nothing else. The status says why. */
+function showNoInput(): void {
+  nothingOpen = "no input";
   updateSurroundings();
 }
 
 function showLoaded(c: Comparison | null): void {
   if (c) show(c);
-  else showNothing();
+  else showNothing("no input");
 }
 
 /** A narrow window shows the file list over the comparison, and only when asked. */
 function setFilesOpen(open: boolean): void {
+  // The list and a panel lie at the same place there, so one closes the other.
+  if (open && narrowWindow.matches) closePanels();
   if (explorer) explorer.dataset["open"] = String(open);
   filesToggle?.setAttribute("aria-expanded", String(open));
 }
 
 function show(c: Comparison): void {
   if (!left || !right) return;
+  // The page shows the options that Rust used, also after a forwarded input.
+  if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
+  if (ignoreCr) ignoreCr.checked = c.ignore_cr;
+  if (ignoreBlank) ignoreBlank.checked = c.ignore_blank_lines;
+  showFolderOptions();
+  // A repository or two folders with no open file: the reply has no sides.
+  if (c.sides.length === 0) {
+    showNothing("list");
+    return;
+  }
   last = c;
+  nothingOpen = undefined;
+  drawnUnified = isUnified();
   const labels = c.sides.map((x) => x.label);
   if (fileTitle) {
     fileTitle.textContent = titleText(labels);
@@ -328,15 +363,13 @@ function show(c: Comparison): void {
     [sideBefore, c.sides[0]],
     [sideAfter, c.sides[1]],
   ] as const) {
-    if (part) part.textContent = part.title = sourceText(side);
+    if (!part) continue;
+    part.textContent = part.title = sourceText(side);
+    // A warning about invalid bytes is never cut off.
+    part.dataset["warning"] = String((side?.first_error ?? null) !== null);
   }
   // The title of the active tab follows what it shows.
   refreshTabs();
-  // The page shows the mode that Rust used, also after a forwarded input.
-  if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
-  if (ignoreCr) ignoreCr.checked = c.ignore_cr;
-  if (ignoreBlank) ignoreBlank.checked = c.ignore_blank_lines;
-  showFolderOptions();
   // Remember where the user was, so a refresh keeps the place (L-04): the
   // scroll, the runs that were expanded and the cursor line.
   // A scroll that is still waiting for its first layout is the one to keep.
@@ -669,7 +702,9 @@ function sayRevisions(text: string): void {
 
 /** An error of the revisions form shows in the form, beside what to correct. */
 function sayRevisionError(text: string): void {
-  if (revError) revError.textContent = text;
+  // The person can close the dialog before the answer comes.
+  if (!revDialog?.open) sayRevisions(text);
+  else if (revError) revError.textContent = text;
 }
 
 // The similarity rename search (Q67) runs in the background after the list shows.
@@ -795,7 +830,10 @@ function refreshComparison(): void {
       if (revision === readRevision) showLoaded(c);
     })
     .catch((e: unknown) => {
-      if (revision === readRevision) fail(e);
+      if (revision !== readRevision) return;
+      fail(e);
+      // Nothing is open and nothing opens: the person can choose another input.
+      if (!last && nothingOpen === undefined) showNoInput();
     })
     .finally(endComparing);
 }
@@ -1512,7 +1550,13 @@ function refreshListing(overview = true): void {
       if (isGlobError(message)) setGlobsMessage(message);
       else fail(e, "the changed files");
       if (listing === undefined) {
+        // The files of the input before must not stay beside this one.
         listing = null;
+        listFiles = [];
+        listTree = undefined;
+        listRows = [];
+        if (list) drawRows();
+        if (counts) counts.textContent = "";
         updateSurroundings();
       }
     });
@@ -1572,6 +1616,7 @@ function inputChanged(): void {
   openAgain = false;
   // The list of the input before says nothing about this one.
   listing = undefined;
+  nothingOpen = undefined;
   // The line of a session is not one of the new input.
   pendingScrollLine = 0;
   selectFile(undefined);
@@ -1910,7 +1955,18 @@ function setViewMode(unified: boolean, redraw = true, chosen = true): void {
   unifiedMode = unified;
   viewChosen = chosen;
   labelViewMode();
-  if (redraw && last) show(last);
+  if (redraw) redrawView();
+}
+
+/** Draw the comparison again in the other view: the place, the cursor and the focus stay. */
+function redrawView(): void {
+  if (!last) return;
+  const focused = comparisonHasFocus();
+  const cursor = view?.state().cursor;
+  if (!last.notice && pendingScrollLine === 0) pendingScrollLine = view?.topLine() ?? 0;
+  show(last);
+  if (cursor) view?.setCursor(cursor);
+  if (focused) view?.focus();
 }
 
 /** The button offers the other view. */
@@ -1922,11 +1978,9 @@ function labelViewMode(): void {
 document.getElementById("view-mode")?.addEventListener("click", () => {
   setViewMode(!isUnified());
 });
-let wasUnified = isUnified();
 narrowWindow.addEventListener("change", () => {
   labelViewMode();
-  if (last && !last.notice && wasUnified !== isUnified()) show(last);
-  wasUnified = isUnified();
+  if (last && drawnUnified !== isUnified()) redrawView();
 });
 filesToggle?.addEventListener("click", () => {
   const open = filesToggle.getAttribute("aria-expanded") !== "true";
@@ -1935,8 +1989,15 @@ filesToggle?.addEventListener("click", () => {
 });
 explorer?.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || !narrowWindow.matches || !last) return;
+  // The first Escape closes the open filter.
+  if (e.target instanceof Element && e.target.closest("details[open]")) return;
   setFilesOpen(false);
   filesToggle?.focus();
+});
+
+// The list must not cover a control that gets the focus (WCAG 2.4.11).
+explorer?.addEventListener("focusout", (e) => {
+  if (last && narrowWindow.matches && focusLeaves(explorer, e)) setFilesOpen(false);
 });
 
 // Saved sessions (C-08): Rust reads the paths of the open files and the files
@@ -2132,7 +2193,8 @@ saveSessionButton?.addEventListener("click", () => {
   invoke<number>("save_session", {
     input: {
       name,
-      view: isUnified() ? "unified" : "side",
+      // The choice, not the one column of a narrow window.
+      view: unifiedMode ? "unified" : "side",
       intraline: intralineMode,
       collapse: collapseMode,
       context_lines: contextLines,
@@ -2160,7 +2222,7 @@ restoreSessionButton?.addEventListener("click", () => {
       if (!r.restored) return;
       selectFile(undefined);
       // The refresh below draws the restored files in the restored view.
-      setViewMode(r.view === "unified", false);
+      setViewMode(r.view === "unified", false, false);
       // The profile of the session: the intraline mode and the context collapse.
       intralineMode = parseMode(r.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
@@ -2322,7 +2384,9 @@ pasteDialog?.addEventListener("cancel", (event) => {
 pasteDialog?.addEventListener("close", () => {
   if (pasteBase) pasteBase.value = "";
   if (pasteHead) pasteHead.value = "";
-  focusContent();
+  // Without a comparison the focus goes back to the button that opened the dialog.
+  if (startBox && !startBox.hidden) pasteOpen?.focus();
+  else focusContent();
 });
 document.getElementById("paste-form")?.addEventListener("submit", (event) => {
   event.preventDefault();

@@ -67,7 +67,9 @@ def make_stub(theme=""):
       // A new tab has no input: the start screen shows. window.__noFile: a list, and no open file.
       const empty = (window.__tabs || []).some((t) => t.active && t.title === 'New tab');
       if (empty && ['current_comparison', 'repository_files', 'folder_files', 'review_findings', 'review_overview', 'live_status'].includes(cmd)) return null;
-      if (window.__noFile && cmd === 'current_comparison') return null;
+      // Rust answers with no sides (nothing_selected in folders.rs).
+      if (window.__noFile && cmd === 'current_comparison')
+        return { base: '', head: '', hunks: [], sides: [], whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, notice: 'Select a file in the list.', images: null };
       if (window.__big && cmd === 'current_comparison') {
         // A large comparison: window.__big lines, a change in every 20th line.
         const n = window.__big;

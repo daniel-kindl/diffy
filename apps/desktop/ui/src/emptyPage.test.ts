@@ -33,6 +33,9 @@ class FixtureElement extends EventTarget {
   children: FixtureElement[] = [];
   classList = { add: vi.fn() };
   focus = vi.fn();
+  contains(other: unknown): boolean {
+    return other === this;
+  }
   get firstElementChild(): FixtureElement | null {
     return this.children[0] ?? null;
   }
@@ -84,15 +87,33 @@ const COMPARISON = {
   sides: [side("HEAD:src/ui/a.rs"), side("src/ui/a.rs")],
 };
 
+// What Rust answers for a tab with a list and no open file (nothing_selected in folders.rs).
+const NOTHING_SELECTED = {
+  base: "",
+  head: "",
+  hunks: [],
+  sides: [],
+  whitespace: "exact",
+  ignore_cr: false,
+  ignore_blank_lines: false,
+  notice: "Select a file in the list.",
+  images: null,
+};
+
 interface Backend {
   comparison?: unknown;
-  files?: unknown[] | null;
+  files?: unknown[] | (() => unknown) | null;
   tabs?: number;
   narrow?: boolean;
 }
 
 /** Start the page. It gives a function that turns the window narrow or wide. */
-async function start({ comparison = null, files = null, tabs = 1, narrow = false }: Backend) {
+async function start({
+  files = null,
+  comparison = files && NOTHING_SELECTED,
+  tabs = 1,
+  narrow = false,
+}: Backend) {
   vi.resetModules();
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
   for (const id of ["start", "notice", "explorer", "sides"]) at(id).hidden = true;
@@ -107,6 +128,7 @@ async function start({ comparison = null, files = null, tabs = 1, narrow = false
     localStorage: { getItem: () => null },
     matchMedia: (text: string) => (text.includes("max-width") ? narrowQuery : query),
   });
+  vi.stubGlobal("requestAnimationFrame", (draw: () => void) => queueMicrotask(draw));
   vi.stubGlobal("Option", FixtureElement);
   vi.stubGlobal("document", {
     addEventListener: vi.fn(),
@@ -123,15 +145,20 @@ async function start({ comparison = null, files = null, tabs = 1, narrow = false
     stepChange: vi.fn(),
     setIntraline: vi.fn(),
     scrollTop: () => 0,
-    state: () => ({ expanded: [], cursor: null }),
+    state: () => ({ expanded: [], cursor: { side: "right", line: 9 } }),
+    topLine: () => 7,
+    scrollToLine: vi.fn(),
+    setCursor: vi.fn(),
   };
   editor.showComparison.mockReturnValue(view);
   editor.showUnified.mockReturnValue(view);
   invoke.mockImplementation(async (command: string) => {
-    if (command === "current_comparison") return comparison;
+    if (command === "current_comparison")
+      return typeof comparison === "function" ? (comparison as () => unknown)() : comparison;
     if (command === "open_repository_file") return COMPARISON;
     if (command === "repository_files")
-      return files && { files, total: files.length, hidden: 0, generated: 0 };
+      if (typeof files === "function") return (files as () => unknown)();
+      else return files && { files, total: files.length, hidden: 0, generated: 0 };
     if (command === "list_tabs")
       return {
         tabs: Array.from({ length: tabs }, (_, i) => ({
@@ -189,6 +216,36 @@ describe("a window with no open file", () => {
     expect(needs.map((n) => n.hidden)).toEqual([true, false]);
   });
 
+  it("does not name a file or a side beside a list", async () => {
+    await start({ files: FILES });
+    await vi.waitFor(() => expect(shown("notice")).toBe(true));
+    expect(at("file-title").textContent).toBe("Diffy");
+    expect(shown("sides")).toBe(false);
+  });
+
+  it("offers no start screen while a comparison loads", async () => {
+    await start({ comparison: () => new Promise(() => undefined) });
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("folder_files", expect.anything()));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(shown("start")).toBe(false);
+  });
+
+  it("offers the start screen when the input does not open", async () => {
+    await start({ comparison: () => Promise.reject(new Error("too large")) });
+    await vi.waitFor(() => expect(shown("start")).toBe(true));
+    expect(at("status").textContent).toContain("too large");
+  });
+
+  it("drops the files of the input before when the new list fails", async () => {
+    let answer: () => unknown = () => ({ files: FILES, total: 2, hidden: 0, generated: 0 });
+    await start({ files: () => answer(), comparison: NOTHING_SELECTED });
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    answer = () => Promise.reject(new Error("no list"));
+    (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(0));
+    expect(shown("start")).toBe(false);
+  });
+
   it("says that a repository has no changes", async () => {
     await start({ files: [] });
     await vi.waitFor(() => expect(at("notice-text").textContent).toBe("No changes"));
@@ -242,19 +299,19 @@ describe("a narrow window", () => {
   it("shows one column until the person chooses the other view", async () => {
     const { resize } = await start({ comparison: COMPARISON, narrow: true });
     expect(editor.showUnified).toHaveBeenCalled();
-    expect(shown("sides")).toBe(false);
+    expect(at("sides").dataset["row"]).toBe("true");
     expect(at("view-mode").textContent).toBe("Side by side");
 
     resize(false);
-    expect(shown("sides")).toBe(true);
+    expect(at("sides").dataset["row"]).toBe("false");
     resize(true);
-    expect(shown("sides")).toBe(false);
+    expect(at("sides").dataset["row"]).toBe("true");
 
     at("view-mode").click();
-    expect(shown("sides")).toBe(true);
+    expect(at("sides").dataset["row"]).toBe("false");
     resize(false);
     resize(true);
-    expect(shown("sides")).toBe(true);
+    expect(at("sides").dataset["row"]).toBe("false");
   });
 
   it("opens the list over the comparison, and closes it when a file opens", async () => {
@@ -265,5 +322,34 @@ describe("a narrow window", () => {
     await vi.waitFor(() => expect(at("explorer").dataset["open"]).toBe("false"));
     at("files-toggle").click();
     expect(at("explorer").dataset["open"]).toBe("true");
+  });
+
+  it("keeps the place and the cursor when the view changes with the width", async () => {
+    const { view, resize } = await start({ comparison: COMPARISON });
+    resize(true);
+    expect(editor.showUnified).toHaveBeenCalled();
+    await vi.waitFor(() => expect(view.scrollToLine).toHaveBeenCalledWith(7));
+    expect(view.setCursor).toHaveBeenLastCalledWith({ side: "right", line: 9 });
+  });
+
+  it("draws the view that the menu names after the view was chosen", async () => {
+    const { resize } = await start({ comparison: COMPARISON });
+    at("view-mode").click();
+    at("view-mode").click();
+    editor.showUnified.mockClear();
+    resize(true);
+    expect(editor.showUnified).not.toHaveBeenCalled();
+    expect(at("view-mode").textContent).toBe("One column");
+  });
+
+  it("closes the list when the focus goes to the comparison", async () => {
+    await start({ comparison: COMPARISON, files: FILES, narrow: true });
+    at("files-toggle").click();
+    expect(at("explorer").dataset["open"]).toBe("true");
+    const editorPart = Object.assign(new FixtureElement(), { closest: () => null });
+    at("explorer").dispatchEvent(
+      Object.assign(new Event("focusout"), { relatedTarget: editorPart }),
+    );
+    expect(at("explorer").dataset["open"]).toBe("false");
   });
 });

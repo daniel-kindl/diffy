@@ -65,9 +65,9 @@ The older text is on the left and the text of the worktree is on the right. `git
 
 ### The window
 
-The bar has the name of the open file, the number of changes with a button for the previous and the next one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source. The file list is on the left when there is more than one file. In a narrow window the comparison has one column, and the button **Files** opens the list.
+The bar has the name of the open file, the number of changes with a button for the previous and the next one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source. The file list of a repository or of two folders is on the left. In a narrow window the comparison has one column, and the button **Files** opens the list.
 
-The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options**, **Review** and **Sessions** open a panel beside the comparison. Escape closes the menu or the panel. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options**, **Review** and **Sessions** open a panel beside the comparison. Escape closes the menu, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
 ### Tabs
 
@@ -121,7 +121,7 @@ Select **Options** in the menu. These settings change what the view shows. They 
 
 ### Sessions
 
-Select **Sessions** in the menu. **Save session** keeps a comparison of two files, a comparison of two folders, or a changed file of a repository with its review, and restore, rename or delete it later. A session of two folders keeps the folders, the view settings, the filters of the list and the open file, if the list has it, and compares the folders again when you restore it. If a folder is missing, Diffy says which one and opens nothing. An older version of Diffy lists such a session but cannot open it. A comparison of pasted text cannot be saved yet.
+Select **Sessions** in the menu. **Save session** keeps a comparison of two files, a comparison of two folders, or a changed file of a repository with its review. You can restore, rename or delete it later. A session of two folders keeps the folders, the view settings, the filters of the list and the open file, if the list has it, and compares the folders again when you restore it. If a folder is missing, Diffy says which one and opens nothing. An older version of Diffy lists such a session but cannot open it. A comparison of pasted text cannot be saved yet.
 
 ### Updates
 

@@ -16,7 +16,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 - The window shows a simple before and after (#650). One bar has the file name, the changes and one menu (**⋯**) with every other action. The two versions have the headings **Before** and **After**. **Options**, **Review** and **Sessions** open beside the comparison, and **Compare revisions** opens a dialog.
 - The changed files of a repository are a flat list, with the folder after the name (#650). Two folders keep their tree.
-- The tabs, the file list and the status line show only when there is something in them (#650). In a narrow window the comparison has one column.
+- The tabs show only with more than one comparison, and the status line only when it has something to say (#650). In a narrow window the comparison has one column.
 - With no input, Diffy opens a start screen with **Files**, **Folders** and **Text** (#650). Before, it opened a sample.
 - The theme button is gone (#650): change the theme in **Settings**. **Check for updates** is in **About Diffy** only.
 

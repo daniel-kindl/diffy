@@ -23,6 +23,8 @@ class Part extends EventTarget {
 }
 
 const press = (part: Part) => part.dispatchEvent(new Event("click"));
+let narrow = false;
+const opened = vi.fn();
 let parts: Record<string, Part>;
 let doc: { activeElement: unknown; getElementById(id: string): Part | null };
 
@@ -36,7 +38,9 @@ beforeEach(() => {
     "more-open": new Part(),
   };
   doc = { activeElement: null, getElementById: (id) => parts[id] ?? null };
-  setUpPanels(doc as unknown as Document);
+  narrow = false;
+  opened.mockClear();
+  setUpPanels({ narrow: () => narrow, opened }, doc as unknown as Document);
 });
 const part = (id: string) => parts[id] as Part;
 
@@ -67,6 +71,30 @@ describe("panels", () => {
   it("leaves the focus alone when it is not in the panel", () => {
     press(part("options-open"));
     closePanels(doc as unknown as Document);
+    expect(part("more-open").focus).not.toHaveBeenCalled();
+  });
+
+  it("says that a panel opens", () => {
+    press(part("options-open"));
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes when the focus leaves it in a narrow window only", () => {
+    const leave = (to: Part | null) =>
+      part("options-panel").dispatchEvent(
+        Object.assign(new Event("focusout"), { relatedTarget: to }),
+      );
+    const outside = Object.assign(new Part(), { closest: () => null });
+    press(part("options-open"));
+    leave(outside);
+    expect(part("options-panel").hidden).toBe(false);
+
+    narrow = true;
+    leave(null);
+    leave(part("options-panel").controls[0] as Part);
+    expect(part("options-panel").hidden).toBe(false);
+    leave(outside);
+    expect(part("options-panel").hidden).toBe(true);
     expect(part("more-open").focus).not.toHaveBeenCalled();
   });
 });

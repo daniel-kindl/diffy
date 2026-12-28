@@ -19,13 +19,26 @@ export function closePanels(doc: Document = document): void {
   }
 }
 
-export function setUpPanels(doc: Document = document): void {
+/** Whether the focus goes from a part of the page to another control of the window. */
+export function focusLeaves(part: HTMLElement, e: FocusEvent): boolean {
+  const next = e.relatedTarget as Element | null;
+  return next !== null && !part.contains(next) && !next.closest("dialog");
+}
+
+interface PanelHooks {
+  /** Whether the panel lies over the comparison. */
+  narrow(): boolean;
+  opened(): void;
+}
+
+export function setUpPanels(hooks: PanelHooks, doc: Document = document): void {
   for (const [button, id] of PANELS) {
     const panel = doc.getElementById(id);
     if (!panel) continue;
     doc.getElementById(button)?.addEventListener("click", () => {
       closePanels(doc);
       panel.hidden = false;
+      hooks.opened();
       // The first control after the close button: that is what the person came for.
       const controls = panel.querySelectorAll<HTMLElement>(
         "button:not([data-close]):not(:disabled), select:not(:disabled), input",
@@ -34,6 +47,11 @@ export function setUpPanels(doc: Document = document): void {
       (first ?? panel.querySelector<HTMLElement>("[data-close]"))?.focus();
     });
     panel.querySelector("[data-close]")?.addEventListener("click", () => closePanels(doc));
+    // A panel over the comparison must not cover a control that gets the focus
+    // (WCAG 2.4.11).
+    panel.addEventListener("focusout", (e) => {
+      if (!panel.hidden && hooks.narrow() && focusLeaves(panel, e)) panel.hidden = true;
+    });
     panel.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.stopPropagation();

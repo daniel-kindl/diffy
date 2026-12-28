@@ -32,7 +32,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 
 - One bar: the file name, the number of changes, previous and next, the menu.
 - Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
-- The file list shows only with more than one file. The tabs show only with more than one comparison. The status line shows only when it has something to say.
+- The file list shows for a repository and for two folders. The tabs show only with more than one comparison. The status line shows only when it has something to say.
 - A repository has a flat list: the status mark, the name, then the folder in a muted color. Two folders have a tree.
 - Options, Review and Sessions are panels beside the comparison.
 

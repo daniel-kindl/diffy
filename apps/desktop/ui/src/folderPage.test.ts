@@ -136,7 +136,12 @@ const PAIR = {
   base: "a",
   head: "b",
   hunks: [],
-  sides: [],
+  sides: ["/a.rs", "/b.rs"].map((label) => ({
+    label,
+    encoding: "UTF-8",
+    encoding_override: "",
+    first_error: null,
+  })),
   whitespace: "exact",
   ignore_cr: false,
   ignore_blank_lines: false,

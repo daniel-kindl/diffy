@@ -392,6 +392,25 @@ dialog [role="status"]:empty {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sides p[data-warning="true"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* One column: both sources in one row. */
+.sides[data-row="true"] {
+  display: flex;
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  gap: 0 var(--space-2);
+}
+.sides[data-row="true"] > div {
+  padding: 0;
+  border: 0;
+}
+.sides[data-row="true"] > div + div::before {
+  content: "→" / "";
+  color: var(--c-muted);
+}
 .sides > div + div,
 .app > section + section {
   border-inline-start: 1px solid var(--s-separator);

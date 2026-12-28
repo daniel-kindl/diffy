@@ -43,6 +43,7 @@ await new Promise((r) => setTimeout(r, 1000));
 for (const s of ['#left .monaco-editor', '#right .monaco-editor'])
   if (bottom(s) > document.querySelector('.statusbar').getBoundingClientRect().top + 1) throw new Error(s + ' covers the status bar');"""
 CLICK = "document.getElementById('{}').click(); await new Promise((r) => setTimeout(r, 500));"
+PANEL = CLICK + "if (document.getElementById('{}').hidden) throw new Error('the panel does not show');"
 # A repository with no open file: a live refresh reads the comparison again.
 NO_FILE = """window.__noFile = true;
 document.getElementById('tab-new').click();
@@ -57,12 +58,16 @@ STATES = [
     ("shorter window", SHORTER),
     ("menu open", "document.getElementById('more-menu').open = true;"),
     ("filter open", "document.getElementById('filters').open = true;"),
-    ("options open", CLICK.format("options-open")),
-    ("sessions open", CLICK.format("sessions-open")),
-    ("review open", CLICK.format("review-open")),
+    ("options open", PANEL.format("options-open", "options-panel")),
+    ("sessions open", PANEL.format("sessions-open", "sessions-panel")),
+    ("review open", PANEL.format("review-open", "review-panel")),
     ("one column", CLICK.format("view-mode")),
-    ("start screen and two tabs", CLICK.format("tab-new")),
+    ("start screen and two tabs", PANEL.format("tab-new", "start")),
     ("no file open", NO_FILE),
+    ("narrow", "if (document.getElementById('unified').hidden) throw new Error('not one column');"),
+    ("narrow, files open", CLICK.format("files-toggle")),
+    ("narrow, options open", PANEL.format("options-open", "options-panel")),
+    ("narrow, no file open", NO_FILE),
     ("revisions dialog", CLICK.format("revisions-open")),
     ("two folders", FOLDERS.format("done")),
     ("two folders, file open", OPEN_FILE.format("src/main.rs", "true")),
@@ -82,7 +87,7 @@ exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails
 
 def check(theme, state, setup, done):
     win = Gtk.OffscreenWindow()
-    win.set_default_size(1280, 720)
+    win.set_default_size(700 if state.startswith("narrow") else 1280, 720)
     ucm = WebKit2.UserContentManager()
     ucm.add_script(WebKit2.UserScript(make_stub(theme), WebKit2.UserContentInjectedFrames.ALL_FRAMES, WebKit2.UserScriptInjectionTime.START, None, None))
     view = WebKit2.WebView.new_with_user_content_manager(ucm)
