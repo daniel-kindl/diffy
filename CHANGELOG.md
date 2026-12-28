@@ -25,6 +25,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Fixed
 
+- In the AppImage, the links of **About Diffy** and **Show** open the browser and the file manager (#665). Before, these programs got the libraries of the AppImage and stopped at once, with no message.
 - When the input of a tab cannot be compared, the tab says why, and **Try again** reads the files again (#651). Before, the comparison of the tab before it stayed in the window.
 - A click on a row of folded lines opens those lines also when a change before it has more lines on one side (#650).
 - After an export, a copy or a failed action of the review panel, the panel scrolls to the message (#627). Before, the reason for a refused export could be out of view.

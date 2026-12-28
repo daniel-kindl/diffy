@@ -87,6 +87,9 @@ def fixtures():
         write(f"{side}/same.txt", "same\n")
         write(f"{side}/differs.txt", text)
     write("old/only-old.txt", "x\n")
+    # The stand-in for the browser and the file manager writes down what it gets.
+    write("bin/xdg-open", f'#!/bin/sh\nenv > "{path("opened")}.new"\necho "TARGET=$1" >> "{path("opened")}.new"\nmv "{path("opened")}.new" "{path("opened")}"\n')
+    os.chmod(path("bin/xdg-open"), 0o755)
 
 
 # The accessibility tree.
@@ -207,7 +210,7 @@ def menu(item):
 
 def start(*args):
     """Start the app and wait for its window. A second start ends by itself."""
-    env = dict(os.environ, HOME=HOME, APPIMAGE_EXTRACT_AND_RUN="1")
+    env = dict(os.environ, HOME=HOME, APPIMAGE_EXTRACT_AND_RUN="1", PATH=path("bin") + ":" + os.environ["PATH"])
     with open(os.path.join(OUT, "app.log"), "a") as log:
         process = subprocess.Popen([APP, *args], cwd=WORK, env=env, stdout=log, stderr=log, start_new_session=True)
     need("Menu")
@@ -328,6 +331,24 @@ def jobs():
         menu("Sessions")
         click("Save current")
         expect(wait(lambda: says("Saved:")), "the status does not say that it is saved")
+
+    @check("a link and a folder open outside the window")
+    def _():
+        for item, target in (
+            ("Repository", "https://github.com/daniel-kindl/diffy"),
+            ("Show the data folder", os.path.dirname(LOG)),
+        ):
+            if os.path.exists(path("opened")):
+                os.remove(path("opened"))
+            menu("About Diffy")
+            click(item)
+            expect(wait(lambda: os.path.exists(path("opened"))), f"{item} opens nothing")
+            got = read(path("opened")).splitlines()
+            expect(f"TARGET={target}" in got, f"{item} opens {got[-1]}")
+            # With the libraries of the AppImage, a program of the system does not start (#665).
+            own = [v for v in got if v.startswith(("APPDIR=", "LD_LIBRARY_PATH=", "PYTHONHOME=", "GTK_PATH="))]
+            expect(not own, f"{item} hands over {own}")
+            key("Escape")
 
     @check("two revisions have no live status")
     def _():
