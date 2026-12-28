@@ -13,33 +13,43 @@ const PASTED = "Pasted text";
 /** A revision of Git before a path. One letter is a drive of Windows. */
 const REVISION = /^([^/\\:]{2,}):(.+)$/;
 
-/** The last part of a path without its revision, or the whole name when it has no part. */
-function lastPart(label: string): string {
-  const path = REVISION.exec(label)?.[2] ?? label;
+/** The revision and the path of a side. The name of a file can also have a colon: a label
+ * that is the path of the other side has no revision. */
+function splitLabel(label: string, other: string): { revision?: string; path: string } {
+  const [, revision, path] = REVISION.exec(label) ?? [];
+  if (revision === undefined || path === undefined) return { path: label };
+  return REVISION.exec(other)?.[2] === label ? { path: label } : { revision, path };
+}
+
+/** The last part of a path, or the whole name when it has no part. */
+function lastPart(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
 /** The name of the open comparison. Two files with other names show both. */
 export function titleText(labels: readonly string[]): string {
   if (labels.length > 0 && labels.every((l) => l.startsWith(PASTED))) return PASTED;
-  const compared = lastPart(comparedPath(labels));
-  const [before = "", after = ""] = labels.map(lastPart);
-  // The Git side has the revision before the path, and a new file has no other side.
-  const same = labels.includes("/dev/null") || REVISION.test(labels[0] ?? "");
-  return visibleName(same || before === after ? compared : `${before} → ${after}`);
+  const [base = "", head = ""] = labels;
+  const [before, after] = [splitLabel(base, head), splitLabel(head, base)];
+  const compared = lastPart(comparedPath([before.path, after.path]));
+  // A file of a repository can have another name before, and a new file has no other side.
+  const git = before.revision !== undefined || after.revision !== undefined;
+  const names = [lastPart(before.path), lastPart(after.path)];
+  const same = labels.includes("/dev/null") || git || names[0] === names[1];
+  return visibleName(same ? compared : names.join(" → "));
 }
 
 /** Where a side comes from. The bar names the file, so a side of a repository says only its
  * revision, unless the file had another name there. */
 function originText(label: string, other: string): string {
-  const [, revision, path] = REVISION.exec(label) ?? [];
-  const otherPath = REVISION.exec(other)?.[2];
-  if (revision !== undefined && path !== undefined) {
-    if (path !== (otherPath ?? other) && other !== "/dev/null") return visibleName(label);
-    if (revision === "HEAD") return "Last commit";
-    return visibleName(/^[0-9a-f]{40}$/.test(revision) ? revision.slice(0, 7) : revision);
+  const own = splitLabel(label, other);
+  const beside = splitLabel(other, label);
+  if (own.path !== beside.path && other !== "/dev/null") return visibleName(label);
+  if (own.revision === "HEAD") return "Last commit";
+  if (own.revision !== undefined) {
+    return visibleName(own.revision.replace(/^([0-9a-f]{7})[0-9a-f]{33}$/, "$1"));
   }
-  return otherPath === label ? "Working copy" : visibleName(label);
+  return beside.revision === undefined ? visibleName(label) : "Working copy";
 }
 
 /** The source of a side. The encoding shows only when it is not the usual one. */
