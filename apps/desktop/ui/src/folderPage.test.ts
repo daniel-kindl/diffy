@@ -7,6 +7,7 @@ const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() 
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("./editor", () => ({
+  onChangePosition: vi.fn(),
   onGoToLine: vi.fn(),
   setEditorTheme: vi.fn(),
   setCaretAnnouncer: vi.fn(),
@@ -81,7 +82,7 @@ const ids = [
   "swap",
   "whitespace-mode",
   "status-filter",
-  "revisions",
+  "revisions-open",
   "reviewed-filter",
   "reviewed-filter-label",
   "open-folders",
@@ -129,6 +130,17 @@ const DONE = {
 
 /** The compared folders, with the file that the restored session had open. */
 const RESTORED = { ...DONE, restored: { path: "src/c.rs", line: 12 } };
+
+/** Two texts that no list holds. */
+const PAIR = {
+  base: "a",
+  head: "b",
+  hunks: [],
+  sides: [],
+  whitespace: "exact",
+  ignore_cr: false,
+  ignore_blank_lines: false,
+};
 
 let folder: unknown = DONE;
 let findings: unknown = null;
@@ -207,16 +219,6 @@ async function start(more: readonly string[] = []) {
         return exportReview();
       case "folder_files":
         return folder;
-      case "compare_text":
-        return {
-          base: "a",
-          head: "b",
-          hunks: [],
-          sides: [],
-          whitespace: "exact",
-          ignore_cr: false,
-          ignore_blank_lines: false,
-        };
       case "list_tabs":
         return { tabs };
       default:
@@ -299,8 +301,8 @@ async function restoreFolders() {
   );
   vi.stubGlobal("requestAnimationFrame", (draw: () => void) => draw());
   await vi.waitFor(() => expect(elements.get("sessions")?.options[0]?.textContent).toBe("s"));
-  // The first comparison is there, so the button is on.
-  await vi.waitFor(() => expect(element("status").textContent).not.toBe(""));
+  // The page has read the comparison of the tab, so the button is on.
+  await vi.waitFor(() => expect(element("status").dataset["quiet"]).toBe("false"));
   await vi.waitFor(() => expect(elements.get("restore-session")?.disabled).toBe(false));
   const select = elements.get("sessions");
   if (select) select.value = "7";
@@ -349,13 +351,13 @@ describe("a comparison of two folders", () => {
     expect(text).toContain("void/ (0 files, deleted)");
     expect(names()).toContain("Identical, README.md");
     expect(names()).toContain("Equal, bytes differ, c.rs");
-    expect(element("counts").textContent).toBe("4 shown, 1 hidden, 5 files, 1 generated");
+    expect(element("counts").textContent).toBe("4 of 5 files");
   });
 
   it("shows its own controls and not those of a Git review", async () => {
     await start();
     await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
-    expect(element("revisions").hidden).toBe(true);
+    expect(element("revisions-open").hidden).toBe(true);
     expect(element("reviewed-filter-label").hidden).toBe(true);
     expect(element("folder-stop").hidden).toBe(true);
     expect(element("folder-again").hidden).toBe(false);
@@ -603,6 +605,7 @@ describe("a comparison of two folders", () => {
     // A second diffy opens two files.
     notice = null;
     folder = null;
+    compared = PAIR;
     const status = element("status");
     status.textContent = "";
     listeners.get("diffy-changed")?.();
@@ -633,6 +636,7 @@ describe("a comparison of two folders", () => {
     await vi.waitFor(() => expect(current()).toEqual(["src/c.rs"]));
     // A second diffy opens two files before the first frame.
     folder = null;
+    compared = PAIR;
     const status = element("status");
     status.textContent = "";
     listeners.get("diffy-changed")?.();
@@ -868,7 +872,7 @@ describe("a comparison of two folders", () => {
     if (dialog) dialog.open = true;
     const answer = invoke.getMockImplementation();
     invoke.mockImplementation((command: string) =>
-      (answer as (c: string) => unknown)(command === "open_text" ? "compare_text" : command),
+      command === "open_text" ? Promise.resolve(PAIR) : (answer as (c: string) => unknown)(command),
     );
     elements.get("paste-form")?.dispatchEvent(new Event("submit", { cancelable: true }));
     await vi.waitFor(() => expect(element("explorer").hidden).toBe(true));
@@ -894,7 +898,7 @@ describe("a comparison of two folders", () => {
     listeners.get("diffy-changed")?.();
     await vi.waitFor(() => expect(element("explorer").hidden).toBe(false));
     expect(element("folder-tools").hidden).toBe(true);
-    expect(element("revisions").hidden).toBe(false);
+    expect(element("revisions-open").hidden).toBe(false);
   });
 
   it("does not filter a repository by a status that only folders have", async () => {

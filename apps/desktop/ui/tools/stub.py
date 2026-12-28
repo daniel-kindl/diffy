@@ -64,6 +64,10 @@ def make_stub(theme=""):
       (window.__calls = window.__calls || []).push([cmd, args]);
       // window.__delay maps a command to a delay in ms.
       if (window.__delay && window.__delay[cmd]) await new Promise((r) => setTimeout(r, window.__delay[cmd]));
+      // A new tab has no input: the start screen shows. window.__noFile: a list, and no open file.
+      const empty = (window.__tabs || []).some((t) => t.active && t.title === 'New tab');
+      if (empty && ['current_comparison', 'repository_files', 'folder_files', 'review_findings', 'review_overview', 'live_status'].includes(cmd)) return null;
+      if (window.__noFile && cmd === 'current_comparison') return null;
       if (window.__big && cmd === 'current_comparison') {
         // A large comparison: window.__big lines, a change in every 20th line.
         const n = window.__big;
@@ -131,7 +135,7 @@ def make_stub(theme=""):
       if (cmd === 'open_files' || cmd === 'open_folders') return 'opened';
       if (cmd === 'open_text') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
-        c.sides = [{ label: 'Pasted text (base)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (head)', encoding: 'UTF-8', encoding_override: null, first_error: null }];
+        c.sides = [{ label: 'Pasted text (before)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (after)', encoding: 'UTF-8', encoding_override: null, first_error: null }];
         return c;
       }
       // window.__folders: the active tab shows two folders (FD-01), one status of each kind.

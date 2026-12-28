@@ -49,8 +49,8 @@ pub fn open_chosen<R: tauri::Runtime>(
 /// `None`. It blocks until the person answers, so never call it on the main
 /// thread: the dialog waits for the main thread.
 fn pick_pair<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<(PathBuf, PathBuf)> {
-    let left = pick(app, "Choose the base file (left side)")?;
-    let right = pick(app, "Choose the head file (right side)")?;
+    let left = pick(app, "Choose the file from before")?;
+    let right = pick(app, "Choose the file from after")?;
     Some((left, right))
 }
 
@@ -106,12 +106,8 @@ fn pick_folder<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: &str) -> Opt
 pub async fn open_folders(app: tauri::AppHandle) -> Result<Opened, String> {
     crate::ipc::off_main_thread(app, |app| {
         // A cancel of the first dialog does not open the second.
-        let chosen = pick_folder(app, "Choose the base folder (left side)").and_then(|left| {
-            Some((
-                left,
-                pick_folder(app, "Choose the head folder (right side)")?,
-            ))
-        });
+        let chosen = pick_folder(app, "Choose the folder from before")
+            .and_then(|left| Some((left, pick_folder(app, "Choose the folder from after")?)));
         open_chosen_folders(app, chosen)
     })
     .await

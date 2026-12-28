@@ -7,99 +7,89 @@
   </head>
   <body>
     <header class="bar">
-      <div class="tabs">
+      <div id="tabs" class="tabs" hidden>
         <div id="tablist" role="tablist" aria-label="Open comparisons"></div>
-        <button id="tab-new" type="button">New tab</button>
-        <button id="tab-close" type="button">Close tab</button>
+        <button id="tab-close" type="button" class="quiet" aria-label="Close tab">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
       </div>
-      <h1 class="sr-only">Diffy</h1>
-      <button id="open-files" type="button">Open files</button>
-      <button id="open-folders" type="button">Open folders</button>
-      <button id="paste-open" type="button">Paste text</button>
-      <button id="swap" type="button">Swap sides</button>
-      <span class="bar-separator" aria-hidden="true"></span>
-      <button id="view-mode" type="button" aria-live="polite">View: side by side</button>
-      <button id="collapse-mode" type="button" aria-live="polite">Context: collapsed</button>
-      <button id="live-toggle" type="button" aria-live="polite" hidden>Pause live</button>
-      <div class="bar-end">
-        <details id="options-menu" class="menu">
-          <summary>Options</summary>
-          <div class="menu-panel" role="group" aria-label="Comparison options">
-            <label
-              >Whitespace
-              <select id="whitespace-mode">
-                <option value="exact">Exact</option>
-                <option value="trailing">Ignore trailing</option>
-                <option value="amount">Ignore amount</option>
-                <option value="all">Ignore all</option>
-              </select></label
-            >
-            <label class="check"
-              ><input id="ignore-cr" type="checkbox" /> Ignore CR at line end</label
-            >
-            <label class="check"
-              ><input id="ignore-blank" type="checkbox" /> Ignore blank lines</label
-            >
-            <label
-              >Changes in a line
-              <select id="intraline-mode">
-                <option value="word">Words</option>
-                <option value="character">Characters</option>
-                <option value="off">Off</option>
-              </select></label
-            >
-            <label
-              >Context lines
-              <input id="context-lines" type="number" min="0" max="50" value="3" />
-            </label>
-            <hr />
-            <label
-              >Base encoding
-              <select id="enc-left" data-side="left"></select
-            ></label>
-            <label
-              >Head encoding
-              <select id="enc-right" data-side="right"></select
-            ></label>
-            <hr />
-            <button id="settings-open" type="button" aria-keyshortcuts="Control+Comma Meta+Comma">
-              Settings
-            </button>
-            <button id="update-check" type="button">Check for updates</button>
-            <button id="about-open" type="button">About Diffy</button>
-          </div>
-        </details>
-        <details id="sessions-menu" class="menu">
-          <summary>Sessions</summary>
-          <div class="menu-panel" role="group" aria-label="Sessions">
-            <button id="save-session" type="button">Save session</button>
-            <hr />
-            <select id="sessions" aria-label="Saved sessions" disabled></select>
-            <div class="menu-row">
-              <button id="restore-session" type="button" disabled>Restore session</button>
-              <button id="rename-session" type="button" disabled>Rename session</button>
-              <button id="delete-session" type="button" disabled>Delete session</button>
-            </div>
-          </div>
-        </details>
-        <details id="profile-menu" class="menu">
-          <summary>Profile</summary>
-          <div class="menu-panel" role="group" aria-label="View profiles">
-            <label
-              >Profile
-              <select id="profile-select" aria-label="View profile">
-                <option value="">Default settings</option>
-              </select></label
-            >
-            <div class="menu-row">
-              <button id="profile-save" type="button">Save as profile</button>
-              <button id="profile-delete" type="button" disabled>Delete profile</button>
-            </div>
-          </div>
-        </details>
-        <button id="theme" type="button" aria-live="polite">Theme: system</button>
-      </div>
+      <button
+        id="files-toggle"
+        type="button"
+        class="quiet"
+        aria-expanded="false"
+        aria-controls="explorer"
+        hidden
+      >
+        Files
+      </button>
+      <h1 id="file-title" class="title">Diffy</h1>
+      <p id="busy" class="change-count" aria-hidden="true" hidden>Comparing…</p>
+      <p id="change-count" class="change-count" hidden></p>
+      <button
+        id="previous-change"
+        type="button"
+        class="quiet"
+        aria-label="Previous change"
+        title="Previous change (Shift+F3)"
+        hidden
+      >
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 13V3M4 7l4-4 4 4" />
+        </svg>
+      </button>
+      <button
+        id="next-change"
+        type="button"
+        class="quiet"
+        aria-label="Next change"
+        title="Next change (F3)"
+        hidden
+      >
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 3v10M4 9l4 4 4-4" />
+        </svg>
+      </button>
+      <details id="more-menu" class="menu actions">
+        <summary id="more-open" aria-label="Menu" title="Menu">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />
+          </svg>
+        </summary>
+        <div class="menu-panel" role="group" aria-label="Menu">
+          <button id="tab-new" type="button">New comparison</button>
+          <button id="comparison-close" type="button" data-needs="input">Close comparison</button>
+          <button id="view-mode" type="button" data-needs="comparison">One column</button>
+          <button id="swap" type="button" data-needs="comparison">Swap sides</button>
+          <button id="options-open" type="button" data-needs="input">Options</button>
+          <button id="live-toggle" type="button" hidden>Pause live</button>
+          <hr />
+          <button id="revisions-open" type="button" hidden>Compare revisions</button>
+          <button id="review-open" type="button" hidden>Review</button>
+          <button id="sessions-open" type="button">Sessions</button>
+          <hr />
+          <button id="settings-open" type="button" aria-keyshortcuts="Control+Comma Meta+Comma">
+            Settings
+          </button>
+          <button id="about-open" type="button">About Diffy</button>
+        </div>
+      </details>
     </header>
+    <dialog id="revisions" aria-labelledby="revisions-title">
+      <form method="dialog" id="revisions-form">
+        <h2 id="revisions-title">Compare revisions</h2>
+        <label
+          >Before <input id="rev-base" type="text" placeholder="main, a tag or a commit"
+        /></label>
+        <label>After <input id="rev-head" type="text" placeholder="HEAD" /></label>
+        <button id="rev-compare" type="submit">Compare</button>
+        <button id="rev-worktree" type="button">Show the worktree</button>
+        <p id="rev-error" class="error" role="alert"></p>
+        <button id="rev-close" type="button">Cancel</button>
+      </form>
+    </dialog>
     <dialog id="profile-dialog" aria-labelledby="profile-title">
       <form method="dialog" id="profile-form">
         <h2 id="profile-title">Save the view settings as a profile</h2>
@@ -382,27 +372,54 @@
     <dialog id="paste" aria-labelledby="paste-title">
       <form method="dialog" id="paste-form">
         <h2 id="paste-title">Compare pasted text</h2>
-        <label>Base text <textarea id="paste-base" rows="10" cols="60"></textarea></label>
-        <label>Head text <textarea id="paste-head" rows="10" cols="60"></textarea></label>
+        <label>Before <textarea id="paste-base" rows="10" cols="60"></textarea></label>
+        <label>After <textarea id="paste-head" rows="10" cols="60"></textarea></label>
         <p id="paste-status" role="status"></p>
         <button type="submit" id="paste-compare" value="compare">Compare</button>
         <button type="button" id="paste-cancel">Cancel</button>
       </form>
     </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
-      <details id="revisions">
-        <summary>Compare revisions</summary>
-        <form id="revisions-form">
-          <label
-            >Base <input id="rev-base" type="text" placeholder="main, a tag or a commit"
-          /></label>
-          <label>Head <input id="rev-head" type="text" placeholder="HEAD" /></label>
-          <button id="rev-compare" type="submit">Compare</button>
-          <button id="rev-worktree" type="button">Back to the worktree</button>
-          <button id="rev-cancel" type="button" hidden>Stop looking for renames</button>
-          <p id="rev-status" role="status"></p>
-        </form>
-      </details>
+      <div class="find">
+        <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
+        <details id="filters" class="menu">
+          <summary>Filter</summary>
+          <div class="menu-panel" role="group" aria-label="Filters">
+            <label
+              >Status
+              <select id="status-filter">
+                <option value="">All</option>
+                <option value="added">Added</option>
+                <option value="modified">Modified</option>
+                <option value="deleted">Deleted</option>
+                <option value="renamed">Renamed</option>
+              </select></label
+            >
+            <label id="reviewed-filter-label"
+              >Reviewed
+              <select id="reviewed-filter">
+                <option value="">All</option>
+                <option value="yes">Reviewed</option>
+                <option value="no">Not reviewed</option>
+              </select></label
+            >
+            <label class="check"
+              ><input id="generated" type="checkbox" /> Show generated files</label
+            >
+            <label class="stack"
+              >Generated file patterns
+              <textarea
+                id="globs"
+                rows="3"
+                spellcheck="false"
+                placeholder="dist/**"
+                aria-describedby="globs-status"
+              ></textarea>
+            </label>
+          </div>
+        </details>
+      </div>
+      <p id="globs-status" class="error" role="status"></p>
       <section id="folder-tools" aria-label="Folder comparison" hidden>
         <label class="check"
           ><input id="folder-gitignore" type="checkbox" /> Use .gitignore rules</label
@@ -412,50 +429,135 @@
         <p id="folder-progress"></p>
         <p id="folder-status" role="status"></p>
       </section>
-      <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
+      <p id="counts" role="status"></p>
+      <ul id="files" tabindex="-1" aria-label="Files"></ul>
+    </nav>
+    <main class="stage">
+      <div id="sides" class="sides" hidden>
+        <div>
+          <h2>Before</h2>
+          <p id="side-before"></p>
+        </div>
+        <div>
+          <h2>After</h2>
+          <p id="side-after"></p>
+        </div>
+      </div>
+      <div id="unified" class="unified" hidden role="region" aria-label="Unified comparison"></div>
+      <div id="app" class="app" role="group" aria-label="Comparison">
+        <section id="left" aria-label="Before"></section>
+        <section id="right" aria-label="After"></section>
+      </div>
+      <div id="notice" class="notice" role="region" aria-label="Comparison" tabindex="-1" hidden>
+        <p id="notice-text" role="status"></p>
+        <div id="images" class="images" hidden>
+          <figure>
+            <figcaption id="image-base-facts"></figcaption>
+            <div id="image-base"></div>
+            <p id="image-base-why" hidden></p>
+          </figure>
+          <figure>
+            <figcaption id="image-head-facts"></figcaption>
+            <div id="image-head"></div>
+            <p id="image-head-why" hidden></p>
+          </figure>
+        </div>
+      </div>
+      <div id="start" class="start" role="region" aria-labelledby="start-title" hidden>
+        <h2 id="start-title">New comparison</h2>
+        <div class="start-choices">
+          <button id="open-files" type="button">Files</button>
+          <button id="open-folders" type="button">Folders</button>
+          <button id="paste-open" type="button">Text</button>
+        </div>
+      </div>
+    </main>
+    <aside id="options-panel" class="panel" aria-labelledby="options-title" hidden>
+      <div class="panel-head">
+        <h2 id="options-title">Options</h2>
+        <button type="button" class="quiet" data-close aria-label="Close options">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
       <label
-        >Status
-        <select id="status-filter">
-          <option value="">All</option>
-          <option value="added">Added</option>
-          <option value="modified">Modified</option>
-          <option value="deleted">Deleted</option>
-          <option value="renamed">Renamed</option>
+        >Profile
+        <select id="profile-select" aria-label="View profile">
+          <option value="">Default settings</option>
         </select></label
       >
-      <label id="reviewed-filter-label"
-        >Reviewed
-        <select id="reviewed-filter">
-          <option value="">All</option>
-          <option value="yes">Reviewed</option>
-          <option value="no">Not reviewed</option>
+      <div class="menu-row">
+        <button id="profile-save" type="button">Save as profile</button>
+        <button id="profile-delete" type="button" disabled>Delete profile</button>
+      </div>
+      <hr />
+      <label
+        >Whitespace
+        <select id="whitespace-mode">
+          <option value="exact">Exact</option>
+          <option value="trailing">Ignore trailing</option>
+          <option value="amount">Ignore amount</option>
+          <option value="all">Ignore all</option>
         </select></label
       >
-      <label><input id="generated" type="checkbox" /> Show generated files</label>
-      <details>
-        <summary>Generated file patterns</summary>
-        <label for="globs">Patterns</label>
-        <p id="globs-help">
-          One pattern on each line, for example dist/** or *.gen.ts. A pattern matches the whole
-          path, upper and lower case differ, and a / starts a folder. A linguist-generated attribute
-          in Git wins over a pattern.
-        </p>
-        <textarea
-          id="globs"
-          rows="4"
-          spellcheck="false"
-          aria-describedby="globs-help globs-status"
-        ></textarea>
-      </details>
-      <p id="globs-status" role="status"></p>
+      <label class="check"><input id="ignore-cr" type="checkbox" /> Ignore CR at line end</label>
+      <label class="check"><input id="ignore-blank" type="checkbox" /> Ignore blank lines</label>
+      <label
+        >Changes in a line
+        <select id="intraline-mode">
+          <option value="word">Words</option>
+          <option value="character">Characters</option>
+          <option value="off">Off</option>
+        </select></label
+      >
+      <label
+        >Context lines
+        <input id="context-lines" type="number" min="0" max="50" value="3" />
+      </label>
+      <label class="check"><input id="all-lines" type="checkbox" /> Show all lines</label>
+      <hr />
+      <label class="stack"
+        >Encoding before
+        <select id="enc-left" data-side="left"></select
+      ></label>
+      <label class="stack"
+        >Encoding after
+        <select id="enc-right" data-side="right"></select
+      ></label>
+    </aside>
+    <aside id="sessions-panel" class="panel" aria-labelledby="sessions-title" hidden>
+      <div class="panel-head">
+        <h2 id="sessions-title">Sessions</h2>
+        <button type="button" class="quiet" data-close aria-label="Close sessions">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+      <button id="save-session" type="button">Save session</button>
+      <hr />
+      <select id="sessions" aria-label="Saved sessions" disabled></select>
+      <div class="menu-row">
+        <button id="restore-session" type="button" disabled>Restore session</button>
+        <button id="rename-session" type="button" disabled>Rename session</button>
+        <button id="delete-session" type="button" disabled>Delete session</button>
+      </div>
+    </aside>
+    <aside id="review-panel" class="panel" aria-labelledby="review-title" hidden>
+      <div class="panel-head">
+        <h2 id="review-title">Review</h2>
+        <button type="button" class="quiet" data-close aria-label="Close review">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
       <section id="overview" aria-label="Review overview of all changed files" hidden>
         <progress id="overview-progress" max="100" value="0" aria-label="Files reviewed"></progress>
         <p id="overview-text" role="status"></p>
       </section>
-      <p id="counts" role="status"></p>
-      <ul id="files" tabindex="-1" aria-label="Files"></ul>
       <section id="review" aria-label="Review" hidden>
-        <h2>Review</h2>
         <p id="selected" role="status">Select a file.</p>
         <button id="mark-reviewed" type="button" disabled>Mark file reviewed</button>
         <form id="finding-form">
@@ -515,29 +617,11 @@
         </div>
         <p id="review-status" role="status"></p>
       </section>
-    </nav>
-    <div id="unified" class="unified" hidden role="main" aria-label="Unified comparison"></div>
-    <div id="app" class="app" role="main" aria-label="Comparison">
-      <section id="left" aria-label="Base"></section>
-      <section id="right" aria-label="Head"></section>
-    </div>
-    <div id="notice" class="notice" role="main" aria-label="Comparison" tabindex="-1" hidden>
-      <p id="notice-text" role="status"></p>
-      <div id="images" class="images" hidden>
-        <figure>
-          <figcaption id="image-base-facts"></figcaption>
-          <div id="image-base"></div>
-          <p id="image-base-why" hidden></p>
-        </figure>
-        <figure>
-          <figcaption id="image-head-facts"></figcaption>
-          <div id="image-head"></div>
-          <p id="image-head-why" hidden></p>
-        </figure>
-      </div>
-    </div>
+    </aside>
     <footer class="statusbar">
       <p id="status" class="status" role="status"></p>
+      <p id="rev-status" class="session-status" role="status"></p>
+      <button id="rev-cancel" type="button" hidden>Stop looking for renames</button>
       <p id="caret-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="live-status" class="session-status" role="status" hidden></p>
       <p id="session-status" class="session-status" role="status"></p>

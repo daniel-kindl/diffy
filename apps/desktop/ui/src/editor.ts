@@ -16,7 +16,8 @@ import {
   describeCaret,
   decorations,
   gaps,
-  nextHunkLine,
+  changeAt,
+  hunkStarts,
   nextStart,
   type Hunk,
   type LineDecoration,
@@ -51,6 +52,23 @@ export function onGoToLine(handler: (side: "left" | "right") => void): void {
   goToLineHandler = handler;
 }
 
+let changePositionHandler: ((at: number | null, total: number) => void) | undefined;
+
+/**
+ * The page asks which change the caret is at: the index of the last change that
+ * starts at the line of the caret or above it, or null before the first change.
+ */
+export function onChangePosition(handler: (at: number | null, total: number) => void): void {
+  changePositionHandler = handler;
+}
+
+function sayChangePosition(starts: readonly number[], line: number): void {
+  changePositionHandler?.(changeAt(starts, line), starts.length);
+}
+
+/** A column after the end of each marker row. Monaco cuts it to the length of the row. */
+const MARKER_END = 1000;
+
 const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
 
 function create(
@@ -58,7 +76,6 @@ function create(
   text: string,
   label: string,
   path: string,
-  minimap = false,
 ): monaco.editor.IStandaloneCodeEditor {
   const editor = monaco.editor.create(el, {
     value: text,
@@ -66,9 +83,13 @@ function create(
     readOnly: true,
     readOnlyMessage: { value: "This comparison is read-only." },
     fontFamily: FONT_FAMILY,
+    lineHeight: 22,
+    padding: { top: 4, bottom: 8 },
     automaticLayout: true,
-    // The difference minimap (C-05): a stripe in the minimap for each change.
-    minimap: { enabled: minimap, renderCharacters: false, showSlider: "always" },
+    minimap: { enabled: false },
+    // The scroll bar shows a stripe for each change, and nothing of the caret.
+    hideCursorInOverviewRuler: true,
+    overviewRulerBorder: false,
     scrollBeyondLastLine: false,
     renderLineHighlight: "none",
     accessibilitySupport: "on",
@@ -88,15 +109,16 @@ function create(
   return editor;
 }
 
-function minimapMark(
+/** The stripe of a change beside the scroll bar. */
+function rulerMark(
   kind: "added" | "removed" | "modified",
-): monaco.editor.IModelDecorationMinimapOptions {
+): monaco.editor.IModelDecorationOverviewRulerOptions {
   const id = {
-    added: "minimapGutter.addedBackground",
-    removed: "minimapGutter.deletedBackground",
-    modified: "minimapGutter.modifiedBackground",
+    added: "editorOverviewRuler.addedForeground",
+    removed: "editorOverviewRuler.deletedForeground",
+    modified: "editorOverviewRuler.modifiedForeground",
   }[kind];
-  return { color: { id }, position: monaco.editor.MinimapPosition.Gutter };
+  return { color: { id }, position: monaco.editor.OverviewRulerLane.Full };
 }
 
 function markDecorations(
@@ -112,7 +134,7 @@ function markDecorations(
   }));
 }
 
-function toMonaco(ds: LineDecoration[]): monaco.editor.IModelDeltaDecoration[] {
+function toMonaco(ds: LineDecoration[], ruler: boolean): monaco.editor.IModelDeltaDecoration[] {
   return ds.map((d) => ({
     range: new monaco.Range(d.startLine, 1, d.endLine, 1),
     options: {
@@ -120,7 +142,7 @@ function toMonaco(ds: LineDecoration[]): monaco.editor.IModelDeltaDecoration[] {
       className: `diffy-line-${d.kind}`,
       // A mark in the gutter, so no change relies on color alone.
       linesDecorationsClassName: `diffy-mark-${d.kind}`,
-      minimap: minimapMark(d.kind),
+      ...(ruler && { overviewRuler: rulerMark(d.kind) }),
     } satisfies monaco.editor.IModelDecorationOptions,
   }));
 }
@@ -183,6 +205,8 @@ interface ComparisonView {
   setIntraline(marks: readonly LineMarks[]): void;
   /** Go to a line by its shown number. A folded run that hides it is opened. */
   goToLine(side: "left" | "right", line: number): GoToResult;
+  /** Go to the next or the previous change, as F3 does. */
+  stepChange(direction: 1 | -1): void;
   /** What a refresh must keep: the expanded runs and the cursor line. */
   state(): { expanded: number[]; cursor: Cursor | null };
   /** The first visible line of the head side, or null when no line shows. */
@@ -316,6 +340,9 @@ export function showComparison(
       rebuild(marker.run);
       return current.goToLine(side, line);
     },
+    stepChange: (direction: 1 | -1) => {
+      current.stepChange(direction);
+    },
     state: () => ({ expanded: [...expanded], cursor: current.state().cursor }),
     topLine: () => current.topLine(),
     scrollToLine: (line: number) => {
@@ -340,22 +367,31 @@ function buildEditors(
   expand: (run: number, line: number, side: "left" | "right") => void,
   changes: readonly Hunk[],
 ): ComparisonView {
-  const left = create(leftEl, base, "Base", path, true);
-  const right = create(rightEl, head, "Head", path, true);
+  const left = create(leftEl, base, "Before", path);
+  const right = create(rightEl, head, "After", path);
   if (collapsed) {
     const label = (numbers: (number | null)[]) => (n: number) => numbers[n - 1]?.toString() ?? "";
     left.updateOptions({ lineNumbers: label(collapsed.baseNumbers) });
     right.updateOptions({ lineNumbers: label(collapsed.headNumbers) });
   }
-  const markerRuns = new Map((collapsed?.markers ?? []).map((m) => [m.line, m.run]));
-  const markerDecorations = (collapsed?.markers ?? []).map((m) => ({
-    range: new monaco.Range(m.line, 1, m.line, 1),
-    options: { isWholeLine: true, className: "diffy-line-collapsed" },
-  }));
-  const ml = left.createDecorationsCollection(markerDecorations);
-  const mr = right.createDecorationsCollection(markerDecorations);
+  const markers = collapsed?.markers ?? [];
+  const runs = {
+    left: new Map(markers.map((m) => [m.rows.base, m.run])),
+    right: new Map(markers.map((m) => [m.rows.head, m.run])),
+  };
+  const folded = (rows: Iterable<number>) =>
+    Array.from(rows, (row) => ({
+      range: new monaco.Range(row, 1, row, MARKER_END),
+      options: {
+        isWholeLine: true,
+        className: "diffy-line-collapsed",
+        inlineClassName: "diffy-folded-text",
+      },
+    }));
+  const ml = left.createDecorationsCollection(folded(runs.left.keys()));
+  const mr = right.createDecorationsCollection(folded(runs.right.keys()));
   const expandAt = (line: number | undefined, side: "left" | "right") => {
-    const run = line === undefined ? undefined : markerRuns.get(line);
+    const run = line === undefined ? undefined : runs[side].get(line);
     if (run !== undefined && line !== undefined) expand(run, line, side);
   };
   for (const [editor, side] of [
@@ -380,8 +416,8 @@ function buildEditors(
     });
   }
   const d = decorations(hunks);
-  const l = left.createDecorationsCollection(toMonaco(d.left));
-  const r = right.createDecorationsCollection(toMonaco(d.right));
+  const l = left.createDecorationsCollection(toMonaco(d.left, false));
+  const r = right.createDecorationsCollection(toMonaco(d.right, true));
   // Blank space on the shorter side of each hunk, so unchanged lines are at the
   // same height on both sides (C-05).
   for (const g of gaps(hunks)) {
@@ -408,21 +444,29 @@ function buildEditors(
   let active = right;
   left.onDidFocusEditorText(() => (active = left));
   right.onDidFocusEditorText(() => (active = right));
+  const starts = hunkStarts(hunks);
+  // The rows of the right editor. A change at the end of the file can start below it.
+  const lineCount = right.getModel()?.getLineCount() ?? 1;
+  const rows = starts.map((s) => Math.min(s, lineCount));
+  const changeLine = () => right.getPosition()?.lineNumber ?? 1;
+  right.onDidChangeCursorPosition((e) => sayChangePosition(rows, e.position.lineNumber));
+  const stepChange = (direction: 1 | -1) => {
+    const line = nextStart(rows, changeLine(), direction);
+    if (line === undefined) return;
+    right.revealLineInCenter(line);
+    right.setPosition({ lineNumber: line, column: 1 });
+    right.focus();
+  };
   const onKey = (e: KeyboardEvent) => {
     const action = takeKey(e);
     if (!action) return;
     switch (action) {
       case "nextChange":
-      case "previousChange": {
-        const from = right.getPosition()?.lineNumber ?? 1;
-        const line = nextHunkLine(hunks, from, action === "nextChange" ? 1 : -1);
-        if (line !== undefined) {
-          right.revealLineInCenter(line);
-          right.setPosition({ lineNumber: line, column: 1 });
-          right.focus();
-        }
+        stepChange(1);
         break;
-      }
+      case "previousChange":
+        stepChange(-1);
+        break;
       case "find":
         void active.getAction("actions.find")?.run();
         break;
@@ -456,9 +500,11 @@ function buildEditors(
   right.onDidFocusEditorText(() => announce("head", right.getPosition()?.lineNumber ?? 1));
   const intraLeft = left.createDecorationsCollection();
   const intraRight = right.createDecorationsCollection();
+  sayChangePosition(rows, changeLine());
   return {
     left,
     right,
+    stepChange,
     scrollTop: () => right.getScrollTop(),
     setScrollTop: (top: number) => {
       left.setScrollTop(top);
@@ -559,6 +605,7 @@ interface UnifiedView {
   scrollTop(): number;
   setScrollTop(top: number): void;
   setIntraline(marks: readonly LineMarks[]): void;
+  stepChange(direction: 1 | -1): void;
   /** Go to a head line number. Only the head side has numbers in this view. */
   goToLine(side: "left" | "right", line: number): GoToResult;
   state(): { expanded: number[]; cursor: Cursor | null };
@@ -582,7 +629,7 @@ export function showUnified(
   const all = unifiedLines(base, head, hunks);
   // Unchanged runs collapse to a marker line by default (Q82). A change is never hidden.
   const lines = collapse ? collapseUnchanged(all, context) : all;
-  const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path, true);
+  const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path);
   editor.updateOptions({
     // The number column shows the base and the head number of each line.
     lineNumbers: (n: number) => lineLabel(lines[n - 1]),
@@ -593,42 +640,45 @@ export function showUnified(
       ? []
       : [
           {
-            range: new monaco.Range(i + 1, 1, i + 1, 1),
+            range: new monaco.Range(i + 1, 1, i + 1, l.kind === "collapsed" ? MARKER_END : 1),
             options:
               l.kind === "collapsed"
                 ? ({
                     isWholeLine: true,
                     className: "diffy-line-collapsed",
+                    inlineClassName: "diffy-folded-text",
                   } satisfies monaco.editor.IModelDecorationOptions)
                 : ({
                     isWholeLine: true,
                     className: `diffy-line-${l.kind}`,
                     linesDecorationsClassName: `diffy-mark-${l.kind}`,
-                    minimap: minimapMark(l.kind),
+                    overviewRuler: rulerMark(l.kind),
                   } satisfies monaco.editor.IModelDecorationOptions),
           },
         ],
   );
   const collection = editor.createDecorationsCollection(decorations);
   const starts = changeStarts(lines);
+  const changeLine = () => editor.getPosition()?.lineNumber ?? 1;
+  editor.onDidChangeCursorPosition((e) => sayChangePosition(starts, e.position.lineNumber));
+  sayChangePosition(starts, changeLine());
+  const stepChange = (direction: 1 | -1) => {
+    const line = nextStart(starts, changeLine(), direction);
+    if (line === undefined) return;
+    editor.revealLineInCenter(line);
+    editor.setPosition({ lineNumber: line, column: 1 });
+    editor.focus();
+  };
   const onKey = (e: KeyboardEvent) => {
     const action = takeKey(e);
     if (!action) return;
     switch (action) {
       case "nextChange":
-      case "previousChange": {
-        const line = nextStart(
-          starts,
-          editor.getPosition()?.lineNumber ?? 1,
-          action === "nextChange" ? 1 : -1,
-        );
-        if (line !== undefined) {
-          editor.revealLineInCenter(line);
-          editor.setPosition({ lineNumber: line, column: 1 });
-          editor.focus();
-        }
+        stepChange(1);
         break;
-      }
+      case "previousChange":
+        stepChange(-1);
+        break;
       case "find":
         void editor.getAction("actions.find")?.run();
         break;
@@ -646,11 +696,11 @@ export function showUnified(
     // A removed row is a line of the base, an added row one of the head.
     announceCaret(
       l.kind === "removed" && l.base != null
-        ? `Base, line ${String(l.base)}, removed`
+        ? `Before, line ${String(l.base)}, removed`
         : l.kind === "added" && l.head != null
-          ? `Head, line ${String(l.head)}, added`
+          ? `After, line ${String(l.head)}, added`
           : l.head != null
-            ? `Head, line ${String(l.head)}, unchanged`
+            ? `After, line ${String(l.head)}, unchanged`
             : "Folded unchanged lines",
     );
   };
@@ -661,6 +711,7 @@ export function showUnified(
   const intra = editor.createDecorationsCollection();
   return {
     editor,
+    stepChange,
     focus: () => editor.focus(),
     scrollTop: () => editor.getScrollTop(),
     setScrollTop: (top: number) => editor.setScrollTop(top),

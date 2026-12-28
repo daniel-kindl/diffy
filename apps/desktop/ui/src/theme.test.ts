@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextPreference, parsePreference, resolveTheme } from "./theme";
+import { parsePreference, resolveTheme } from "./theme";
 
 describe("theme", () => {
   it("follows the system by default and lets the user override it", () => {
@@ -13,11 +13,5 @@ describe("theme", () => {
     expect(parsePreference(null)).toBe("system");
     expect(parsePreference("blue")).toBe("system");
     expect(parsePreference("dark")).toBe("dark");
-  });
-
-  it("cycles system, light, dark", () => {
-    expect(nextPreference("system")).toBe("light");
-    expect(nextPreference("light")).toBe("dark");
-    expect(nextPreference("dark")).toBe("system");
   });
 });

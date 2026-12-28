@@ -8,6 +8,7 @@ const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() 
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("./editor", () => ({
+  onChangePosition: vi.fn(),
   onGoToLine: vi.fn(),
   setEditorTheme: vi.fn(),
   setCaretAnnouncer: vi.fn(),
@@ -441,7 +442,7 @@ describe("settings dialog", () => {
     const unified = layouts[1] as FixtureElement;
     unified.checked = true;
     unified.dispatchEvent(new Event("change"));
-    expect(element("view-mode").textContent).toBe("View: unified");
+    expect(element("view-mode").textContent).toBe("Side by side");
     const context = element("settings-context");
     context.value = "7";
     context.dispatchEvent(new Event("change"));

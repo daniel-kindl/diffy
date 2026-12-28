@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { decorations, describeCaret, gaps, kindOf, nextHunkLine, type Hunk } from "./hunks";
+import {
+  decorations,
+  describeCaret,
+  gaps,
+  kindOf,
+  changeAt,
+  hunkStarts,
+  nextStart,
+  type Hunk,
+} from "./hunks";
 
 const hunks: Hunk[] = [
   { base: { start: 1, end: 1 }, head: { start: 1, end: 3 } },
@@ -25,11 +34,11 @@ describe("hunks", () => {
   });
 
   it("moves to the next and previous hunk and wraps", () => {
-    expect(nextHunkLine(hunks, 1, 1)).toBe(2);
-    expect(nextHunkLine(hunks, 11, 1)).toBe(2);
-    expect(nextHunkLine(hunks, 11, -1)).toBe(8);
-    expect(nextHunkLine(hunks, 2, -1)).toBe(11);
-    expect(nextHunkLine([], 1, 1)).toBeUndefined();
+    expect(nextStart(hunkStarts(hunks), 1, 1)).toBe(2);
+    expect(nextStart(hunkStarts(hunks), 11, 1)).toBe(2);
+    expect(nextStart(hunkStarts(hunks), 11, -1)).toBe(8);
+    expect(nextStart(hunkStarts(hunks), 2, -1)).toBe(11);
+    expect(nextStart(hunkStarts([]), 1, 1)).toBeUndefined();
   });
 });
 
@@ -91,9 +100,9 @@ describe("ignored hunks (blank lines only)", () => {
   });
 
   it("skips an ignored hunk when it goes to the next change", () => {
-    expect(nextHunkLine(hunks, 0, 1)).toBe(8);
-    expect(nextHunkLine(hunks, 8, 1)).toBe(8);
-    expect(nextHunkLine([hunks[0] as Hunk], 0, 1)).toBeUndefined();
+    expect(nextStart(hunkStarts(hunks), 0, 1)).toBe(8);
+    expect(nextStart(hunkStarts(hunks), 8, 1)).toBe(8);
+    expect(nextStart(hunkStarts([hunks[0] as Hunk]), 0, 1)).toBeUndefined();
   });
 });
 
@@ -106,17 +115,27 @@ describe("describeCaret", () => {
   ];
 
   it("names the side, the line and the kind of the change", () => {
-    expect(describeCaret("head", 20, changes)).toBe("Head, line 20, modified");
-    expect(describeCaret("base", 20, changes)).toBe("Base, line 20, modified");
-    expect(describeCaret("head", 34, changes)).toBe("Head, line 34, added");
-    expect(describeCaret("base", 41, changes)).toBe("Base, line 41, removed");
-    expect(describeCaret("base", 42, changes)).toBe("Base, line 42, removed");
+    expect(describeCaret("head", 20, changes)).toBe("After, line 20, modified");
+    expect(describeCaret("base", 20, changes)).toBe("Before, line 20, modified");
+    expect(describeCaret("head", 34, changes)).toBe("After, line 34, added");
+    expect(describeCaret("base", 41, changes)).toBe("Before, line 41, removed");
+    expect(describeCaret("base", 42, changes)).toBe("Before, line 42, removed");
   });
 
   it("says unchanged for a line outside the hunks, and names a blank-line hunk that is ignored", () => {
-    expect(describeCaret("head", 1, changes)).toBe("Head, line 1, unchanged");
-    expect(describeCaret("head", 21, changes)).toBe("Head, line 21, unchanged");
-    expect(describeCaret("base", 34, changes)).toBe("Base, line 34, unchanged");
-    expect(describeCaret("head", 51, changes)).toBe("Head, line 51, blank lines ignored");
+    expect(describeCaret("head", 1, changes)).toBe("After, line 1, unchanged");
+    expect(describeCaret("head", 21, changes)).toBe("After, line 21, unchanged");
+    expect(describeCaret("base", 34, changes)).toBe("Before, line 34, unchanged");
+    expect(describeCaret("head", 51, changes)).toBe("After, line 51, blank lines ignored");
+  });
+});
+
+describe("changeAt", () => {
+  it("gives the change at the caret or above it", () => {
+    expect(changeAt([3, 8], 2)).toBeNull();
+    expect(changeAt([3, 8], 3)).toBe(0);
+    expect(changeAt([3, 8], 7)).toBe(0);
+    expect(changeAt([3, 8], 20)).toBe(1);
+    expect(changeAt([], 1)).toBeNull();
   });
 });

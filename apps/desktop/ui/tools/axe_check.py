@@ -42,16 +42,28 @@ document.documentElement.style.height = '480px';
 await new Promise((r) => setTimeout(r, 1000));
 for (const s of ['#left .monaco-editor', '#right .monaco-editor'])
   if (bottom(s) > document.querySelector('.statusbar').getBoundingClientRect().top + 1) throw new Error(s + ' covers the status bar');"""
-# The states that are checked: the page as it opens, the folded section of the
-# patterns open, each disclosure of the bar open, and each dialog open (a modal dialog hides the rest of the page).
+CLICK = "document.getElementById('{}').click(); await new Promise((r) => setTimeout(r, 500));"
+# A repository with no open file: a live refresh reads the comparison again.
+NO_FILE = """window.__noFile = true;
+document.getElementById('tab-new').click();
+await new Promise((r) => setTimeout(r, 500));
+document.querySelector('#tablist button').click();
+await new Promise((r) => setTimeout(r, 500));
+if (document.getElementById('notice-text').textContent !== 'Select a file') throw new Error('no text asks for a file');"""
+# The states that are checked: the page as it opens, the page with no file, each menu
+# and panel open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
     ("page", ""),
     ("shorter window", SHORTER),
-    ("patterns open", "document.querySelector('#explorer > details:not(#revisions)').open = true;"),
-    ("revisions open", "document.getElementById('revisions').open = true;"),
-    ("options open", "document.getElementById('options-menu').open = true;"),
-    ("sessions open", "document.getElementById('sessions-menu').open = true;"),
-    ("profile open", "document.getElementById('profile-menu').open = true;"),
+    ("menu open", "document.getElementById('more-menu').open = true;"),
+    ("filter open", "document.getElementById('filters').open = true;"),
+    ("options open", CLICK.format("options-open")),
+    ("sessions open", CLICK.format("sessions-open")),
+    ("review open", CLICK.format("review-open")),
+    ("one column", CLICK.format("view-mode")),
+    ("start screen and two tabs", CLICK.format("tab-new")),
+    ("no file open", NO_FILE),
+    ("revisions dialog", CLICK.format("revisions-open")),
     ("two folders", FOLDERS.format("done")),
     ("two folders, file open", OPEN_FILE.format("src/main.rs", "true")),
     ("two folders, notice", OPEN_FILE.format("src/locked.rs", "false")),
@@ -120,18 +132,26 @@ def check(theme, state, setup, done):
     GLib.timeout_add(4000, run_axe)
 
 
-def run_all(i=0):
-    cases = [(t, name, setup) for t in THEMES for name, setup in STATES]
-    if i == len(cases):
+CASES = [(theme, name, setup) for theme in THEMES for name, setup in STATES]
+waiting = list(CASES)
+
+
+def run_next():
+    if waiting:
+        check(*waiting.pop(0), run_next)
+    elif len(all_results) == len(CASES):
         report()
-        return
-    theme, name, setup = cases[i]
-    check(theme, name, setup, lambda: run_all(i + 1))
+
+
+def run_all():
+    # A few pages at a time: one after the other, the run takes some minutes.
+    for _ in range(4):
+        run_next()
 
 
 def report():
     failed = False
-    for theme, r in all_results.items():
+    for theme, r in ((f"{t}, {name}", all_results[f"{t}, {name}"]) for t, name, _ in CASES):
         print(f"== {theme}")
         if "error" in r:
             print("ERROR", r["error"]); failed = True

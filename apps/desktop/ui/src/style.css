@@ -13,19 +13,21 @@ body {
   color: var(--s-text);
 }
 /* The text size goes on body, not on html: rem stays the size that the system
-   sets, so every rem token scales with it. */
+   sets, so every rem token scales with it. The bar is at the top, then the file
+   list, the comparison and a panel side by side, then the messages. */
 body {
   font-family: var(--t-font-ui);
   font-size: var(--t-size-md);
   line-height: var(--t-line);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 ::selection {
   background: var(--s-selection);
   color: var(--s-text);
 }
+h1,
 h2 {
   font-size: var(--t-size-xl);
   font-weight: var(--t-weight-strong);
@@ -42,10 +44,23 @@ code,
 textarea {
   font-family: var(--t-font-mono);
 }
+.icon {
+  display: block;
+  inline-size: 1rem;
+  block-size: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#more-open .icon {
+  stroke-width: 2.6;
+}
 
-/* Controls: one vocabulary for the bar, the explorer and the dialogs. A
-   control is at least --control-height high (24 px or more, WCAG 2.5.8). */
-:is(.bar, .explorer, dialog)
+/* Controls: one vocabulary for the whole window. A control is at least
+   --control-height high (24 px or more, WCAG 2.5.8). */
+:is(.bar, .explorer, .panel, .start, .statusbar, dialog)
   :is(
     button,
     select,
@@ -60,20 +75,20 @@ textarea {
   color: var(--c-field-fg);
   background: var(--c-field-bg);
   border: 1px solid var(--c-field-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   padding: 0 var(--space-2);
 }
-:is(.bar, .explorer, dialog) textarea {
+:is(.explorer, .panel, dialog) textarea {
   box-sizing: border-box;
   font-family: var(--t-font-mono);
   font-size: var(--t-size-md);
   color: var(--c-field-fg);
   background: var(--c-field-bg);
   border: 1px solid var(--c-field-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
 }
-:is(.bar, .explorer, dialog) button {
+:is(.bar, .explorer, .panel, .start, .statusbar, dialog) button {
   color: var(--c-button-fg);
   background: var(--c-button-bg);
   border-color: var(--c-button-border);
@@ -82,213 +97,179 @@ textarea {
   white-space: nowrap;
   transition: background-color var(--duration-fast) ease-out;
 }
-:is(.bar, .explorer, dialog) button:hover:not(:disabled) {
+:is(.bar, .explorer, .panel, .start, .statusbar, dialog) button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
-:is(.bar, .explorer, dialog) button:active:not(:disabled) {
-  transform: translateY(1px);
-}
 /* The action that completes a form or a dialog is the primary one. */
-:is(.explorer, dialog) button[type="submit"] {
+:is(.panel, dialog) button[type="submit"] {
   color: var(--c-button-primary-fg);
   background: var(--c-button-primary-bg);
   border-color: var(--c-button-primary-border);
   font-weight: var(--t-weight-strong);
 }
-:is(.explorer, dialog) button[type="submit"]:hover:not(:disabled) {
+:is(.panel, dialog) button[type="submit"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
 }
-:is(.bar, .explorer, dialog) :is(button, select, input, textarea):disabled,
+/* A quiet button has no box until the pointer is on it. */
+:is(.bar, .explorer, .panel) :is(button.quiet, summary) {
+  color: var(--c-button-fg);
+  background: transparent;
+  border-color: transparent;
+}
+:is(.bar, .explorer, .panel) button.quiet:has(> .icon) {
+  min-inline-size: 2rem;
+  padding: 0 var(--space-2);
+}
+:is(.bar, .explorer, .panel) button.quiet:hover:not(:disabled) {
+  background: var(--c-chrome-hover);
+}
+:is(.bar, .explorer, .panel, .start, dialog) :is(button, select, input, textarea):disabled,
 dialog button[aria-disabled="true"] {
   cursor: default;
   color: var(--c-muted);
   background: var(--s-surface-raised);
   border-color: var(--s-separator);
 }
-@media (forced-colors: active) {
-  :is(.bar, .explorer, dialog) :is(button, select, input, textarea):disabled,
-  dialog button[aria-disabled="true"] {
-    color: GrayText;
-    border-color: GrayText;
-  }
-}
-:is(.bar, .explorer, dialog) input[type="checkbox"] {
+:is(.explorer, .panel, dialog) input[type="checkbox"] {
   inline-size: 1rem;
   block-size: 1rem;
-  margin: 0 var(--space-1) 0 0;
+  flex: none;
+  margin: 0 var(--space-2) 0 0;
   vertical-align: -0.15em;
   accent-color: var(--s-accent);
 }
 :is(button, select, input, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--c-focus-ring);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
-@media (prefers-reduced-motion: reduce) {
-  :is(.bar, .explorer, dialog) button {
-    transition: none;
-  }
-  :is(.bar, .explorer, dialog) button:active:not(:disabled) {
-    transform: none;
-  }
+.error {
+  margin: var(--space-1) 0;
+  color: var(--s-danger);
+  overflow-wrap: anywhere;
+}
+.error:empty {
+  margin: 0;
 }
 
+/* The bar: the name of the file, the changes and the menu. */
 .bar {
   grid-column: 1 / -1;
-  /* Above the editors, so an open disclosure covers them. */
+  /* Above the comparison, so an open menu covers it. */
   position: relative;
   z-index: 10;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
   align-items: center;
-  padding: var(--space-2) var(--space-3);
-  min-height: 2.5rem;
   box-sizing: border-box;
-  background: var(--c-bar-bg);
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-3);
   color: var(--c-bar-fg);
-  border-bottom: 1px solid var(--c-bar-separator);
+  background: var(--c-bar-bg);
 }
-.bar label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--c-muted);
-}
-.bar label :is(select, input) {
-  color: var(--c-field-fg);
-}
-/* A label and its control wrap in a narrow window instead of widening it. */
-.bar label {
-  flex-wrap: wrap;
-  max-width: 100%;
-}
-.bar select {
-  max-width: 100%;
-}
-/* A narrow window (or a large scaling) keeps room for the editors: the bar is
-   denser, and a control is still 24 px high (WCAG 2.5.8). */
-@media (max-width: 40rem) {
-  .bar {
-    --control-height: 1.5rem;
-    gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
-  }
-  .tabs {
-    padding-bottom: var(--space-1);
-  }
-  /* The rows wrap, so a separator would end a row instead of parting groups. */
-  .bar-separator {
-    display: none;
-  }
-  /* The page scrolls, and the comparison keeps 80 percent of the window height
-     below a tall bar (a large text size), so nothing overlaps the status bar. */
-  body {
-    height: auto;
-    grid-template-rows: auto 80vh auto;
-  }
-}
-/* The tabs of the open comparisons (Q25): the active one is bold with a thick
-   underline, so it does not rely on color alone. */
-.tabs {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  align-items: center;
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--c-bar-separator);
-}
-#tablist {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-.bar button.tab {
-  max-width: 22em;
+.bar .title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-inline: var(--space-2);
+  font-size: var(--t-size-lg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.change-count {
+  margin: 0;
+  padding-inline: var(--space-2);
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The message stands in for the count, so the bar keeps its height in a narrow window. */
+#busy:not([hidden]) + #change-count {
+  display: none;
+}
+/* In the narrowest window it stands in for the name of the file too. */
+@media (max-width: 24rem) {
+  .title:has(+ #busy:not([hidden])) {
+    display: none;
+  }
+  #busy {
+    flex: 1 1 0;
+    padding-inline: 0;
+  }
+}
+/* The tabs show only with more than one comparison (Q25). The active one is bold
+   with a thick underline, so it does not rely on color alone. */
+.tabs {
+  display: flex;
+  flex: 1 0 100%;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+}
+#tablist {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* Room for the focus ring of a tab inside the strip that scrolls. */
+  padding: 3px;
+}
+.bar button.tab {
+  flex: 0 1 auto;
+  min-width: 6rem;
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--c-muted);
   background: transparent;
   border-color: transparent;
   border-bottom: 3px solid transparent;
-}
-/* A tab is square: the thick underline marks the active one (Q25). */
-.bar .tabs button {
   border-radius: 0;
 }
 .bar button.tab:hover:not(:disabled) {
-  background: var(--c-button-hover-bg);
+  background: var(--c-chrome-hover);
 }
 .bar button.tab.active {
+  color: var(--c-bar-fg);
   font-weight: var(--t-weight-strong);
-  background: var(--c-button-bg);
   border-bottom: 3px solid var(--c-tab-active);
 }
-/* The primary bar: what a person does often. The rest is behind the three
-   disclosures at its end (#482). */
-.bar-separator {
-  align-self: stretch;
-  width: 1px;
-  margin: var(--space-1) var(--space-1);
-  background: var(--c-bar-separator);
+
+/* The menu of the bar and the filter of the list. */
+.menu {
+  position: relative;
 }
-.bar-end {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-  margin-inline-start: auto;
-}
-.bar summary {
+:is(.bar, .explorer) summary {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
   box-sizing: border-box;
   min-height: var(--control-height);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2);
   list-style: none;
-  color: var(--c-button-fg);
-  background: var(--c-button-bg);
-  border: 1px solid var(--c-button-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  transition: background-color var(--duration-fast) ease-out;
 }
-.bar summary::-webkit-details-marker {
+:is(.bar, .explorer) summary::-webkit-details-marker {
   display: none;
 }
-/* The chevron is two borders of a square, so it follows the text color, also in
-   forced colors. It points down when closed and up when open. */
-.bar summary::after {
-  content: "";
-  width: 0.4em;
-  height: 0.4em;
-  margin-block-start: -0.2em;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(45deg);
+:is(.bar, .explorer) summary:hover,
+:is(.bar, .explorer) details[open] > summary {
+  background: var(--c-chrome-hover);
 }
-.bar details[open] > summary::after {
-  margin-block-start: 0.2em;
-  transform: rotate(-135deg);
-}
-.bar summary:hover,
-.bar details[open] > summary {
-  background: var(--c-button-hover-bg);
-}
-/* The panel opens below the bar, at its end, inside the window. */
 .menu-panel {
   position: absolute;
+  z-index: 10;
   inset-block-start: calc(100% + var(--space-1));
-  inset-inline-end: var(--space-3);
+  inset-inline-end: 0;
   display: grid;
   gap: var(--space-2);
   box-sizing: border-box;
-  width: max-content;
-  min-width: min(16rem, 100%);
-  max-width: calc(100% - 2 * var(--space-3));
+  width: 16rem;
+  max-width: calc(100vw - 2 * var(--space-3));
   /* menus.ts sets the largest height, so the panel stays inside the window. */
   overflow-y: auto;
   padding: var(--space-3);
@@ -298,18 +279,21 @@ dialog button[aria-disabled="true"] {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
 }
-.menu-panel label {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-3);
-  color: var(--c-dialog-fg);
-}
-.menu-panel label.check {
-  justify-content: flex-start;
+.actions .menu-panel {
   gap: 0;
+  padding: var(--space-1);
 }
-.menu-panel hr {
+.bar .actions .menu-panel button {
+  min-height: 2rem;
+  padding: 0 var(--space-3);
+  text-align: start;
+  background: transparent;
+  border-color: transparent;
+}
+.bar .actions .menu-panel button:hover:not(:disabled) {
+  background: var(--c-button-hover-bg);
+}
+:is(.menu-panel, .panel) hr {
   width: 100%;
   margin: var(--space-1) 0;
   border: 0;
@@ -321,75 +305,166 @@ dialog button[aria-disabled="true"] {
   gap: var(--space-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  .bar summary {
+  :is(.bar, .explorer, .panel, .start, .statusbar, dialog) button {
     transition: none;
   }
 }
 
-/* The status bar at the bottom of the window: the source labels, the live
-   status and the session status. */
+/* The messages at the bottom of the window. With nothing to say the row has no
+   height, and its live regions stay in the accessibility tree. */
 .statusbar {
   grid-row: 3;
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
+  gap: 0 var(--space-4);
   align-items: center;
-  min-height: 1.75rem;
-  box-sizing: border-box;
-  padding: var(--space-1) var(--space-3);
+  padding-inline: var(--space-4);
   font-size: var(--t-size-sm);
   color: var(--c-muted);
   background: var(--c-bar-bg);
-  border-top: 1px solid var(--c-bar-separator);
 }
-.status {
-  margin: 0;
-  flex: 1;
+.statusbar > * {
+  /* A long message wraps, so it is not cut. */
+  margin: 0 0 var(--space-2);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--c-muted);
+  overflow-wrap: anywhere;
 }
-.session-status {
-  /* It wraps, so a long message is not cut. */
-  margin: 0;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-@media (max-width: 40rem) {
-  /* The status wraps on a line of its own instead of being cut. */
-  .status {
-    flex-basis: 100%;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-}
-/* An empty status takes no space but stays in the accessibility tree: a screen
-   reader announces a live region only when it knows the region before its text
-   changes. */
-.session-status:empty,
+
+/* Text for assistive technology only: not seen, still read. An empty status takes
+   no space but stays in the accessibility tree: a screen reader announces a live
+   region only when it knows the region before its text changes. */
+.sr-only,
+[data-quiet="true"],
+.statusbar > p:empty,
 dialog [role="status"]:empty {
   position: absolute;
   width: 1px;
   height: 1px;
-  margin: 0;
+  margin: -1px;
+  padding: 0;
   overflow: hidden;
   clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
+
+/* The comparison is the one raised surface of the window. */
+.stage {
+  grid-row: 2;
+  grid-column: 2;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  margin: 0 var(--space-2) var(--space-2);
+  overflow: hidden;
+  background: var(--s-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+.sides,
 .app {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   /* An editor has a fixed height. An automatic row would keep that height when the
      window gets shorter, and push the status bar out of the window (#609). */
   grid-template-rows: minmax(0, 1fr);
-  gap: 1px;
-  background: var(--s-separator);
+}
+.sides > div {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4) var(--space-2) var(--space-6);
+}
+.sides h2 {
+  margin: 0;
+  font-size: var(--t-size-lg);
+}
+.sides p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--t-size-sm);
+  color: var(--c-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sides > div + div,
+.app > section + section {
+  border-inline-start: 1px solid var(--s-separator);
 }
 .app > section {
   min-width: 0;
-  background: var(--s-surface);
+}
+.app,
+.unified,
+.notice,
+.start {
+  grid-row: 2;
+  min-height: 0;
+}
+.notice {
+  overflow: auto;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.notice:focus-visible {
+  outline-offset: -2px;
+}
+.notice p {
+  margin: 0;
+}
+#notice-text {
+  color: var(--c-muted);
+  font-size: var(--t-size-lg);
+  text-align: center;
+}
+.images {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  inline-size: 100%;
+  margin-top: var(--space-4);
+}
+.images figure {
+  margin: 0;
+}
+.images figcaption {
+  margin-bottom: var(--space-2);
+  color: var(--s-text-muted);
+}
+/* The squares show where the image is transparent. */
+.images img {
+  max-width: 100%;
+  outline: 1px solid var(--s-separator);
+  background: repeating-conic-gradient(var(--s-separator) 0 25%, var(--s-surface) 0 50%) 0 0 / 1rem
+    1rem;
+}
+.start {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-4);
+}
+.start h2 {
+  margin: 0;
+}
+.start-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+.start button {
+  min-height: 2.25rem;
+  min-inline-size: 7rem;
+  font-weight: var(--t-weight-strong);
 }
 
 /* A change shows a mark in the gutter as well as a color. */
@@ -404,7 +479,10 @@ dialog [role="status"]:empty {
 }
 .diffy-line-collapsed {
   background: var(--c-line-collapsed-bg);
-  font-style: italic;
+}
+.monaco-editor .diffy-folded-text {
+  color: var(--c-muted) !important;
+  cursor: pointer;
 }
 .diffy-mark-added::before,
 .diffy-mark-removed::before,
@@ -428,6 +506,10 @@ dialog [role="status"]:empty {
   content: "~";
   color: var(--c-mark-modified);
 }
+/* Blank space that aligns the two sides: it is not a change. */
+.diffy-gap {
+  background: color-mix(in srgb, var(--c-page-bg) 60%, var(--s-surface));
+}
 
 /* Monaco disables forced color adjustment. Let the system color the comparisons. The
    system makes a transparent border visible and removes shadows, so what they show
@@ -449,15 +531,25 @@ dialog [role="status"]:empty {
     border: 2px solid Highlight;
     pointer-events: none;
   }
-  .bar button.tab:not(.active) {
+  .bar button.tab:not(.active),
+  .bar .actions .menu-panel button {
     border-color: Canvas;
+  }
+  .stage {
+    border: 1px solid CanvasText;
   }
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
-  /* The system removes a gradient. */
+  :is(.bar, .explorer, .panel, .start, dialog) :is(button, select, input, textarea):disabled,
+  dialog button[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
+  }
+  /* The system removes a background, so the empty space gets a hatch. */
   .diffy-gap {
     forced-color-adjust: none;
+    background-color: transparent;
     background-image: repeating-linear-gradient(
       135deg,
       transparent 0,
@@ -468,48 +560,55 @@ dialog [role="status"]:empty {
   }
 }
 
+/* The list of the changed files. */
 .explorer {
   grid-row: 2;
   grid-column: 1;
-  width: min(17rem, 50vw);
+  width: 16rem;
   overflow: auto;
   box-sizing: border-box;
-  padding: var(--space-3);
+  padding: 0 0 var(--space-2) var(--space-2);
   background: var(--c-explorer-bg);
   color: var(--c-explorer-fg);
-  border-right: 1px solid var(--c-bar-separator);
 }
-.app,
-.unified,
-.notice {
-  grid-row: 2;
-  grid-column: 2;
-  min-height: 0;
+.explorer .find {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 3px 3px var(--space-2);
+  background: var(--c-explorer-bg);
 }
-.notice {
-  overflow: auto;
-  padding: var(--space-4);
-  overflow-wrap: anywhere;
+.explorer #search {
+  flex: 1;
+  min-width: 0;
 }
-.images {
+.explorer .menu-panel {
+  width: 14rem;
+}
+.explorer .menu-panel :is(select, textarea) {
+  box-sizing: border-box;
+  inline-size: 100%;
+}
+.explorer #counts {
+  margin: 0 0 var(--space-1);
+  padding-inline: var(--space-2);
+  font-size: var(--t-size-sm);
+  color: var(--c-explorer-muted);
+}
+.explorer #folder-tools {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-  margin-top: var(--space-4);
+  gap: var(--space-1);
+  justify-items: start;
+  padding: 0 var(--space-2) var(--space-2);
 }
-.images figure {
+.explorer #folder-tools p {
   margin: 0;
-}
-.images figcaption {
-  margin-bottom: var(--space-2);
-  color: var(--s-text-muted);
-}
-/* The squares show where the image is transparent. */
-.images img {
-  max-width: 100%;
-  outline: 1px solid var(--s-separator);
-  background: repeating-conic-gradient(var(--s-separator) 0 25%, var(--s-surface) 0 50%) 0 0 / 1rem
-    1rem;
+  font-size: var(--t-size-sm);
+  color: var(--c-explorer-muted);
+  overflow-wrap: anywhere;
 }
 .explorer ul {
   list-style: none;
@@ -520,8 +619,7 @@ dialog [role="status"]:empty {
    also for a name in a script with taller lines. The row does not clip, so the
    focus outline of its button shows in full. */
 .explorer #files li {
-  /* At least 24 px: the rows touch, so each one is a full target (WCAG 2.5.8). */
-  height: max(1.7em, 1.5rem);
+  height: 2rem;
 }
 /* The spacers already keep the rows in place, so the browser must not move
    the scroll to keep a row still when rows come and go at the ends. */
@@ -531,128 +629,216 @@ dialog [role="status"]:empty {
 /* A long name does not wrap. It ends in an ellipsis; the tooltip and the
    accessible name keep the full text. */
 .explorer #files button {
-  display: block;
-  width: 100%;
-  min-height: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: 0;
-  border-radius: var(--radius-sm);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
   /* The button fills its row and clips only its own text: a taller glyph
      cannot make it higher than the row. */
   box-sizing: border-box;
+  width: 100%;
   height: 100%;
+  min-height: 0;
+  padding: 0 var(--space-2);
+  text-align: start;
   line-height: 1.3;
-  padding: 2px var(--space-1);
-  cursor: pointer;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
 }
 .explorer #files button:hover {
-  background: var(--c-explorer-hover);
+  background: var(--c-chrome-hover);
 }
 /* The file that is open. The weight stays when a theme takes the colors away. */
 .explorer #files button[aria-current="true"] {
   font-weight: var(--t-weight-strong);
-  box-shadow: inset 3px 0 var(--s-accent);
+  background: var(--s-surface);
+  box-shadow: var(--shadow-card);
 }
-.explorer #search {
-  display: block;
-  width: 100%;
-  margin-bottom: var(--space-2);
+.explorer #files button.folder {
+  gap: 0;
+  white-space: pre;
+  overflow: hidden;
 }
-.explorer > label {
-  display: block;
-  margin-bottom: var(--space-2);
+.explorer #files button.folder span:last-child,
+.explorer .file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explorer .file-name {
+  flex: 0 1 auto;
+}
+/* The folder gives way first: it is cut before the name. */
+.explorer .file-folder {
+  flex: 1 1000 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-size-sm);
+  font-weight: normal;
   color: var(--c-explorer-muted);
 }
-.explorer > details {
-  margin-bottom: var(--space-2);
+.explorer .status-mark {
+  flex: none;
+  inline-size: 0.75em;
+  text-align: center;
+  font-family: var(--t-font-mono);
+  font-weight: bold;
+  color: var(--c-explorer-muted);
 }
-.explorer summary {
-  /* A target of at least 24 px (WCAG 2.5.8). It stays a list item, so the
-     disclosure triangle shows. */
-  padding-block: var(--space-1);
-  line-height: 1.25rem;
-  cursor: pointer;
-  border-radius: var(--radius-sm);
+.explorer .status-mark::before {
+  /* The first line is for an engine that has no alternative text. */
+  content: attr(data-mark);
+  content: attr(data-mark) / "";
 }
-.explorer summary:hover {
-  background: var(--c-explorer-hover);
+.explorer .status-mark[data-status="added"] {
+  color: var(--c-mark-added);
 }
-.explorer #findings li {
-  margin: var(--space-1) 0;
-  overflow-wrap: anywhere;
+.explorer .status-mark:is([data-status="deleted"], [data-status="unreadable"]) {
+  color: var(--c-mark-removed);
 }
-.explorer #review-status {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.explorer .status-mark:is([data-status="modified"], [data-status="renamed"]) {
+  color: var(--c-mark-modified);
 }
-.explorer h2 {
-  font-size: var(--t-size-lg);
-  margin: var(--space-4) 0 var(--space-2);
+.explorer .reviewed .file-name {
+  color: var(--c-explorer-muted);
 }
-.explorer form label {
-  display: block;
-  margin: var(--space-2) 0;
-}
-.explorer textarea {
-  width: 100%;
-}
-.explorer #manual-copy {
-  margin: var(--space-2) 0;
-}
-.explorer #manual-copy textarea {
-  display: block;
-}
-.explorer input[type="number"] {
-  width: 5em;
-}
-.explorer input[type="text"] {
-  width: 100%;
-}
-.explorer #folder-progress,
-.explorer #folder-status,
-.explorer #rev-status {
-  margin: var(--space-1) 0;
-  overflow-wrap: anywhere;
-}
-.explorer section button,
-.explorer form button {
-  max-width: 100%;
-  margin: var(--space-1) var(--space-1) var(--space-1) 0;
-  /* A long label wraps in the narrow panel instead of widening it. */
-  white-space: normal;
-  text-align: start;
-  padding-block: var(--space-1);
-}
-.explorer .reviewed::before {
+.explorer .reviewed::after {
   /* The text after the slash is the alternative text: empty, so it is not read
      (the file button says ", reviewed"). */
-  content: "\2713  " / "";
+  content: "\2713";
+  content: "\2713" / "";
+  flex: none;
+  margin-inline-start: auto;
   color: var(--s-success);
 }
-.explorer .status-letter::before {
-  /* The first line is for an engine that has no alternative text. */
-  content: attr(data-letter) " ";
-  content: attr(data-letter) " " / "";
+
+/* Labels with their control, in the filter and in the panels. */
+:is(.menu-panel, .panel) label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
 }
-.explorer progress {
-  accent-color: var(--s-accent);
+:is(.menu-panel, .panel, #folder-tools) label.check {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 0;
+  min-height: 1.5rem;
 }
 
-/* Blank space that aligns the two sides: a quiet hatch, not a change. */
-.diffy-gap {
-  background-image: repeating-linear-gradient(
-    135deg,
-    transparent 0,
-    transparent 6px,
-    color-mix(in srgb, var(--s-border) 35%, transparent) 6px,
-    color-mix(in srgb, var(--s-border) 35%, transparent) 7px
-  );
+/* A panel beside the comparison: Options, Sessions or Review. */
+.panel {
+  grid-row: 2;
+  grid-column: 3;
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  inline-size: 19rem;
+  overflow: auto;
+  padding: 0 var(--space-4) var(--space-4) var(--space-2);
+  background: var(--c-page-bg);
+}
+.panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 3px;
+  background: var(--c-page-bg);
+}
+.panel-head h2 {
+  margin: 0;
+  font-size: var(--t-size-lg);
+}
+.panel select {
+  max-inline-size: 100%;
+}
+.panel label > select {
+  inline-size: 9rem;
+}
+.panel > select,
+.panel label.stack > select {
+  inline-size: 100%;
+}
+.panel input[type="number"] {
+  inline-size: 5rem;
+}
+.panel textarea {
+  display: block;
+  inline-size: 100%;
+}
+.panel section,
+.panel form {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: stretch;
+}
+.panel section :is(p, ul) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.panel section button {
+  /* A long label wraps in the narrow panel instead of widening it. */
+  white-space: normal;
+  padding-block: var(--space-1);
+}
+.panel progress {
+  inline-size: 100%;
+  accent-color: var(--s-accent);
+}
+#findings {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+#findings li {
+  overflow-wrap: anywhere;
+}
+#findings label {
+  display: block;
+}
+#review-status {
+  white-space: pre-wrap;
+}
+
+/* Half a screen: the list and a panel lie over the comparison. */
+#files-toggle {
+  display: none;
+}
+@media (max-width: 62rem) {
+  #files-toggle {
+    display: block;
+  }
+  .explorer,
+  .panel {
+    grid-column: 1 / -1;
+    z-index: 8;
+    margin: 0 var(--space-2) var(--space-2);
+    inline-size: min(20rem, calc(100% - 2 * var(--space-2)));
+    border: 1px solid var(--c-dialog-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-overlay);
+  }
+  .explorer {
+    justify-self: start;
+    padding: var(--space-2);
+  }
+  .explorer:not([data-open="true"]) {
+    display: none;
+  }
+  .panel {
+    justify-self: end;
+    padding: var(--space-2) var(--space-3) var(--space-3);
+  }
 }
 
 dialog {
@@ -916,17 +1102,4 @@ dialog.about .about-links button {
 }
 .diffy-intra-added {
   text-decoration-color: var(--c-mark-added);
-}
-
-/* Text for assistive technology only: not seen, still read. */
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
 }

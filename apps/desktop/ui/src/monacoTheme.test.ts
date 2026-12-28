@@ -131,13 +131,13 @@ describe("change marks", () => {
     modified: "#fff5b1",
     collapsed: "#f0f0f0",
   };
-  it("gives the minimap its colors only when the marks are known", () => {
+  it("gives the scroll bar its colors only when the marks are known", () => {
     const marks = { added: "#116329", removed: "#82071e", modified: "#7d4e00" };
     const colors = buildTheme(false, bg, marks).colors;
-    expect(colors["minimapGutter.addedBackground"]).toBe("#116329");
-    expect(colors["minimapGutter.deletedBackground"]).toBe("#82071e");
-    expect(colors["minimapGutter.modifiedBackground"]).toBe("#7d4e00");
-    expect(buildTheme(false, bg).colors["minimapGutter.addedBackground"]).toBeUndefined();
+    expect(colors["editorOverviewRuler.addedForeground"]).toBe("#116329");
+    expect(colors["editorOverviewRuler.deletedForeground"]).toBe("#82071e");
+    expect(colors["editorOverviewRuler.modifiedForeground"]).toBe("#7d4e00");
+    expect(buildTheme(false, bg).colors["editorOverviewRuler.addedForeground"]).toBeUndefined();
   });
 });
 

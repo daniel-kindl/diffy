@@ -585,8 +585,8 @@ mod tests {
 
     fn text() -> Session {
         Session::new(
-            Snapshot::new(Source::Text("Pasted text (base)".into()), b"a\n".to_vec()),
-            Snapshot::new(Source::Text("Pasted text (head)".into()), b"b\n".to_vec()),
+            Snapshot::new(Source::Text("Pasted text (before)".into()), b"a\n".to_vec()),
+            Snapshot::new(Source::Text("Pasted text (after)".into()), b"b\n".to_vec()),
         )
     }
 

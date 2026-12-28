@@ -42,13 +42,13 @@ describe("session text", () => {
 
   it("names a changed file", () => {
     expect(describeRestore({ ...ok, right: "changed" })).toBe(
-      "Session restored with the current files. Head file changed since it was saved: C:\\b\\two.txt.",
+      "Session restored with the current files. After: the file changed since it was saved: C:\\b\\two.txt.",
     );
   });
 
   it("says that a missing file stops the restore", () => {
     expect(describeRestore({ ...ok, restored: false, left: "missing", right: "changed" })).toBe(
-      "The session was not restored. Base file is missing: /a/one.txt. Head file changed since it was saved: C:\\b\\two.txt.",
+      "The session was not restored. Before: the file is missing: /a/one.txt. After: the file changed since it was saved: C:\\b\\two.txt.",
     );
   });
 
@@ -71,7 +71,7 @@ describe("session text", () => {
       "Folders restored: /x/old ↔ /x/new. A saved folder is now a link.",
     );
     expect(describeRestore({ ...folders, restored: false, right: "missing" })).toBe(
-      "The session was not restored. Head folder is missing: /x/new.",
+      "The session was not restored. After: the folder is missing: /x/new.",
     );
   });
 

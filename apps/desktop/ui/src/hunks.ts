@@ -54,14 +54,15 @@ export function nextStart(
   return [...starts].reverse().find((s) => s < current) ?? starts[starts.length - 1];
 }
 
-/** The line to scroll to for the next or previous hunk, wrapping around. */
-export function nextHunkLine(
-  hunks: readonly Hunk[],
-  currentHeadLine: number,
-  direction: 1 | -1,
-): number | undefined {
-  const starts = hunks.filter((h) => !h.ignored).map((h) => h.head.start + 1);
-  return nextStart(starts, currentHeadLine, direction);
+/** The 1-based line of the head side where each marked change starts. */
+export function hunkStarts(hunks: readonly Hunk[]): number[] {
+  return hunks.filter((h) => !h.ignored).map((h) => h.head.start + 1);
+}
+
+/** The index of the last start at or above `line`, or null above the first one. */
+export function changeAt(starts: readonly number[], line: number): number | null {
+  const before = starts.filter((s) => s <= line).length;
+  return before === 0 ? null : before - 1;
 }
 
 interface Gap {
@@ -96,7 +97,7 @@ export function gaps(hunks: readonly Hunk[]): Gap[] {
  * the view ignores is named so, since the page does not mark it.
  */
 export function describeCaret(side: "base" | "head", line: number, hunks: readonly Hunk[]): string {
-  const name = side === "base" ? "Base" : "Head";
+  const name = side === "base" ? "Before" : "After";
   const at = line - 1;
   const hit = hunks.find((h) => {
     const r = side === "base" ? h.base : h.head;

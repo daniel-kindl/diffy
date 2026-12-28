@@ -6,7 +6,7 @@ acknowledgement. This tool measures both in the app window, not in a stub.
     python3 tools/window_time.py live <binary> <repository> <runs>
 
 opens `small.txt` of the repository (at least 5 lines), then writes a new line
-5 to it on disk in each run and records the time until the Head editor shows that line. The
+5 to it on disk in each run and records the time until the After editor shows that line. The
 repository must have `small.txt` as a changed file. The tool writes the file
 back to its first text at the end.
 
@@ -54,7 +54,7 @@ def find_app(pid):
 
 
 def read(app):
-    """The file buttons, the Head editor and the texts of the status regions."""
+    """The file buttons, the After editor and the texts of the status regions."""
     found = {"buttons": {}, "head": None, "status": []}
 
     def walk(node, depth):
@@ -64,7 +64,7 @@ def read(app):
             role, name = node.get_role_name(), node.get_name() or ""
             if role == "button" and name.startswith("Modified,"):
                 found["buttons"][name] = node
-            elif role == "entry" and name == "Head":
+            elif role == "entry" and name == "After":
                 found["head"] = node
             elif role == "status bar":
                 found["status"].append(text(node))

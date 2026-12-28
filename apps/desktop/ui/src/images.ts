@@ -7,7 +7,8 @@ export interface Picture {
   url: string | null;
 }
 
-type Side = "Base" | "Head";
+type Side = "Before" | "After";
+const ID: Record<Side, string> = { Before: "image-base", After: "image-head" };
 
 /** The limit of Rust (`MAX_IMAGE_PIXELS`), for a file whose header the web view reads
  * in another way. It knows the size before it decodes the picture. */
@@ -26,10 +27,10 @@ export function imageFacts(side: Side, image: Picture | null): string {
 }
 
 // The image that each side waits for or shows. An answer of an older one is late.
-const current: Record<Side, HTMLImageElement | null> = { Base: null, Head: null };
+const current: Record<Side, HTMLImageElement | null> = { Before: null, After: null };
 
 function showImage(side: Side, image: Picture | null): void {
-  const id = `image-${side.toLowerCase()}`;
+  const id = ID[side];
   const facts = document.getElementById(`${id}-facts`);
   const place = document.getElementById(id);
   const why = document.getElementById(`${id}-why`);
@@ -77,6 +78,6 @@ function showImage(side: Side, image: Picture | null): void {
 export function showImages(images: [Picture | null, Picture | null] | null): void {
   const box = document.getElementById("images");
   if (box) box.hidden = images === null;
-  showImage("Base", images?.[0] ?? null);
-  showImage("Head", images?.[1] ?? null);
+  showImage("Before", images?.[0] ?? null);
+  showImage("After", images?.[1] ?? null);
 }

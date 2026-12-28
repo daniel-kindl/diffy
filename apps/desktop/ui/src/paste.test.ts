@@ -8,6 +8,7 @@ const { invoke, render, listen } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("./editor", () => ({
+  onChangePosition: vi.fn(),
   onGoToLine: vi.fn(),
   setEditorTheme: vi.fn(),
   setCaretAnnouncer: vi.fn(),
@@ -139,6 +140,7 @@ beforeEach(async () => {
     topLine: () => null,
     scrollToLine: vi.fn(),
     setCursor: vi.fn(),
+    focus: vi.fn(),
   });
   invoke.mockImplementation(async (command: string, input?: { path: string }) => {
     switch (command) {

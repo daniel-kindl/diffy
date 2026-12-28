@@ -1,0 +1,269 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// What the window shows around a comparison, and with none open. The page runs
+// with a fake document and a fake backend, as in paste.test.ts.
+
+const { invoke, listen, editor } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  editor: {
+    onChangePosition: vi.fn(),
+    onGoToLine: vi.fn(),
+    setEditorTheme: vi.fn(),
+    setCaretAnnouncer: vi.fn(),
+    showComparison: vi.fn(),
+    showUnified: vi.fn(),
+  },
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen }));
+vi.mock("./editor", () => editor);
+
+class FixtureElement extends EventTarget {
+  value = "";
+  hidden = false;
+  disabled = false;
+  textContent = "";
+  title = "";
+  scrollTop = 0;
+  clientHeight = 0;
+  dataset: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  style: Record<string, string> = {};
+  children: FixtureElement[] = [];
+  classList = { add: vi.fn() };
+  focus = vi.fn();
+  get firstElementChild(): FixtureElement | null {
+    return this.children[0] ?? null;
+  }
+  getBoundingClientRect() {
+    return { top: 0, height: 0 };
+  }
+  click() {
+    if (!this.disabled) this.dispatchEvent(new Event("click"));
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes[name] = value;
+  }
+  getAttribute(name: string) {
+    return this.attributes[name] ?? null;
+  }
+  append(...items: FixtureElement[]) {
+    this.children.push(...items);
+  }
+  replaceChildren(...children: FixtureElement[]) {
+    this.children = children;
+  }
+}
+
+const IDS = `status left right app unified sides side-before side-after file-title change-count
+  previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
+  tab-new open-files revisions-open view-mode counts more-open review review-open`.split(/\s+/);
+let elements: Map<string, FixtureElement>;
+let needs: FixtureElement[];
+const at = (id: string): FixtureElement => {
+  const found = elements.get(id);
+  if (!found) throw Error(`missing test element ${id}`);
+  return found;
+};
+
+const FILES = [
+  { path: "src/ui/a.rs", status: "modified", generated: false, reviewed: true },
+  { path: "README.md", status: "added", generated: false, reviewed: false },
+];
+const side = (label: string) => ({
+  label,
+  encoding: "UTF-8",
+  encoding_override: "",
+  first_error: null,
+});
+const COMPARISON = {
+  base: "a",
+  head: "b",
+  hunks: [],
+  sides: [side("HEAD:src/ui/a.rs"), side("src/ui/a.rs")],
+};
+
+interface Backend {
+  comparison?: unknown;
+  files?: unknown[] | null;
+  tabs?: number;
+  narrow?: boolean;
+}
+
+/** Start the page. It gives a function that turns the window narrow or wide. */
+async function start({ comparison = null, files = null, tabs = 1, narrow = false }: Backend) {
+  vi.resetModules();
+  elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
+  for (const id of ["start", "notice", "explorer", "sides"]) at(id).hidden = true;
+  needs = ["comparison", "input"].map((need) =>
+    Object.assign(new FixtureElement(), { dataset: { needs: need } }),
+  );
+  const query = Object.assign(new EventTarget(), { matches: false });
+  const narrowQuery = Object.assign(new EventTarget(), { matches: narrow });
+  vi.stubGlobal("window", {
+    addEventListener: vi.fn(),
+    clearTimeout: vi.fn(),
+    localStorage: { getItem: () => null },
+    matchMedia: (text: string) => (text.includes("max-width") ? narrowQuery : query),
+  });
+  vi.stubGlobal("Option", FixtureElement);
+  vi.stubGlobal("document", {
+    addEventListener: vi.fn(),
+    querySelector: () => null,
+    getElementById: (id: string) => elements.get(id) ?? null,
+    querySelectorAll: (text: string) => (text === "[data-needs]" ? needs : []),
+    createElement: () => new FixtureElement(),
+    documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
+  });
+  listen.mockResolvedValue(() => undefined);
+  const view = {
+    dispose: vi.fn(),
+    focus: vi.fn(),
+    stepChange: vi.fn(),
+    setIntraline: vi.fn(),
+    scrollTop: () => 0,
+    state: () => ({ expanded: [], cursor: null }),
+  };
+  editor.showComparison.mockReturnValue(view);
+  editor.showUnified.mockReturnValue(view);
+  invoke.mockImplementation(async (command: string) => {
+    if (command === "current_comparison") return comparison;
+    if (command === "open_repository_file") return COMPARISON;
+    if (command === "repository_files")
+      return files && { files, total: files.length, hidden: 0, generated: 0 };
+    if (command === "list_tabs")
+      return {
+        tabs: Array.from({ length: tabs }, (_, i) => ({
+          id: i,
+          title: `t${String(i)}`,
+          active: i === 0,
+        })),
+      };
+    return null;
+  });
+  await import("./main");
+  // The page has read its settings last: then the first answers are there.
+  await vi.waitFor(() => expect(at("status").dataset["quiet"]).toBeDefined());
+  await vi.waitFor(() => expect(at("tabs").hidden).toBe(tabs < 2));
+  return {
+    view,
+    resize(matches: boolean) {
+      narrowQuery.matches = matches;
+      narrowQuery.dispatchEvent(new Event("change"));
+    },
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+const shown = (id: string) => !at(id).hidden;
+
+describe("a window with no open file", () => {
+  it("offers the start screen when the tab has no input", async () => {
+    await start({});
+    await vi.waitFor(() => expect(shown("start")).toBe(true));
+    expect(["notice", "sides", "change-count", "next-change"].filter(shown)).toEqual([]);
+    expect(needs.map((n) => n.hidden)).toEqual([true, true]);
+    expect(shown("revisions-open")).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith("compare_text", expect.anything());
+  });
+
+  it("does not open a second empty tab", async () => {
+    await start({});
+    await vi.waitFor(() => expect(shown("start")).toBe(true));
+    at("tab-new").click();
+    expect(at("open-files").focus).toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("new_tab");
+  });
+
+  it("asks for a file when a repository has changes", async () => {
+    await start({ files: FILES });
+    await vi.waitFor(() => expect(at("notice-text").textContent).toBe("Select a file"));
+    expect(shown("notice")).toBe(true);
+    expect(shown("start")).toBe(false);
+    expect(shown("revisions-open")).toBe(true);
+    expect(needs.map((n) => n.hidden)).toEqual([true, false]);
+  });
+
+  it("says that a repository has no changes", async () => {
+    await start({ files: [] });
+    await vi.waitFor(() => expect(at("notice-text").textContent).toBe("No changes"));
+  });
+});
+
+describe("the window around a comparison", () => {
+  it("names the file and the source of each side", async () => {
+    await start({ comparison: COMPARISON });
+    expect(at("file-title").textContent).toBe("a.rs");
+    expect(at("side-before").textContent).toBe("HEAD:src/ui/a.rs");
+    expect(at("side-after").textContent).toBe("src/ui/a.rs");
+    expect(["sides", "app"].filter(shown)).toEqual(["sides", "app"]);
+    expect(["start", "notice", "tabs"].filter(shown)).toEqual([]);
+    // The headings show the sources, so the status line is for a screen reader only.
+    expect(at("status").dataset["quiet"]).toBe("true");
+  });
+
+  it("counts the changes and steps through them", async () => {
+    const { view } = await start({ comparison: COMPARISON });
+    const say = editor.onChangePosition.mock.calls[0]?.[0] as (a: number | null, t: number) => void;
+    say(1, 3);
+    expect(at("change-count").textContent).toBe("2 of 3");
+    at("next-change").click();
+    at("previous-change").click();
+    expect(view.stepChange.mock.calls).toEqual([[1], [-1]]);
+    say(null, 0);
+    expect(at("change-count").textContent).toBe("No changes");
+    expect(["previous-change", "next-change"].filter(shown)).toEqual([]);
+  });
+
+  it("lists the changed files of a repository flat, with the folder after the name", async () => {
+    await start({ files: FILES });
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    const buttons = at("files").children.map((li) => li.children[0]);
+    expect(buttons.map((b) => b?.attributes["aria-label"])).toEqual([
+      "Modified, a.rs src/ui, reviewed",
+      "Added, README.md",
+    ]);
+    expect(buttons[0]?.children.map((c) => c.textContent)).toEqual(["", "a.rs", " src/ui"]);
+    expect(buttons.map((b) => b?.children[0]?.dataset["mark"])).toEqual(["~", "+"]);
+  });
+
+  it("shows the tabs only when there are more than one", async () => {
+    await start({ comparison: COMPARISON, tabs: 2 });
+    expect(shown("tabs")).toBe(true);
+  });
+});
+
+describe("a narrow window", () => {
+  it("shows one column until the person chooses the other view", async () => {
+    const { resize } = await start({ comparison: COMPARISON, narrow: true });
+    expect(editor.showUnified).toHaveBeenCalled();
+    expect(shown("sides")).toBe(false);
+    expect(at("view-mode").textContent).toBe("Side by side");
+
+    resize(false);
+    expect(shown("sides")).toBe(true);
+    resize(true);
+    expect(shown("sides")).toBe(false);
+
+    at("view-mode").click();
+    expect(shown("sides")).toBe(true);
+    resize(false);
+    resize(true);
+    expect(shown("sides")).toBe(true);
+  });
+
+  it("opens the list over the comparison, and closes it when a file opens", async () => {
+    await start({ files: FILES, narrow: true });
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    expect(at("explorer").dataset["open"]).toBe("true");
+    at("files").children[0]?.children[0]?.click();
+    await vi.waitFor(() => expect(at("explorer").dataset["open"]).toBe("false"));
+    at("files-toggle").click();
+    expect(at("explorer").dataset["open"]).toBe("true");
+  });
+});

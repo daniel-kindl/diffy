@@ -44,6 +44,7 @@ export function sessionName(left: string, right: string, now: Date): string {
   const when = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   // Rust accepts 100 characters: shorten a long file name, never the time.
   const short = (name: string) => (name.length > 30 ? `${name.slice(0, 29)}…` : name);
+  if (right === "") return `${short(left)} (${when})`;
   if (repo) return `${short(baseName(right))} in a repository (${when})`;
   return `${short(baseName(left))} ↔ ${short(baseName(right))} (${when})`;
 }
@@ -62,12 +63,13 @@ export function describeRestore(r: Restore): string {
   const what = r.folders ? "folder" : "file";
   const problems: string[] = [];
   for (const [side, status, source] of [
-    ["Base", r.left, r.left_path],
-    ["Head", r.right, r.right_path],
+    ["Before", r.left, r.left_path],
+    ["After", r.right, r.right_path],
   ] as const) {
     const path = visibleName(source);
-    if (status === "missing") problems.push(`${side} ${what} is missing: ${path}`);
-    if (status === "changed") problems.push(`${side} ${what} changed since it was saved: ${path}`);
+    if (status === "missing") problems.push(`${side}: the ${what} is missing: ${path}`);
+    if (status === "changed")
+      problems.push(`${side}: the ${what} changed since it was saved: ${path}`);
   }
   if (!r.restored) return `The session was not restored. ${problems.join(". ")}.`;
   if (r.folders) {
