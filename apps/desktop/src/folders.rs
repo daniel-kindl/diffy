@@ -13,7 +13,6 @@ use crate::ipc::{
 };
 use crate::shown::shown;
 use crate::tabs::Tabs;
-use diffy_comparison::text::decode;
 use diffy_comparison::{Snapshot, Source};
 use diffy_git::folder::{self, Kind, ScanError, Stamp};
 use diffy_review::explorer::{ChangedFile, Status};
@@ -830,8 +829,7 @@ enum Content {
     /// The side has no file.
     Missing,
     Link(String),
-    Text(Vec<u8>),
-    Binary(Vec<u8>),
+    File(Vec<u8>),
 }
 
 /// Read one side of a pair. Nothing outside the folder is read, and no link is
@@ -842,14 +840,7 @@ fn read_side(root: &Path, file: Option<&SideFile>) -> std::io::Result<Content> {
     };
     match file.kind {
         Kind::File => {
-            let raw = folder::read_inside(root, &file.path, MAX_SIDE_BYTES as u64)?;
-            // A text has no NUL, in the sense of `equal_in_view`. A file in an old
-            // encoding stays a text, because the person can select its encoding.
-            Ok(if decode(&raw, None).text.contains('\0') {
-                Content::Binary(raw)
-            } else {
-                Content::Text(raw)
-            })
+            folder::read_inside(root, &file.path, MAX_SIDE_BYTES as u64).map(Content::File)
         }
         Kind::Link => {
             let target = folder::link_target(root, &file.path)?;
@@ -861,8 +852,8 @@ fn read_side(root: &Path, file: Option<&SideFile>) -> std::io::Result<Content> {
     }
 }
 
-/// The session that shows a listed file: its text, or a notice that says why it
-/// has none. A side with no file is an empty text.
+/// The session that shows a listed file, or a notice that says why it cannot be
+/// read. A side with no file is an empty text.
 fn session_of(listed: &Listed) -> Session {
     let pair = &listed.pair;
     // The path of a side with no file is the one that the other side has.
@@ -886,34 +877,18 @@ fn session_of(listed: &Listed) -> Session {
     }
     let read = read_side(&listed.base, pair.base.as_ref())
         .and_then(|base| Ok([base, read_side(&listed.head, pair.head.as_ref())?]));
-    let sides = match read {
+    let [base, head] = match read {
         Ok(sides) => sides,
         Err(e) => return with_notice(shown(&format!("This file cannot be shown: {e}"))),
     };
-    match &sides {
-        [Content::Binary(l), Content::Binary(r) | Content::Text(r)]
-        | [Content::Text(l), Content::Binary(r)] => {
-            let what = if l == r { "equal" } else { "different" };
-            return with_notice(format!(
-                "This is a binary file, so it has no text to show. The bytes of the two files are {what}."
-            ));
-        }
-        [Content::Binary(_), _] | [_, Content::Binary(_)] => {
-            return with_notice("This is a binary file, so it has no text to show.".to_owned());
-        }
-        _ => {}
-    }
     let snapshot = |side: Content, place: &str| match side {
-        Content::Text(raw) | Content::Binary(raw) => {
-            Snapshot::new(Source::File(place.to_owned()), raw)
-        }
+        Content::File(raw) => Snapshot::new(Source::File(place.to_owned()), raw),
         Content::Missing => Snapshot::new(Source::Text(format!("No file: {place}")), Vec::new()),
         Content::Link(to) => Snapshot::new(
             Source::Text(format!("Symbolic link: {place}")),
             to.into_bytes(),
         ),
     };
-    let [base, head] = sides;
     let (left, right) = (snapshot(base, &places[0]), snapshot(head, &places[1]));
     Session::in_folders(&pair.path, left, right, listed.view, None)
 }

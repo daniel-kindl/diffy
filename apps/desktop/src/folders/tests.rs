@@ -738,6 +738,21 @@ mod unix {
         assert_eq!(t.compare(Options::default()).files.len(), 2);
     }
 
+    /// #644: the target of a link is not compared with the bytes of a file.
+    #[test]
+    fn a_binary_file_against_a_link_says_nothing_about_equal_bytes() {
+        let t = Trees::new();
+        t.write("base/a", "\0").write("head/b", "\0");
+        symlink("target", t.root("head").join("a")).unwrap();
+        symlink("target", t.root("base").join("b")).unwrap();
+        let folder = compared(&t, Options::default());
+        for path in ["a", "b"] {
+            let c = open_file(&folder, &Open::default(), path).unwrap();
+            let notice = "This is a binary file, so it has no text to show.";
+            assert_eq!(c.notice.as_deref(), Some(notice), "{path}");
+        }
+    }
+
     #[test]
     fn a_chosen_folder_that_becomes_a_link_is_not_compared() {
         let t = Trees::new();

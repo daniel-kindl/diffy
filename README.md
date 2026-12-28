@@ -88,7 +88,6 @@ The search, the status filter and the generated-file patterns work as for a repo
 Select a file to open it in the side-by-side or unified view, with the same view options. Diffy reads the file again at that moment.
 
 - A file that only one folder has opens against an empty side.
-- A binary file shows a notice and no text: a file with a NUL character is binary. A file in a legacy encoding is text: select its encoding in **Options**.
 - A symbolic link opens as the place it points to. A file that was not compared shows the reason.
 
 These rules apply to the whole comparison:
@@ -184,6 +183,8 @@ Diffy writes a log to `diffy.log` in its data folder (see [Data folder](#data-fo
 
 Diffy runs no filter and no `git-lfs` program. A file that Git stores with LFS counts as unchanged when the pointer that Diffy builds from the worktree file equals the stored pointer. A changed LFS file, and a file with any other `filter` attribute, opens with a limitation and no content diff. A submodule counts as changed when another commit is checked out in it, and it opens as its two commit ids, as `git diff` shows it. Diffy does not read the files in a submodule: open its folder to see them.
 
+A file with a NUL character is binary: Diffy shows a notice in place of its bytes and says, when both files have content, whether they are equal.
+
 For a side, you can select a legacy encoding in **Options**. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. **Swap sides** swaps the sides, and each source stays with its input.
 
 | Key | Action |
@@ -214,7 +215,6 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
 The [release notes](docs/release-notes.md#known-limitations) list the limits of the whole app and what nobody has checked. These are the limits of single features:
 
-- Only a pair of two folders shows a notice for a binary file: a binary file of a repository, or one that you open directly, still shows as text.
 - A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
 - The AppImage is about 90 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at the start, unless `check_updates` is off, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - Diffy opens a file of 64 MiB at most, both on disk and as UTF-8 text. For a larger file it shows an error with the limit. In a review, a file that grows over the limit shows as not reviewed.

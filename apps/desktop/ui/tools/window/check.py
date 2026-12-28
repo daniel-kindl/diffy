@@ -51,11 +51,12 @@ def git(*args):
 
 
 def fixtures():
-    """A repository with a changed, a new and a deleted file, and two folders."""
+    """A repository with a changed, a new, a deleted and a binary file, and two folders."""
     write("home/.local/share/dev.diffy.app/diffy.toml", "[app]\ncheck_updates = false\n")  # No network.
     lines = [f"line {n}\n" for n in range(1, 61)]
     write("repo/changed.txt", "".join(lines))
     write("repo/deleted.txt", "gone\n")
+    write("repo/blob.bin", "\0a")
     git("init", "-q", "-b", "main")
     git("config", "user.name", "t")
     git("config", "user.email", "t@example.com")
@@ -65,6 +66,7 @@ def fixtures():
     lines[29] = "another line\n"
     write("repo/changed.txt", "".join(lines))
     write("repo/new.txt", "new\n")
+    write("repo/blob.bin", "\0b")
     os.remove(path("repo/deleted.txt"))
     for side, text in (("old", "a\n"), ("new", "b\n")):
         write(f"{side}/same.txt", "same\n")
@@ -245,6 +247,13 @@ def jobs():
         expect(wait(lambda: says("line 30")), "the old line does not show")
         expect(wait(lambda: says("another line")), "the new line does not show")
 
+    @check("a binary file has a notice")
+    def _():
+        click("Modified, blob.bin")
+        expect(wait(lambda: says("This is a binary file, so it has no text to show.")), "there is no notice")
+        click("Modified, changed.txt")
+        expect(wait(lambda: says("another line")), "the text does not come back")
+
     @check("the list follows the worktree")
     def _():
         write("repo/live.txt", "live\n")
@@ -319,7 +328,7 @@ def jobs():
         found = subprocess.run(
             ["git", "-C", path("repo"), "status", "--short"], check=True, capture_output=True, text=True
         ).stdout.split("\n")
-        expected = [" M changed.txt", " D deleted.txt", "?? live.txt", "?? new.txt", ""]
+        expected = [" M blob.bin", " M changed.txt", " D deleted.txt", "?? live.txt", "?? new.txt", ""]
         expect(found == expected, f"git status gives {found}")
 
 
