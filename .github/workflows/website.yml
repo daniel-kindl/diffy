@@ -1,0 +1,77 @@
+name: website
+
+# Checks the website in website/ and publishes it to GitHub Pages: a merge to main that
+# changes website/ is a publish.
+
+on:
+  pull_request:
+    paths:
+      - "website/**"
+      - ".github/workflows/website.yml"
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - ".github/workflows/website.yml"
+  # Deploys main again with no new commit.
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Website checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: website-check-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Install dependencies
+        working-directory: website
+        run: npm ci
+      - name: Audit dependencies
+        working-directory: website
+        run: npm audit
+      - name: Build and check the website
+        working-directory: website
+        env:
+          # The runner image has Chrome.
+          CHROME: /usr/bin/google-chrome
+        run: npm run check
+      - name: Upload the website
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+        with:
+          path: website/dist
+
+  deploy:
+    name: Deploy website
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    # A started deploy always ends. Only the newest one waits.
+    concurrency:
+      group: website-deploy
+      cancel-in-progress: false
+    environment: github-pages
+    steps:
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

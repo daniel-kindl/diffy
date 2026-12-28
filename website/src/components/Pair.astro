@@ -1,0 +1,81 @@
+---
+import type { ImageMetadata } from 'astro';
+
+interface Picture {
+  src: ImageMetadata;
+  alt: string;
+}
+interface Props {
+  before: string;
+  after: string;
+  /** The heading of the page, and not of a section. */
+  main?: boolean;
+  id?: string;
+  pictures?: { before?: Picture; after: Picture };
+  lists?: { before: readonly string[]; after: readonly string[] };
+}
+
+const { before, after, main = false, id, pictures, lists } = Astro.props;
+const Heading = main ? 'h1' : 'h2';
+const eager = main
+  ? ({ loading: 'eager', fetchpriority: 'high' } as const)
+  : { loading: 'lazy' as const };
+---
+
+{/* The name of the heading is the whole pair, though its halves are in two columns. */}
+<section class:list={['pair', { hero: main }]} id={id}>
+  <div class="side before">
+    <Heading class="text" aria-label={`${before} ${after}`}>
+      {before}
+    </Heading>
+    {pictures && (
+      <div class="picture">
+        {pictures.before === undefined ? (
+          <slot name="before" />
+        ) : (
+          <img
+            src={pictures.before.src.src}
+            width={pictures.before.src.width}
+            height={pictures.before.src.height}
+            alt={pictures.before.alt}
+            {...eager}
+          />
+        )}
+      </div>
+    )}
+    {lists && (
+      <ul class="text">
+        {lists.before.map((item) => (
+          <li>{item}</li>
+        ))}
+      </ul>
+    )}
+  </div>
+  <div class="side after">
+    <div class="text">
+      <p class="headline" aria-hidden="true">
+        {after}
+      </p>
+      <slot name="actions" />
+    </div>
+    {pictures && (
+      <div class="picture">
+        <img
+          src={pictures.after.src.src}
+          width={pictures.after.src.width}
+          height={pictures.after.src.height}
+          alt={pictures.after.alt}
+          {...eager}
+        />
+        <slot name="over" />
+      </div>
+    )}
+    {lists && (
+      <ul class="text">
+        {lists.after.map((item) => (
+          <li>{item}</li>
+        ))}
+      </ul>
+    )}
+  </div>
+</section>

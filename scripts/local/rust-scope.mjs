@@ -10,7 +10,7 @@ import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** The build of the app embeds ui/dist, which is not in Git, and no test reads it. */
-const OUTSIDE = [/^apps\/desktop\/ui\//, /^docs\//, /\.md$/, /^scripts\//];
+const OUTSIDE = [/^apps\/desktop\/ui\//, /^docs\//, /^website\//, /\.md$/, /^scripts\//];
 
 /** The scripts that the Rust jobs run. */
 const INSIDE = ["scripts/local/apt-install.sh", "scripts/local/rust-scope.mjs"];

@@ -375,7 +375,7 @@ Next: none
 - Heuristic encoding detection. Reason: Q26.
 - Reviewed state for each hunk. Reason: Q29.
 - User-defined severity and category lists. Reason: Q31.
-- A documentation website. Reason: Q38.
+- A documentation website. Reason: Q38. (The product website in `website/` is a request of Daniel Kindl of 2026-12-28. The docs stay in Markdown.)
 - A webhook receiver. Reason: specification section 06.
 
 ## Prototypes

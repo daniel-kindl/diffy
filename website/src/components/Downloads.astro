@@ -1,0 +1,15 @@
+---
+interface Props {
+  href: string;
+}
+const { href } = Astro.props;
+---
+
+<div class="downloads">
+  <a href={href} data-download>
+    Free for Linux
+  </a>
+  <a href={href} data-download>
+    Free for Windows
+  </a>
+</div>
