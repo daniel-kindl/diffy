@@ -12,7 +12,7 @@ export interface LineDecoration {
   /** 1-based, as Monaco numbers lines. */
   startLine: number;
   endLine: number;
-  kind: ChangeKind;
+  kind: "added" | "removed";
 }
 
 export function kindOf(h: Hunk): ChangeKind {
@@ -23,7 +23,7 @@ export function kindOf(h: Hunk): ChangeKind {
   return "modified";
 }
 
-/** The decorations for the two editors. A pure insertion has no base line. */
+/** The decorations for the two editors: what Before loses and what After gains. A pure insertion has no base line. */
 export function decorations(hunks: readonly Hunk[]): {
   left: LineDecoration[];
   right: LineDecoration[];
@@ -32,12 +32,11 @@ export function decorations(hunks: readonly Hunk[]): {
   const right: LineDecoration[] = [];
   for (const h of hunks) {
     if (h.ignored) continue;
-    const kind = kindOf(h);
     if (h.base.end > h.base.start) {
-      left.push({ startLine: h.base.start + 1, endLine: h.base.end, kind });
+      left.push({ startLine: h.base.start + 1, endLine: h.base.end, kind: "removed" });
     }
     if (h.head.end > h.head.start) {
-      right.push({ startLine: h.head.start + 1, endLine: h.head.end, kind });
+      right.push({ startLine: h.head.start + 1, endLine: h.head.end, kind: "added" });
     }
   }
   return { left, right };

@@ -18,6 +18,9 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - The window shows a simple before and after (#650). One bar has the file name, the changes and one menu (**⋯**) with every other action. The two versions have the headings **Before** and **After**. **Options** opens beside the comparison, and **Compare revisions** opens a dialog.
 - **Settings**, **About Diffy**, **Sessions** and the comparison of pasted text are pages that fill the window (#651). Each saved session has its own **Open**, **Rename** and **Delete**.
 - A review shows its findings below their lines (#652). Select the lines, or click **+** at a line, and write the finding there: no line number is typed. A bar has **Mark reviewed**, **Add finding**, **Copy findings** and **Close review**. **Findings** has the list, the progress and the exports.
+- A changed line is red in **Before** and green in **After**, with the changed words in a darker tint (#669). Before, both sides were yellow.
+- The headings of a repository file say **Last commit**, **Working copy** or the revision in place of the path (#669). The bar has the name of the file, and the tooltip has the full source.
+- The card of a finding has the finding as its main text, its severity as a label, and **Resolve** as a button (#669).
 - The changed files of a repository are a flat list, with the folder after the name (#650). Two folders keep their tree.
 - The tabs show only with more than one comparison, and the status line only when it has something to say (#650). In a narrow window the comparison has one column.
 - With no input, Diffy opens a start screen with a half for each side (#650, #651). Choose a file or a folder for **Before** and for **After**, in any order, or paste two texts. Before, it opened a sample. **Open project** there opens a Git repository and lists its changed files (#667).
@@ -26,6 +29,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 ### Fixed
 
 - In the AppImage, the links of **About Diffy** and **Show** open the browser and the file manager (#665). Before, these programs got the libraries of the AppImage and stopped at once, with no message.
+- The heading of an image no longer says "invalid bytes from offset 0" (#669).
 - When the input of a tab cannot be compared, the tab says why, and **Try again** reads the files again (#651). Before, the comparison of the tab before it stayed in the window.
 - A click on a row of folded lines opens those lines also when a change before it has more lines on one side (#650).
 - After an export, a copy or a failed action of the review panel, the panel scrolls to the message (#627). Before, the reason for a refused export could be out of view.

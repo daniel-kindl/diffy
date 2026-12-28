@@ -407,14 +407,17 @@ function show(c: Comparison): void {
     fileTitle.textContent = titleText(labels);
     fileTitle.title = visibleName(comparedPath(labels));
   }
-  for (const [part, side] of [
-    [sideBefore, c.sides[0]],
-    [sideAfter, c.sides[1]],
+  for (const [part, side, other] of [
+    [sideBefore, c.sides[0], c.sides[1]],
+    [sideAfter, c.sides[1], c.sides[0]],
   ] as const) {
     if (!part) continue;
-    part.textContent = part.title = sourceText(side);
+    // An image has no text, so its bytes are not wrong.
+    const shown = side && c.images ? { ...side, encoding: "UTF-8", first_error: null } : side;
+    part.textContent = sourceText(shown, other?.label);
+    part.title = visibleName(side?.label ?? "");
     // A warning about invalid bytes is never cut off.
-    part.dataset["warning"] = String((side?.first_error ?? null) !== null);
+    part.dataset["warning"] = String((shown?.first_error ?? null) !== null);
   }
   // The title of the active tab follows what it shows.
   refreshTabs();

@@ -320,11 +320,20 @@ describe("a window with no open file", () => {
 });
 
 describe("the window around a comparison", () => {
+  it("does not call the bytes of an image invalid", async () => {
+    const image = { size: [1, 1], bytes: 43, url: null };
+    const sides = COMPARISON.sides.map((s) => ({ ...s, first_error: 0 }));
+    await start({
+      comparison: { ...COMPARISON, sides, notice: "An image.", images: [image, image] },
+    });
+    expect(at("side-before").textContent).toBe("Last commit");
+    expect(at("side-before").dataset["warning"]).toBe("false");
+  });
   it("names the file and the source of each side", async () => {
     await start({ comparison: COMPARISON });
     expect(at("file-title").textContent).toBe("a.rs");
-    expect(at("side-before").textContent).toBe("HEAD:src/ui/a.rs");
-    expect(at("side-after").textContent).toBe("src/ui/a.rs");
+    expect(at("side-before").textContent).toBe("Last commit");
+    expect(at("side-after").textContent).toBe("Working copy");
     expect(["sides", "app"].filter(shown)).toEqual(["sides", "app"]);
     expect(["start", "failed", "notice", "tabs"].filter(shown)).toEqual([]);
     // The headings show the sources, so the status line is for a screen reader only.

@@ -35,7 +35,14 @@ import {
 } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
 import { hoverButton, placeCards, type LineCard } from "./lineCards";
-import { flipped, linesOfRows, rowBeside, rowForLine, type LineRange } from "./reviewNotes";
+import {
+  flipped,
+  linesOfRows,
+  rowBeside,
+  rowForLine,
+  rowIsLine,
+  type LineRange,
+} from "./reviewNotes";
 import type { Cursor } from "./viewMemory";
 import {
   DEFAULT_CONTEXT,
@@ -123,6 +130,7 @@ function create(
     // The scroll bar shows a stripe for each change, and nothing of the caret.
     hideCursorInOverviewRuler: true,
     overviewRulerBorder: false,
+    scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
     scrollBeyondLastLine: false,
     renderLineHighlight: "none",
     accessibilitySupport: "on",
@@ -143,13 +151,10 @@ function create(
 }
 
 /** The stripe of a change beside the scroll bar. */
-function rulerMark(
-  kind: "added" | "removed" | "modified",
-): monaco.editor.IModelDecorationOverviewRulerOptions {
+function rulerMark(kind: "added" | "removed"): monaco.editor.IModelDecorationOverviewRulerOptions {
   const id = {
     added: "editorOverviewRuler.addedForeground",
     removed: "editorOverviewRuler.deletedForeground",
-    modified: "editorOverviewRuler.modifiedForeground",
   }[kind];
   return { color: { id }, position: monaco.editor.OverviewRulerLane.Full };
 }
@@ -195,7 +200,8 @@ export function setEditorTheme(dark: boolean): boolean {
       "--s-surface",
       "--c-line-added-bg",
       "--c-line-removed-bg",
-      "--c-line-modified-bg",
+      "--c-word-added-bg",
+      "--c-word-removed-bg",
       "--c-line-collapsed-bg",
     ].map((name) => css.getPropertyValue(name)),
   );
@@ -214,13 +220,13 @@ export function setEditorTheme(dark: boolean): boolean {
         plain,
         added: read("--c-line-added-bg"),
         removed: read("--c-line-removed-bg"),
-        modified: read("--c-line-modified-bg"),
+        addedWord: read("--c-word-added-bg"),
+        removedWord: read("--c-word-removed-bg"),
         collapsed: read("--c-line-collapsed-bg"),
       },
       {
         added: mark("--c-mark-added"),
         removed: mark("--c-mark-removed"),
-        modified: mark("--c-mark-modified"),
       },
     ),
   );
@@ -598,6 +604,7 @@ function buildEditors(
         beside,
         review.cards.map(({ line, node }) => {
           const row = rowForLine(rows, line);
+          node.dataset["atLine"] = String(rowIsLine(rows, row, line));
           return { row, beside: rowBeside(row, toBeside), node };
         }),
       );
@@ -852,6 +859,7 @@ export function showUnified(
         undefined,
         review.cards.map(({ line, node }) => {
           const row = rowForLine(rows, line);
+          node.dataset["atLine"] = String(rowIsLine(rows, row, line));
           return { row, beside: row, node };
         }),
       );

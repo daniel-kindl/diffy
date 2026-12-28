@@ -1,7 +1,7 @@
 // Monaco themes whose syntax colors have enough contrast on every background
-// that a line can have in a diff: the plain editor, and the added, removed,
-// modified and collapsed lines. Monaco's own `vs` and `vs-dark` colors do not
-// (a keyword on a modified line is 3.1:1 in `vs-dark`), so each color is moved
+// that a line can have in a diff: the plain editor, the added, removed and
+// collapsed lines, and the changed words in a line. Monaco's own `vs` and
+// `vs-dark` colors do not (monacoTheme.test.ts has examples), so each color is moved
 // towards black (light) or white (dark) until it passes WCAG AA, 4.5:1.
 import { ensureContrast } from "./contrast";
 
@@ -9,7 +9,8 @@ export interface LineBackgrounds {
   plain: string;
   added: string;
   removed: string;
-  modified: string;
+  addedWord: string;
+  removedWord: string;
   collapsed: string;
 }
 
@@ -73,11 +74,10 @@ const strip = (hex: string) => hex.replace("#", "");
 interface ChangeMarks {
   added: string;
   removed: string;
-  modified: string;
 }
 
 export function buildTheme(dark: boolean, bg: LineBackgrounds, marks?: ChangeMarks): ThemeData {
-  const all = [bg.plain, bg.added, bg.removed, bg.modified, bg.collapsed];
+  const all = [bg.plain, bg.added, bg.removed, bg.addedWord, bg.removedWord, bg.collapsed];
   const towards = dark ? "white" : "black";
   const fix = (c: string) => ensureContrast(c, all, MIN_CONTRAST, towards);
   const base = dark ? BASE_DARK : BASE_LIGHT;
@@ -103,7 +103,6 @@ export function buildTheme(dark: boolean, bg: LineBackgrounds, marks?: ChangeMar
       ...(marks && {
         "editorOverviewRuler.addedForeground": marks.added,
         "editorOverviewRuler.deletedForeground": marks.removed,
-        "editorOverviewRuler.modifiedForeground": marks.modified,
       }),
       "editor.foreground": fix(dark ? "#d4d4d4" : "#000000"),
       // Retain these non-token defaults from the two standalone base themes.
