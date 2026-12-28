@@ -30,35 +30,34 @@ THEMES = ["light", "dark"]
 FOLDERS = """window.__folders = '{}';
 document.getElementById('search').dispatchEvent(new Event('input'));
 await new Promise((r) => setTimeout(r, 500));
-if (document.getElementById('folder-tools').hidden) throw new Error('the folders do not show');"""
+await until(() => !document.getElementById('folder-tools').hidden, 'the folders do not show');"""
 OPEN_FILE = FOLDERS.format("done") + """
 document.querySelector('#files button[data-path="{}"]').click();
 await new Promise((r) => setTimeout(r, 500));
-if (document.getElementById('notice').hidden !== {}) throw new Error('the file does not show');
-if (!document.querySelector('#files button[aria-current="true"]')) throw new Error('no row is marked');"""
+await until(() => document.getElementById('notice').hidden === {}, 'the file does not show');
+await until(() => document.querySelector('#files button[aria-current="true"]'), 'no row is marked');"""
 # A window that gets shorter (#609): the editors follow. The height of the page stands in for the window.
 SHORTER = """const bottom = (s) => document.querySelector(s).getBoundingClientRect().bottom;
 document.documentElement.style.height = '480px';
-await new Promise((r) => setTimeout(r, 1000));
 for (const s of ['#left .monaco-editor', '#right .monaco-editor'])
-  if (bottom(s) > document.querySelector('.statusbar').getBoundingClientRect().top + 1) throw new Error(s + ' covers the status bar');"""
+  await until(() => bottom(s) <= document.querySelector('.statusbar').getBoundingClientRect().top + 1, s + ' covers the status bar');"""
 CLICK = "document.getElementById('{}').click(); await new Promise((r) => setTimeout(r, 500));"
-PANEL = CLICK + "if (document.getElementById('{}').hidden) throw new Error('the panel does not show');"
-PAGE = CLICK + "if (!document.getElementById('{}').open) throw new Error('the page does not show');"
+PANEL = CLICK + "await until(() => !document.getElementById('{}').hidden, 'the panel does not show');"
+PAGE = CLICK + "await until(() => !(!document.getElementById('{}').open), 'the page does not show');"
 # A new input that Rust cannot read: the comparison before must go away.
 FAILS = """window.__fails = 'src/main.rs: Permission denied';
 document.getElementById('tab-new').click();
 await new Promise((r) => setTimeout(r, 500));
 document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
-if (document.getElementById('failed').hidden) throw new Error('no error shows');"""
+await until(() => !document.getElementById('failed').hidden, 'no error shows');"""
 # A repository with no open file: a live refresh reads the comparison again.
 NO_FILE = """window.__noFile = true;
 document.getElementById('tab-new').click();
 await new Promise((r) => setTimeout(r, 500));
 document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
-if (document.getElementById('notice-text').textContent !== 'Select a file') throw new Error('no text asks for a file');"""
+await until(() => document.getElementById('notice-text').textContent === 'Select a file', 'no text asks for a file');"""
 # The states that are checked: the page as it opens, the page with no file, each menu
 # and panel open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
@@ -71,7 +70,7 @@ STATES = [
     ("one column", CLICK.format("view-mode")),
     ("start screen and two tabs", PANEL.format("tab-new", "start")),
     ("no file open", NO_FILE),
-    ("narrow", "if (document.getElementById('unified').hidden) throw new Error('not one column');"),
+    ("narrow", "await until(() => !document.getElementById('unified').hidden, 'not one column');"),
     ("narrow, files open", CLICK.format("files-toggle")),
     ("narrow, options open", PANEL.format("options-open", "options-panel")),
     ("narrow, no file open", NO_FILE),
@@ -85,7 +84,7 @@ STATES = [
     ("rename dialog", "document.getElementById('rename').showModal();"),
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
     ("start screen, one side chosen", PANEL.format("tab-new", "start") + CLICK.format("before-file")
-        + "if (!document.getElementById('before-chosen').textContent) throw new Error('no name shows');"),
+        + "await until(() => !(!document.getElementById('before-chosen').textContent), 'no name shows');"),
     ("input that fails", FAILS),
     ("paste page", PANEL.format("tab-new", "start") + PAGE.format("after-paste", "paste")),
     ("settings page", PAGE.format("settings-open", "settings")),
@@ -108,7 +107,6 @@ def check(theme, state, setup, done):
     view = WebKit2.WebView.new_with_user_content_manager(ucm)
     win.add(view)
     win.show_all()
-    view.load_uri(URL)
 
     def run_axe():
         # axe runs in the page and keeps its result in a global, read next.
@@ -116,6 +114,19 @@ def check(theme, state, setup, done):
         # that has to arrive before axe looks at the page).
         code = AXE + """
 ;(async () => { try {
+  // Wait for a condition, for 10 seconds at most: a busy runner is slow.
+  const until = async (met, message) => {
+    for (const end = Date.now() + 10000; !met(); ) {
+      if (Date.now() > end) throw new Error(message);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  // The page is ready when it has its theme, its file list and the colors of the code.
+  await until(() => document.documentElement.hasAttribute('data-theme')
+    && document.querySelector('#files button[data-path]')
+    && document.querySelector('.monaco-editor .view-line span:not(.mtk1)[class^="mtk"]'),
+    'the page is not ready');
+  await new Promise((r) => setTimeout(r, 500));
   // The page takes the theme from the settings (A-02): check that it shows
   // the theme of this run, so a run never checks the other theme by mistake.
   const shown = document.documentElement.getAttribute('data-theme');
@@ -149,7 +160,12 @@ def check(theme, state, setup, done):
         view.run_javascript("window.__axe", None, got)
         return False
 
-    GLib.timeout_add(4000, run_axe)
+    def loaded(_, event):
+        if event == WebKit2.LoadEvent.FINISHED:
+            run_axe()
+
+    view.connect("load-changed", loaded)
+    view.load_uri(URL)
 
 
 CASES = [(theme, name, setup) for theme in THEMES for name, setup in STATES]

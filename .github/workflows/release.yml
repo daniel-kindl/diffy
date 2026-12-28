@@ -43,6 +43,7 @@ on:
       - ".github/workflows/appimage.yml"
       - ".github/workflows/nsis.yml"
       - "scripts/local/release.mjs"
+      - "scripts/local/apt-install.sh"
   workflow_dispatch:
 
 permissions:

@@ -7,13 +7,14 @@ name: appimage
 # bundle turned off, so the build turns on the AppImage target for this run only.
 
 on:
-  # A pull request builds it only when it changes this workflow. The app and the
-  # crates are built on a push to main and by hand, so the moving plugin release
-  # cannot fail the pull requests of other changes.
+  # A pull request builds it only when it changes this workflow or its package script.
+  # The app and the crates are built on a push to main and by hand, so the moving
+  # plugin release cannot fail the pull requests of other changes.
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
       - ".github/workflows/appimage.yml"
+      - "scripts/local/apt-install.sh"
   push:
     branches: [main]
     paths:
@@ -22,6 +23,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/appimage.yml"
+      - "scripts/local/apt-install.sh"
   workflow_dispatch:
   workflow_call:
 
@@ -46,19 +48,38 @@ jobs:
           persist-credentials: false
 
       - name: Install the packages that the Tauri build needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config libfuse2 file xdg-utils
+        run: scripts/local/apt-install.sh libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config libfuse2 file xdg-utils
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
+          # A release downloads each package again.
+          cache: ${{ github.workflow != 'release' && 'npm' || '' }}
           cache-dependency-path: apps/desktop/ui/package-lock.json
 
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal
+
+      # The compiled dependencies. A new compiler, a new Cargo.lock or a new system makes a
+      # new cache. A release (release.yml calls this workflow) has none: it compiles all.
+      - name: Read the version of the compiler
+        id: compiler
+        if: ${{ github.workflow == 'appimage' }}
+        shell: bash
+        run: echo "hash=$( (echo "$ImageOS"; rustc +stable -vV) | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the dependencies
+        id: cache
+        if: ${{ github.workflow == 'appimage' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: appimage-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: appimage-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-
 
       - name: Install the UI dependencies
         working-directory: apps/desktop/ui
@@ -124,3 +145,10 @@ jobs:
           path: target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
           retention-days: 7
+
+      # The crates of the workspace change with each commit, so they stay out of the cache.
+      - name: Keep only the dependencies in a new cache
+        if: ${{ github.workflow == 'appimage' && steps.cache.outputs.cache-hit != 'true' }}
+        run: |
+          rm -rf target/release/bundle
+          cargo clean --release --workspace

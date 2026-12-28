@@ -1,6 +1,8 @@
 name: rust
 
 # Rust checks on Linux and Windows. This workflow does not tag, release or publish.
+# A pull request that cannot reach Rust skips the steps, not the jobs: the ruleset needs
+# their results. A push to main always runs every step.
 
 on:
   pull_request:
@@ -17,6 +19,13 @@ concurrency:
 
 env:
   RUSTFLAGS: -D warnings
+  # Nobody debugs a build of the CI. Without this data it compiles and links faster,
+  # and the cache is smaller.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # The linker of LLVM, which comes with Rust. The tests on Windows mostly wait for the
+  # linker. The installer still uses the linker of Microsoft.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
 
 jobs:
   rust:
@@ -32,25 +41,58 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its parents, for the step below.
+          fetch-depth: 2
+
+      - name: See whether the change can reach Rust
+        id: scope
+        run: node scripts/local/rust-scope.mjs
 
       # The Tauri shell links WebKitGTK. The Windows runner needs nothing.
       - name: Install the WebKitGTK development packages
-        if: ${{ runner.os == 'Linux' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config
+        if: ${{ runner.os == 'Linux' && steps.scope.outputs.rust != 'false' }}
+        run: scripts/local/apt-install.sh libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config
 
       - name: Install the stable Rust toolchain
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
 
+      # The compiled dependencies. A new compiler, a new Cargo.lock or a new system makes a
+      # new cache.
+      - name: Read the version of the compiler
+        id: compiler
+        if: ${{ steps.scope.outputs.rust != 'false' }}
+        shell: bash
+        run: echo "hash=$( (echo "$ImageOS"; rustc +stable -vV) | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the dependencies
+        id: cache
+        if: ${{ steps.scope.outputs.rust != 'false' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-
+
       - name: Check the format
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: cargo fmt --all --check
 
       - name: Run Clippy
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run the tests
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: cargo test --workspace --locked
+
+      # The crates of the workspace change with each commit, so they stay out of the cache.
+      - name: Keep only the dependencies in a new cache
+        if: ${{ steps.scope.outputs.rust != 'false' && steps.cache.outputs.cache-hit != 'true' }}
+        run: cargo clean --workspace
 
   # The line coverage gates of Q21. cargo-llvm-cov runs the tests once and then
   # reports: the domain crates need 90 percent of lines and 85 percent of branches,
@@ -66,19 +108,46 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its parents, for the step below.
+          fetch-depth: 2
+
+      - name: See whether the change can reach Rust
+        id: scope
+        run: node scripts/local/rust-scope.mjs
 
       - name: Install the WebKitGTK development packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config
+        if: ${{ steps.scope.outputs.rust != 'false' }}
+        run: scripts/local/apt-install.sh libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config
 
       # Branch coverage needs a nightly compiler. The date is fixed, so a new
       # nightly cannot change the result.
       - name: Install the nightly Rust toolchain with the LLVM tools
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: rustup toolchain install nightly-2026-11-30 --profile minimal --component llvm-tools-preview
+
+      # The compiled dependencies. A new compiler, a new Cargo.lock or a new system makes a
+      # new cache.
+      - name: Read the version of the compiler
+        id: compiler
+        if: ${{ steps.scope.outputs.rust != 'false' }}
+        shell: bash
+        run: echo "hash=$( (echo "$ImageOS"; rustc +nightly-2026-11-30 -vV) | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the dependencies
+        id: cache
+        if: ${{ steps.scope.outputs.rust != 'false' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: coverage-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: coverage-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-
 
       # The binary is fixed by version and SHA-256, as the tools of validate.yml are.
       - name: Install cargo-llvm-cov
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         env:
           LLVM_COV_VERSION: 0.9.1
           LLVM_COV_SHA256: b3f68e625481fed9b16444174f3fa5ebcdbde4a1878803a35eabe2dcefcdc41a
@@ -90,18 +159,27 @@ jobs:
           tar -xzf "$ARCHIVE" -C "$HOME/.cargo/bin" cargo-llvm-cov
 
       - name: Run the tests with coverage
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: cargo +nightly-2026-11-30 llvm-cov --workspace --locked --branch --no-report
 
       - name: Gate the domain crates (90 percent of lines)
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 90 --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-storage)|apps/)'
 
       - name: Gate the adapters and the desktop app (75 percent of lines)
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: cargo +nightly-2026-11-30 llvm-cov report --fail-under-lines 75 --ignore-filename-regex 'crates/(gix-imara-diff|diffy-comparison|diffy-review)'
 
       # cargo-llvm-cov has no gate for branches, so the share is read from the
       # JSON summary of the same domain crates and compared with jq.
       - name: Gate the branches of the domain crates (85 percent)
+        if: ${{ steps.scope.outputs.rust != 'false' }}
         run: |
           pct=$(cargo +nightly-2026-11-30 llvm-cov report --branch --json --summary-only --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-storage)|apps/)' | jq '.data[0].totals.branches.percent')
           echo "Branch coverage of the domain crates: $pct percent"
-          jq -n --argjson p "$pct" '$p >= 85' | grep -qx true
+          [ "$(jq -n --argjson p "$pct" '$p >= 85')" = true ]
+
+      # The crates of the workspace change with each commit, so they stay out of the cache.
+      - name: Keep only the dependencies in a new cache
+        if: ${{ steps.scope.outputs.rust != 'false' && steps.cache.outputs.cache-hit != 'true' }}
+        run: cargo +nightly-2026-11-30 llvm-cov clean --workspace
