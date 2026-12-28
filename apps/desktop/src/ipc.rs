@@ -1330,6 +1330,8 @@ mod repo_path_tests {
 
     #[test]
     fn a_pair_with_a_binary_side_has_a_notice() {
+        use crate::ipc::Session;
+        use diffy_comparison::{Snapshot, Source};
         let file = |raw: &[u8]| Snapshot::new(Source::File("f".into()), raw.to_vec());
         let pasted = |raw: &[u8]| Snapshot::new(Source::Text("Pasted".into()), raw.to_vec());
         let none = "This is a binary file, so it has no text to show.";
