@@ -507,6 +507,16 @@ describe("a comparison of two folders", () => {
     expect(sessionButton(0, "Open").attributes["aria-label"]).toBe("Open two");
   });
 
+  it("does not ask for a second press after the page closed", async () => {
+    sessions = [{ id: 7, name: "one" }];
+    await start(["sessions", "sessions-page", "sessions-message", "sessions-empty"]);
+    await vi.waitFor(() => expect(elements.get("sessions")?.children).toHaveLength(1));
+    sessionButton(0, "Delete").click();
+    expect(elements.get("sessions-message")?.textContent).toBe("Press Delete again to delete: one");
+    elements.get("sessions-page")?.dispatchEvent(new Event("close"));
+    expect(elements.get("sessions-message")?.textContent).toBe("Delete cancelled.");
+  });
+
   it("says that there is no saved session", async () => {
     await start(["sessions", "sessions-empty"]);
     await vi.waitFor(() => expect(elements.get("sessions")?.hidden).toBe(true));

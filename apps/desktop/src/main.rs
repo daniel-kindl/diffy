@@ -373,6 +373,7 @@ fn run_app(launch: cli::Launch) {
             ipc::open_text,
             ipc::report_ui_error,
             ipc::current_comparison,
+            ipc::read_again,
             ipc::select_encoding,
             ipc::select_whitespace,
             ipc::select_ignore_cr,

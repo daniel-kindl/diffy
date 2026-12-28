@@ -249,10 +249,40 @@ describe("a window with no open file", () => {
     // It fails once more: the focus stays on the button.
     at("try-again").click();
     await vi.waitFor(() => expect(at("try-again").focus).toHaveBeenCalled());
-    answer = () => Promise.resolve(COMPARISON);
+    // Rust keeps the bytes, so only a new read of the files can change the answer.
+    invoke.mockImplementation(
+      ((before) => (command: string, args?: unknown) => {
+        if (command === "read_again") answer = () => Promise.resolve(COMPARISON);
+        return before?.(command, args) as unknown;
+      })(invoke.getMockImplementation()),
+    );
     at("try-again").click();
     await vi.waitFor(() => expect(shown("failed")).toBe(false));
     expect(at("file-title").textContent).toBe("a.rs");
+  });
+
+  it("shows why the files cannot be read again", async () => {
+    await start({ comparison: () => Promise.reject(new Error("too large")) });
+    await vi.waitFor(() => expect(shown("failed")).toBe(true));
+    invoke.mockImplementation((command: string) =>
+      command === "read_again" ? Promise.reject(new Error("a.txt: gone")) : new Promise(() => {}),
+    );
+    at("try-again").click();
+    await vi.waitFor(() => expect(at("failed-reason").textContent).toContain("a.txt: gone"));
+    expect(shown("failed")).toBe(true);
+  });
+
+  it("drops the comparison of another tab also when the view changed meanwhile", async () => {
+    let answer = (): Promise<unknown> => Promise.resolve(COMPARISON);
+    await start({ comparison: () => answer() });
+    await vi.waitFor(() => expect(shown("sides")).toBe(true));
+    let refuse: (reason: Error) => void = () => undefined;
+    answer = () => new Promise((_, reject) => (refuse = reject));
+    (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
+    at("view-mode").click();
+    refuse(new Error("too large"));
+    await vi.waitFor(() => expect(shown("failed")).toBe(true));
+    expect(shown("sides")).toBe(false);
   });
 
   it("does not leave the comparison of another tab when a new input fails", async () => {
