@@ -78,7 +78,8 @@ describe("showImages", () => {
     expect(part("image-head").children).toEqual([]);
     expect(part("image-head-why").hidden).toBe(false);
     expect(part("image-head-why").textContent).toBe("This image cannot be decoded.");
-    showImages([null, PICTURE]);
+    // The same file again is a new try.
+    showImages([null, OTHER]);
     expect(part("image-head-why").hidden).toBe(true);
     request(1).onload();
     expect(part("image-head").children).toEqual([request(1)]);

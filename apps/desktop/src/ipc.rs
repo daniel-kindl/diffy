@@ -76,6 +76,9 @@ pub struct ImageDto {
 /// four bytes for each pixel, whatever the size of the file is.
 const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+/// The most pixels of all frames of an animation: five minutes of 640 × 480 at ten
+/// frames for each second.
+const MAX_ANIMATION_PIXELS: u64 = 1_000_000_000;
 
 /// What the header of a file says. A pasted text and the target of a link are text.
 fn image_of(side: &Snapshot) -> Option<diffy_comparison::image::Image> {
@@ -94,9 +97,13 @@ fn images_of(sides: [&Snapshot; 2]) -> Option<[Option<ImageDto>; 2]> {
         if raw.is_empty() {
             continue;
         }
-        let diffy_comparison::image::Image { mime, size } = image_of(side)?;
+        let diffy_comparison::image::Image { mime, size, frames } = image_of(side)?;
         let shown = raw.len() <= MAX_IMAGE_BYTES
-            && size.is_some_and(|(w, h)| u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS);
+            && size.is_some_and(|(width, height)| {
+                let pixels = u64::from(width) * u64::from(height);
+                pixels <= MAX_IMAGE_PIXELS
+                    && pixels.saturating_mul(u64::from(frames)) <= MAX_ANIMATION_PIXELS
+            });
         *image = Some(ImageDto {
             size,
             bytes: raw.len(),
@@ -560,13 +567,13 @@ impl Session {
         Ok(comparison)
     }
 
-    /// Whether a side is a file that is not text: an image with a size, or it has a
-    /// NUL after the decoding, in the sense of `equal_in_view`. A file in an old encoding stays a text,
+    /// Whether a side is a file that is not text: it starts as only an image does, or
+    /// it has a NUL after the decoding, in the sense of `equal_in_view`. A file in an old encoding stays a text,
     /// because the person can select its encoding. A pasted text is always a text.
     fn is_binary(&self, base: &str, head: &str) -> bool {
         let binary = |side: &Snapshot, text: &str| {
             !matches!(side.source(), Source::Text(_))
-                && (text.contains('\0') || image_of(side).is_some_and(|i| i.size.is_some()))
+                && (text.contains('\0') || image_of(side).is_some_and(|i| i.is_never_text()))
         };
         binary(&self.left, base) || binary(&self.right, head)
     }
@@ -1448,6 +1455,24 @@ mod repo_path_tests {
         let head = head.unwrap();
         assert_eq!((head.size, head.bytes, head.url), (None, 12, None));
 
+        let c = compared(
+            file(b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0"),
+            file(&png(2, 3, 24)),
+        );
+        let [base, head] = c.images.unwrap();
+        assert_eq!(
+            (base.unwrap().size, head.unwrap().size),
+            (None, Some((2, 3)))
+        );
+
+        // An animation counts with all its frames: 16 of 8000 x 8000 pixels.
+        let mut animated = png(8000, 8000, 33);
+        for frames in 1..=16 {
+            animated.extend(b"\0\0\0\0fcTL-sum");
+            let [_, head] = compared(file(b""), file(&animated)).images.unwrap();
+            assert_eq!(head.unwrap().url.is_some(), frames <= 15, "{frames}");
+        }
+
         // An image is one without a NUL too, and only in a file.
         let jpeg = b"\xff\xd8\xff\xc0\x01\x0b\x08\x01\x14\x01\x1e\x03";
         let c = compared(file(jpeg), file(b""));
@@ -1461,7 +1486,10 @@ mod repo_path_tests {
         assert!(c.notice.unwrap().starts_with("This is a binary file"));
 
         // A text that starts like an image stays text.
-        let c = compared(file(b"GIF89a is a format\n"), file(b"BMP is one too\n"));
+        let c = compared(
+            file(b"GIF89a format, version one\n"),
+            file(b"BMP is one too\n"),
+        );
         assert_eq!(c.notice, None);
 
         // An image against another file is a binary file.

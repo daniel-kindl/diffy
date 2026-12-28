@@ -2,33 +2,47 @@
 //! the web view does that. The size is known first, so a small file that claims a
 //! huge picture never reaches the web view.
 
-/// The format of an image and its size.
+/// The format of an image, its size and its frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Image {
     pub mime: &'static str,
     /// The stored width and height. A JPEG can ask for a turn, which changes only
     /// the view. `None` for a header that is damaged, cut off or that has no size.
     pub size: Option<(u32, u32)>,
+    /// The number of frames of an animation, or 1. A web view decodes each one.
+    pub frames: u32,
+}
+
+impl Image {
+    /// Whether the first bytes alone prove that the file is no text. Those of the
+    /// other formats are letters, so a text can start with them.
+    pub fn is_never_text(&self) -> bool {
+        matches!(self.mime, "image/png" | "image/jpeg")
+    }
 }
 
 /// Read the header of a PNG, JPEG, GIF, WebP or BMP file. The name of a file does
 /// not count. `None` for another file.
 pub fn read(raw: &[u8]) -> Option<Image> {
-    let (mime, size) = if raw.starts_with(b"\x89PNG\r\n\x1a\n") {
-        ("image/png", png_size(raw))
+    let (mime, size, frames) = if raw.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ("image/png", png_size(raw), png_frames(raw))
     } else if raw.starts_with(b"GIF87a") || raw.starts_with(b"GIF89a") {
-        ("image/gif", gif_size(raw))
+        ("image/gif", gif_size(raw), gif_frames(raw))
     } else if raw.starts_with(b"\xff\xd8\xff") {
-        ("image/jpeg", jpeg_size(raw))
+        ("image/jpeg", jpeg_size(raw), 1)
     } else if raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP") {
-        ("image/webp", webp_size(raw))
-    } else if raw.starts_with(b"BM") && bmp_header(raw).is_some() {
-        ("image/bmp", bmp_size(raw))
+        ("image/webp", webp_size(raw), webp_frames(raw))
+    } else if is_bmp(raw) {
+        ("image/bmp", bmp_size(raw), 1)
     } else {
         return None;
     };
     let size = size.filter(|&(width, height)| width > 0 && height > 0);
-    Some(Image { mime, size })
+    Some(Image {
+        mime,
+        size,
+        frames: frames.max(1),
+    })
 }
 
 // Each caller passes at least the bytes that are read.
@@ -55,30 +69,65 @@ fn png_size(raw: &[u8]) -> Option<(u32, u32)> {
     Some((be32(size), be32(&size[4..])))
 }
 
+/// The chunks of a PNG that start a frame of an animation. A chunk has its length,
+/// its kind, its data and a checksum.
+fn png_frames(raw: &[u8]) -> u32 {
+    let (mut at, mut frames) = (8, 0);
+    while let Some(head) = raw.get(at..at + 8) {
+        frames += u32::from(&head[4..] == b"fcTL");
+        at = at.saturating_add(12).saturating_add(be32(head) as usize);
+        if at >= raw.len() {
+            break;
+        }
+    }
+    frames
+}
+
+/// The bytes of a color table: 3 for each of 2, 4, 8 and up to 256 colors.
+fn gif_table(flags: u8) -> usize {
+    if flags & 0x80 == 0 {
+        0
+    } else {
+        3 << ((flags & 7) + 1)
+    }
+}
+
+/// The place after blocks that each have their length. A block of no bytes ends them.
+fn gif_blocks(raw: &[u8], mut at: usize) -> Option<usize> {
+    loop {
+        let length = usize::from(*raw.get(at)?);
+        at += 1 + length;
+        if length == 0 {
+            return Some(at);
+        }
+    }
+}
+
+/// The place of the next frame, after the extensions before it.
+fn gif_frame(raw: &[u8], mut at: usize) -> Option<usize> {
+    while raw.get(at) == Some(&0x21) {
+        at = gif_blocks(raw, at + 2)?;
+    }
+    (raw.get(at) == Some(&0x2c)).then_some(at)
+}
+
+fn gif_frames(raw: &[u8]) -> u32 {
+    let mut frames = 0;
+    let mut next = raw.get(10).map(|flags| 13 + gif_table(*flags));
+    while let Some(at) = next.and_then(|at| gif_frame(raw, at)) {
+        frames += 1;
+        // The frame, its color table, the size of a code and the picture.
+        next = (raw.get(at + 9)).and_then(|flags| gif_blocks(raw, at + 11 + gif_table(*flags)));
+    }
+    frames
+}
+
 /// The size that a web view gives a GIF: the first frame makes the screen larger
 /// when it does not fit, so the size of the screen alone can be far too small.
 fn gif_size(raw: &[u8]) -> Option<(u32, u32)> {
     let screen = raw.get(6..13)?;
-    // A color table has 3 bytes for each of 2, 4, 8 and up to 256 colors.
-    let colors = if screen[4] & 0x80 == 0 {
-        0
-    } else {
-        3 << ((screen[4] & 7) + 1)
-    };
-    let mut at = 13 + colors;
-    // The extensions before the frame: a label, then blocks with their length. A
-    // block of no bytes ends them.
-    while raw.get(at) == Some(&0x21) {
-        at += 2;
-        loop {
-            let length = usize::from(*raw.get(at)?);
-            at += 1 + length;
-            if length == 0 {
-                break;
-            }
-        }
-    }
-    let frame = raw.get(at..at + 9).filter(|frame| frame[0] == 0x2c)?;
+    let at = gif_frame(raw, 13 + gif_table(screen[4]))?;
+    let frame = raw.get(at..at + 9)?;
     Some((
         le16(screen).max(le16(&frame[1..]) + le16(&frame[5..])),
         le16(&screen[2..]).max(le16(&frame[3..]) + le16(&frame[7..])),
@@ -119,6 +168,23 @@ fn jpeg_size(raw: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+/// The chunks of a WebP that hold a frame of an animation. A chunk has its kind,
+/// its length and its data, filled up to an even length.
+fn webp_frames(raw: &[u8]) -> u32 {
+    let (mut at, mut frames) = (12, 0);
+    while let Some(head) = raw.get(at..at + 8) {
+        frames += u32::from(&head[..4] == b"ANMF");
+        let length = (le16(&head[4..]) | le16(&head[6..]) << 16) as usize;
+        at = at
+            .saturating_add(8)
+            .saturating_add(length.next_multiple_of(2));
+        if at >= raw.len() {
+            break;
+        }
+    }
+    frames
+}
+
 fn webp_size(raw: &[u8]) -> Option<(u32, u32)> {
     let body = raw.get(20..30)?;
     match raw.get(12..16)? {
@@ -134,11 +200,16 @@ fn webp_size(raw: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-/// The length of the second header. "BM" alone can start a text, so a file with
-/// another length is no image.
+/// The length of the second header, when it is a known one.
 fn bmp_header(raw: &[u8]) -> Option<u32> {
     let length = raw.get(14..18)?;
     Some(le16(length) | le16(&length[2..]) << 16).filter(|n| *n == 12 || (40..=124).contains(n))
+}
+
+/// "BM" alone can start a text. The file has four empty bytes after its length, or
+/// a second header of a known length.
+fn is_bmp(raw: &[u8]) -> bool {
+    raw.starts_with(b"BM") && (raw.get(6..10) == Some(&[0; 4]) || bmp_header(raw).is_some())
 }
 
 fn bmp_size(raw: &[u8]) -> Option<(u32, u32)> {
@@ -231,6 +302,7 @@ mod tests {
             let image = Image {
                 mime,
                 size: Some(size),
+                frames: 1,
             };
             assert_eq!(read(&raw), Some(image));
             // No cut of the header stops the program or gives another size.
@@ -239,6 +311,48 @@ mod tests {
                 assert!(cut.is_none_or(|s| s == size), "{mime} {end}");
             }
         }
+    }
+
+    #[test]
+    fn each_frame_of_an_animation_counts() {
+        let screen = b"\x01\0\x01\0\0\0\0";
+        // A table of 2 colors, the size of a code, a block of 1 byte and the end.
+        let frame = b"\x2c\0\0\0\0\x01\0\x01\0\x80abcdef\x02\x01x\0";
+        let pause = b"\x21\xf9\x01a\0";
+        let gif = [
+            b"GIF89a",
+            &screen[..],
+            pause,
+            frame,
+            pause,
+            frame,
+            frame,
+            b";",
+        ]
+        .concat();
+        assert_eq!(read(&gif).unwrap().frames, 3);
+        let chunk = |kind: &[u8; 4], data: &[u8]| {
+            let length = u32::try_from(data.len()).unwrap();
+            [&length.to_be_bytes()[..], kind, data, b"-sum"].concat()
+        };
+        let mut animated = png(2, 2);
+        animated.extend(b"\x08\x02\0\0\0-sum");
+        for kind in [b"acTL", b"fcTL", b"IDAT", b"fcTL", b"fdAT", b"IEND"] {
+            animated.extend(chunk(kind, b"fcTLfcTL"));
+        }
+        assert_eq!(read(&animated).unwrap().frames, 2);
+        // A chunk of 3 bytes is filled up to 4.
+        let mut animated = webp(b"VP8X", [0; 10]);
+        animated[16] = 10;
+        for _ in 0..4 {
+            animated.extend(b"ANMF\x03\0\0\0abc\0");
+        }
+        assert_eq!(read(&animated).unwrap().frames, 4);
+        // A length past the end of the file ends the count.
+        animated.extend(b"ANMF\xff\xff\xff\xffANMF");
+        assert_eq!(read(&animated).unwrap().frames, 5);
+        let long = [&png(2, 2)[..], b"\x08\x02\0\0\0-sum\xff\xff\xff\xfffcTL"].concat();
+        assert_eq!(read(&long).unwrap().frames, 1);
     }
 
     #[test]
@@ -260,6 +374,8 @@ mod tests {
             &b"\x89PNG\r\n\x1a\n\0"[..],
             b"GIF89a is the start of this text",
             b"RIFF\0\0\0\0WEBP",
+            // A BMP that ends after its first header.
+            b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0",
             // A JPEG whose picture starts with no frame, and a segment of no length.
             b"\xff\xd8\xff\xda\0\x02",
             b"\xff\xd8\xff\xe0\0\0\xff\xe0\0\0",

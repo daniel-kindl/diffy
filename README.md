@@ -185,7 +185,7 @@ Diffy runs no filter and no `git-lfs` program. A file that Git stores with LFS c
 
 A file with a NUL character is binary: Diffy shows a notice in place of its bytes and says, when both files have content, whether they are equal.
 
-A PNG, JPEG, GIF, WebP or BMP file shows its two versions side by side, each with its size. Diffy knows the format from the content, not from the name. An image of more than 16 MiB or 64 million pixels shows only its size, and a damaged one shows the reason. An SVG file is text.
+A PNG, JPEG, GIF, WebP or BMP file shows its two versions side by side, each with its size. Diffy knows the format from the content, not from the name. An image of more than 16 MiB or 64 million pixels, or an animation of more than 1,000 million pixels in all its frames, shows only its size, and a damaged one shows the reason. An SVG file is text.
 
 For a side, you can select a legacy encoding in **Options**. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. **Swap sides** swaps the sides, and each source stays with its input.
 

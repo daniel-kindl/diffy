@@ -57,7 +57,10 @@ function showImage(side: Side, image: Picture | null): void {
     if (current[side] === picture) place.replaceChildren(picture);
   };
   picture.onerror = () => {
-    if (current[side] === picture) say("This image cannot be decoded.");
+    if (current[side] !== picture) return;
+    // The next answer with the same file tries again.
+    current[side] = null;
+    say("This image cannot be decoded.");
   };
   picture.src = image.url;
 }
