@@ -64,11 +64,11 @@ pub struct Comparison {
 /// One version of an image.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct ImageDto {
-    /// The width and the height. `None` for a damaged header.
+    /// The width and the height. `None` for a version that no image can be read from.
     pub size: Option<(u32, u32)>,
     pub bytes: usize,
     /// The file as a `data:` URL, so the page reads no file. `None` for an image
-    /// that is too large to show and for one with a damaged header.
+    /// that is too large to show and for a version with no size.
     pub url: Option<String>,
 }
 
@@ -88,33 +88,37 @@ fn image_of(side: &Snapshot) -> Option<diffy_comparison::image::Image> {
     diffy_comparison::image::read(side.raw())
 }
 
-/// The images of the two sides, when each side that has bytes is an image file.
+/// The images of the two sides, when one of them is an image file. The other side
+/// can be damaged, so it does not hide the image: it has no size then.
 fn images_of(sides: [&Snapshot; 2]) -> Option<[Option<ImageDto>; 2]> {
     use base64::Engine;
-    let mut images = [None, None];
-    for (side, image) in sides.into_iter().zip(&mut images) {
+    if sides.iter().all(|side| image_of(side).is_none()) {
+        return None;
+    }
+    Some(sides.map(|side| {
         let raw = side.raw();
-        if raw.is_empty() {
-            continue;
+        if raw.is_empty() || matches!(side.source(), Source::Text(_)) {
+            return None;
         }
-        let diffy_comparison::image::Image { mime, size, frames } = image_of(side)?;
-        let shown = raw.len() <= MAX_IMAGE_BYTES
-            && size.is_some_and(|(width, height)| {
-                let pixels = u64::from(width) * u64::from(height);
-                pixels <= MAX_IMAGE_PIXELS
-                    && pixels.saturating_mul(u64::from(frames)) <= MAX_ANIMATION_PIXELS
-            });
-        *image = Some(ImageDto {
-            size,
+        let image = image_of(side);
+        let shown = image.filter(|image| {
+            raw.len() <= MAX_IMAGE_BYTES
+                && image.size.is_some_and(|(width, height)| {
+                    let pixels = u64::from(width) * u64::from(height);
+                    pixels <= MAX_IMAGE_PIXELS
+                        && pixels.saturating_mul(u64::from(image.frames)) <= MAX_ANIMATION_PIXELS
+                })
+        });
+        Some(ImageDto {
+            size: image.and_then(|image| image.size),
             bytes: raw.len(),
-            url: shown.then(|| {
-                let mut url = format!("data:{mime};base64,");
+            url: shown.map(|image| {
+                let mut url = format!("data:{};base64,", image.mime);
                 base64::engine::general_purpose::STANDARD.encode_string(raw, &mut url);
                 url
             }),
-        });
-    }
-    Some(images)
+        })
+    }))
 }
 
 /// How the view reads the lines to find its hunks: the whitespace mode and
@@ -1482,8 +1486,8 @@ mod repo_path_tests {
         );
         let link = Snapshot::new(Source::Text("Symbolic link: a".into()), b"GIF89a".to_vec());
         let c = compared(file(jpeg), link);
-        assert!(c.images.is_none());
-        assert!(c.notice.unwrap().starts_with("This is a binary file"));
+        assert!(matches!(c.images, Some([Some(_), None])));
+        assert_eq!(c.notice.as_deref(), Some("This is an image."));
 
         // A text that starts like an image stays text.
         let c = compared(
@@ -1492,10 +1496,22 @@ mod repo_path_tests {
         );
         assert_eq!(c.notice, None);
 
-        // An image against another file is a binary file.
-        let c = compared(file(&png(2, 3, 24)), file(b"text"));
-        assert!(c.images.is_none());
-        assert!(c.notice.unwrap().starts_with("This is a binary file"));
+        // Nor does any other content hide the good version.
+        for other in [&b"BM\x46\0\0\0\0\0"[..], b"\x89PN", b"text"] {
+            for swapped in [false, true] {
+                let mut session = Session::new(file(&png(2, 3, 24)), file(other));
+                if swapped {
+                    session.swap();
+                }
+                let mut images = session.comparison().unwrap().images.unwrap();
+                if swapped {
+                    images.reverse();
+                }
+                let [image, rest] = images.map(Option::unwrap);
+                assert!(image.url.is_some());
+                assert_eq!((rest.size, rest.bytes, rest.url), (None, other.len(), None));
+            }
+        }
     }
 
     #[test]

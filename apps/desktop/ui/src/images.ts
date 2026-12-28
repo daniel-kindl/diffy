@@ -1,6 +1,6 @@
 /** One version of an image, as Rust read it. */
 export interface Picture {
-  /** The width and the height. Null for a damaged header. */
+  /** The width and the height. Null when no image can be read. */
   size: [number, number] | null;
   bytes: number;
   /** The file as a `data:` URL. Null for an image that Diffy does not show. */
@@ -45,7 +45,7 @@ function showImage(side: Side, image: Picture | null): void {
   if (image.url === null) {
     say(
       image.size === null
-        ? "The header of this image is damaged."
+        ? "No image can be read from this version."
         : "This image is too large to show.",
     );
     return;

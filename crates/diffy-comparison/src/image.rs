@@ -177,7 +177,8 @@ fn webp_frames(raw: &[u8]) -> u32 {
         let length = (le16(&head[4..]) | le16(&head[6..]) << 16) as usize;
         at = at
             .saturating_add(8)
-            .saturating_add(length.next_multiple_of(2));
+            .saturating_add(length)
+            .saturating_add(length % 2);
         if at >= raw.len() {
             break;
         }

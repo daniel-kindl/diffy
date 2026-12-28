@@ -71,7 +71,7 @@ describe("showImages", () => {
       { ...PICTURE, size: null, url: null },
     ]);
     expect(part("image-base-why").textContent).toBe("This image is too large to show.");
-    expect(part("image-head-why").textContent).toBe("The header of this image is damaged.");
+    expect(part("image-head-why").textContent).toBe("No image can be read from this version.");
     expect(made).toEqual([]);
     showImages([null, OTHER]);
     request(0).onerror();
