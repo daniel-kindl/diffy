@@ -131,7 +131,7 @@ pub fn place_target(paths: &Paths, place: Place) -> (PathBuf, bool) {
 
 /// Show a place of the data folder in the file manager of the system.
 #[tauri::command]
-pub fn open_place(
+pub async fn open_place(
     app: AppHandle,
     data: tauri::State<'_, Data>,
     place: Place,
@@ -139,16 +139,28 @@ pub fn open_place(
     let folder = data.0.as_ref().map_err(Clone::clone)?;
     let paths = Paths::in_folder(folder.mode, &folder.path);
     let (target, select) = place_target(&paths, place);
-    let opened = if select {
-        app.opener().reveal_item_in_dir(&target)
-    } else {
-        app.opener()
-            .open_path(target.to_string_lossy(), None::<&str>)
-    };
-    opened.map_err(|e| {
+    let opened = in_the_background(move || {
+        if select {
+            app.opener()
+                .reveal_item_in_dir(&target)
+                .map_err(|e| e.to_string())
+        } else {
+            crate::outside::open(&app, &target.to_string_lossy())
+        }
+    });
+    opened.await.map_err(|e| {
         tracing::warn!(?place, "the file manager did not open: {e}");
         format!("The file manager did not open: {e}")
     })
+}
+
+/// Run `open` where it can wait for another program without stopping the window.
+async fn in_the_background(
+    open: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(open)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// A page that the About page links to.
@@ -175,13 +187,12 @@ pub fn link_url(link: Link) -> String {
 
 /// Open a link in the browser of the system, not in the app window.
 #[tauri::command]
-pub fn open_link(app: AppHandle, link: Link) -> Result<(), String> {
-    app.opener()
-        .open_url(link_url(link), None::<&str>)
-        .map_err(|e| {
-            tracing::warn!(?link, "the browser did not open: {e}");
-            format!("The browser did not open: {e}")
-        })
+pub async fn open_link(app: AppHandle, link: Link) -> Result<(), String> {
+    let opened = in_the_background(move || crate::outside::open(&app, &link_url(link)));
+    opened.await.map_err(|e| {
+        tracing::warn!(?link, "the browser did not open: {e}");
+        format!("The browser did not open: {e}")
+    })
 }
 
 // The app uses `civil_date` for the time of a report; the tests use the rest.
