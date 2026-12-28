@@ -20,7 +20,7 @@ cargo run -p diffy-desktop --features tauri/custom-protocol -- <left> <right>
 Run this from `apps/desktop`. The result is in `target/release/bundle/appimage`. The first build downloads the bundler tools.
 
 ```sh
-ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]}}'
+ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]},"build":{"beforeBuildCommand":""}}'
 ```
 
 ### Windows installer
@@ -28,7 +28,7 @@ ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active
 You need, on Windows, a stable Rust toolchain with the MSVC build tools, Node.js 26, and WebView2 (Windows 11 has it). Build the page as above, then run this in Git Bash from `apps/desktop`. The command needs a POSIX shell: PowerShell and `cmd.exe` do not keep the quotes of the JSON. The result is in `target/release/bundle/nsis`. The CI workflow `nsis.yml` builds it, also in bash, on each push to `main` that changes a path in its filter, and keeps it as an artifact for 7 days. It is not signed.
 
 ```sh
-ui/node_modules/.bin/tauri build --bundles nsis --config '{"bundle":{"active":true,"targets":["nsis"]}}'
+ui/node_modules/.bin/tauri build --bundles nsis --config '{"bundle":{"active":true,"targets":["nsis"]},"build":{"beforeBuildCommand":""}}'
 ```
 
 Without the `tauri/custom-protocol` feature, a debug build loads the development server instead of the built page.

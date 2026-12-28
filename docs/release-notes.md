@@ -1,6 +1,6 @@
 # Release notes
 
-These are the notes for v1.1.0 and the releases before it. Each release has a Linux AppImage and a Windows installer (map decision Q11).
+These are the notes for v1.1.0 and the releases before it. Each release has a Linux AppImage and a Windows installer.
 
 ## New in v1.1.0
 
@@ -52,7 +52,8 @@ These are known and accepted.
 - **A console window on Windows 11 before 24H2 (#624).** A console window opens next to the app window. After an update it can cover the app.
 - In a contrast theme, a changed line has no background. The gutter marks and the underline of the changed words show the change.
 - In a window that is only about 240 px high, the panel of **Options** can go past the edge of the window. You can still scroll to each item.
-- Nobody has listened to the app with a screen reader. The names, the roles and the focus were checked through the accessibility interfaces of Windows and Linux.
+- In a white contrast theme on Windows, the strip of the minimap stays white.
+- Nobody has listened to the app with a screen reader. The names, the roles and the focus were checked through the accessibility interfaces of Windows and Linux. In the Linux AppImage of v1.0.0, the closed **Options**, **Sessions** and **Profile** buttons have a name but no role.
 
 ### Single features
 
@@ -62,3 +63,18 @@ These are known and accepted.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.
 - The search for renamed files uses its own similarity measure. It agrees with Git on the tests, and it can differ on files with few or very long lines. It looks for renames only between two revisions, not in the worktree. Copies are not detected.
 - The canonical diff matches `git diff --histogram`. On a large file with many scattered changes this algorithm is slow. See [the benchmarks](benchmarks.md).
+
+## Not checked
+
+Nobody made these checks for v1.0.0. They are best effort and do not block a release. The [release gate](release-gate-v1.0.md) has what was checked.
+
+- The speech of Orca, Narrator and NVDA.
+- Typing with fcitx5 on Fedora.
+- The focus of the window after a second start in a real KDE Wayland session.
+- A clean Windows 11 machine, with WebView2 from the installer.
+- A failed update install on Windows. Tests cover the retry at the next start.
+- The file dialog of **Open files**.
+- **Show** and the links of the About page in a real file manager and browser.
+- Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK.
+- Windows 11 before 24H2.
+- The other performance targets on Windows, apart from the start.
