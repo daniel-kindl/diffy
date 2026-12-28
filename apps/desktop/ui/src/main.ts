@@ -2007,7 +2007,8 @@ markButton?.addEventListener("click", () => {
 findingForm?.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!selectedPath || !composing || !writes() || comparisonChangePending) return;
-  const { start, end } = composing.lines;
+  const sent = composing;
+  const { start, end } = sent.lines;
   const value = (id: string): string =>
     (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement).value;
   invoke("add_review_finding", {
@@ -2021,7 +2022,8 @@ findingForm?.addEventListener("submit", (event) => {
     },
   })
     .then(() => {
-      closeFinding();
+      // Another file or another finding can be open by now: its text stays.
+      if (composing === sent) closeFinding();
       say("Finding added.");
       refreshFindings();
     })

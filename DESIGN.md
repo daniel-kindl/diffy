@@ -34,7 +34,8 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
 - The file list shows for a repository and for two folders. The tabs show only with more than one comparison. The status line shows only when it has something to say.
 - A repository has a flat list: the status mark, the name, then the folder in a muted color. Two folders have a tree.
-- Options and Review are panels beside the comparison.
+- A review has a bar below the comparison with its actions. A finding is a card below its line, on the After side. The other side stays level.
+- Options and the list of all findings are panels beside the comparison.
 - Settings, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
 - The start screen has a half for each side. A side that is chosen shows its name.
 

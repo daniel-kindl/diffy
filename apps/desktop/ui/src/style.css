@@ -546,6 +546,9 @@ dialog [role="status"]:empty {
   align-items: center;
   padding: var(--space-2);
 }
+.review-bar button {
+  white-space: nowrap;
+}
 .review-bar p {
   flex: 1 1 8rem;
   min-width: 0;
@@ -553,6 +556,11 @@ dialog [role="status"]:empty {
   padding-inline: var(--space-2);
   color: var(--c-muted);
   overflow-wrap: anywhere;
+}
+/* With no message only the push to the right is left. */
+.review-bar p:empty {
+  flex-basis: 0;
+  padding: 0;
 }
 #manual-copy {
   padding: var(--space-2) var(--space-4);
@@ -593,11 +601,11 @@ form.finding-card {
 }
 .finding-head {
   display: flex;
-  flex-wrap: wrap;
   gap: 0 var(--space-2);
   align-items: center;
 }
 .finding-head span {
+  min-width: 0;
   color: var(--c-muted);
 }
 .finding-head button {
