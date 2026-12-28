@@ -26,6 +26,13 @@ test("one path of Rust is enough", () => {
     assert.equal(reachesRust(["README.md", path]), true, path);
 });
 
+test("each script that the Rust jobs run reaches Rust", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/rust.yml", import.meta.url), "utf8");
+  const scripts = new Set(workflow.match(/scripts\/local\/[\w.-]+/g));
+  assert.ok(scripts.size >= 2);
+  for (const path of scripts) assert.equal(reachesRust([path]), true, path);
+});
+
 test("a change that is not known runs the checks", () => {
   assert.equal(reachesRust([]), true);
 });

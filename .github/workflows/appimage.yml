@@ -7,13 +7,14 @@ name: appimage
 # bundle turned off, so the build turns on the AppImage target for this run only.
 
 on:
-  # A pull request builds it only when it changes this workflow. The app and the
-  # crates are built on a push to main and by hand, so the moving plugin release
-  # cannot fail the pull requests of other changes.
+  # A pull request builds it only when it changes this workflow or its package script.
+  # The app and the crates are built on a push to main and by hand, so the moving
+  # plugin release cannot fail the pull requests of other changes.
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
       - ".github/workflows/appimage.yml"
+      - "scripts/local/apt-install.sh"
   push:
     branches: [main]
     paths:
@@ -22,6 +23,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/appimage.yml"
+      - "scripts/local/apt-install.sh"
   workflow_dispatch:
   workflow_call:
 
@@ -52,19 +54,20 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
+          # A release downloads each package again.
+          cache: ${{ github.workflow != 'release' && 'npm' || '' }}
           cache-dependency-path: apps/desktop/ui/package-lock.json
 
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal
 
-      # A release (release.yml calls this workflow) compiles everything itself.
-      # The compiled dependencies. A new compiler or a new Cargo.lock makes a new cache.
+      # The compiled dependencies. A new compiler, a new Cargo.lock or a new system makes a
+      # new cache. A release (release.yml calls this workflow) has none: it compiles all.
       - name: Read the version of the compiler
         id: compiler
         if: ${{ github.workflow == 'appimage' }}
         shell: bash
-        run: echo "hash=$(rustc +stable -vV | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+        run: echo "hash=$( (echo "$ImageOS"; rustc +stable -vV) | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the dependencies
         id: cache

@@ -12,9 +12,16 @@ import { fileURLToPath } from "node:url";
 /** The build of the app embeds ui/dist, which is not in Git, and no test reads it. */
 const OUTSIDE = [/^apps\/desktop\/ui\//, /^docs\//, /\.md$/, /^scripts\//];
 
+/** The scripts that the Rust jobs run. */
+const INSIDE = ["scripts/local/apt-install.sh", "scripts/local/rust-scope.mjs"];
+
 /** An empty list means that the change is not known. */
 export function reachesRust(paths) {
-  return paths.length === 0 || paths.some((path) => !OUTSIDE.some((rule) => rule.test(path)));
+  return paths.length === 0 || paths.some(inRust);
+}
+
+function inRust(path) {
+  return INSIDE.includes(path) || !OUTSIDE.some((rule) => rule.test(path));
 }
 
 function changedPaths() {

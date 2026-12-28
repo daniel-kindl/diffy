@@ -57,12 +57,13 @@ jobs:
         if: ${{ steps.scope.outputs.rust != 'false' }}
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
 
-      # The compiled dependencies. A new compiler or a new Cargo.lock makes a new cache.
+      # The compiled dependencies. A new compiler, a new Cargo.lock or a new system makes a
+      # new cache.
       - name: Read the version of the compiler
         id: compiler
         if: ${{ steps.scope.outputs.rust != 'false' }}
         shell: bash
-        run: echo "hash=$(rustc +stable -vV | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+        run: echo "hash=$( (echo "$ImageOS"; rustc +stable -vV) | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the dependencies
         id: cache
@@ -124,12 +125,13 @@ jobs:
         if: ${{ steps.scope.outputs.rust != 'false' }}
         run: rustup toolchain install nightly-2026-11-30 --profile minimal --component llvm-tools-preview
 
-      # The compiled dependencies. A new compiler or a new Cargo.lock makes a new cache.
+      # The compiled dependencies. A new compiler, a new Cargo.lock or a new system makes a
+      # new cache.
       - name: Read the version of the compiler
         id: compiler
         if: ${{ steps.scope.outputs.rust != 'false' }}
         shell: bash
-        run: echo "hash=$(rustc +nightly-2026-11-30 -vV | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+        run: echo "hash=$( (echo "$ImageOS"; rustc +nightly-2026-11-30 -vV) | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the dependencies
         id: cache
