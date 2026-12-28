@@ -329,6 +329,14 @@ describe("the window around a comparison", () => {
     expect(at("side-before").textContent).toBe("Last commit");
     expect(at("side-before").dataset["warning"]).toBe("false");
   });
+
+  it("does not call the bytes of a binary file invalid", async () => {
+    const sides = COMPARISON.sides.map((s) => ({ ...s, encoding: "Latin-1", first_error: 5 }));
+    await start({ comparison: { ...COMPARISON, sides, notice: "This is a binary file." } });
+    expect(at("side-after").textContent).toBe("Working copy");
+    expect(at("side-after").dataset["warning"]).toBe("false");
+  });
+
   it("names the file and the source of each side", async () => {
     await start({ comparison: COMPARISON });
     expect(at("file-title").textContent).toBe("a.rs");

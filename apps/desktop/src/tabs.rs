@@ -84,7 +84,11 @@ fn title_of(
     match session {
         Some(s) => {
             let (l, r) = s.labels();
-            format!("{} \u{2194} {}", name(&l), name(&r))
+            match (l.as_str(), r.as_str()) {
+                // A new or a deleted file has a name on one side only.
+                ("/dev/null", file) | (file, "/dev/null") => name(file),
+                _ => format!("{} \u{2194} {}", name(&l), name(&r)),
+            }
         }
         None => "New tab".to_owned(),
     }
@@ -645,6 +649,15 @@ mod tests {
         assert_eq!(f.titles(), [("New tab".to_owned(), true)]);
         f.set(Some(files("/x/old.rs", "/y/new.rs")), None);
         assert_eq!(f.titles(), [("old.rs \u{2194} new.rs".to_owned(), true)]);
+    }
+
+    #[test]
+    fn a_new_or_a_deleted_file_names_the_tab_alone() {
+        let f = fixture();
+        f.set(Some(files("/dev/null", "/y/new.rs")), None);
+        assert_eq!(f.titles(), [("new.rs".to_owned(), true)]);
+        f.set(Some(files("/x/old.rs", "/dev/null")), None);
+        assert_eq!(f.titles(), [("old.rs".to_owned(), true)]);
     }
 
     #[test]

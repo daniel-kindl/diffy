@@ -334,12 +334,14 @@ dialog button[aria-disabled="true"] {
 
 /* Text for assistive technology only: not seen, still read. An empty status takes
    no space but stays in the accessibility tree: a screen reader announces a live
-   region only when it knows the region before its text changes. */
+   region only when it knows the region before its text changes. It stays at the top:
+   below the last row it would make the page higher than the window. */
 .sr-only,
 [data-quiet="true"],
 .statusbar > p:empty,
 dialog [role="status"]:empty {
   position: absolute;
+  inset: 0 auto auto 0;
   width: 1px;
   height: 1px;
   margin: -1px;

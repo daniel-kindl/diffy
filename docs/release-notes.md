@@ -66,15 +66,14 @@ These are known and accepted.
 
 ## Not checked
 
-Nobody made these checks for v1.0.0. They are best effort and do not block a release. The [release gate](release-gate-v1.0.md) has what was checked.
+Nobody made these checks for v1.1.0. They are best effort and do not block a release. The [release gate of v1.0.0](release-gate-v1.0.md) has what was checked for that version.
 
 - The speech of Orca, Narrator and NVDA.
 - Typing with fcitx5 on Fedora.
 - The focus of the window after a second start in a real KDE Wayland session.
 - A clean Windows 11 machine, with WebView2 from the installer.
 - A failed update install on Windows. Tests cover the retry at the next start.
-- The file dialog of **Open files**.
-- **Show** and the links of the About page in a real file manager and browser.
+- The HTML export of a review in the real window. Tests cover it.
 - Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK.
 - Windows 11 before 24H2.
 - The other performance targets on Windows, apart from the start.
