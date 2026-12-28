@@ -62,6 +62,7 @@ It also saves sessions, exports a review as Markdown or HTML, works as a [`git d
 
 ## Docs
 
+- [Website](https://daniel-kindl.github.io/diffy/)
 - [User guide](docs/guide.md)
 - [Release notes](docs/release-notes.md) and [known limitations](docs/release-notes.md#known-limitations)
 - [Changelog](CHANGELOG.md)

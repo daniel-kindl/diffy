@@ -10,7 +10,7 @@ import { reachesRust } from "./rust-scope.mjs";
 const SCRIPT = fileURLToPath(new URL("rust-scope.mjs", import.meta.url));
 
 test("a change of the page, the docs or the scripts does not reach Rust", () => {
-  assert.equal(reachesRust(["apps/desktop/ui/src/main.ts", "docs/a.html", "README.md"]), false);
+  assert.equal(reachesRust(["apps/desktop/ui/src/main.ts", "docs/a.html", "website/src/pages/index.astro", "README.md"]), false);
   assert.equal(reachesRust(["scripts/local/release.mjs"]), false);
 });
 

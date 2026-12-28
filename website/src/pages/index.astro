@@ -1,0 +1,156 @@
+---
+import font from '../assets/fonts/schibsted-grotesk.woff2?url';
+import after from '../assets/screens/after.webp';
+import before from '../assets/screens/before.webp';
+import fixed from '../assets/screens/fixed.webp';
+import logoAfter from '../assets/screens/logo-after.webp';
+import logoBefore from '../assets/screens/logo-before.webp';
+import wrong from '../assets/screens/wrong.webp';
+import Downloads from '../components/Downloads.astro';
+import Logo from '../components/Logo.astro';
+import Pair from '../components/Pair.astro';
+import '../styles/global.css';
+
+const repository = 'https://github.com/daniel-kindl/diffy';
+const download = `${repository}/releases/latest`;
+
+const title = 'Diffy, see what your agent changed';
+const description =
+  'Your agent is “done.” Catch what it got wrong. Diffy shows each change as a simple before and after, on your computer. Free and open source, for Linux and Windows.';
+const base = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
+const pageUrl = new URL(base, Astro.site).href;
+const imageUrl = new URL(`${base}social.png`, Astro.site).href;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0e0e11" />
+    <link rel="canonical" href={pageUrl} />
+    <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+    <link rel="preload" href={font} as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={pageUrl} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={imageUrl} />
+    <meta property="og:image:alt" content="Your agent is “done.” Catch what it got wrong." />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <header>
+      <p class="name text">
+        <Logo />
+        Diffy
+      </p>
+      <nav class="text">
+        <a href={repository}>GitHub</a>
+        <a href="#download">Download</a>
+      </nav>
+    </header>
+    <main>
+      <Pair
+        main
+        before="Your agent is “done.”"
+        after="Catch what it got wrong."
+        pictures={{
+          before: {
+            src: before,
+            alt: 'Diffy, the Before side of price.ts: line 11 returns the sum.',
+          },
+          after: {
+            src: after,
+            alt: 'The After side: line 14 is new and returns sum - sum * coupon.percent. A finding below it says: A 20 % coupon takes off 20 times the price.',
+          },
+        }}
+      >
+        <Downloads slot="actions" href={download} />
+      </Pair>
+      <Pair
+        before="Paste the note back."
+        after="Watch the fix land."
+        pictures={{
+          after: {
+            src: fixed,
+            alt: 'Diffy after the fix: line 14 now returns sum - sum * coupon.percent / 100, and the finding is resolved.',
+          },
+        }}
+      >
+        <pre slot="before"><code>{`- **Major** (Correctness) \`src/price.ts:14\` at \`494b2cc39cd791c993f3156c9ff3fdd161663381\`\n  A 20 % coupon takes off 20 times the price.`}</code></pre>
+        <img
+          slot="over"
+          class="earlier"
+          src={wrong.src}
+          width={wrong.width}
+          height={wrong.height}
+          alt=""
+          loading="lazy"
+        />
+      </Pair>
+      <Pair
+        before="“Binary files differ.”"
+        after="See the difference."
+        pictures={{
+          before: { src: logoBefore, alt: 'The old logo of Diffy: two gray columns of lines.' },
+          after: { src: logoAfter, alt: 'The new logo of Diffy: a folded letter D on violet.' },
+        }}
+      />
+      <Pair
+        before="Four tools."
+        after="One window."
+        lists={{
+          before: ['git diff', 'A folder tool', 'An image tool', 'A website for two texts'],
+          after: ['Projects, branches, commits', 'Folders', 'Images', 'Files and pasted text'],
+        }}
+      />
+      <Pair
+        before="Sign up. Upload. Pay."
+        after="Free. On your computer."
+        lists={{
+          before: [
+            'An account',
+            'Your code in a cloud',
+            'A price for each seat',
+            'A tool that changes your files',
+          ],
+          after: [
+            'No account, no telemetry',
+            'Your code stays with you',
+            'Open source',
+            'It only reads',
+          ],
+        }}
+      />
+      <Pair id="download" before="Merge and hope." after="Merge and know.">
+        <Downloads slot="actions" href={download} />
+      </Pair>
+    </main>
+    <footer>
+      <p class="text">Linux and Windows</p>
+      <nav class="text" aria-label="Project">
+        <a href={`${repository}/blob/main/docs/guide.md`}>Guide</a>
+        <a href={`${repository}/releases`}>Releases</a>
+        <a href={`${repository}/blob/main/LICENSE`}>Apache-2.0</a>
+      </nav>
+    </footer>
+    <script>
+      // The fix lands when the visitor sees the picture: the earlier version shows, then goes.
+      const earlier = document.querySelector('.earlier');
+      if (earlier && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        new IntersectionObserver(
+          ([entry], observer) => {
+            if (entry?.isIntersecting !== true) return;
+            earlier.classList.add('lands');
+            observer.disconnect();
+          },
+          { threshold: 0.6 },
+        ).observe(earlier);
+      }
+    </script>
+  </body>
+</html>

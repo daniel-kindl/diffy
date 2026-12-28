@@ -1,0 +1,322 @@
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('../assets/fonts/schibsted-grotesk.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Martian Mono';
+  src: url('../assets/fonts/martian-mono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --before: #0e0e11;
+  --after: #5b3df5;
+  --surface: #202024;
+  --text: #f4f4f6;
+  --muted: #a6a6b2;
+  --ink: #17171c;
+  --pink: #ffd1f0;
+  --edge: clamp(20px, 5vw, 96px);
+  font:
+    500 18px/1.45 'Schibsted Grotesk',
+    system-ui,
+    sans-serif;
+  color: var(--text);
+  background: var(--before);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* The one idea: the page is a comparison, with its divider in the middle of the window. */
+body {
+  position: relative;
+  overflow-x: clip;
+}
+body::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 50%;
+  background: var(--after);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+nav a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+:focus-visible {
+  outline: 3px solid currentcolor;
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.text {
+  padding-inline: var(--edge);
+}
+.after,
+header nav,
+footer nav {
+  color: #fff;
+}
+
+header,
+footer,
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+header {
+  align-items: center;
+  padding-block: 26px 0;
+}
+.name {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 20px;
+  font-weight: 700;
+}
+.name svg {
+  inline-size: 38px;
+}
+nav {
+  display: flex;
+  gap: 28px;
+  justify-content: flex-end;
+}
+header nav {
+  font-size: 17px;
+  font-weight: 700;
+}
+nav a {
+  padding-block: 6px;
+}
+
+.pair {
+  grid-template-rows: auto auto;
+  row-gap: clamp(40px, 6vh, 72px);
+  padding-block-start: clamp(120px, 24vh, 260px);
+}
+.hero {
+  padding-block-start: clamp(56px, 9vh, 110px);
+}
+.side {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  min-inline-size: 0;
+}
+
+h1,
+h2,
+.headline {
+  font-size: clamp(42px, 5.6vw, 108px);
+  font-weight: 800;
+  line-height: 0.92;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+h1,
+.hero .headline {
+  font-size: clamp(46px, 6.7vw, 132px);
+}
+#download :is(h2, .headline) {
+  font-size: clamp(46px, 7.4vw, 146px);
+}
+
+.downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block-start: 36px;
+}
+.downloads a {
+  padding: 17px 26px;
+  font-size: 19px;
+  font-weight: 750;
+  color: var(--ink);
+  background: #fff;
+  border: 2px solid #fff;
+  border-radius: 12px;
+}
+.downloads a + a {
+  color: #fff;
+  background: var(--after);
+}
+.downloads a:hover {
+  color: var(--ink);
+  background: var(--pink);
+  border-color: var(--pink);
+}
+
+/* The two halves of one window meet at the divider. */
+.picture {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  background: var(--surface);
+}
+.before .picture {
+  margin-inline-start: var(--edge);
+  border-radius: 16px 0 0 16px;
+  box-shadow: -30px 40px 70px -20px #000;
+}
+.after .picture {
+  margin-inline-end: var(--edge);
+  border-radius: 0 16px 16px 0;
+  box-shadow: 30px 40px 70px -20px #14066699;
+}
+.picture img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+}
+.picture .earlier {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+pre {
+  align-self: center;
+  padding: clamp(24px, 3vw, 56px);
+  font:
+    500 clamp(14px, 1.25vw, 21px) / 1.75 'Martian Mono',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+code {
+  font: inherit;
+}
+
+ul {
+  font-size: clamp(20px, 2vw, 32px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  list-style: none;
+}
+li {
+  position: relative;
+  padding-block: 0.75em;
+  padding-inline-start: 1.5em;
+  border-block-start: 2px solid #ffffff1f;
+}
+.before li {
+  color: var(--muted);
+}
+.after li {
+  border-color: #ffffff47;
+}
+li::before {
+  position: absolute;
+  inset-inline-start: 0;
+  content: '−' / '';
+}
+.after li::before {
+  content: '+' / '';
+}
+
+footer {
+  align-items: center;
+  padding-block: clamp(90px, 16vh, 180px) 28px;
+  font-size: 15px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+  body::before {
+    animation: open 0.9s cubic-bezier(0.7, 0, 0.2, 1);
+  }
+  .hero .after,
+  header nav {
+    animation: show 0.5s 0.55s backwards;
+  }
+  .earlier.lands {
+    animation: lands 2.6s;
+  }
+}
+@keyframes open {
+  from {
+    clip-path: inset(0 0 0 100%);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes show {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes lands {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  76%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* On a phone the before is above its after. */
+@media (max-width: 760px) {
+  body::before {
+    display: none;
+  }
+  header {
+    grid-template-columns: auto 1fr;
+  }
+  header .name {
+    padding-inline-end: 0;
+  }
+  header nav {
+    gap: clamp(14px, 5vw, 24px);
+    padding-inline-start: 0;
+  }
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    row-gap: 0;
+    padding-block-start: 0;
+  }
+  .side {
+    grid-row: auto;
+    grid-template-rows: none;
+    row-gap: 32px;
+    padding-block: 56px;
+  }
+  .side.after {
+    background: var(--after);
+  }
+  .side .picture {
+    margin-inline: var(--edge);
+    border-radius: 14px;
+    box-shadow: none;
+  }
+  footer {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 0;
+  }
+  footer .text {
+    padding-block: 18px;
+  }
+  footer nav {
+    justify-content: flex-start;
+    background: var(--after);
+  }
+}
