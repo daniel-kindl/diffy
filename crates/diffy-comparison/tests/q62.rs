@@ -6,7 +6,7 @@ mod common;
 
 use common::oracle;
 use diffy_comparison::canonical::canonical_hunks;
-use std::fs;
+use std::{fs, thread};
 
 /// One line for each token, so each token is one line.
 fn lines(tokens: &[&str]) -> Vec<u8> {
@@ -36,28 +36,40 @@ fn the_maintainer_input_matches_git() {
 
 #[test]
 fn the_seed_count_family_matches_git() {
-    // The same shape with the seed `B` occurring 60 to 110 times in total.
-    let tmp = std::env::temp_dir().join(format!("diffy-q62f-{}", std::process::id()));
-    fs::create_dir_all(&tmp).unwrap();
-    for total in 60..=110usize {
-        for lead in [0, 1, 4, 10] {
-            let tail = total.saturating_sub(lead + 1);
-            let mut old = vec!["B"; lead];
-            old.extend(["A", "A", "B", "A"]);
-            old.extend(vec!["B"; tail]);
-            check(
-                &tmp,
-                &format!("seed {total} lead {lead}"),
-                &lines(&old),
-                &lines(&["B", "A", "B", "A"]),
-            );
-            check(
-                &tmp,
-                &format!("reverse {total} lead {lead}"),
-                &lines(&["B", "A", "B", "A"]),
-                &lines(&old),
-            );
+    // The same shape with the seed `B` occurring 60 to 110 times in total. Each case starts
+    // Git, which is slow on Windows, so four threads share the cases.
+    thread::scope(|scope| {
+        for part in 0..4 {
+            scope.spawn(move || {
+                let id = std::process::id();
+                let tmp = std::env::temp_dir().join(format!("diffy-q62f-{id}-{part}"));
+                fs::create_dir_all(&tmp).unwrap();
+                for total in (60 + part..=110usize).step_by(4) {
+                    seed_count(&tmp, total);
+                }
+                fs::remove_dir_all(&tmp).ok();
+            });
         }
+    });
+}
+
+fn seed_count(tmp: &std::path::Path, total: usize) {
+    for lead in [0, 1, 4, 10] {
+        let tail = total.saturating_sub(lead + 1);
+        let mut old = vec!["B"; lead];
+        old.extend(["A", "A", "B", "A"]);
+        old.extend(vec!["B"; tail]);
+        check(
+            tmp,
+            &format!("seed {total} lead {lead}"),
+            &lines(&old),
+            &lines(&["B", "A", "B", "A"]),
+        );
+        check(
+            tmp,
+            &format!("reverse {total} lead {lead}"),
+            &lines(&["B", "A", "B", "A"]),
+            &lines(&old),
+        );
     }
-    fs::remove_dir_all(&tmp).ok();
 }
