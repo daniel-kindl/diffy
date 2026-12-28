@@ -6,24 +6,39 @@ page is checked in the light and in the dark theme. axe-core is the version in
 package.json (a dev dependency).
 
 Needs PyGObject with GTK 3 and WebKit2 4.1, and a display (X11 or XWayland).
+It serves the built page itself, on a free port.
 
-    npm install
+    npm ci
     npm run build
-    (cd dist && python3 -m http.server 8765 --bind 127.0.0.1) &
-    DISPLAY=:0 GDK_BACKEND=x11 python3 tools/axe_check.py http://127.0.0.1:8765/
+    GDK_BACKEND=x11 /usr/bin/python3 tools/axe_check.py            every state
+    GDK_BACKEND=x11 /usr/bin/python3 tools/axe_check.py review     the states with this text
 
 It prints each violation with its impact and its elements, and exits with 1
 when a violation of any impact is found, otherwise 0. A rule that axe cannot
 decide (an "incomplete" result, for example a contrast over a background
 image) is listed but does not fail the run.
 """
+import functools, gc, http.server, threading
 import gi, sys, json, os
 gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1')
 from gi.repository import Gtk, WebKit2, GLib
 from stub import make_stub
 
-URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765/"
 HERE = os.path.dirname(os.path.abspath(__file__))
+DIST = os.path.join(HERE, "..", "dist")
+ONLY = sys.argv[1] if len(sys.argv) > 1 else ""
+
+
+class Page(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+if not os.path.exists(os.path.join(DIST, "index.html")):
+    sys.exit("There is no built page. Run: npm run build")
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Page, directory=DIST))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+URL = f"http://127.0.0.1:{server.server_port}/"
 AXE = open(os.path.join(HERE, "..", "node_modules", "axe-core", "axe.min.js")).read()
 THEMES = ["light", "dark"]
 # Two folders in the active tab (FD-01): the search asks for the list again.
@@ -162,6 +177,9 @@ def check(theme, state, setup, done):
   const shown = document.documentElement.getAttribute('data-theme');
   if (shown !== '""" + theme + """') throw new Error('the page shows the theme ' + shown + ', not """ + theme + """');
 """ + setup + """
+  // A button changes its color with the theme in a transition. On a busy runner it can still
+  // run, and axe would measure a color between the two themes.
+  for (const change of document.getAnimations()) if (change instanceof CSSTransition) change.finish();
   const r = await axe.run(document, { resultTypes: ['violations', 'incomplete'] });
   const slim = (list) => list.map(v => ({ id: v.id, impact: v.impact, help: v.help,
     nodes: v.nodes.slice(0, 5).map(n => ({ target: n.target.join(' '), summary: (n.failureSummary || '').split('\\n').slice(0, 3).join(' | ') })) }));
@@ -198,11 +216,19 @@ def check(theme, state, setup, done):
     view.load_uri(URL)
 
 
-CASES = [(theme, name, setup) for theme in THEMES for name, setup in STATES]
+CASES = [(theme, name, setup) for theme in THEMES for name, setup in STATES if ONLY in name]
+if not CASES:
+    sys.exit(f"No state has the text {ONLY!r}. The states:\n" + "\n".join(name for name, _ in STATES))
 waiting = list(CASES)
 
 
+# Only this thread may destroy a WebKit view. The server has threads too, and a garbage
+# collection in one of them would abort the run, so it happens here, between the states.
+gc.disable()
+
+
 def run_next():
+    gc.collect()
     if waiting:
         check(*waiting.pop(0), run_next)
     elif len(all_results) == len(CASES):
