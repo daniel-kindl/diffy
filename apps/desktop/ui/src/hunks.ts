@@ -107,3 +107,13 @@ export function describeCaret(side: "base" | "head", line: number, hunks: readon
   if (hit.ignored) return `${name}, line ${String(line)}, blank lines ignored`;
   return `${name}, line ${String(line)}, ${kindOf(hit)}`;
 }
+
+/**
+ * The lines of the head side where text was only removed: the line that follows it.
+ * That side has no line of the change, and its ruler still shows a stripe there.
+ */
+export function removedAt(hunks: readonly Hunk[], lineCount: number): number[] {
+  return hunks
+    .filter((h) => !h.ignored && kindOf(h) === "removed")
+    .map((h) => Math.min(h.head.start + 1, lineCount));
+}

@@ -230,6 +230,12 @@ describe("a window with no open file", () => {
     expect(shown("start")).toBe(false);
   });
 
+  it("asks for no file while the file of a list loads", async () => {
+    await start({ files: FILES, comparison: () => new Promise(() => undefined) });
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    expect(at("notice-text").textContent).toBe("");
+  });
+
   it("offers the start screen when the input does not open", async () => {
     await start({ comparison: () => Promise.reject(new Error("too large")) });
     await vi.waitFor(() => expect(shown("start")).toBe(true));
@@ -350,6 +356,15 @@ describe("a narrow window", () => {
     at("explorer").dispatchEvent(
       Object.assign(new Event("focusout"), { relatedTarget: editorPart }),
     );
+    expect(at("explorer").dataset["open"]).toBe("false");
+  });
+
+  it("closes the list with its button, which takes the focus first", async () => {
+    await start({ comparison: COMPARISON, files: FILES, narrow: true });
+    at("files-toggle").click();
+    const button = Object.assign(at("files-toggle"), { closest: () => null });
+    at("explorer").dispatchEvent(Object.assign(new Event("focusout"), { relatedTarget: button }));
+    button.click();
     expect(at("explorer").dataset["open"]).toBe("false");
   });
 });

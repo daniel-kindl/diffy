@@ -16,6 +16,7 @@ import {
   describeCaret,
   decorations,
   gaps,
+  removedAt,
   changeAt,
   hunkStarts,
   nextStart,
@@ -417,7 +418,13 @@ function buildEditors(
   }
   const d = decorations(hunks);
   const l = left.createDecorationsCollection(toMonaco(d.left, false));
-  const r = right.createDecorationsCollection(toMonaco(d.right, true));
+  const r = right.createDecorationsCollection([
+    ...toMonaco(d.right, true),
+    ...removedAt(hunks, right.getModel()?.getLineCount() ?? 1).map((line) => ({
+      range: new monaco.Range(line, 1, line, 1),
+      options: { overviewRuler: rulerMark("removed") },
+    })),
+  ]);
   // Blank space on the shorter side of each hunk, so unchanged lines are at the
   // same height on both sides (C-05).
   for (const g of gaps(hunks)) {

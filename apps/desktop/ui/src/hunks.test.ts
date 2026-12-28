@@ -3,6 +3,7 @@ import {
   decorations,
   describeCaret,
   gaps,
+  removedAt,
   kindOf,
   changeAt,
   hunkStarts,
@@ -137,5 +138,21 @@ describe("changeAt", () => {
     expect(changeAt([3, 8], 7)).toBe(0);
     expect(changeAt([3, 8], 20)).toBe(1);
     expect(changeAt([], 1)).toBeNull();
+  });
+});
+
+describe("removedAt", () => {
+  const removed = (at: number) => ({
+    base: { start: at, end: at + 2 },
+    head: { start: at, end: at },
+  });
+
+  it("gives the line after a removed text, also at the end of the file", () => {
+    expect(removedAt([removed(0), removed(4), removed(9)], 9)).toEqual([1, 5, 9]);
+  });
+
+  it("leaves out other changes and ignored ones", () => {
+    const added = { base: { start: 1, end: 1 }, head: { start: 1, end: 2 } };
+    expect(removedAt([added, { ...removed(3), ignored: true }], 9)).toEqual([]);
   });
 });

@@ -283,16 +283,18 @@ function updateSurroundings(): void {
 function showEmpty(): void {
   if (fileTitle) fileTitle.textContent = "Diffy";
   if (startBox) startBox.hidden = nothingOpen !== "no input" || Boolean(listing);
-  const text = !listing
-    ? ""
-    : folders && isRunning(folders)
-      ? COMPARING
-      : listing.total === 0
-        ? "No changes"
-        : "Select a file";
+  const text =
+    // The comparison is still on its way.
+    !listing || nothingOpen === undefined
+      ? ""
+      : folders && isRunning(folders)
+        ? COMPARING
+        : listing.total === 0
+          ? "No changes"
+          : "Select a file";
   if (noticeBox) noticeBox.hidden = text === "";
   if (noticeText && noticeText.textContent !== text) noticeText.textContent = text;
-  if (focusNext && listing) {
+  if (focusNext && listing && nothingOpen !== undefined) {
     focusNext = false;
     focusContent();
   }
@@ -1555,6 +1557,7 @@ function refreshListing(overview = true): void {
         listFiles = [];
         listTree = undefined;
         listRows = [];
+        renderFolders(null);
         if (list) drawRows();
         if (counts) counts.textContent = "";
         updateSurroundings();
@@ -1997,6 +2000,8 @@ explorer?.addEventListener("keydown", (e) => {
 
 // The list must not cover a control that gets the focus (WCAG 2.4.11).
 explorer?.addEventListener("focusout", (e) => {
+  // The button closes the list by itself. The list does not cover it.
+  if (e.relatedTarget === filesToggle) return;
   if (last && narrowWindow.matches && focusLeaves(explorer, e)) setFilesOpen(false);
 });
 
