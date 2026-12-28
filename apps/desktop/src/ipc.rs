@@ -513,11 +513,15 @@ impl Session {
             return None;
         }
         let notice = "This is a binary file, so it has no text to show.";
-        let (left, right) = (self.left.raw(), self.right.raw());
-        if left.is_empty() || right.is_empty() {
+        // Two files have bytes to compare. The text of a side is not the bytes of a
+        // file: a symbolic link shows its target, and a missing side its path.
+        let no_file =
+            |side: &Snapshot| matches!(side.source(), Source::Text(_)) || side.raw().is_empty();
+        if no_file(&self.left) || no_file(&self.right) {
             return Some(notice.to_owned());
         }
-        let what = if left == right { "equal" } else { "different" };
+        let same = self.left.raw() == self.right.raw();
+        let what = if same { "equal" } else { "different" };
         Some(format!("{notice} The bytes of the two files are {what}."))
     }
 }
@@ -1343,6 +1347,9 @@ mod repo_path_tests {
             (file(b"text"), file(b"\0a"), Some(different)),
             // A new or a deleted file has one side.
             (file(b""), file(b"\0a"), Some(none.to_owned())),
+            // A text is not the bytes of a file, for example the target of a link.
+            (file(b"\0a"), pasted(b"target"), Some(none.to_owned())),
+            (pasted(b"target"), file(b"\0a"), Some(none.to_owned())),
             (file(b"a\n"), file(b"b\n"), None),
             // An old encoding and UTF-16 with its mark are text.
             (file(b"caf\xe9\n"), file(b"\xff\xfea\0"), None),
