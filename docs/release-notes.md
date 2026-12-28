@@ -1,6 +1,18 @@
 # Release notes
 
-These are the notes for v1.0.0 and the releases before it. Each release has a Linux AppImage and a Windows installer.
+These are the notes for v1.1.0 and the releases before it. Each release has a Linux AppImage and a Windows installer.
+
+## New in v1.1.0
+
+- The window shows a simple before and after: removed text is red on the left, added text is green on the right (#650, #669). One bar has the file name, the changes and one menu.
+- **Open project** on the start screen opens a Git repository and lists its changed files (#667).
+- Write a finding below its line: click **+** at the line (#652). No line number is typed.
+- An image shows its two versions side by side (#645).
+- **Settings**, **About Diffy** and **Sessions** are pages that fill the window (#651).
+- In the AppImage, the links and **Show** open the browser and the file manager (#665).
+- Diffy has a new logo (#659) and one license, Apache-2.0 (#670).
+
+An installed v0.1.0 or later updates itself to v1.1.0. The database has no new migration after v0.1.0. The [changelog](../CHANGELOG.md) has the full list.
 
 ## New in v1.0.0
 
@@ -54,15 +66,14 @@ These are known and accepted.
 
 ## Not checked
 
-Nobody made these checks for v1.0.0. They are best effort and do not block a release. The [release gate](release-gate-v1.0.md) has what was checked.
+Nobody made these checks for v1.1.0. They are best effort and do not block a release. The [release gate of v1.0.0](release-gate-v1.0.md) has what was checked for that version.
 
 - The speech of Orca, Narrator and NVDA.
 - Typing with fcitx5 on Fedora.
 - The focus of the window after a second start in a real KDE Wayland session.
 - A clean Windows 11 machine, with WebView2 from the installer.
 - A failed update install on Windows. Tests cover the retry at the next start.
-- The file dialog of **Open files**.
-- **Show** and the links of the About page in a real file manager and browser.
+- The HTML export of a review in the real window. Tests cover it.
 - Scrolling in the real app window. The scroll was measured in headless Chromium and in WebKitGTK.
 - Windows 11 before 24H2.
 - The other performance targets on Windows, apart from the start.
