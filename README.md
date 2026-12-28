@@ -44,9 +44,8 @@ The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 - `diffy <left> <right>` compares two files or [two folders](#compare-two-folders).
 - `diffy <repo-path>` opens a Git repository and lists its changed files. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** in the menu freezes what you see until you resume. The status shows live, paused, stale or error.
 - `diffy` with no path opens the start screen. **New comparison** in the menu (**⋯**) opens it too.
-  - **Files** opens the file dialog of the system two times: first for the file from before, then for the file from after. Cancel either dialog to change nothing. The two files open like a second `diffy <left> <right>`.
-  - **Folders** chooses two folders in the same way.
-  - **Text** compares two texts that you paste.
+  - It has a half for each side, **Before** and **After**. Choose a **File** or a **Folder** in each half, in any order. When both sides are there, they open like a second `diffy <left> <right>`. A file and a folder do not compare, so the newer choice stays.
+  - **Paste** compares two texts that you paste.
 - `diffy --help` and `diffy --version` print the usage and the version.
 
 Diffy does not change a file or a repository. It writes only its own data folder and a report file that you choose.
@@ -67,7 +66,9 @@ The older text is on the left and the text of the worktree is on the right. `git
 
 The bar has the name of the open file, the number of changes with a button for the previous and the next one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source. The file list of a repository or of two folders is on the left. In a narrow window the comparison has one column, and the button **Files** opens the list.
 
-The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options**, **Review** and **Sessions** open a panel beside the comparison. Escape closes the menu, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options** and **Review** open a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+
+When Diffy cannot read what a tab shows, the tab gives the reason and **Try again**.
 
 ### Tabs
 
@@ -121,7 +122,7 @@ Select **Options** in the menu. These settings change what the view shows. They 
 
 ### Sessions
 
-Select **Sessions** in the menu. **Save session** keeps a comparison of two files, a comparison of two folders, or a changed file of a repository with its review. You can restore, rename or delete it later. A session of two folders keeps the folders, the view settings, the filters of the list and the open file, if the list has it, and compares the folders again when you restore it. If a folder is missing, Diffy says which one and opens nothing. An older version of Diffy lists such a session but cannot open it. A comparison of pasted text cannot be saved yet.
+Select **Sessions** in the menu. **Save current** keeps a comparison of two files, a comparison of two folders, or a changed file of a repository with its review. Each session in the list has **Open**, **Rename** and **Delete**. Press **Delete** two times. A session of two folders keeps the folders, the view settings, the filters of the list and the open file, if the list has it, and compares the folders again when you open it. If a folder is missing, Diffy says which one and opens nothing. An older version of Diffy lists such a session but cannot open it. A comparison of pasted text cannot be saved yet.
 
 ### Updates
 
@@ -136,7 +137,7 @@ Select **About Diffy** in the menu to see:
 - The update channel, with **Check for updates**.
 - The data mode and the paths of the data folder, the database, `diffy.toml` and the log. **Show** opens the folder in the file manager and selects the file when it exists.
 
-**Copy details** copies the version, the build, the system and the paths as text for a bug report. It holds no file content. A path can contain your user name.
+**Copy** copies the version, the build, the system and the paths as text for a bug report. It holds no file content. A path can contain your user name.
 
 ### Data folder
 
@@ -150,7 +151,7 @@ Diffy keeps its database (`diffy.db`), the copy of the database before a migrati
 
 ### Settings
 
-Select **Settings** in the menu, or press Ctrl+, to change the settings. The dialog has three sections: Appearance, View and App. Each change applies at once and is saved. A value that is not valid shows its error next to the field and is not saved. **Reset** sets a section back to its defaults: press it two times.
+Select **Settings** in the menu, or press Ctrl+, to change the settings. The page has three sections: Appearance, Comparison and App. Each change applies at once and is saved. A value that is not valid shows its error next to the field and is not saved. **Reset** sets a section back to its defaults: press it two times.
 
 Diffy keeps its settings in `diffy.toml` in its data folder. You can also edit the file by hand while Diffy is closed. Diffy reads it at start. A missing file or a missing key means the default.
 
@@ -169,11 +170,11 @@ check_updates = true        # check for a newer version at start
 log_level = "info"          # error, warn, info, debug or trace
 ```
 
-- Diffy writes the file only when you change a setting: in the Settings dialog, or with the shortcuts that write the same settings (**Changes in a line** and the generated-file patterns). It writes a temporary file and then renames it, so a crash does not leave half a file.
+- Diffy writes the file only when you change a setting: on the Settings page, or with the shortcuts that write the same settings (**Changes in a line** and the generated-file patterns). It writes a temporary file and then renames it, so a crash does not leave half a file.
 - A key that Diffy does not know, and each comment, stays in the file.
 - A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid` (or `diffy.toml.invalid.2` when that copy exists). A file that Diffy cannot read is never changed: a change then lasts until Diffy closes.
-- **One column** in the menu and the context lines in **Options** change the open comparison only. The Settings dialog changes the open comparison and the file, which sets them for a new start. A view profile or a restored session does not change the file.
-- A new log level applies at the next start. The App section also shows the data folder and how to make the copy portable.
+- **One column** in the menu and the context lines in **Options** change the open comparison only. The Settings page changes the open comparison and the file, which sets them for a new start. A view profile or a restored session does not change the file.
+- A new log level applies at the next start. The App section also shows the [data folder](#data-folder).
 - **Check for updates** always runs when you select it, also when `check_updates` is off.
 - Saved sessions, reviews and view profiles stay in the database.
 - Older versions kept the theme, the changes in a line and the patterns in the storage of the web view. The first start of this version moves them into `diffy.toml`. A value that the file already has wins.
@@ -225,7 +226,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
 The [release notes](docs/release-notes.md#known-limitations) list the limits of the whole app and what nobody has checked. These are the limits of single features:
 
-- A pair from **Files** on the start screen starts with the default whitespace mode, as a pair from a second `diffy` does.
+- A pair of files from the start screen starts with the default whitespace mode, as a pair from a second `diffy` does.
 - The AppImage is about 90 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at the start, unless `check_updates` is off, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - Diffy opens a file of 64 MiB at most, both on disk and as UTF-8 text. For a larger file it shows an error with the limit. In a review, a file that grows over the limit shows as not reviewed.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.

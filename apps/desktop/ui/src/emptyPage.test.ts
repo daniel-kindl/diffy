@@ -61,7 +61,9 @@ class FixtureElement extends EventTarget {
 
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
-  tab-new open-files revisions-open view-mode counts more-open review review-open`.split(/\s+/);
+  tab-new before-file failed failed-reason try-again revisions-open view-mode counts more-open review review-open`.split(
+  /\s+/,
+);
 let elements: Map<string, FixtureElement>;
 let needs: FixtureElement[];
 const at = (id: string): FixtureElement => {
@@ -116,7 +118,7 @@ async function start({
 }: Backend) {
   vi.resetModules();
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
-  for (const id of ["start", "notice", "explorer", "sides"]) at(id).hidden = true;
+  for (const id of ["start", "failed", "notice", "explorer", "sides"]) at(id).hidden = true;
   needs = ["comparison", "input"].map((need) =>
     Object.assign(new FixtureElement(), { dataset: { needs: need } }),
   );
@@ -203,7 +205,7 @@ describe("a window with no open file", () => {
     await start({});
     await vi.waitFor(() => expect(shown("start")).toBe(true));
     at("tab-new").click();
-    expect(at("open-files").focus).toHaveBeenCalled();
+    expect(at("before-file").focus).toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalledWith("new_tab");
   });
 
@@ -236,10 +238,39 @@ describe("a window with no open file", () => {
     expect(at("notice-text").textContent).toBe("");
   });
 
-  it("offers the start screen when the input does not open", async () => {
-    await start({ comparison: () => Promise.reject(new Error("too large")) });
-    await vi.waitFor(() => expect(shown("start")).toBe(true));
-    expect(at("status").textContent).toContain("too large");
+  it("says why an input does not open, and tries again", async () => {
+    let answer = (): Promise<unknown> => Promise.reject(new Error("too large"));
+    await start({ comparison: () => answer() });
+    await vi.waitFor(() => expect(shown("failed")).toBe(true));
+    expect(at("failed-reason").textContent).toContain("too large");
+    expect(["start", "notice", "sides"].filter(shown)).toEqual([]);
+    // The input can be closed, and the menu offers a new one.
+    expect(needs.map((n) => n.hidden)).toEqual([true, false]);
+    // It fails once more: the focus stays on the button.
+    at("try-again").click();
+    await vi.waitFor(() => expect(at("try-again").focus).toHaveBeenCalled());
+    answer = () => Promise.resolve(COMPARISON);
+    at("try-again").click();
+    await vi.waitFor(() => expect(shown("failed")).toBe(false));
+    expect(at("file-title").textContent).toBe("a.rs");
+  });
+
+  it("does not leave the comparison of another tab when a new input fails", async () => {
+    let answer = (): Promise<unknown> => Promise.resolve(COMPARISON);
+    const { view } = await start({ comparison: () => answer() });
+    await vi.waitFor(() => expect(shown("sides")).toBe(true));
+    const on = (event: string) =>
+      (listen.mock.calls.find(([name]) => name === event)?.[1] as () => void)();
+    // A live refresh reads the same input: the last good read stays.
+    answer = () => Promise.reject(new Error("busy"));
+    on("diffy-live-refreshed");
+    await vi.waitFor(() => expect(at("status").textContent).toContain("busy"));
+    expect(shown("sides")).toBe(true);
+    on("diffy-changed");
+    await vi.waitFor(() => expect(shown("failed")).toBe(true));
+    expect(shown("sides")).toBe(false);
+    expect(view.dispose).toHaveBeenCalled();
+    expect(at("file-title").textContent).toBe("Diffy");
   });
 
   it("drops the files of the input before when the new list fails", async () => {
@@ -265,7 +296,7 @@ describe("the window around a comparison", () => {
     expect(at("side-before").textContent).toBe("HEAD:src/ui/a.rs");
     expect(at("side-after").textContent).toBe("src/ui/a.rs");
     expect(["sides", "app"].filter(shown)).toEqual(["sides", "app"]);
-    expect(["start", "notice", "tabs"].filter(shown)).toEqual([]);
+    expect(["start", "failed", "notice", "tabs"].filter(shown)).toEqual([]);
     // The headings show the sources, so the status line is for a screen reader only.
     expect(at("status").dataset["quiet"]).toBe("true");
   });

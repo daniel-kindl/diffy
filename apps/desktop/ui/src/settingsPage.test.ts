@@ -148,7 +148,12 @@ async function start(stored: Record<string, string>, kept: boolean) {
     element(id);
   for (const id of ["settings", "settings-open", "settings-context", "settings-context-error"])
     element(id);
-  for (const id of ["settings-dialog-status", "settings-data-mode", "settings-data-path"])
+  for (const id of [
+    "settings-dialog-status",
+    "settings-data-error",
+    "settings-data-show",
+    "settings-data-path",
+  ])
     element(id);
   for (const id of ["context-lines", "settings-globs", "settings-globs-error", "settings-updates"])
     element(id);
@@ -299,7 +304,7 @@ describe("settings dialog", () => {
     await vi.waitFor(() =>
       expect(element("settings-data-path").textContent).toBe("/apps/diffy-data"),
     );
-    expect(element("settings-data-mode").textContent).toContain("Portable");
+    expect(element("settings-data-error").textContent).toBe("");
   });
 
   it("saves a field at once", async () => {

@@ -317,7 +317,7 @@ def jobs():
     @check("a session is saved")
     def _():
         menu("Sessions")
-        click("Save session")
+        click("Save current")
         expect(wait(lambda: says("Saved:")), "the status does not say that it is saved")
 
     @check("two revisions have no live status")
@@ -350,7 +350,7 @@ def jobs():
     def _():
         need("New comparison")
         menu("Sessions")
-        click("Restore session")
+        click("Open changed.txt")
         need("Modified, changed.txt, reviewed")
         menu("Review")
         need("major correctness")

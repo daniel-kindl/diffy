@@ -44,6 +44,14 @@ for (const s of ['#left .monaco-editor', '#right .monaco-editor'])
   if (bottom(s) > document.querySelector('.statusbar').getBoundingClientRect().top + 1) throw new Error(s + ' covers the status bar');"""
 CLICK = "document.getElementById('{}').click(); await new Promise((r) => setTimeout(r, 500));"
 PANEL = CLICK + "if (document.getElementById('{}').hidden) throw new Error('the panel does not show');"
+PAGE = CLICK + "if (!document.getElementById('{}').open) throw new Error('the page does not show');"
+# A new input that Rust cannot read: the comparison before must go away.
+FAILS = """window.__fails = 'src/main.rs: Permission denied';
+document.getElementById('tab-new').click();
+await new Promise((r) => setTimeout(r, 500));
+document.querySelector('#tablist button').click();
+await new Promise((r) => setTimeout(r, 500));
+if (document.getElementById('failed').hidden) throw new Error('no error shows');"""
 # A repository with no open file: a live refresh reads the comparison again.
 NO_FILE = """window.__noFile = true;
 document.getElementById('tab-new').click();
@@ -59,7 +67,6 @@ STATES = [
     ("menu open", "document.getElementById('more-menu').open = true;"),
     ("filter open", "document.getElementById('filters').open = true;"),
     ("options open", PANEL.format("options-open", "options-panel")),
-    ("sessions open", PANEL.format("sessions-open", "sessions-panel")),
     ("review open", PANEL.format("review-open", "review-panel")),
     ("one column", CLICK.format("view-mode")),
     ("start screen and two tabs", PANEL.format("tab-new", "start")),
@@ -76,10 +83,18 @@ STATES = [
     ("two folders, comparing", FOLDERS.format("comparing")),
     ("go to line dialog", "document.getElementById('goto').showModal();"),
     ("rename dialog", "document.getElementById('rename').showModal();"),
-    ("paste dialog", "document.getElementById('paste').showModal();"),
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
-    ("settings dialog", "document.getElementById('settings-open').click(); await new Promise((r) => setTimeout(r, 300));"),
-    ("about dialog", "document.getElementById('about-open').click(); await new Promise((r) => setTimeout(r, 300));"),
+    ("start screen, one side chosen", PANEL.format("tab-new", "start") + CLICK.format("before-file")
+        + "if (!document.getElementById('before-chosen').textContent) throw new Error('no name shows');"),
+    ("input that fails", FAILS),
+    ("paste page", PANEL.format("tab-new", "start") + PAGE.format("after-paste", "paste")),
+    ("settings page", PAGE.format("settings-open", "settings")),
+    ("about page", PAGE.format("about-open", "about")),
+    ("sessions page", PAGE.format("sessions-open", "sessions-page")
+        + "document.querySelector('#sessions button:last-child').click(); await new Promise((r) => setTimeout(r, 300));"),
+    ("narrow, settings page", PAGE.format("settings-open", "settings")),
+    ("narrow, about page", PAGE.format("about-open", "about")),
+    ("narrow, sessions page", PAGE.format("sessions-open", "sessions-page")),
 ]
 all_results = {}
 exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails

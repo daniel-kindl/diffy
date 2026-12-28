@@ -14,14 +14,16 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Changed
 
-- The window shows a simple before and after (#650). One bar has the file name, the changes and one menu (**⋯**) with every other action. The two versions have the headings **Before** and **After**. **Options**, **Review** and **Sessions** open beside the comparison, and **Compare revisions** opens a dialog.
+- The window shows a simple before and after (#650). One bar has the file name, the changes and one menu (**⋯**) with every other action. The two versions have the headings **Before** and **After**. **Options** and **Review** open beside the comparison, and **Compare revisions** opens a dialog.
+- **Settings**, **About Diffy**, **Sessions** and the comparison of pasted text are pages that fill the window (#651). Each saved session has its own **Open**, **Rename** and **Delete**.
 - The changed files of a repository are a flat list, with the folder after the name (#650). Two folders keep their tree.
 - The tabs show only with more than one comparison, and the status line only when it has something to say (#650). In a narrow window the comparison has one column.
-- With no input, Diffy opens a start screen with **Files**, **Folders** and **Text** (#650). Before, it opened a sample.
+- With no input, Diffy opens a start screen with a half for each side (#650, #651). Choose a file or a folder for **Before** and for **After**, in any order, or paste two texts. Before, it opened a sample.
 - The theme button is gone (#650): change the theme in **Settings**. **Check for updates** is in **About Diffy** only.
 
 ### Fixed
 
+- When the input of a tab cannot be read, the tab says why and offers **Try again** (#651). Before, the comparison of the tab before it stayed in the window.
 - A click on a row of folded lines opens those lines also when a change before it has more lines on one side (#650).
 - After an export, a copy or a failed action of the review panel, the panel scrolls to the message (#627). Before, the reason for a refused export could be out of view.
 - A deleted file in `git difftool` has the syntax colors of its language (#629).

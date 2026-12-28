@@ -15,7 +15,7 @@ colors:
 typography:
   ui: system-ui
   mono: Cascadia Mono, Consolas, DejaVu Sans Mono
-  size: { sm: 0.75rem, md: 0.875rem, lg: 1rem, xl: 1.125rem }
+  size: { sm: 0.75rem, md: 0.875rem, lg: 1rem, xl: 1.125rem, 2xl: 1.5rem }
 spacing: { 1: 0.25rem, 2: 0.5rem, 3: 0.75rem, 4: 1rem, 6: 1.5rem }
 radius: { sm: 4px, md: 6px, lg: 8px }
 ---
@@ -34,7 +34,9 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
 - The file list shows for a repository and for two folders. The tabs show only with more than one comparison. The status line shows only when it has something to say.
 - A repository has a flat list: the status mark, the name, then the folder in a muted color. Two folders have a tree.
-- Options, Review and Sessions are panels beside the comparison.
+- Options and Review are panels beside the comparison.
+- Settings, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
+- The start screen has a half for each side. A side that is chosen shows its name.
 
 ## Rules
 

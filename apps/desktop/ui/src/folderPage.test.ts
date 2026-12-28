@@ -46,7 +46,7 @@ class FixtureElement extends EventTarget {
   click() {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
-  focus() {}
+  focus = vi.fn();
   scrollIntoView = vi.fn();
   close() {
     this.open = false;
@@ -85,7 +85,7 @@ const ids = [
   "revisions-open",
   "reviewed-filter",
   "reviewed-filter-label",
-  "open-folders",
+  "before-folder",
   "folder-tools",
   "folder-gitignore",
   "folder-stop",
@@ -167,6 +167,7 @@ async function start(more: readonly string[] = []) {
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
     clearTimeout: vi.fn(),
+    setTimeout: vi.fn(),
     localStorage: { getItem: () => null },
     matchMedia: () => ({ matches: false, addEventListener: vi.fn() }),
   });
@@ -288,13 +289,20 @@ const rows = () => element("files").children.map((li) => li.text);
 const names = () =>
   element("files").children.flatMap((li) => li.children.map((b) => b.attributes["aria-label"]));
 
+function sessionButton(at: number, action: "Open" | "Rename" | "Delete"): FixtureElement {
+  const buttons = elements.get("sessions")?.children[at]?.children ?? [];
+  const found = buttons.find((b) => b.attributes["aria-label"]?.startsWith(`${action} `));
+  if (!found) throw Error(`no ${action} button in session ${String(at)}`);
+  return found;
+}
+
 /** Restore a session of two folders that had src/c.rs open at line 12. The folders
  * are not compared yet. It gives the spy for the scroll. */
 async function restoreFolders() {
   sessions = [{ id: 7, name: "s" }];
   folder = null;
   repository = { files: [], total: 0, hidden: 0, generated: 0 };
-  await start(["sessions", "restore-session", "session-status", "search", "swap", "context-lines"]);
+  await start(["sessions", "session-status", "search", "swap", "context-lines"]);
   const scrollToLine = vi.fn();
   const { showComparison } = await import("./editor");
   const view = { scrollToLine, dispose: vi.fn(), setIntraline: vi.fn(), scrollTop: () => 0 };
@@ -305,12 +313,9 @@ async function restoreFolders() {
       >,
   );
   vi.stubGlobal("requestAnimationFrame", (draw: () => void) => draw());
-  await vi.waitFor(() => expect(elements.get("sessions")?.options[0]?.textContent).toBe("s"));
+  await vi.waitFor(() => expect(sessionButton(0, "Open").disabled).toBe(false));
   // The page has read the comparison of the tab, so the button is on.
   await vi.waitFor(() => expect(element("status").dataset["quiet"]).toBe("false"));
-  await vi.waitFor(() => expect(elements.get("restore-session")?.disabled).toBe(false));
-  const select = elements.get("sessions");
-  if (select) select.value = "7";
   const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
   invoke.mockImplementation((command: string, args?: unknown) => {
     if (command !== "restore_session") return answer(command, args);
@@ -342,7 +347,7 @@ async function restoreFolders() {
       note: null,
     });
   });
-  elements.get("restore-session")?.click();
+  sessionButton(0, "Open").click();
   return scrollToLine;
 }
 
@@ -465,11 +470,47 @@ describe("a comparison of two folders", () => {
 
   it("shows a character that reorders a name in the list of saved sessions", async () => {
     sessions = [{ id: 7, name: "a\u202Etxt.exe" }];
-    await start(["sessions", "restore-session"]);
+    await start(["sessions", "rename", "rename-name"]);
     await vi.waitFor(() => expect(elements.get("sessions")?.children).toHaveLength(1));
-    const option = elements.get("sessions")?.children[0];
-    expect(option?.textContent).toBe("a[U+202E]txt.exe");
-    expect(option?.dataset["name"]).toBe("a\u202Etxt.exe");
+    const row = elements.get("sessions")?.children[0];
+    expect(row?.children[0]?.textContent).toBe("a[U+202E]txt.exe");
+    expect(sessionButton(0, "Open").attributes["aria-label"]).toBe("Open a[U+202E]txt.exe");
+    // The field of the new name has the stored name.
+    Object.assign(elements.get("rename") ?? {}, { showModal: vi.fn() });
+    const field = Object.assign(elements.get("rename-name") ?? {}, { select: vi.fn() });
+    sessionButton(0, "Rename").click();
+    expect(field.select).toHaveBeenCalled();
+    expect(elements.get("rename-name")?.value).toBe("a\u202Etxt.exe");
+  });
+
+  it("deletes a session with a second press, and says so on its button", async () => {
+    sessions = [
+      { id: 7, name: "one" },
+      { id: 8, name: "two" },
+    ];
+    await start(["sessions", "sessions-page", "sessions-message", "sessions-empty"]);
+    await vi.waitFor(() => expect(elements.get("sessions")?.children).toHaveLength(2));
+    const dialog = elements.get("sessions-page");
+    if (dialog) dialog.open = true;
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    const button = sessionButton(0, "Delete");
+    button.click();
+    expect(button.text).toBe("Press again to delete");
+    expect(sessionButton(1, "Delete").text).toBe("Delete");
+    expect(invoke).not.toHaveBeenCalledWith("delete_session", expect.anything());
+    now.mockReturnValue(3000);
+    sessions = [{ id: 8, name: "two" }];
+    button.click();
+    expect(invoke).toHaveBeenCalledWith("delete_session", { id: 7 });
+    await vi.waitFor(() => expect(sessionButton(0, "Open").focus).toHaveBeenCalled());
+    expect(elements.get("sessions-message")?.textContent).toBe("Deleted: one");
+    expect(sessionButton(0, "Open").attributes["aria-label"]).toBe("Open two");
+  });
+
+  it("says that there is no saved session", async () => {
+    await start(["sessions", "sessions-empty"]);
+    await vi.waitFor(() => expect(elements.get("sessions")?.hidden).toBe(true));
+    expect(elements.get("sessions-empty")?.hidden).toBe(false);
   });
 
   it("saves the folders with the filters", async () => {
@@ -886,10 +927,14 @@ describe("a comparison of two folders", () => {
     expect(element("whitespace-mode").value).toBe("exact");
   });
 
-  it("opens two folders from the bar", async () => {
+  it("chooses a folder for a side", async () => {
     await start();
-    element("open-folders").click();
-    expect(invoke).toHaveBeenCalledWith("open_folders");
+    element("before-folder").click();
+    expect(invoke).toHaveBeenCalledWith("choose_side", {
+      side: "before",
+      folder: true,
+      keep: false,
+    });
   });
 
   it("hides the list when the active tab has none", async () => {
