@@ -1,10 +1,9 @@
-// The panels beside the comparison: Options, Sessions and Review. One is open at a
+// The panels beside the comparison: Options and Review. One is open at a
 // time. Its close button and Escape close it, and the focus goes back to the menu.
 
 /** The button of the menu that opens a panel, and the panel. */
 const PANELS = [
   ["options-open", "options-panel"],
-  ["sessions-open", "sessions-panel"],
   ["review-open", "review-panel"],
 ] as const;
 

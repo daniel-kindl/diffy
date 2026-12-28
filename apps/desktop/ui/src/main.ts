@@ -208,7 +208,6 @@ let comparing = 0;
 let comparingTimer: ReturnType<typeof setTimeout> | undefined;
 let statusBeforeComparing = { text: "", quiet: false };
 let pasteBusy = false;
-let openFilesBusy = false;
 
 // The parts of the window around the comparison: its name, the source of each side,
 // the count of the changes, and what shows when no file is open.
@@ -225,9 +224,15 @@ const moreOpen = document.getElementById("more-open");
 const filesToggle = document.getElementById("files-toggle");
 // The list of the active tab: undefined until Rust has answered, null when it has none.
 let listing: Listing | null | undefined;
-// What Rust answered when no file is open: a tab with a list, or a tab with no input.
-// Undefined until it has answered, so a comparison that loads shows no start screen.
-let nothingOpen: "list" | "no input" | undefined;
+const failedBox = document.getElementById("failed");
+const failedReason = document.getElementById("failed-reason");
+const tryAgain = document.getElementById("try-again");
+// What Rust answered when no file is open: a tab with a list, a tab with no input, or
+// an input that it could not read. Undefined until it has answered, so a comparison
+// that loads shows no start screen.
+let nothingOpen: "list" | "no input" | "failed" | undefined;
+// A new input is on its way. Until it shows, the window has the one before.
+let awaitingInput = true;
 // A dialog of the start screen opened an input: what shows next takes the focus.
 let focusNext = false;
 
@@ -253,7 +258,8 @@ nextChange?.addEventListener("click", () => view?.stepChange(1));
 
 /** Give the focus to what the window shows now. */
 function focusContent(): void {
-  if (startBox && !startBox.hidden) document.getElementById("open-files")?.focus();
+  if (startBox && !startBox.hidden) document.getElementById("before-file")?.focus();
+  else if (failedBox && !failedBox.hidden) tryAgain?.focus();
   else if (view) view.focus();
   else noticeBox?.focus();
 }
@@ -261,7 +267,8 @@ function focusContent(): void {
 /** Show the parts that fit what is open: a comparison, a list or nothing. */
 function updateSurroundings(): void {
   const open = last !== undefined;
-  const hasInput = open || nothingOpen === "list" || (listing ?? null) !== null;
+  const hasInput =
+    open || nothingOpen === "list" || nothingOpen === "failed" || (listing ?? null) !== null;
   for (const item of document.querySelectorAll<HTMLElement>("[data-needs]")) {
     item.hidden = !(item.dataset["needs"] === "comparison" ? open : hasInput);
   }
@@ -275,8 +282,10 @@ function updateSurroundings(): void {
   const revisionsOpen = document.getElementById("revisions-open");
   if (revisionsOpen) revisionsOpen.hidden = !listing || folders !== null;
   if (filesToggle) filesToggle.hidden = explorer?.hidden ?? true;
+  if (failedBox) failedBox.hidden = open || nothingOpen !== "failed";
   if (!open) showEmpty();
   else if (startBox) startBox.hidden = true;
+  if (startBox?.hidden) showChosen(undefined);
 }
 
 /** No file is open: say so beside a list, or offer the start screen without one. */
@@ -285,7 +294,7 @@ function showEmpty(): void {
   if (startBox) startBox.hidden = nothingOpen !== "no input" || Boolean(listing);
   const text =
     // The comparison is still on its way.
-    !listing || nothingOpen === undefined
+    !listing || nothingOpen === undefined || nothingOpen === "failed"
       ? ""
       : folders && isRunning(folders)
         ? COMPARING
@@ -301,10 +310,11 @@ function showEmpty(): void {
 }
 
 /** The active tab has no open comparison. */
-function showNothing(kind: "list" | "no input"): void {
+function showNothing(kind: "list" | "no input" | "failed"): void {
   // A live refresh of a list with no open file leaves the list and a panel as they are.
   if (last || nothingOpen !== kind) setFilesOpen(true);
   nothingOpen = kind;
+  awaitingInput = false;
   last = undefined;
   view?.dispose();
   view = undefined;
@@ -322,11 +332,28 @@ function showNothing(kind: "list" | "no input"): void {
   updateSurroundings();
 }
 
-/** An input could not open and the tab shows nothing else. The status says why. */
-function showNoInput(): void {
-  nothingOpen = "no input";
-  updateSurroundings();
+/** The input of the tab could not be read. The comparison of another tab must not stay. */
+function showFailed(reason: string): void {
+  showNothing("failed");
+  // The same text again would be read out again.
+  if (failedReason && failedReason.textContent !== reason) failedReason.textContent = reason;
+  if (focusNext) focusContent();
+  focusNext = false;
 }
+tryAgain?.addEventListener("click", () => {
+  focusNext = true;
+  // An answer that is the same is read out again: the person asked for it.
+  if (failedReason) failedReason.textContent = "";
+  // Rust keeps the bytes of two files, so it reads them again first.
+  invoke("read_again")
+    .then(() => {
+      // Another input can have opened meanwhile.
+      if (nothingOpen === "failed") inputChanged();
+    })
+    .catch((e: unknown) => {
+      if (nothingOpen === "failed") showFailed(String(e));
+    });
+});
 
 function showLoaded(c: Comparison | null): void {
   if (c) show(c);
@@ -339,6 +366,15 @@ function setFilesOpen(open: boolean): void {
   if (open && narrowWindow.matches) closePanels();
   if (explorer) explorer.dataset["open"] = String(open);
   filesToggle?.setAttribute("aria-expanded", String(open));
+}
+
+/** Draw the comparison that is there again. It is no answer about a new input that is
+ * still on its way: when that one fails, this one must go. */
+function redrawLast(): void {
+  if (!last) return;
+  const waiting = awaitingInput;
+  show(last);
+  awaitingInput = waiting;
 }
 
 function show(c: Comparison): void {
@@ -355,6 +391,7 @@ function show(c: Comparison): void {
   }
   last = c;
   nothingOpen = undefined;
+  awaitingInput = false;
   drawnUnified = isUnified();
   const labels = c.sides.map((x) => x.label);
   if (fileTitle) {
@@ -489,7 +526,7 @@ function showSettingsMessage(text: string): void {
   settingsStatus.hidden = text === "";
 }
 
-// The settings as Rust last saved them. The Settings dialog shows these.
+// The settings as Rust last saved them. The Settings page shows these.
 let currentSettings: Settings = { ...DEFAULT_SETTINGS };
 
 /** Save `change`. A refused change goes to `onError` (a field of the Settings
@@ -765,9 +802,9 @@ const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[d
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
 function updateComparisonControls(): void {
-  if (openFiles) openFiles.disabled = comparisonChangePending || openFilesBusy;
-  if (openFolders) openFolders.disabled = comparisonChangePending || openFilesBusy;
-  if (pasteOpen) pasteOpen.disabled = comparisonChangePending;
+  for (const { button, kind } of startButtons) {
+    button.disabled = comparisonChangePending || (kind !== "paste" && choosing);
+  }
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
@@ -776,10 +813,7 @@ function updateComparisonControls(): void {
   if (revWorktree) revWorktree.disabled = comparisonChangePending;
   updateProfileButtons();
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
-  updateDeleteButton();
-  if (restoreSessionButton && sessionSelect) {
-    restoreSessionButton.disabled = comparisonChangePending || !hasSessions();
-  }
+  updateSessionButtons();
   updateReviewControls();
   for (const button of document.querySelectorAll<HTMLButtonElement>("#files button[data-path]")) {
     button.disabled = fileRowsOff();
@@ -833,9 +867,9 @@ function refreshComparison(): void {
     })
     .catch((e: unknown) => {
       if (revision !== readRevision) return;
-      fail(e);
-      // Nothing is open and nothing opens: the person can choose another input.
-      if (!last && nothingOpen === undefined) showNoInput();
+      // The same input again: what the window shows is still its last good read.
+      if (awaitingInput || nothingOpen === "failed") showFailed(String(e));
+      else fail(e);
     })
     .finally(endComparing);
 }
@@ -1620,6 +1654,7 @@ function inputChanged(): void {
   // The list of the input before says nothing about this one.
   listing = undefined;
   nothingOpen = undefined;
+  awaitingInput = true;
   // The line of a session is not one of the new input.
   pendingScrollLine = 0;
   selectFile(undefined);
@@ -1967,7 +2002,7 @@ function redrawView(): void {
   const focused = comparisonHasFocus();
   const cursor = view?.state().cursor;
   if (!last.notice && pendingScrollLine === 0) pendingScrollLine = view?.topLine() ?? 0;
-  show(last);
+  redrawLast();
   if (cursor) view?.setCursor(cursor);
   if (focused) view?.focus();
 }
@@ -2013,10 +2048,11 @@ interface SavedEntry {
 }
 
 const saveSessionButton = document.getElementById("save-session") as HTMLButtonElement | null;
-const sessionSelect = document.getElementById("sessions") as HTMLSelectElement | null;
-const restoreSessionButton = document.getElementById("restore-session") as HTMLButtonElement | null;
-const deleteSessionButton = document.getElementById("delete-session") as HTMLButtonElement | null;
-const renameSessionButton = document.getElementById("rename-session") as HTMLButtonElement | null;
+const sessionsDialog = document.getElementById("sessions-page") as HTMLDialogElement | null;
+const sessionsOpen = document.getElementById("sessions-open");
+const sessionList = document.getElementById("sessions");
+const sessionsEmpty = document.getElementById("sessions-empty");
+const sessionsMessage = document.getElementById("sessions-message");
 const renameDialog = document.getElementById("rename") as HTMLDialogElement | null;
 const renameForm = document.getElementById("rename-form") as HTMLFormElement | null;
 const renameName = document.getElementById("rename-name") as HTMLInputElement | null;
@@ -2025,50 +2061,73 @@ const renameCancel = document.getElementById("rename-cancel");
 const renameSave = document.getElementById("rename-save") as HTMLButtonElement | null;
 const sessionStatus = document.getElementById("session-status");
 
+/** The page of the sessions covers the messages of the window, so both say it. */
 function saySession(message: string): void {
   if (sessionStatus) sessionStatus.textContent = message;
+  if (sessionsMessage) sessionsMessage.textContent = message;
 }
 
-// With no saved session the list says so, in words. Its value is not a number, so
-// no action can take it for a session.
-const NO_SESSION = "none";
-function noSessionOption(): HTMLOptionElement {
-  const option = new Option("No saved sessions", NO_SESSION, true, true);
-  option.disabled = true;
-  return option;
+const SESSION_ACTIONS = { open: "Open", rename: "Rename", delete: "Delete" } as const;
+type SessionAction = keyof typeof SESSION_ACTIONS;
+interface SessionButton {
+  entry: SavedEntry;
+  action: SessionAction;
+  button: HTMLButtonElement;
 }
-function hasSessions(): boolean {
-  const first = sessionSelect?.options[0];
-  return first !== undefined && first.value !== NO_SESSION;
+let sessionButtons: SessionButton[] = [];
+
+function sessionRow(entry: SavedEntry): HTMLLIElement {
+  const row = document.createElement("li");
+  row.className = "row";
+  const name = document.createElement("span");
+  name.className = "row-name";
+  name.textContent = visibleName(entry.name);
+  row.append(name);
+  for (const action of ["open", "rename", "delete"] as const) {
+    const button = document.createElement("button");
+    button.type = "button";
+    if (action !== "open") button.className = "quiet";
+    button.addEventListener("click", () => {
+      if (action === "open") openSession(entry);
+      else if (action === "rename") startRename(entry);
+      else pressDelete(entry);
+    });
+    sessionButtons.push({ entry, action, button });
+    row.append(button);
+  }
+  return row;
 }
 
-function refreshSessions(select?: number): Promise<void> {
-  const placeholder = noSessionOption();
+function focusSession(id: number, action: SessionAction): void {
+  sessionButtons.find((b) => b.entry.id === id && b.action === action)?.button.focus();
+}
+
+function refreshSessions(): Promise<void> {
   return invoke<SavedEntry[]>("list_sessions")
     .then((entries) => {
-      if (!sessionSelect || !restoreSessionButton) return;
-      sessionSelect.replaceChildren(
-        ...(entries.length === 0
-          ? [placeholder]
-          : entries.map((e) => {
-              const option = new Option(visibleName(e.name), String(e.id));
-              // The stored name, exact: option.text collapses white space and shows
-              // hidden characters as codes.
-              option.dataset["name"] = e.name;
-              return option;
-            })),
-      );
-      if (select !== undefined) sessionSelect.value = String(select);
-      sessionSelect.disabled = entries.length === 0;
-      restoreSessionButton.disabled = entries.length === 0;
-      if (renameSessionButton) renameSessionButton.disabled = entries.length === 0;
+      if (!sessionList) return;
+      // The rows are new: the button that had the focus gets it back.
+      const focused = sessionButtons.find((b) => b.button === document.activeElement);
+      sessionButtons = [];
+      sessionList.replaceChildren(...entries.map(sessionRow));
+      sessionList.hidden = entries.length === 0;
+      if (sessionsEmpty) sessionsEmpty.hidden = entries.length > 0;
       disarmDelete();
+      if (focused) focusSession(focused.entry.id, focused.action);
     })
     .catch((e: unknown) => {
-      // No data folder: the controls stay off and the reason is shown once.
+      // No data folder: there is no list, and the reason is shown once.
       saySession(String(e));
     });
 }
+
+sessionsOpen?.addEventListener("click", () => {
+  if (!sessionsDialog || sessionsDialog.open) return;
+  saySession("");
+  void refreshSessions();
+  sessionsDialog.showModal();
+});
+sessionsDialog?.addEventListener("close", () => disarmDelete(true));
 
 // Rename: a small dialog, because the window may not show a browser prompt. Rust
 // checks the name (1 to 100 characters) and says what is wrong.
@@ -2077,15 +2136,16 @@ function refreshSessions(select?: number): Promise<void> {
 let renameId: number | null = null;
 let renaming = false;
 
-renameSessionButton?.addEventListener("click", () => {
-  const option = sessionSelect?.selectedOptions[0];
-  if (!renameDialog || renameDialog.open || !option) return;
-  renameId = Number(option.value);
-  if (renameName) renameName.value = option.dataset["name"] ?? option.text;
+function startRename(entry: SavedEntry): void {
+  if (!renameDialog || renameDialog.open) return;
+  disarmDelete(true);
+  renameId = entry.id;
+  // The stored name, exact: the row shows hidden characters as codes.
+  if (renameName) renameName.value = entry.name;
   if (renameStatus) renameStatus.textContent = "";
   renameDialog.showModal();
   renameName?.select();
-});
+}
 renameCancel?.addEventListener("click", () => renameDialog?.close());
 renameDialog?.addEventListener("close", () => {
   renameId = null;
@@ -2103,7 +2163,7 @@ renameForm?.addEventListener("submit", (event) => {
     .then(() => {
       renameDialog?.close();
       saySession(`Renamed: ${visibleName(storedName(name))}`);
-      return refreshSessions(id);
+      return refreshSessions();
     })
     .catch((e: unknown) => {
       const message = String(e);
@@ -2130,11 +2190,16 @@ const deleteConfirm = new Confirm();
 let deleteTimer: number | undefined;
 let deleting = false;
 
-function updateDeleteButton(): void {
-  if (!deleteSessionButton || !sessionSelect) return;
-  deleteSessionButton.disabled = deleting || comparisonChangePending || !hasSessions();
-  deleteSessionButton.textContent =
-    deleteConfirm.armedId === undefined ? "Delete session" : "Click again to delete";
+function updateSessionButtons(): void {
+  for (const { entry, action, button } of sessionButtons) {
+    const armed = action === "delete" && deleteConfirm.armedId === entry.id;
+    const text = armed ? "Press again to delete" : SESSION_ACTIONS[action];
+    button.textContent = text;
+    button.setAttribute("aria-label", `${text} ${visibleName(entry.name)}`);
+    button.dataset["armed"] = String(armed);
+    button.disabled =
+      (action !== "rename" && comparisonChangePending) || (action === "delete" && deleting);
+  }
 }
 
 function disarmDelete(announce = false): void {
@@ -2142,31 +2207,28 @@ function disarmDelete(announce = false): void {
   deleteTimer = undefined;
   const wasArmed = deleteConfirm.armedId !== undefined;
   deleteConfirm.disarm();
-  updateDeleteButton();
+  updateSessionButtons();
   if (announce && wasArmed) saySession("Delete cancelled.");
 }
 
-sessionSelect?.addEventListener("change", () => {
-  disarmDelete(true);
-});
-deleteSessionButton?.addEventListener("click", () => {
-  const id = Number(sessionSelect?.value);
-  if (!Number.isInteger(id) || deleting) return;
+function pressDelete({ id, name: stored }: SavedEntry): void {
+  if (deleting) return;
   const press = deleteConfirm.press(id, performance.now());
   if (press === "ignore") return;
-  const name = sessionSelect?.selectedOptions[0]?.text ?? "";
+  const name = visibleName(stored);
   if (press === "arm") {
     window.clearTimeout(deleteTimer);
     deleteTimer = window.setTimeout(() => {
       disarmDelete(true);
     }, 4000);
-    updateDeleteButton();
-    saySession(`Press Delete session again to delete: ${name}`);
+    updateSessionButtons();
+    saySession(`Press Delete again to delete: ${name}`);
     return;
   }
+  const at = sessionButtons.findIndex((b) => b.entry.id === id);
   disarmDelete();
   deleting = true;
-  updateDeleteButton();
+  updateSessionButtons();
   invoke("delete_session", { id })
     .then(() => {
       saySession(`Deleted: ${name}`);
@@ -2178,11 +2240,14 @@ deleteSessionButton?.addEventListener("click", () => {
     })
     .finally(() => {
       deleting = false;
-      updateDeleteButton();
-      // A disabled button loses the focus: put it on the list instead.
-      if (deleteSessionButton?.disabled) sessionSelect?.focus();
+      updateSessionButtons();
+      if (!sessionsDialog?.open) return;
+      // The row is gone, or its button was off for a moment. The row that took its
+      // place, or else the last one, gets the focus.
+      const next = sessionButtons[at] ?? sessionButtons.filter((b) => b.action === "open").at(-1);
+      (next?.button ?? document.getElementById("sessions-close"))?.focus();
     });
-});
+}
 
 saveSessionButton?.addEventListener("click", () => {
   const [base, head] = last?.sides ?? [];
@@ -2210,21 +2275,22 @@ saveSessionButton?.addEventListener("click", () => {
       status: folders ? parseStatus(statusFilter?.value ?? "") : null,
     },
   })
-    .then((id) => {
+    .then(() => {
       saySession(`Saved: ${visibleName(storedName(name))}`);
-      refreshSessions(id);
+      return refreshSessions();
     })
     .catch((e: unknown) => saySession(`The session was not saved: ${String(e)}`));
 });
 
-restoreSessionButton?.addEventListener("click", () => {
-  const id = Number(sessionSelect?.value);
-  if (!Number.isInteger(id)) return;
+function openSession({ id }: SavedEntry): void {
+  disarmDelete();
   changeComparison(
     () => invoke<Restore>("restore_session", { id }),
     (r) => {
       saySession(describeRestore(r));
       if (!r.restored) return;
+      sessionsDialog?.close();
+      focusNext = true;
       selectFile(undefined);
       // The refresh below draws the restored files in the restored view.
       setViewMode(r.view === "unified", false, false);
@@ -2254,6 +2320,7 @@ restoreSessionButton?.addEventListener("click", () => {
         inputChanged();
       } else {
         pendingScrollLine = r.scroll_line;
+        awaitingInput = true;
         refreshComparison();
         // The files replace two folders, as pasted text does.
         refreshListing(false);
@@ -2263,16 +2330,18 @@ restoreSessionButton?.addEventListener("click", () => {
     () => {
       if (restoredSelection !== null) selectFile(restoredSelection);
       restoredSelection = null;
+      // The button was off during the change, so it lost the focus.
+      if (sessionsDialog?.open) focusSession(id, "open");
     },
   );
-});
+}
 
 refreshSessions();
 
 function setContextLines(n: number, redraw = true): void {
   contextLines = Math.min(MAX_CONTEXT_LINES, Math.max(0, Math.round(Number.isFinite(n) ? n : 3)));
   if (contextInput) contextInput.value = String(contextLines);
-  if (redraw && last) show(last);
+  if (redraw) redrawLast();
 }
 
 contextInput?.addEventListener("change", () => {
@@ -2307,7 +2376,7 @@ function setCollapseMode(collapse: boolean, redraw = true): void {
   if (allLines) allLines.checked = !collapseMode;
   // The number of context lines means nothing when every line shows.
   if (contextInput) contextInput.disabled = !collapseMode;
-  if (redraw && last) show(last);
+  if (redraw) redrawLast();
 }
 
 allLines?.addEventListener("change", () => {
@@ -2315,51 +2384,83 @@ allLines?.addEventListener("change", () => {
   setCollapseMode(!allLines.checked);
 });
 
-// Open two files from a file dialog (C-02b, Q87). Rust opens the dialog and
-// reads the files; the page sends no path and has no dialog permission. The
-// pair opens like a second `diffy <left> <right>`: in a tab of its own.
-const openFiles = document.getElementById("open-files") as HTMLButtonElement | null;
+// The start screen: the two halves of the comparison, each with its own choice (C-02b,
+// FD-01, #651). Rust opens the dialog of the system and keeps the side that waits for
+// the other one: the page gets its name, never its path (Q87).
+type StartSide = "before" | "after";
+type StartKind = "file" | "folder" | "paste";
+interface StartButton {
+  button: HTMLButtonElement;
+  side: StartSide;
+  kind: StartKind;
+}
+const startButtons: StartButton[] = [];
+for (const side of ["before", "after"] as const) {
+  for (const kind of ["file", "folder", "paste"] as const) {
+    const button = document.getElementById(`${side}-${kind}`) as HTMLButtonElement | null;
+    if (button) startButtons.push({ button, side, kind });
+  }
+}
+let choosing = false;
+// The side that waits, as the page shows it.
+let chosenSide: StartSide | undefined;
+
+function showChosen(side: StartSide | undefined, name = ""): void {
+  chosenSide = side;
+  for (const half of ["before", "after"] as const) {
+    const text = document.getElementById(`${half}-chosen`);
+    if (text) text.textContent = half === side ? visibleName(name) : "";
+  }
+}
+
+type Chosen = { state: "opened" | "cancelled" } | { state: "waiting"; name: string };
+
 // Not `changeComparison`: that ends the pull request view and drops a running
 // read before Rust answers, and a cancel must change nothing. Rust tells the
 // page about a new pair with `diffy-changed` and `diffy-tabs-changed`, as for a
 // second diffy, so the reply only ends what belonged to the tab that went away.
-function chooseInputs(button: HTMLButtonElement, command: string, what: string): void {
-  if (openFilesBusy || comparisonChangePending) return;
-  openFilesBusy = true;
-  let opened = false;
+function chooseSide({ button, side, kind }: StartButton): void {
+  if (choosing || comparisonChangePending) return;
+  choosing = true;
+  let next: HTMLButtonElement | undefined = button;
   updateComparisonControls();
-  invoke<"opened" | "cancelled">(command)
+  // The side that the page does not show is not part of a new pair.
+  const keep = chosenSide !== undefined;
+  invoke<Chosen>("choose_side", { side, folder: kind === "folder", keep })
     .then((result) => {
-      if (result !== "opened") return;
-      // A new tab is active: as for a tab switch, the search for renames of
-      // the tab that went away is over.
-      stopRenameSearch();
-      opened = true;
+      if (result.state === "opened") {
+        // A new tab is active: as for a tab switch, the search for renames of
+        // the tab that went away is over.
+        stopRenameSearch();
+        next = undefined;
+      } else if (result.state === "waiting") {
+        // Another input can have opened meanwhile. Then the choice is over.
+        if (startBox?.hidden) return;
+        showChosen(side, result.name);
+        next = startButtons.find((b) => b.kind === kind && b.side !== side)?.button;
+      }
     })
-    .catch((e: unknown) => fail(e, what))
+    .catch((e: unknown) => fail(e, kind === "folder" ? "the folders" : "the files"))
     .finally(() => {
-      openFilesBusy = false;
+      choosing = false;
       updateComparisonControls();
-      if (!opened) button.focus();
+      if (next) next.focus();
       // The input can be there already, or it comes with the next event.
       else if (startBox?.hidden) focusContent();
       else focusNext = true;
     });
 }
-openFiles?.addEventListener("click", () => {
-  chooseInputs(openFiles, "open_files", "the files");
-});
-
-// Open two folders in the same way (FD-01).
-const openFolders = document.getElementById("open-folders") as HTMLButtonElement | null;
-openFolders?.addEventListener("click", () => {
-  chooseInputs(openFolders, "open_folders", "the folders");
-});
+for (const start of startButtons) {
+  start.button.addEventListener("click", () => {
+    if (start.kind === "paste") openPaste(start);
+    else chooseSide(start);
+  });
+}
 
 // Compare two pasted texts (C-02). Rust keeps them as the current comparison, so
 // the swap works as for files. The texts are plain strings: no file is named.
 const pasteDialog = document.getElementById("paste") as HTMLDialogElement | null;
-const pasteOpen = document.getElementById("paste-open") as HTMLButtonElement | null;
+let pasteOpener: HTMLButtonElement | undefined;
 const pasteBase = document.getElementById("paste-base") as HTMLTextAreaElement | null;
 const pasteHead = document.getElementById("paste-head") as HTMLTextAreaElement | null;
 const pasteCompare = document.getElementById("paste-compare") as HTMLButtonElement | null;
@@ -2374,12 +2475,13 @@ function setPasteBusy(busy: boolean): void {
   if (pasteHead) pasteHead.readOnly = busy;
 }
 
-pasteOpen?.addEventListener("click", () => {
+function openPaste({ button, side }: StartButton): void {
   if (comparisonChangePending || pasteBusy || pasteDialog?.open) return;
+  pasteOpener = button;
   if (pasteStatus) pasteStatus.textContent = "";
   pasteDialog?.showModal();
-  pasteBase?.focus();
-});
+  (side === "before" ? pasteBase : pasteHead)?.focus();
+}
 pasteCancel?.addEventListener("click", () => {
   if (!pasteBusy) pasteDialog?.close();
 });
@@ -2390,7 +2492,7 @@ pasteDialog?.addEventListener("close", () => {
   if (pasteBase) pasteBase.value = "";
   if (pasteHead) pasteHead.value = "";
   // Without a comparison the focus goes back to the button that opened the dialog.
-  if (startBox && !startBox.hidden) pasteOpen?.focus();
+  if (startBox && !startBox.hidden) pasteOpener?.focus();
   else focusContent();
 });
 document.getElementById("paste-form")?.addEventListener("submit", (event) => {
@@ -2621,7 +2723,7 @@ profileSelect?.addEventListener("change", () => {
       setGeneratedSettings(a.show_generated, a.generated_globs);
       currentProfile = name ?? "";
       if (a.comparison) showIfPresent(a.comparison);
-      else if (last) show(last);
+      else redrawLast();
       saySession(name === null ? "Default settings applied." : `Profile applied: ${name}`);
     },
     (e) => {
@@ -2791,7 +2893,7 @@ function applySettings(s: Settings, globs: boolean): void {
   setContextLines(s.context_lines);
 }
 
-// The Settings dialog (A-03). Each field saves its change at once. The Changes in
+// The Settings page (A-03). Each field saves its change at once. The Changes in
 // a line control and the pattern box of the file list stay as shortcuts: they
 // write the same settings, and the dialog shows them.
 const settingsDialog = document.getElementById("settings") as HTMLDialogElement | null;
@@ -2802,6 +2904,7 @@ const settingsIntraline = document.getElementById("settings-intraline") as HTMLS
 const settingsGlobs = document.getElementById("settings-globs") as HTMLTextAreaElement | null;
 const settingsGlobsError = document.getElementById("settings-globs-error");
 const settingsUpdates = document.getElementById("settings-updates") as HTMLInputElement | null;
+const settingsDataShow = document.getElementById("settings-data-show");
 const settingsLog = document.getElementById("settings-log") as HTMLSelectElement | null;
 const settingsResetConfirm = new Confirm();
 let settingsResetTimer: number | undefined;
@@ -2840,7 +2943,8 @@ function showResetLabels(): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-reset")) {
     const section = parseSection(button.dataset.section);
     if (!section) continue;
-    button.textContent = `Reset ${SECTION_NAMES[section].toLowerCase()}`;
+    button.textContent = "Reset";
+    button.setAttribute("aria-label", `Reset ${SECTION_NAMES[section].toLowerCase()}`);
     button.dataset.armed = "false";
   }
 }
@@ -2860,14 +2964,10 @@ function openSettings(): void {
       (answer) => dataFolderText(answer, undefined),
       (e: unknown) => dataFolderText(undefined, e),
     )
-    .then((text) => {
-      const set = (id: string, value: string) => {
-        const node = document.getElementById(id);
-        if (node) node.textContent = value;
-      };
-      set("settings-data-mode", text.mode);
-      set("settings-data-path", text.path);
-      set("settings-data-hint", text.hint);
+    .then(({ path, error }) => {
+      setText("settings-data-path", path);
+      setText("settings-data-error", error);
+      if (settingsDataShow) settingsDataShow.hidden = path === "";
     });
   settingsDialog.showModal();
   settingsRadios("settings-theme")
@@ -2882,6 +2982,10 @@ document.addEventListener("keydown", (e) => {
   openSettings();
 });
 settingsDialog?.addEventListener("close", disarmSettingsReset);
+settingsDataShow?.addEventListener("click", () => {
+  sayInSettings("");
+  invoke("open_place", { place: "folder" }).catch((e: unknown) => sayInSettings(String(e)));
+});
 
 for (const radio of settingsRadios("settings-theme")) {
   radio.addEventListener("change", () => {
@@ -2966,6 +3070,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-res
       window.clearTimeout(settingsResetTimer);
       showResetLabels();
       button.textContent = "Press again to reset";
+      button.setAttribute("aria-label", `Press again to reset ${name.toLowerCase()}`);
       button.dataset.armed = "true";
       settingsResetTimer = window.setTimeout(disarmSettingsReset, 4000);
       sayInSettings(`Press again to give the ${name} settings their defaults.`);

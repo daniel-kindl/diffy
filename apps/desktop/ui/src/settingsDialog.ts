@@ -1,4 +1,4 @@
-// The Settings dialog (A-03): the logic that does not need the page.
+// The Settings page (A-03): the logic that does not need the page.
 
 import { DEFAULT_SETTINGS, type Settings } from "./settings";
 
@@ -12,7 +12,7 @@ const SECTION_KEYS: Record<Section, (keyof Settings)[]> = {
 
 export const SECTION_NAMES: Record<Section, string> = {
   appearance: "Appearance",
-  view: "View",
+  view: "Comparison",
   app: "App",
 };
 
@@ -38,36 +38,16 @@ export function parseContextLines(text: string): { value: number } | { error: st
 }
 
 export interface DataFolderText {
-  mode: string;
   path: string;
-  hint: string;
+  error: string;
 }
 
 /** What the App section says about the data folder (A-01). */
 export function dataFolderText(answer: unknown, failed: unknown): DataFolderText {
   if (failed === undefined && typeof answer === "object" && answer !== null) {
-    const v = answer as Record<string, unknown>;
-    if (typeof v.path === "string") {
-      if (v.mode === "portable") {
-        return {
-          mode: "Portable: the diffy-data folder next to the app.",
-          path: v.path,
-          hint: "To use the app data folder of the system, move the diffy-data folder away, then start Diffy again.",
-        };
-      }
-      if (v.mode === "app_data") {
-        return {
-          mode: "The app data folder of the system.",
-          path: v.path,
-          hint: "To make this copy portable, create a folder named diffy-data next to the app, then start Diffy again.",
-        };
-      }
-    }
+    const { path } = answer as Record<string, unknown>;
+    if (typeof path === "string") return { path, error: "" };
   }
   const reason = typeof failed === "string" && failed !== "" ? failed : "Diffy has no data folder.";
-  return {
-    mode: "None in this run.",
-    path: "",
-    hint: `${reason} The settings last until Diffy closes.`,
-  };
+  return { path: "", error: `${reason} The settings last until Diffy closes.` };
 }

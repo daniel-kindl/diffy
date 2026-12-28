@@ -792,6 +792,39 @@ pub async fn current_comparison(app: tauri::AppHandle) -> Result<Option<Comparis
     .await
 }
 
+/// Read the files of an open pair again, for a person who changed a file that did not
+/// compare. A repository and two folders are watched, so they do not need it, and a
+/// pasted text has no file. When a file cannot be read, the pair stays as it is.
+fn read_pair_again(open: &Open) -> Result<(), String> {
+    let Some(before) = with_session(open, |s| Ok(s.clone()))? else {
+        return Ok(());
+    };
+    if !before.is_file_pair() || before.repo_path.is_some() || before.folder_path.is_some() {
+        return Ok(());
+    }
+    let (left, right) = before.labels();
+    let left = crate::files::read_named(left.as_ref())?;
+    let right = crate::files::read_named(right.as_ref())?;
+    with_session(open, |s| {
+        // Another input can have opened during the read.
+        if s.same_inputs(&before) {
+            s.left = left;
+            s.right = right;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn read_again(app: tauri::AppHandle) -> Result<(), String> {
+    off_main_thread(app, |app| {
+        use tauri::Manager;
+        read_pair_again(&app.state::<Open>())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn select_encoding(
     app: tauri::AppHandle,
@@ -2435,6 +2468,29 @@ mod tests {
             Snapshot::new(Source::File("l".into()), l.to_vec()),
             Snapshot::new(Source::File("r".into()), r.to_vec()),
         )
+    }
+
+    #[test]
+    fn a_pair_that_did_not_compare_opens_after_its_file_changed() {
+        let d = tempfile::tempdir().unwrap();
+        let (left, right) = (d.path().join("a.txt"), d.path().join("b.txt"));
+        // In range on the disk, and over the limit as UTF-8: three bytes for each two.
+        let mut large = vec![0xFF, 0xFE];
+        large.extend([0x2D, 0x4E].repeat(MAX_SIDE_BYTES * 3 / 8));
+        std::fs::write(&left, large).unwrap();
+        std::fs::write(&right, "b\n").unwrap();
+        let (l, r) = crate::cli::read_snapshots(&left, &right).unwrap();
+        let open = Open(Mutex::new(Some(Session::new(l, r))));
+        let compare = || change_and_compute(&open, |_| Ok(()), Session::comparison);
+        assert!(compare().unwrap_err().contains("larger"));
+        std::fs::write(&left, "a\n").unwrap();
+        assert!(compare().is_err(), "Rust keeps the bytes");
+        read_pair_again(&open).unwrap();
+        assert_eq!(compare().unwrap().unwrap().base, "a\n");
+        std::fs::remove_file(&right).unwrap();
+        let error = read_pair_again(&open).unwrap_err();
+        assert!(error.contains("b.txt"), "{error}");
+        assert_eq!(compare().unwrap().unwrap().head, "b\n", "the pair stays");
     }
 
     #[test]

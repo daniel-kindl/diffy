@@ -48,7 +48,7 @@ class FixtureElement extends EventTarget {
   click() {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
-  focus() {}
+  focus = vi.fn();
   setAttribute() {}
   append(element: FixtureElement) {
     this.children.push(element);
@@ -71,14 +71,20 @@ const ids = [
   "f-add",
   "finding-form",
   "paste",
-  "paste-open",
+  "before-paste",
+  "after-paste",
   "paste-compare",
   "paste-cancel",
   "paste-form",
   "paste-base",
   "paste-head",
   "paste-status",
-  "open-files",
+  "before-file",
+  "after-file",
+  "before-folder",
+  "before-chosen",
+  "after-chosen",
+  "start",
   "rev-cancel",
 ] as const;
 const elements = new Map<string, FixtureElement>();
@@ -176,7 +182,7 @@ describe("paste comparison", () => {
   it("cannot review the prior repo file after displaying pasted text", async () => {
     file(0).click();
     await vi.waitFor(() => expect(element("mark-reviewed").disabled).toBe(false));
-    element("paste-open").click();
+    element("before-paste").click();
     submitPaste();
 
     await vi.waitFor(() => expect(element("status").textContent).toContain("pasted"));
@@ -203,7 +209,7 @@ describe("paste comparison", () => {
     invoke.mockImplementation((command, ...args) =>
       command === "open_text" ? waiting : baseline?.(command, ...args),
     );
-    element("paste-open").click();
+    element("before-paste").click();
     element("paste-base").value = "private base";
     element("paste-head").value = "private head";
     submitPaste();
@@ -221,6 +227,12 @@ describe("paste comparison", () => {
     expect(element("paste-head").value).toBe("");
   });
 
+  it("starts at the side that the person chose", () => {
+    element("after-paste").click();
+    expect(element("paste-head").focus).toHaveBeenCalled();
+    expect(element("paste-base").focus).not.toHaveBeenCalled();
+  });
+
   it("preserves the displayed repo file and lets the user correct failed input", async () => {
     file(0).click();
     await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
@@ -230,7 +242,7 @@ describe("paste comparison", () => {
         ? Promise.reject(Error("invalid input"))
         : baseline?.(command, ...args),
     );
-    element("paste-open").click();
+    element("before-paste").click();
     element("paste-base").value = "edit me";
     submitPaste();
 
@@ -311,7 +323,7 @@ describe("cancel of a file open (#509)", () => {
     expect(element("status").textContent).toContain("next.rs");
     expect(element("status").textContent).not.toContain("old.rs");
     expect(element("selected").textContent).toBe("Selected: next.rs");
-    expect(element("paste-open").disabled).toBe(false);
+    expect(element("before-paste").disabled).toBe(false);
   });
 
   it("does not report the refusal of an open that a later file replaced", async () => {
@@ -435,14 +447,14 @@ describe("cancel of a file open (#509)", () => {
     const first = deferOpen("old.rs");
     file(0).click();
     await first.finish("old.rs");
-    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
+    await vi.waitFor(() => expect(element("before-paste").disabled).toBe(false));
     const second = deferOpen("next.rs");
     file(1).click();
-    expect(element("paste-open").disabled).toBe(true);
+    expect(element("before-paste").disabled).toBe(true);
     expect(element("selected").textContent).toBe("Select a file.");
     await second.finish("next.rs");
     await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: next.rs"));
-    expect(element("paste-open").disabled).toBe(false);
+    expect(element("before-paste").disabled).toBe(false);
     file(0).click();
     await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: old.rs"));
   });
@@ -450,24 +462,24 @@ describe("cancel of a file open (#509)", () => {
   it("keeps the other controls off until the last open ends", async () => {
     const slow = deferOpen("old.rs");
     file(0).click();
-    expect(element("paste-open").disabled).toBe(true);
+    expect(element("before-paste").disabled).toBe(true);
     expect(element("swap").disabled).toBe(true);
 
     const next = deferOpen("next.rs");
     file(1).click();
     await slow.finish("old.rs");
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(element("paste-open").disabled).toBe(true);
+    expect(element("before-paste").disabled).toBe(true);
 
     await next.finish("next.rs");
-    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
+    await vi.waitFor(() => expect(element("before-paste").disabled).toBe(false));
     expect(element("swap").disabled).toBe(false);
   });
 });
 
 describe("comparison ordering", () => {
   it("waits for the swap reply before opening a different repo file", async () => {
-    element("paste-open").click();
+    element("before-paste").click();
     submitPaste();
     await vi.waitFor(() => expect(element("paste").open).toBe(false));
 
@@ -475,9 +487,9 @@ describe("comparison ordering", () => {
     element("swap").click();
     file(1).click();
     expect(invoke).not.toHaveBeenCalledWith("open_repository_file", { path: "next.rs" });
-    expect(element("paste-open").disabled).toBe(true);
+    expect(element("before-paste").disabled).toBe(true);
     await finishSwap("swapped paste");
-    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
+    await vi.waitFor(() => expect(element("before-paste").disabled).toBe(false));
     file(1).click();
     await vi.waitFor(() => expect(element("status").textContent).toContain("next.rs"));
     expect(element("selected").textContent).toBe("Selected: next.rs");
@@ -493,13 +505,13 @@ describe("comparison ordering", () => {
       side: "left",
       label: "windows-1252",
     });
-    element("paste-open").click();
+    element("before-paste").click();
     submitPaste();
     expect(invoke).not.toHaveBeenCalledWith("open_text", expect.anything());
 
     await finishEncoding("encoded");
-    await vi.waitFor(() => expect(element("paste-open").disabled).toBe(false));
-    element("paste-open").click();
+    await vi.waitFor(() => expect(element("before-paste").disabled).toBe(false));
+    element("before-paste").click();
     submitPaste();
     await vi.waitFor(() => expect(element("status").textContent).toContain("pasted"));
     expect(input.disabled).toBe(true);
@@ -508,7 +520,7 @@ describe("comparison ordering", () => {
   it("does not show a late forwarded snapshot over a new paste", async () => {
     const finishLoad = deferComparison("current_comparison");
     forwardComparison();
-    element("paste-open").click();
+    element("before-paste").click();
     submitPaste();
     await vi.waitFor(() => expect(element("status").textContent).toContain("pasted"));
 
@@ -541,7 +553,7 @@ describe("open files", () => {
       reject = fail;
     });
     invoke.mockImplementation((command, ...args) =>
-      command === "open_files" ? waiting : baseline?.(command, ...args),
+      command === "choose_side" ? waiting : baseline?.(command, ...args),
     );
     return { resolve, reject };
   }
@@ -549,22 +561,22 @@ describe("open files", () => {
 
   it("asks Rust with no path, once, and disables the button while Rust works", async () => {
     const reply = deferOpenFiles();
-    element("open-files").click();
-    expect(element("open-files").disabled).toBe(true);
-    element("open-files").click();
-    const calls = invoke.mock.calls.filter(([c]) => c === "open_files");
-    expect(calls).toEqual([["open_files"]]);
-    reply.resolve("opened");
-    await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+    element("before-file").click();
+    expect(element("before-file").disabled).toBe(true);
+    element("before-file").click();
+    const calls = invoke.mock.calls.filter(([c]) => c === "choose_side");
+    expect(calls).toEqual([["choose_side", { side: "before", folder: false, keep: false }]]);
+    reply.resolve({ state: "opened" });
+    await vi.waitFor(() => expect(element("before-file").disabled).toBe(false));
   });
 
   it("other comparison controls stay usable while the dialog is open", async () => {
     const reply = deferOpenFiles();
-    element("open-files").click();
+    element("before-file").click();
     // Other controls stay usable: the dialog is not a change of the comparison.
-    expect(element("paste-open").disabled).toBe(false);
-    reply.resolve("cancelled");
-    await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+    expect(element("before-paste").disabled).toBe(false);
+    reply.resolve({ state: "cancelled" });
+    await vi.waitFor(() => expect(element("before-file").disabled).toBe(false));
   });
 
   it("only an opened pair ends the rename search, and Rust's event refreshes", async () => {
@@ -575,44 +587,86 @@ describe("open files", () => {
     for (const outcome of ["cancelled", "error"] as const) {
       searchShown();
       const reply = deferOpenFiles();
-      element("open-files").click();
+      element("before-file").click();
       if (outcome === "error") reply.reject("no");
-      else reply.resolve(outcome);
-      await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+      else reply.resolve({ state: outcome });
+      await vi.waitFor(() => expect(element("before-file").disabled).toBe(false));
       expect([outcome, element("rev-cancel").hidden]).toEqual([outcome, false]);
     }
     searchShown();
     const reply = deferOpenFiles();
     const before = reads();
-    element("open-files").click();
-    reply.resolve("opened");
-    await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+    element("before-file").click();
+    reply.resolve({ state: "opened" });
+    await vi.waitFor(() => expect(element("before-file").disabled).toBe(false));
     expect(element("rev-cancel").hidden).toBe(true);
     // The page reads the new pair when Rust says `diffy-changed`, not here too.
     expect(reads()).toBe(before);
+  });
+
+  it("shows the side that waits, and asks for the other one", async () => {
+    element("start").hidden = false;
+    const first = deferOpenFiles();
+    element("before-file").click();
+    first.resolve({ state: "waiting", name: "a\u202Etxt" });
+    await vi.waitFor(() => expect(element("before-chosen").textContent).toBe("a[U+202E]txt"));
+    expect(element("after-chosen").textContent).toBe("");
+    expect(element("after-file").focus).toHaveBeenCalled();
+    // A folder does not compare with a file: the newer choice is the one that waits.
+    const second = deferOpenFiles();
+    element("before-folder").click();
+    expect(invoke).toHaveBeenLastCalledWith("choose_side", {
+      side: "before",
+      folder: true,
+      keep: true,
+    });
+    second.reject("no");
+    await vi.waitFor(() => expect(element("before-file").disabled).toBe(false));
+    expect(element("before-chosen").textContent).toBe("a[U+202E]txt");
+    const third = deferOpenFiles();
+    element("after-file").click();
+    third.resolve({ state: "waiting", name: "b" });
+    await vi.waitFor(() => expect(element("after-chosen").textContent).toBe("b"));
+    expect(element("before-chosen").textContent).toBe("");
+  });
+
+  it("forgets the side that waits when a comparison shows", async () => {
+    element("start").hidden = false;
+    const reply = deferOpenFiles();
+    element("before-file").click();
+    reply.resolve({ state: "waiting", name: "a" });
+    await vi.waitFor(() => expect(element("before-chosen").textContent).toBe("a"));
+    forwardComparison();
+    await vi.waitFor(() => expect(element("before-chosen").textContent).toBe(""));
+    element("after-file").click();
+    expect(invoke).toHaveBeenLastCalledWith("choose_side", {
+      side: "after",
+      folder: false,
+      keep: false,
+    });
   });
 
   it("a cancel changes nothing that is shown", async () => {
     const reply = deferOpenFiles();
     const shown = element("status").textContent;
     const before = reads();
-    element("open-files").click();
-    reply.resolve("cancelled");
-    await vi.waitFor(() => expect(element("open-files").disabled).toBe(false));
+    element("before-file").click();
+    reply.resolve({ state: "cancelled" });
+    await vi.waitFor(() => expect(element("before-file").disabled).toBe(false));
     expect(element("status").textContent).toBe(shown);
     expect(reads()).toBe(before);
   });
 
   it("an error from Rust is shown in the status", async () => {
     const reply = deferOpenFiles();
-    element("open-files").click();
+    element("before-file").click();
     reply.reject("/tmp/missing.txt: No such file or directory");
     await vi.waitFor(() =>
       expect(element("status").textContent).toBe(
         "Diffy could not load the files: /tmp/missing.txt: No such file or directory",
       ),
     );
-    expect(element("open-files").disabled).toBe(false);
+    expect(element("before-file").disabled).toBe(false);
   });
 });
 

@@ -101,249 +101,320 @@
         <button type="button" id="profile-cancel">Cancel</button>
       </form>
     </dialog>
-    <dialog id="settings" class="settings" aria-labelledby="settings-title">
+    <dialog id="settings" class="page" aria-labelledby="settings-title">
       <form method="dialog" id="settings-form">
-        <div class="settings-head">
+        <div class="page-bar">
+          <button type="submit" value="close" id="settings-close" class="quiet" aria-label="Back">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M10 3L5 8l5 5" />
+            </svg>
+          </button>
           <h2 id="settings-title">Settings</h2>
-          <p class="settings-note">Each change applies at once and is saved in diffy.toml.</p>
+          <p id="settings-dialog-status" role="status"></p>
         </div>
-        <section class="settings-section" aria-labelledby="settings-appearance">
-          <div class="settings-section-head">
-            <h3 id="settings-appearance">Appearance</h3>
-            <button type="button" class="settings-reset" data-section="appearance">
-              Reset appearance
-            </button>
-          </div>
-          <fieldset class="settings-choice">
-            <legend>Theme</legend>
-            <label><input type="radio" name="settings-theme" value="system" /> System</label>
-            <label><input type="radio" name="settings-theme" value="light" /> Light</label>
-            <label><input type="radio" name="settings-theme" value="dark" /> Dark</label>
-          </fieldset>
-          <p class="settings-hint">System follows the light or dark mode of your desktop.</p>
-        </section>
-        <section class="settings-section" aria-labelledby="settings-view">
-          <div class="settings-section-head">
-            <h3 id="settings-view">View</h3>
-            <button type="button" class="settings-reset" data-section="view">Reset view</button>
-          </div>
-          <fieldset class="settings-choice">
-            <legend>Layout</legend>
-            <label
-              ><input type="radio" name="settings-layout" value="side_by_side" /> Side by
-              side</label
-            >
-            <label><input type="radio" name="settings-layout" value="unified" /> Unified</label>
-          </fieldset>
-          <label class="settings-field"
-            >Context lines
-            <input
-              id="settings-context"
-              type="number"
-              min="0"
-              max="50"
-              inputmode="numeric"
-              aria-describedby="settings-context-hint settings-context-error"
-            />
-          </label>
-          <p class="settings-hint" id="settings-context-hint">
-            Unchanged lines around a change when unchanged runs fold, 0 to 50.
-          </p>
-          <p class="settings-error" id="settings-context-error" role="alert"></p>
-          <label class="settings-field"
-            >Changes in a line
-            <select id="settings-intraline">
-              <option value="word">Words</option>
-              <option value="character">Characters</option>
-              <option value="off">Off</option>
-            </select>
-          </label>
-          <label class="settings-field"
-            >Generated-file patterns
-            <textarea
-              id="settings-globs"
-              rows="4"
-              spellcheck="false"
-              aria-describedby="settings-globs-hint settings-globs-error"
-            ></textarea>
-          </label>
-          <p class="settings-hint" id="settings-globs-hint">
-            One pattern per line, for example dist/**. Matching files are hidden from the changed
-            files and stay counted.
-          </p>
-          <p class="settings-error" id="settings-globs-error" role="alert"></p>
-        </section>
-        <section class="settings-section" aria-labelledby="settings-app">
-          <div class="settings-section-head">
-            <h3 id="settings-app">App</h3>
-            <button type="button" class="settings-reset" data-section="app">Reset app</button>
-          </div>
-          <label class="settings-check"
-            ><input id="settings-updates" type="checkbox" /> Check for updates at start</label
-          >
-          <label class="settings-field"
-            >Log level
-            <select id="settings-log" aria-describedby="settings-log-hint">
-              <option value="error">Error</option>
-              <option value="warn">Warning</option>
-              <option value="info">Info</option>
-              <option value="debug">Debug</option>
-              <option value="trace">Trace</option>
-            </select>
-          </label>
-          <p class="settings-hint" id="settings-log-hint">
-            Applies at the next start. Debug and Trace write more lines to diffy.log.
-          </p>
-          <div class="settings-data">
-            <p class="settings-data-label">Data folder</p>
-            <p id="settings-data-mode"></p>
-            <p id="settings-data-path" class="settings-path"></p>
-            <p class="settings-hint" id="settings-data-hint"></p>
-          </div>
-        </section>
-        <p id="settings-dialog-status" role="status"></p>
-        <div class="settings-actions">
-          <button type="submit" id="settings-close" value="close">Close</button>
-        </div>
-      </form>
-    </dialog>
-    <dialog id="about" class="settings about" aria-label="About Diffy">
-      <form method="dialog">
-        <div class="settings-head">
-          <h2>Diffy</h2>
-          <p class="settings-note">
-            A local-first diff viewer and code review workbench. It works without Git, an account,
-            internet access or an AI service.
-          </p>
-        </div>
-        <section class="settings-section" aria-labelledby="about-build-title">
-          <h3 id="about-build-title">Build</h3>
-          <dl class="about-facts">
-            <div>
-              <dt>Version</dt>
-              <dd id="about-version"></dd>
+        <div class="page-column">
+          <section aria-labelledby="settings-appearance">
+            <div class="page-section">
+              <h3 id="settings-appearance">Appearance</h3>
+              <button
+                type="button"
+                class="quiet settings-reset"
+                data-section="appearance"
+                aria-label="Reset appearance"
+              >
+                Reset
+              </button>
             </div>
-            <div>
-              <dt>Build</dt>
-              <dd id="about-kind"></dd>
+            <div class="rows">
+              <div class="row" role="radiogroup" aria-labelledby="settings-theme-label">
+                <span id="settings-theme-label" class="row-name">Theme</span>
+                <div class="segmented">
+                  <label
+                    ><input type="radio" name="settings-theme" value="system" /><span
+                      >System</span
+                    ></label
+                  ><label
+                    ><input type="radio" name="settings-theme" value="light" /><span
+                      >Light</span
+                    ></label
+                  ><label
+                    ><input type="radio" name="settings-theme" value="dark" /><span
+                      >Dark</span
+                    ></label
+                  >
+                </div>
+              </div>
             </div>
-            <div>
-              <dt>Commit</dt>
-              <dd id="about-commit" class="settings-path"></dd>
+          </section>
+          <section aria-labelledby="settings-view">
+            <div class="page-section">
+              <h3 id="settings-view">Comparison</h3>
+              <button
+                type="button"
+                class="quiet settings-reset"
+                data-section="view"
+                aria-label="Reset comparison"
+              >
+                Reset
+              </button>
             </div>
-            <div>
-              <dt>Built on</dt>
-              <dd id="about-date"></dd>
+            <div class="rows">
+              <div class="row" role="radiogroup" aria-labelledby="settings-layout-label">
+                <span id="settings-layout-label" class="row-name">Layout</span>
+                <div class="segmented">
+                  <label
+                    ><input type="radio" name="settings-layout" value="side_by_side" /><span
+                      >Side by side</span
+                    ></label
+                  ><label
+                    ><input type="radio" name="settings-layout" value="unified" /><span
+                      >One column</span
+                    ></label
+                  >
+                </div>
+              </div>
+              <div class="row">
+                <label class="row-name" for="settings-context">Context lines</label>
+                <input
+                  id="settings-context"
+                  type="number"
+                  min="0"
+                  max="50"
+                  inputmode="numeric"
+                  aria-describedby="settings-context-error"
+                />
+                <p class="row-error" id="settings-context-error" role="alert"></p>
+              </div>
+              <div class="row">
+                <label class="row-name" for="settings-intraline">Changes in a line</label>
+                <select id="settings-intraline">
+                  <option value="word">Words</option>
+                  <option value="character">Characters</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+              <div class="row stack">
+                <label class="row-name" for="settings-globs">Generated files</label>
+                <textarea
+                  id="settings-globs"
+                  rows="3"
+                  spellcheck="false"
+                  placeholder="dist/**"
+                  aria-describedby="settings-globs-error"
+                ></textarea>
+                <p class="row-error" id="settings-globs-error" role="alert"></p>
+              </div>
             </div>
-            <div>
-              <dt>System</dt>
-              <dd id="about-os"></dd>
+          </section>
+          <section aria-labelledby="settings-app">
+            <div class="page-section">
+              <h3 id="settings-app">App</h3>
+              <button
+                type="button"
+                class="quiet settings-reset"
+                data-section="app"
+                aria-label="Reset app"
+              >
+                Reset
+              </button>
             </div>
-            <div>
-              <dt>License</dt>
-              <dd>MIT OR Apache-2.0</dd>
-            </div>
-          </dl>
-        </section>
-        <section class="settings-section" aria-labelledby="about-updates-title">
-          <div class="settings-section-head">
-            <h3 id="about-updates-title">Updates</h3>
-            <button type="button" id="about-update-check">Check for updates</button>
-          </div>
-          <p id="about-channel" class="about-line"></p>
-          <p id="about-update-status" class="about-line" role="status"></p>
-          <button type="button" id="about-update-install" hidden>Install and restart</button>
-        </section>
-        <section class="settings-section" aria-labelledby="about-data-title">
-          <h3 id="about-data-title">Data</h3>
-          <p id="about-data-mode" class="about-line"></p>
-          <dl class="about-paths" id="about-paths">
-            <div class="about-path-row">
-              <dt>Folder</dt>
-              <dd>
-                <span id="about-path-folder" class="settings-path"></span>
+            <div class="rows">
+              <div class="row">
+                <label class="row-name" for="settings-updates">Check for updates at start</label>
+                <input id="settings-updates" type="checkbox" />
+              </div>
+              <div class="row">
+                <label class="row-name" for="settings-log">Log level</label>
+                <select id="settings-log">
+                  <option value="error">Error</option>
+                  <option value="warn">Warning</option>
+                  <option value="info">Info</option>
+                  <option value="debug">Debug</option>
+                  <option value="trace">Trace</option>
+                </select>
+              </div>
+              <div class="row">
+                <span class="row-name">Data folder</span>
+                <span id="settings-data-path" class="row-value"></span>
                 <button
                   type="button"
-                  class="about-show"
-                  data-place="folder"
+                  id="settings-data-show"
+                  class="quiet"
                   aria-label="Show the data folder in the file manager"
                 >
                   Show
                 </button>
-              </dd>
+                <p id="settings-data-error" class="row-error"></p>
+              </div>
             </div>
-            <div class="about-path-row">
-              <dt>Database</dt>
-              <dd>
-                <span id="about-path-database" class="settings-path"></span>
-                <button
-                  type="button"
-                  class="about-show"
-                  data-place="database"
-                  aria-label="Show the database in the file manager"
-                >
-                  Show
-                </button>
-              </dd>
+          </section>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="about" class="page" aria-labelledby="about-title">
+      <form method="dialog">
+        <div class="page-bar">
+          <button type="submit" value="close" id="about-close" class="quiet" aria-label="Back">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M10 3L5 8l5 5" />
+            </svg>
+          </button>
+          <h2 id="about-title">About Diffy</h2>
+          <p id="about-status" role="status"></p>
+        </div>
+        <div class="page-column">
+          <div class="about-app">
+            <p class="about-name">Diffy</p>
+            <p id="about-version" class="row-value"></p>
+            <button type="button" id="about-update-check" class="primary">Check for updates</button>
+            <p id="about-update-status" role="status"></p>
+            <button type="button" id="about-update-install" hidden>Install and restart</button>
+          </div>
+          <section aria-labelledby="about-build-title">
+            <div class="page-section">
+              <h3 id="about-build-title">Build</h3>
+              <button type="button" id="about-copy" class="quiet" aria-label="Copy details">
+                Copy
+              </button>
             </div>
-            <div class="about-path-row">
-              <dt>Settings</dt>
-              <dd>
-                <span id="about-path-settings" class="settings-path"></span>
-                <button
-                  type="button"
-                  class="about-show"
-                  data-place="settings"
-                  aria-label="Show the settings file in the file manager"
-                >
-                  Show
-                </button>
-              </dd>
-            </div>
-            <div class="about-path-row">
-              <dt>Log</dt>
-              <dd>
-                <span id="about-path-log" class="settings-path"></span>
-                <button
-                  type="button"
-                  class="about-show"
-                  data-place="log"
-                  aria-label="Show the log in the file manager"
-                >
-                  Show
-                </button>
-              </dd>
-            </div>
-          </dl>
-          <p id="about-data-error" class="settings-error" role="alert"></p>
-        </section>
-        <section class="settings-section" aria-labelledby="about-links-title">
-          <h3 id="about-links-title">Links</h3>
-          <ul class="about-links">
+            <dl class="rows">
+              <div class="row">
+                <dt class="row-name">Type</dt>
+                <dd id="about-kind" class="row-value"></dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">Commit</dt>
+                <dd id="about-commit" class="row-value"></dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">Built on</dt>
+                <dd id="about-date" class="row-value"></dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">System</dt>
+                <dd id="about-os" class="row-value"></dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">Updates</dt>
+                <dd id="about-channel" class="row-value"></dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">License</dt>
+                <dd class="row-value">MIT OR Apache-2.0</dd>
+              </div>
+            </dl>
+          </section>
+          <section aria-labelledby="about-data-title">
+            <div class="page-section"><h3 id="about-data-title">Data</h3></div>
+            <dl class="rows" id="about-paths">
+              <div class="row">
+                <dt class="row-name">Mode</dt>
+                <dd id="about-data-mode" class="row-value"></dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">Folder</dt>
+                <dd class="row-value">
+                  <span id="about-path-folder"></span
+                  ><button
+                    type="button"
+                    class="quiet about-show"
+                    data-place="folder"
+                    aria-label="Show the data folder in the file manager"
+                  >
+                    Show
+                  </button>
+                </dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">Database</dt>
+                <dd class="row-value">
+                  <span id="about-path-database"></span
+                  ><button
+                    type="button"
+                    class="quiet about-show"
+                    data-place="database"
+                    aria-label="Show the database in the file manager"
+                  >
+                    Show
+                  </button>
+                </dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">Settings</dt>
+                <dd class="row-value">
+                  <span id="about-path-settings"></span
+                  ><button
+                    type="button"
+                    class="quiet about-show"
+                    data-place="settings"
+                    aria-label="Show the settings file in the file manager"
+                  >
+                    Show
+                  </button>
+                </dd>
+              </div>
+              <div class="row">
+                <dt class="row-name">Log</dt>
+                <dd class="row-value">
+                  <span id="about-path-log"></span
+                  ><button
+                    type="button"
+                    class="quiet about-show"
+                    data-place="log"
+                    aria-label="Show the log in the file manager"
+                  >
+                    Show
+                  </button>
+                </dd>
+              </div>
+            </dl>
+            <p id="about-data-error" class="row-error" role="alert"></p>
+          </section>
+          <ul class="about-links" aria-label="Links">
             <li>
-              <button type="button" class="about-link" data-link="repository">Repository</button>
+              <button type="button" class="quiet about-link" data-link="repository">
+                Repository
+              </button>
             </li>
             <li>
-              <button type="button" class="about-link" data-link="release_notes">
+              <button type="button" class="quiet about-link" data-link="release_notes">
                 Release notes
               </button>
             </li>
             <li>
-              <button type="button" class="about-link" data-link="issues">Report an issue</button>
+              <button type="button" class="quiet about-link" data-link="issues">
+                Report an issue
+              </button>
             </li>
-            <li><button type="button" class="about-link" data-link="license">License</button></li>
             <li>
-              <button type="button" class="about-link" data-link="notices">
+              <button type="button" class="quiet about-link" data-link="license">License</button>
+            </li>
+            <li>
+              <button type="button" class="quiet about-link" data-link="notices">
                 Third-party notices
               </button>
             </li>
           </ul>
-          <p class="settings-hint about-hint">Each link opens in your browser.</p>
-        </section>
-        <p id="about-status" role="status"></p>
-        <div class="settings-actions">
-          <button type="button" id="about-copy">Copy details</button>
-          <button type="submit" id="about-close" value="close">Close</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="sessions-page" class="page" aria-labelledby="sessions-title">
+      <form method="dialog">
+        <div class="page-bar">
+          <button type="submit" value="close" id="sessions-close" class="quiet" aria-label="Back">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M10 3L5 8l5 5" />
+            </svg>
+          </button>
+          <h2 id="sessions-title">Sessions</h2>
+          <p id="sessions-message" role="status"></p>
+          <button id="save-session" type="button" class="primary" data-needs="input">
+            Save current
+          </button>
+        </div>
+        <div class="page-column">
+          <p id="sessions-empty" class="page-empty" hidden>No saved sessions</p>
+          <ul id="sessions" class="rows" aria-label="Saved sessions" hidden></ul>
         </div>
       </form>
     </dialog>
@@ -369,14 +440,22 @@
         <button type="button" id="goto-cancel">Cancel</button>
       </form>
     </dialog>
-    <dialog id="paste" aria-labelledby="paste-title">
+    <dialog id="paste" class="page" aria-labelledby="paste-title">
       <form method="dialog" id="paste-form">
-        <h2 id="paste-title">Compare pasted text</h2>
-        <label>Before <textarea id="paste-base" rows="10" cols="60"></textarea></label>
-        <label>After <textarea id="paste-head" rows="10" cols="60"></textarea></label>
-        <p id="paste-status" role="status"></p>
-        <button type="submit" id="paste-compare" value="compare">Compare</button>
-        <button type="button" id="paste-cancel">Cancel</button>
+        <div class="page-bar">
+          <button type="button" id="paste-cancel" class="quiet" aria-label="Back">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M10 3L5 8l5 5" />
+            </svg>
+          </button>
+          <h2 id="paste-title">Compare text</h2>
+          <p id="paste-status" role="status"></p>
+          <button type="submit" id="paste-compare" value="compare">Compare</button>
+        </div>
+        <div class="halves">
+          <label class="half">Before<textarea id="paste-base" spellcheck="false"></textarea></label
+          ><label class="half">After<textarea id="paste-head" spellcheck="false"></textarea></label>
+        </div>
       </form>
     </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
@@ -463,13 +542,30 @@
           </figure>
         </div>
       </div>
-      <div id="start" class="start" role="region" aria-labelledby="start-title" hidden>
-        <h2 id="start-title">New comparison</h2>
-        <div class="start-choices">
-          <button id="open-files" type="button">Files</button>
-          <button id="open-folders" type="button">Folders</button>
-          <button id="paste-open" type="button">Text</button>
-        </div>
+      <div id="start" class="start halves" hidden>
+        <section class="half" aria-labelledby="before-title">
+          <h2 id="before-title">Before</h2>
+          <p id="before-chosen" class="chosen" role="status"></p>
+          <div class="start-choices">
+            <button id="before-file" type="button" aria-label="Before: File">File</button
+            ><button id="before-folder" type="button" aria-label="Before: Folder">Folder</button
+            ><button id="before-paste" type="button" aria-label="Before: Paste">Paste</button>
+          </div>
+        </section>
+        <section class="half" aria-labelledby="after-title">
+          <h2 id="after-title">After</h2>
+          <p id="after-chosen" class="chosen" role="status"></p>
+          <div class="start-choices">
+            <button id="after-file" type="button" aria-label="After: File">File</button
+            ><button id="after-folder" type="button" aria-label="After: Folder">Folder</button
+            ><button id="after-paste" type="button" aria-label="After: Paste">Paste</button>
+          </div>
+        </section>
+      </div>
+      <div id="failed" class="failed" role="region" aria-labelledby="failed-title" hidden>
+        <h2 id="failed-title">Could not read the comparison</h2>
+        <p id="failed-reason" role="alert"></p>
+        <button id="try-again" type="button" class="primary">Try again</button>
       </div>
     </main>
     <aside id="options-panel" class="panel" aria-labelledby="options-title" hidden>
@@ -525,24 +621,6 @@
         >Encoding after
         <select id="enc-right" data-side="right"></select
       ></label>
-    </aside>
-    <aside id="sessions-panel" class="panel" aria-labelledby="sessions-title" hidden>
-      <div class="panel-head">
-        <h2 id="sessions-title">Sessions</h2>
-        <button type="button" class="quiet" data-close aria-label="Close sessions">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
-        </button>
-      </div>
-      <button id="save-session" type="button">Save session</button>
-      <hr />
-      <select id="sessions" aria-label="Saved sessions" disabled></select>
-      <div class="menu-row">
-        <button id="restore-session" type="button" disabled>Restore session</button>
-        <button id="rename-session" type="button" disabled>Rename session</button>
-        <button id="delete-session" type="button" disabled>Delete session</button>
-      </div>
     </aside>
     <aside id="review-panel" class="panel" aria-labelledby="review-title" hidden>
       <div class="panel-head">
