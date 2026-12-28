@@ -55,7 +55,7 @@ The commands run from the repository root. The UI commands run in `apps/desktop/
 - The CI workflow `.github/workflows/rust.yml` runs the Rust checks.
 - v0.1 is local only (map decision Q96). The GitHub and OneDev review code was removed (ADR 0007). The last commit that has it is `9f6e247`.
 - The CI workflow `.github/workflows/ui.yml` runs the UI checks.
-- The design records of the UI are `PRODUCT.md` and `.impeccable/surfaces/` (the Impeccable skill). `.impeccable/config.json` turns the Impeccable design hook on for the project. The hook runs only for a developer who has the Impeccable skill installed and has run `impeccable hooks on`, which wires it in their own agent settings. The local files of the hook are in `.gitignore`.
+- The design record of the UI is `PRODUCT.md`.
 - The user docs are `README.md` and `docs/release-notes.md`. The developer docs are `AGENTS.md`, the Contribute section of `README.md`, `CONTEXT.md`, `docs/benchmarks.md`, `docs/release-gate-v0.1.md` and `docs/release-gate-v1.0.md`. The project has no operator docs.
 - `scripts/local/check-pr-body.mjs` checks the body of each pull request. The body links an issue and has an Evidence section with one `Observability:` line. See the `dk-pr` skill. The script reads the pull request from `GITHUB_EVENT_PATH`, not from the environment.
 - Bot rule: the body check skips a pull request from a bot account (a login that ends in `[bot]`), for example Renovate. A dependency update from a bot has no issue to link. A bot pull request still needs the other CI checks and a review. The owner approved this rule on 2026-12-04 (#427).
