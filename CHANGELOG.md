@@ -15,6 +15,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - On Windows, the title bar follows the theme that you select in Diffy (#631). Before, it always followed the theme of the system.
 - On Windows, Diffy deletes the installers of earlier updates from the temp folder at the start (#635). Before, each update left about 7 MB there.
 - A comparison of two revisions shows no live status and no **Pause live** button (#639). Before, the status said "Live", though two commits do not change.
+- A binary file of a repository, or one that you open directly, shows a notice in place of its bytes, as in a comparison of two folders (#644). Before, it showed broken text.
 
 ## [1.0.0] - 2026-12-27
 

@@ -53,7 +53,7 @@ pub struct Comparison {
     pub ignore_cr: bool,
     /// A hunk of blank lines only is marked as ignored (`git diff --ignore-blank-lines`).
     pub ignore_blank_lines: bool,
-    /// Why no text is shown, for example for a binary file of two folders. The
+    /// Why no text is shown, for example for a binary file. The
     /// two texts are empty then.
     pub notice: Option<String>,
 }
@@ -483,6 +483,12 @@ impl Session {
     pub fn comparison(&self) -> Result<Comparison, String> {
         let (base, left) = decode_side(&self.left, self.left_encoding)?;
         let (head, right) = decode_side(&self.right, self.right_encoding)?;
+        let notice = (self.notice.clone()).or_else(|| self.binary_notice(&base, &head));
+        let (base, head) = if notice.is_some() {
+            (String::new(), String::new())
+        } else {
+            (base, head)
+        };
         let mut comparison = compare_view(
             CompareInput { base, head },
             ViewOptions {
@@ -492,8 +498,27 @@ impl Session {
             },
         )?;
         comparison.sides = vec![left, right];
-        comparison.notice.clone_from(&self.notice);
+        comparison.notice = notice;
         Ok(comparison)
+    }
+
+    /// The notice for a file that is not text: it has a NUL after the decoding, in
+    /// the sense of `equal_in_view`. A file in an old encoding stays a text, because
+    /// the person can select its encoding. A pasted text is always a text.
+    fn binary_notice(&self, base: &str, head: &str) -> Option<String> {
+        let binary = |side: &Snapshot, text: &str| {
+            !matches!(side.source(), Source::Text(_)) && text.contains('\0')
+        };
+        if !binary(&self.left, base) && !binary(&self.right, head) {
+            return None;
+        }
+        let notice = "This is a binary file, so it has no text to show.";
+        let (left, right) = (self.left.raw(), self.right.raw());
+        if left.is_empty() || right.is_empty() {
+            return Some(notice.to_owned());
+        }
+        let what = if left == right { "equal" } else { "different" };
+        Some(format!("{notice} The bytes of the two files are {what}."))
     }
 }
 
@@ -1296,14 +1321,36 @@ mod repo_path_tests {
             );
             assert_eq!(c.hunks.len(), 1, "{name}");
         }
-        // A binary file opens without an error. It is not valid text, so the side
-        // reports where the first invalid sequence is.
+        // A binary file has a notice, and its bytes never show as text.
         let c = state.session_for("blob.bin").unwrap().comparison().unwrap();
-        assert!(
-            c.sides.iter().any(|s| s.first_error.is_some()),
-            "{:?}",
-            c.sides
-        );
+        let notice = "This is a binary file, so it has no text to show. The bytes of the two files are different.";
+        assert_eq!(c.notice.as_deref(), Some(notice));
+        assert_eq!((c.base + &c.head, c.hunks.len()), (String::new(), 0));
+    }
+
+    #[test]
+    fn a_pair_with_a_binary_side_has_a_notice() {
+        let file = |raw: &[u8]| Snapshot::new(Source::File("f".into()), raw.to_vec());
+        let pasted = |raw: &[u8]| Snapshot::new(Source::Text("Pasted".into()), raw.to_vec());
+        let none = "This is a binary file, so it has no text to show.";
+        let equal = format!("{none} The bytes of the two files are equal.");
+        let different = format!("{none} The bytes of the two files are different.");
+        for (left, right, expected) in [
+            (file(b"\0a"), file(b"\0a"), Some(equal)),
+            (file(b"\0a"), file(b"text"), Some(different.clone())),
+            (file(b"text"), file(b"\0a"), Some(different)),
+            // A new or a deleted file has one side.
+            (file(b""), file(b"\0a"), Some(none.to_owned())),
+            (file(b"a\n"), file(b"b\n"), None),
+            // An old encoding and UTF-16 with its mark are text.
+            (file(b"caf\xe9\n"), file(b"\xff\xfea\0"), None),
+            (pasted(b"\0a"), pasted(b"\0b"), None),
+        ] {
+            let c = Session::new(left, right).comparison().unwrap();
+            assert_eq!(c.notice, expected);
+            assert_eq!(c.notice.is_none(), !c.base.is_empty(), "{:?}", c.notice);
+            assert_eq!(c.notice.is_none(), !c.head.is_empty(), "{:?}", c.notice);
+        }
     }
 
     #[test]
