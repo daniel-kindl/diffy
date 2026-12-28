@@ -172,7 +172,7 @@ jobs:
         run: |
           pct=$(cargo +nightly-2026-11-30 llvm-cov report --branch --json --summary-only --ignore-filename-regex '(crates/(gix-imara-diff|diffy-git|diffy-storage)|apps/)' | jq '.data[0].totals.branches.percent')
           echo "Branch coverage of the domain crates: $pct percent"
-          jq -n --argjson p "$pct" '$p >= 85' | grep -qx true
+          [ "$(jq -n --argjson p "$pct" '$p >= 85')" = true ]
 
       # The crates of the workspace change with each commit, so they stay out of the cache.
       - name: Keep only the dependencies in a new cache
