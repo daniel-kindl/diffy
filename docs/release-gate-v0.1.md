@@ -67,9 +67,9 @@ Each requirement has an issue. Each issue except #156 was closed after its pull 
 | Supported provider workflows verified | Not applicable | v0.1 has no provider (Q96, ADR 0007). |
 | Signed update artifacts and recovery tested | Pass | Each release has minisign signatures that the release workflow checks. The owner's app updated from v0.0.1 to v0.0.2, then to v0.0.3 with migration 9 (#141). The recovery tests are in #560. |
 | Performance results documented | Pass | `docs/benchmarks.md`, #153 |
-| Accessibility and visual QA completed | Pass in CI | axe-core in the `ui` job. The manual checks are best effort (Q100) and are listed in the [release notes](release-notes.md#not-checked). |
+| Accessibility and visual QA completed | Pass in CI | axe-core in the `ui` job. The manual checks are best effort (Q100) and are listed in the [release notes](release-gate-v1.0.md#not-checked). |
 | Known limitations disclosed | Pass | [Known limitations](release-notes.md#known-limitations) in the release notes |
 
 ## Not checked
 
-The release notes list the manual checks that did not run, as Q100 requires: see [Not checked](release-notes.md#not-checked). They do not block the release.
+The release notes list the manual checks that did not run, as Q100 requires: see [Not checked](release-gate-v1.0.md#not-checked). They do not block the release.
