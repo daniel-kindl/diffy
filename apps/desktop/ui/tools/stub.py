@@ -53,7 +53,9 @@ def make_stub(theme=""):
       total: 4, hidden: 1, generated: 1 },
     review_findings: { review_key: 0, findings: [ { id: 0, path: "src/main.rs",
       start_line: 3, end_line: 3, severity: "major", category: "correctness",
-      notes: "b changed to 3: is that intended?", resolved: false} ] },
+      notes: "b changed to 3: is that intended?", resolved: false},
+      { id: 1, path: "src/main.rs", start_line: 20, end_line: 20, severity: "minor", category: "style",
+      notes: "The value is ten times higher.", resolved: false} ] },
   };
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 0,

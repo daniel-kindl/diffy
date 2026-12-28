@@ -27,6 +27,8 @@ import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
+import { hoverButton, placeCards, type LineCard } from "./lineCards";
+import { headLine, rowBeside, rowForLine, type LineRange } from "./reviewNotes";
 import type { Cursor } from "./viewMemory";
 import {
   DEFAULT_CONTEXT,
@@ -65,6 +67,26 @@ export function onChangePosition(handler: (at: number | null, total: number) => 
 
 function sayChangePosition(starts: readonly number[], line: number): void {
   changePositionHandler?.(changeAt(starts, line), starts.length);
+}
+
+/** What a review adds to a view: its cards, and what a press on "+" at a line does. */
+export interface ReviewMarks {
+  cards: readonly LineCard[];
+  addAt(lines: LineRange): void;
+}
+
+/** The lines of a selection, when it has the line `at`, or else `at` alone. */
+function pressedLines(selected: LineRange, at: number): LineRange {
+  return at >= selected.start && at <= selected.end ? selected : { start: at, end: at };
+}
+
+/** The first and the last row of the selection. A selection that ends before the first
+ * character of a row does not have that row. */
+function selectedRows(editor: monaco.editor.IStandaloneCodeEditor): LineRange {
+  const s = editor.getSelection();
+  if (!s) return { start: 1, end: 1 };
+  const end = s.endColumn === 1 && s.endLineNumber > s.startLineNumber ? 1 : 0;
+  return { start: s.startLineNumber, end: s.endLineNumber - end };
 }
 
 /** A column after the end of each marker row. Monaco cuts it to the length of the row. */
@@ -204,6 +226,10 @@ interface ComparisonView {
   setScrollTop(top: number): void;
   /** Mark the changed words or characters inside the changed lines. */
   setIntraline(marks: readonly LineMarks[]): void;
+  /** Show the review at its lines, or take it away. */
+  setReview(review: ReviewMarks | undefined): void;
+  /** The lines of the new version that are selected, or the line of the caret. */
+  selectedLines(): LineRange;
   /** Go to a line by its shown number. A folded run that hides it is opened. */
   goToLine(side: "left" | "right", line: number): GoToResult;
   /** Go to the next or the previous change, as F3 does. */
@@ -280,6 +306,7 @@ export function showComparison(
 ): ComparisonView {
   const expanded = new Set<number>(initialExpanded);
   let marks: readonly LineMarks[] = [];
+  let review: ReviewMarks | undefined;
   let lastCollapsed: ReturnType<typeof collapseSideBySide> | undefined;
   let current = build();
   function rebuild(run: number): void {
@@ -287,6 +314,7 @@ export function showComparison(
     expanded.add(run);
     current.dispose();
     current = build();
+    current.setReview(review);
     current.setScrollTop(top);
   }
   function build(): ComparisonView {
@@ -330,6 +358,11 @@ export function showComparison(
       marks = m;
       current.setIntraline(m);
     },
+    setReview: (r: ReviewMarks | undefined) => {
+      review = r;
+      current.setReview(r);
+    },
+    selectedLines: () => current.selectedLines(),
     goToLine(side: "left" | "right", line: number): GoToResult {
       const first = current.goToLine(side, line);
       if (first !== "hidden") return first;
@@ -508,9 +541,42 @@ function buildEditors(
   const intraLeft = left.createDecorationsCollection();
   const intraRight = right.createDecorationsCollection();
   sayChangePosition(rows, changeLine());
+  let clearReview = () => {};
+  const selectedLines = (): LineRange => {
+    const { start, end } = selectedRows(active);
+    if (active === left) {
+      const line = (row: number) => headLine(firstNumberFrom(baseNumbers, row) ?? 1, changes);
+      return { start: line(start), end: Math.max(line(start), line(end)) };
+    }
+    const first = firstNumberFrom(headNumbers, start) ?? 1;
+    return { start: first, end: Math.max(first, firstNumberFrom(headNumbers, end) ?? first) };
+  };
   return {
     left,
     right,
+    selectedLines,
+    setReview(review: ReviewMarks | undefined) {
+      clearReview();
+      clearReview = () => {};
+      if (!review) return;
+      const add = hoverButton(right, (row) => {
+        const line = headNumbers[row - 1];
+        const selected = active === right ? selectedLines() : { start: 0, end: 0 };
+        if (line != null) review.addAt(pressedLines(selected, line));
+      });
+      const clearCards = placeCards(
+        right,
+        left,
+        review.cards.map(({ line, node }) => {
+          const row = rowForLine(headNumbers, line);
+          return { row, beside: rowBeside(row, hunks), node };
+        }),
+      );
+      clearReview = () => {
+        add.dispose();
+        clearCards();
+      };
+    },
     stepChange,
     scrollTop: () => right.getScrollTop(),
     setScrollTop: (top: number) => {
@@ -590,6 +656,7 @@ function buildEditors(
     },
     focus: () => active.focus(),
     dispose() {
+      clearReview();
       intraLeft.clear();
       intraRight.clear();
       document.removeEventListener("keydown", onKey, true);
@@ -612,6 +679,8 @@ interface UnifiedView {
   scrollTop(): number;
   setScrollTop(top: number): void;
   setIntraline(marks: readonly LineMarks[]): void;
+  setReview(review: ReviewMarks | undefined): void;
+  selectedLines(): LineRange;
   stepChange(direction: 1 | -1): void;
   /** Go to a head line number. Only the head side has numbers in this view. */
   goToLine(side: "left" | "right", line: number): GoToResult;
@@ -716,8 +785,49 @@ export function showUnified(
   });
   editor.onDidFocusEditorText(() => announceRow(editor.getPosition()?.lineNumber ?? 1));
   const intra = editor.createDecorationsCollection();
+  let clearReview = () => {};
+  const lineOfRow = (row: number): number => {
+    const l = lines[row - 1];
+    if (l?.head != null) return l.head;
+    if (l?.base != null) return headLine(l.base, hunks);
+    return (
+      firstNumberFrom(
+        lines.map((x) => x.head),
+        row,
+      ) ?? 1
+    );
+  };
+  const selectedLines = (): LineRange => {
+    const rows = selectedRows(editor);
+    const start = lineOfRow(rows.start);
+    return { start, end: Math.max(start, lineOfRow(rows.end)) };
+  };
   return {
     editor,
+    selectedLines,
+    setReview(review: ReviewMarks | undefined) {
+      clearReview();
+      clearReview = () => {};
+      if (!review) return;
+      const add = hoverButton(editor, (row) => {
+        if (lines[row - 1]?.kind === "collapsed") return;
+        review.addAt(pressedLines(selectedLines(), lineOfRow(row)));
+      });
+      // A removed row has no line of the new version: 0 is before every line.
+      const numbers = lines.map((l) => (l.kind === "collapsed" ? null : (l.head ?? 0)));
+      const clearCards = placeCards(
+        editor,
+        undefined,
+        review.cards.map(({ line, node }) => {
+          const row = rowForLine(numbers, line);
+          return { row, beside: row, node };
+        }),
+      );
+      clearReview = () => {
+        add.dispose();
+        clearCards();
+      };
+    },
     stepChange,
     focus: () => editor.focus(),
     scrollTop: () => editor.getScrollTop(),
@@ -808,6 +918,7 @@ export function showUnified(
       ]);
     },
     dispose() {
+      clearReview();
       intra.clear();
       document.removeEventListener("keydown", onKey, true);
       // A pending announcement belongs to the view that goes away.

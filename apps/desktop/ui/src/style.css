@@ -60,7 +60,7 @@ textarea {
 
 /* Controls: one vocabulary for the whole window. A control is at least
    --control-height high (24 px or more, WCAG 2.5.8). */
-:is(.bar, .explorer, .panel, .start, .failed, .statusbar, dialog)
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog)
   :is(
     button,
     select,
@@ -75,7 +75,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: 0 var(--space-2);
 }
-:is(.explorer, .panel, dialog) textarea {
+:is(.explorer, .panel, .review, .line-card, dialog) textarea {
   box-sizing: border-box;
   font-family: var(--t-font-mono);
   font-size: var(--t-size-md);
@@ -85,7 +85,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
 }
-:is(.bar, .explorer, .panel, .start, .failed, .statusbar, dialog) button {
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog) button {
   color: var(--c-button-fg);
   background: var(--c-button-bg);
   border-color: var(--c-button-border);
@@ -94,35 +94,37 @@ textarea {
   white-space: nowrap;
   transition: background-color var(--duration-fast) ease-out;
 }
-:is(.bar, .explorer, .panel, .start, .failed, .statusbar, dialog) button:hover:not(:disabled) {
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog)
+  button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
 /* The action that completes a form or a dialog is the primary one. */
-:is(.panel, dialog) button[type="submit"],
+:is(.panel, .stage, dialog) button[type="submit"],
 :is(.stage, dialog) button.primary {
   color: var(--c-button-primary-fg);
   background: var(--c-button-primary-bg);
   border-color: var(--c-button-primary-border);
   font-weight: var(--t-weight-strong);
 }
-:is(.panel, dialog) button[type="submit"]:hover:not(:disabled),
+:is(.panel, .stage, dialog) button[type="submit"]:hover:not(:disabled),
 :is(.stage, dialog) button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
 }
 /* A quiet button has no box until the pointer is on it. */
-:is(.bar, .explorer, .panel, dialog) :is(button.quiet, summary) {
+:is(.bar, .explorer, .panel, .review, .line-card, dialog) :is(button.quiet, summary) {
   color: var(--c-button-fg);
   background: transparent;
   border-color: transparent;
 }
-:is(.bar, .explorer, .panel, dialog) button.quiet:has(> .icon) {
+:is(.bar, .explorer, .panel, .review, .line-card, dialog) button.quiet:has(> .icon) {
   min-inline-size: 2rem;
   padding: 0 var(--space-2);
 }
-:is(.bar, .explorer, .panel, dialog) button.quiet:hover:not(:disabled) {
+:is(.bar, .explorer, .panel, .review, .line-card, dialog) button.quiet:hover:not(:disabled) {
   background: var(--c-chrome-hover);
 }
-:is(.bar, .explorer, .panel, .start, dialog) :is(button, select, input, textarea):disabled,
+:is(.bar, .explorer, .panel, .start, .review, .line-card, dialog)
+  :is(button, select, input, textarea):disabled,
 dialog button[aria-disabled="true"] {
   cursor: default;
   color: var(--c-muted);
@@ -304,7 +306,7 @@ dialog button[aria-disabled="true"] {
   gap: var(--space-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.bar, .explorer, .panel, .start, .failed, .statusbar, dialog) button {
+  :is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog) button {
     transition: none;
   }
 }
@@ -353,7 +355,7 @@ dialog [role="status"]:empty {
   grid-row: 2;
   grid-column: 2;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
   margin: 0 var(--space-2) var(--space-2);
@@ -529,6 +531,113 @@ dialog [role="status"]:empty {
   color: var(--c-muted);
 }
 
+/* The review: its bar below the comparison, and a card below the line of each finding. */
+.review {
+  grid-row: 3;
+  min-width: 0;
+  max-height: 60vh;
+  overflow: auto;
+  border-top: 1px solid var(--s-separator);
+}
+.review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-2);
+}
+.review-bar p {
+  flex: 1 1 8rem;
+  min-width: 0;
+  margin: 0;
+  padding-inline: var(--space-2);
+  color: var(--c-muted);
+  overflow-wrap: anywhere;
+}
+#manual-copy {
+  padding: var(--space-2) var(--space-4);
+}
+#manual-copy textarea {
+  display: block;
+  inline-size: 100%;
+  margin-top: var(--space-1);
+}
+.line-card {
+  z-index: 4;
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-3) var(--space-2) var(--space-2);
+}
+.finding-card {
+  box-sizing: border-box;
+  max-inline-size: 44rem;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--t-font-ui);
+  font-size: var(--t-size-md);
+  line-height: var(--t-line);
+  color: var(--s-text);
+  background: var(--s-surface-raised);
+  border: 1px solid var(--s-separator);
+  border-inline-start: 3px solid var(--c-mark-modified);
+  border-radius: var(--radius-md);
+  user-select: text;
+}
+#review-cards .finding-card {
+  margin: var(--space-2) var(--space-4);
+}
+.finding-card[data-severity="blocker"],
+.finding-card[data-severity="major"] {
+  border-inline-start-color: var(--c-mark-removed);
+}
+form.finding-card {
+  border-inline-start-color: var(--s-accent);
+}
+.finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  align-items: center;
+}
+.finding-head span {
+  color: var(--c-muted);
+}
+.finding-head button {
+  margin-inline-start: auto;
+}
+.finding-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.finding-card textarea {
+  display: block;
+  inline-size: 100%;
+  margin-block: var(--space-1) var(--space-2);
+  resize: vertical;
+}
+.finding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+.finding-actions select:last-of-type {
+  margin-inline-end: auto;
+}
+.monaco-editor .line-add {
+  inset-inline-start: 2px;
+  z-index: 5;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  padding: 0;
+  font: inherit;
+  font-weight: var(--t-weight-strong);
+  color: var(--c-button-primary-fg);
+  background: var(--c-button-primary-bg);
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
 /* A change shows a mark in the gutter as well as a color. */
 .diffy-line-added {
   background: var(--c-line-added-bg);
@@ -603,7 +712,8 @@ dialog [role="status"]:empty {
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
-  :is(.bar, .explorer, .panel, .start, dialog) :is(button, select, input, textarea):disabled,
+  :is(.bar, .explorer, .panel, .start, .review, .line-card, dialog)
+    :is(button, select, input, textarea):disabled,
   dialog button[aria-disabled="true"] {
     color: GrayText;
     border-color: GrayText;
@@ -793,7 +903,7 @@ dialog [role="status"]:empty {
   min-height: 1.5rem;
 }
 
-/* A panel beside the comparison: Options or Review. */
+/* A panel beside the comparison: Options or the findings of a review. */
 .panel {
   grid-row: 2;
   grid-column: 3;
@@ -867,9 +977,6 @@ dialog [role="status"]:empty {
 }
 #findings label {
   display: block;
-}
-#review-status {
-  white-space: pre-wrap;
 }
 
 /* Half a screen: the list and a panel lie over the comparison. */

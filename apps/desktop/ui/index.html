@@ -562,6 +562,48 @@
           </div>
         </section>
       </div>
+      <section id="review" class="review" aria-label="Review" hidden>
+        <div id="review-cards"></div>
+        <form id="finding-form" class="finding-card" aria-labelledby="finding-lines" hidden>
+          <div class="finding-head">
+            <strong id="finding-lines"></strong>
+          </div>
+          <label>Notes <textarea id="f-notes" rows="3" required></textarea></label>
+          <div class="finding-actions">
+            <select id="f-severity" aria-label="Severity">
+              <option value="blocker">Blocker</option>
+              <option value="major" selected>Major</option>
+              <option value="minor">Minor</option>
+              <option value="nit">Nit</option>
+            </select>
+            <select id="f-category" aria-label="Category">
+              <option value="correctness">Correctness</option>
+              <option value="security">Security</option>
+              <option value="performance">Performance</option>
+              <option value="design">Design</option>
+              <option value="tests">Tests</option>
+              <option value="docs">Docs</option>
+              <option value="style">Style</option>
+            </select>
+            <button id="f-cancel" type="button">Cancel</button>
+            <button id="f-add" type="submit" disabled>Save finding</button>
+          </div>
+        </form>
+        <div id="manual-copy" hidden>
+          <label for="manual-copy-text">Markdown to copy</label>
+          <textarea id="manual-copy-text" rows="8" readonly></textarea>
+        </div>
+        <div class="review-bar">
+          <button id="review-close" type="button" class="quiet">Close review</button>
+          <p id="selected" class="sr-only" role="status">Select a file.</p>
+          <p id="review-status" role="status"></p>
+          <button id="retry-findings" type="button" hidden>Retry loading findings</button>
+          <button id="findings-open" type="button" class="quiet">Findings</button>
+          <button id="copy-findings" type="button" class="quiet" disabled>Copy findings</button>
+          <button id="finding-new" type="button" class="quiet" disabled>Add finding</button>
+          <button id="mark-reviewed" type="button" class="primary" disabled>Mark reviewed</button>
+        </div>
+      </section>
       <div id="failed" class="failed" role="region" aria-labelledby="failed-title" hidden>
         <h2 id="failed-title">Could not read the comparison</h2>
         <p id="failed-reason" role="alert"></p>
@@ -624,8 +666,8 @@
     </aside>
     <aside id="review-panel" class="panel" aria-labelledby="review-title" hidden>
       <div class="panel-head">
-        <h2 id="review-title">Review</h2>
-        <button type="button" class="quiet" data-close aria-label="Close review">
+        <h2 id="review-title">Findings</h2>
+        <button type="button" class="quiet" data-close aria-label="Close findings">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M4 4l8 8M12 4l-8 8" />
           </svg>
@@ -635,66 +677,10 @@
         <progress id="overview-progress" max="100" value="0" aria-label="Files reviewed"></progress>
         <p id="overview-text" role="status"></p>
       </section>
-      <section id="review" aria-label="Review" hidden>
-        <p id="selected" role="status">Select a file.</p>
-        <button id="mark-reviewed" type="button" disabled>Mark file reviewed</button>
-        <form id="finding-form">
-          <label
-            >Lines <input id="f-start" type="number" min="1" value="1" required /> to
-            <input id="f-end" type="number" min="1" value="1" required aria-label="Last line"
-          /></label>
-          <label
-            >Severity
-            <select id="f-severity">
-              <option>blocker</option>
-              <option selected>major</option>
-              <option>minor</option>
-              <option>nit</option>
-            </select></label
-          >
-          <label
-            >Category
-            <select id="f-category">
-              <option>correctness</option>
-              <option>security</option>
-              <option>performance</option>
-              <option>design</option>
-              <option>tests</option>
-              <option>docs</option>
-              <option>style</option>
-            </select></label
-          >
-          <label>Notes <textarea id="f-notes" rows="3" required></textarea></label>
-          <button type="submit" id="f-add" disabled>Add finding</button>
-        </form>
-        <ul id="findings" aria-label="Findings"></ul>
-        <p id="copy-selected-help">Select one or more findings to enable selected copy.</p>
-        <button
-          id="copy-selected-findings"
-          type="button"
-          aria-describedby="copy-selected-help"
-          disabled
-        >
-          Copy selected findings as Markdown
-        </button>
-        <button id="copy-findings" type="button" disabled>
-          Copy unresolved findings as Markdown
-        </button>
-        <button id="export-review" type="button" disabled>Export review as Markdown</button>
-        <button id="export-review-html" type="button" disabled>Export review as HTML</button>
-        <button id="retry-findings" type="button" hidden>Retry loading findings</button>
-        <div id="manual-copy" hidden>
-          <p id="manual-copy-help">Clipboard access failed. Copy this Markdown manually.</p>
-          <label for="manual-copy-text">Markdown to copy</label>
-          <textarea
-            id="manual-copy-text"
-            aria-describedby="manual-copy-help"
-            rows="8"
-            readonly
-          ></textarea>
-        </div>
-        <p id="review-status" role="status"></p>
-      </section>
+      <ul id="findings" aria-label="Findings"></ul>
+      <button id="copy-selected-findings" type="button" disabled>Copy selected as Markdown</button>
+      <button id="export-review" type="button" disabled>Export as Markdown</button>
+      <button id="export-review-html" type="button" disabled>Export as HTML</button>
     </aside>
     <footer class="statusbar">
       <p id="status" class="status" role="status"></p>

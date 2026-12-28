@@ -52,6 +52,11 @@ await new Promise((r) => setTimeout(r, 500));
 document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
 if (document.getElementById('failed').hidden) throw new Error('no error shows');"""
+# The review of a file: its finding shows below its line.
+REVIEW = """document.querySelector('#files button[data-path="src/main.rs"]').click();
+await new Promise((r) => setTimeout(r, 500));
+""" + CLICK.format("review-open") + """
+if (!document.querySelector('.line-card .finding-card')) throw new Error('no finding at its line');"""
 # A repository with no open file: a live refresh reads the comparison again.
 NO_FILE = """window.__noFile = true;
 document.getElementById('tab-new').click();
@@ -67,7 +72,10 @@ STATES = [
     ("menu open", "document.getElementById('more-menu').open = true;"),
     ("filter open", "document.getElementById('filters').open = true;"),
     ("options open", PANEL.format("options-open", "options-panel")),
-    ("review open", PANEL.format("review-open", "review-panel")),
+    ("review open", REVIEW),
+    ("review, finding to write", REVIEW + PANEL.format("finding-new", "finding-form")),
+    ("review, findings open", REVIEW + PANEL.format("findings-open", "review-panel")),
+    ("narrow, review", REVIEW + PANEL.format("finding-new", "finding-form")),
     ("one column", CLICK.format("view-mode")),
     ("start screen and two tabs", PANEL.format("tab-new", "start")),
     ("no file open", NO_FILE),
