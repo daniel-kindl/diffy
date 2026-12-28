@@ -59,6 +59,23 @@ await until(() => document.querySelector('.line-card .finding-card'), 'no findin
 # A finding is about the line of the caret, also below folded lines: the first change.
 WRITE = REVIEW + CLICK.format("next-change") + PANEL.format("finding-new", "finding-form") + """
 await until(() => document.getElementById('finding-lines').textContent === 'Line 20', 'the finding is about other lines');"""
+# The first card is partly above the view. A press on its button must not move the card, or
+# the release misses the button. The focus from the keyboard brings the card into view.
+PRESS = SHORTER + REVIEW + """
+const card = document.querySelector('.line-card');
+const resolve = card.querySelector('button');
+const top = () => card.getBoundingClientRect().top;
+const rest = top();
+card.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true }));
+await until(() => top() < rest - 30, 'the card does not scroll');
+const cut = top();
+resolve.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+resolve.focus();
+await new Promise((r) => setTimeout(r, 200));
+if (Math.abs(top() - cut) > 1) throw new Error('the card moves under the pointer');
+resolve.blur();
+resolve.focus();
+await until(() => top() > cut + 5, 'the card with the focus is not in view');"""
 # A repository with no open file: a live refresh reads the comparison again.
 NO_FILE = """window.__noFile = true;
 document.getElementById('tab-new').click();
@@ -77,6 +94,7 @@ STATES = [
     ("review open", REVIEW),
     ("review, finding to write", WRITE),
     ("one column, finding to write", CLICK.format("view-mode") + WRITE),
+    ("review, press on a card", PRESS),
     ("review, findings open", REVIEW + PANEL.format("findings-open", "review-panel")),
     ("narrow, review", WRITE),
     ("one column", CLICK.format("view-mode")),
