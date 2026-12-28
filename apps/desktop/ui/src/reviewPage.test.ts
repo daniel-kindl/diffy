@@ -106,9 +106,10 @@ const side = (label: string) => ({
   encoding_override: "",
   first_error: null,
 });
-const comparisonOf = (path: string) => ({
+const comparisonOf = (path: string, head = "1\n2\n3\n4\n5\n6\n7\n8\n9\n") => ({
   base: "a",
-  head: "b",
+  head,
+  swapped: false,
   hunks: [],
   sides: [side(`HEAD:${path}`), side(path)],
 });
@@ -116,6 +117,7 @@ const comparisonOf = (path: string) => ({
 let findings: ReturnType<typeof finding>[];
 let marks: ReviewMarks | undefined;
 let live: () => void;
+let open: ReturnType<typeof comparisonOf>;
 const view = {
   dispose: vi.fn(),
   focus: vi.fn(),
@@ -188,7 +190,7 @@ beforeEach(async () => {
   });
   editor.showComparison.mockReturnValue(view);
   editor.showUnified.mockReturnValue(view);
-  let open = comparisonOf("src/a.rs");
+  open = comparisonOf("src/a.rs");
   invoke.mockImplementation(async (command: string, input?: { path?: string; id?: number }) => {
     if (command === "open_repository_file") open = comparisonOf(input?.path ?? "");
     if (command === "current_comparison" || command === "open_repository_file") return open;
@@ -266,6 +268,50 @@ describe("the review of a repository", () => {
     await vi.waitFor(() => expect(editor.showComparison.mock.calls.length).toBeGreaterThan(before));
     await vi.waitFor(() => expect(marks?.cards.some((c) => isForm(c.node))).toBe(true));
     expect(at("f-notes").value).toBe("half a thought");
+  });
+
+  it("moves the form with its lines when the file changes on the disk", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    open = comparisonOf("src/a.rs", `new\n${open.head}`);
+    live();
+    await vi.waitFor(() => expect(at("finding-lines").textContent).toBe("Lines 5–7"));
+    expect(marks?.cards.find((c) => isForm(c.node))?.line).toBe(7);
+  });
+
+  it("does not save a finding at lines that are gone", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    at("f-notes").value = "half a thought";
+    open = comparisonOf("src/a.rs", "all\nnew\n");
+    live();
+    await vi.waitFor(() => expect(at("finding-lines").textContent).toBe("Lines changed"));
+    expect(at("f-add").disabled).toBe(true);
+    submit();
+    expect(called("add_review_finding")).toEqual([]);
+    view.selectedLines.mockReturnValueOnce({ start: 2, end: 2 });
+    at("finding-new").click();
+    expect(at("finding-lines").textContent).toBe("Line 2");
+    expect(at("f-add").disabled).toBe(false);
+    expect(at("f-notes").value).toBe("half a thought");
+  });
+
+  it("is about the new version also after a swap", async () => {
+    open = { ...open, swapped: true };
+    live();
+    at("review-open").click();
+    await vi.waitFor(() => expect(marks?.side).toBe("base"));
+    at("finding-new").click();
+    expect(view.selectedLines).toHaveBeenLastCalledWith("base");
+  });
+
+  it("adds one finding for a double click", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    submit();
+    submit();
+    expect(called("add_review_finding")).toHaveLength(1);
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Finding added."));
   });
 
   it("shows the form only with its own file", async () => {

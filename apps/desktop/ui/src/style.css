@@ -639,9 +639,9 @@ form.finding-card {
   padding: 0;
   font: inherit;
   font-weight: var(--t-weight-strong);
-  color: var(--c-button-primary-fg);
-  background: var(--c-button-primary-bg);
-  border: 0;
+  color: var(--s-accent);
+  background: var(--s-surface);
+  border: 1px solid var(--s-accent);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
