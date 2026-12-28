@@ -2,6 +2,7 @@
 // lines of each hunk. It comes from the same canonical hunks as the
 // side-by-side view, so the views never disagree.
 import type { Hunk } from "./hunks";
+import type { LineRange } from "./reviewNotes";
 
 type UnifiedKind = "context" | "removed" | "added" | "collapsed";
 
@@ -11,6 +12,8 @@ interface UnifiedLine {
   /** 1-based line numbers in the base and in the head. */
   base: number | null;
   head: number | null;
+  /** The lines of each file that a collapsed line stands for. */
+  folded?: { base: LineRange; head: LineRange };
 }
 
 /** Split text into lines. A final newline does not make an empty last line. */
@@ -81,6 +84,12 @@ export function changeStarts(lines: readonly UnifiedLine[]): number[] {
 /** The most unchanged lines that stay visible around a change. Q82 default. */
 export const DEFAULT_CONTEXT = 3;
 
+/** The first and the last line of one file in a run. */
+function extent(run: readonly UnifiedLine[], side: "base" | "head"): LineRange {
+  const numbers = run.flatMap((l) => l[side] ?? []);
+  return { start: numbers[0] ?? 1, end: numbers.at(-1) ?? 1 };
+}
+
 /**
  * Collapse each run of unchanged lines that is more than `2 * context` long into
  * one marker line, and keep `context` lines next to each change. A change is
@@ -105,11 +114,13 @@ export function collapseUnchanged(
     const hidden = end - i - before - after;
     if (hidden > 1) {
       out.push(...lines.slice(i, i + before));
+      const run = lines.slice(i + before, end - after);
       out.push({
         kind: "collapsed",
         text: `${String(hidden)} unchanged lines`,
         base: null,
         head: null,
+        folded: { base: extent(run, "base"), head: extent(run, "head") },
       });
       out.push(...lines.slice(end - after, end));
     } else {

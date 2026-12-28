@@ -66,7 +66,7 @@ The older text is on the left and the text of the worktree is on the right. `git
 
 The bar has the name of the open file, the number of changes with a button for the previous and the next one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source. The file list of a repository or of two folders is on the left. In a narrow window the comparison has one column, and the button **Files** opens the list.
 
-The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options** and **Review** open a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options** opens a panel beside the comparison, and **Review** a bar below it. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
 When Diffy cannot compare the input of a tab, the tab gives the reason. **Try again** reads the files again.
 
@@ -212,13 +212,20 @@ The file keys follow the order of the file list and stop at its ends. They pass 
 
 Tab always moves the focus, so there is no keyboard trap.
 
-In a repository, select **Review** in the menu to mark the open file as reviewed and to add findings. Select the findings you want and click **Copy selected findings as Markdown**. To copy all unresolved findings instead, click **Copy unresolved findings as Markdown**.
+In a repository, select **Review** in the menu. A bar opens below the comparison, and each unresolved finding of the file shows below its line.
+
+- **Mark reviewed** marks the open file as reviewed.
+- To add a finding, select its lines on the **After** side and click **Add finding**, or click **+** at a line. After **Swap sides** the new version, and so the findings, are on the **Before** side. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
+- **Resolve** on a finding takes it away from the code.
+- **Copy findings** copies all unresolved findings as Markdown.
+- **Findings** opens the list of all findings and the progress of the review. There you can reopen a finding, select findings for **Copy selected as Markdown**, and export the review.
+- **Close review** hides the bar and the findings. They stay saved.
 
 If clipboard access is blocked, Diffy shows the Markdown in a selectable field for manual copying.
 
-Click **Export review as Markdown** to save the whole review as one Markdown file. Choose the file in the save dialog. The report has the repository and what it compares, the export time (UTC), the overview, the review state of each changed file, and each finding with its file, lines, severity, category, state, notes and anchored text. Diffy does not save the report in the repository folder: choose a folder outside it. The copy of findings stays a short list for an agent. The report is the full record, and it puts notes and anchored text in code blocks, so their Markdown is not rendered.
+Click **Export as Markdown** in **Findings** to save the whole review as one Markdown file. Choose the file in the save dialog. The report has the repository and what it compares, the export time (UTC), the overview, the review state of each changed file, and each finding with its file, lines, severity, category, state, notes and anchored text. Diffy does not save the report in the repository folder: choose a folder outside it. The copy of findings stays a short list for an agent. The report is the full record, and it puts notes and anchored text in code blocks, so their Markdown is not rendered.
 
-Click **Export review as HTML** to save the same report as one HTML page that opens in any browser. The page has no script and loads nothing from the network: its styles are inside the file, and it follows the light or dark theme of the system. Text from files and findings is shown as text, never as HTML.
+Click **Export as HTML** to save the same report as one HTML page that opens in any browser. The page has no script and loads nothing from the network: its styles are inside the file, and it follows the light or dark theme of the system. Text from files and findings is shown as text, never as HTML.
 
 Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language, or the base file name when `git difftool` shows a deleted file. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 

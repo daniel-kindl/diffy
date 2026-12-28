@@ -9,6 +9,7 @@ import {
   showComparison,
   showUnified,
   type GoToResult,
+  type ReviewMarks,
 } from "./editor";
 import { parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { comparedPath } from "./language";
@@ -32,6 +33,9 @@ import { overviewText, type Overview } from "./overview";
 import { INSTALLING, installFailedText, readCheck, updateView, type UpdateView } from "./updates";
 import { dataFolderProblem } from "./dataFolder";
 import { describeReviewFinding } from "./findingText";
+import { findingCard, linesText, movedLines, type LineRange } from "./reviewNotes";
+import { splitLines } from "./unified";
+import type { LineCard } from "./lineCards";
 import { liveButtonText, liveText, type Live } from "./liveText";
 import { parseReviewed, parseStatus } from "./filters";
 import {
@@ -122,6 +126,8 @@ interface Comparison {
   notice?: string | null;
   /** The base and the head version of an image. */
   images?: [Picture | null, Picture | null] | null;
+  /** The person swapped the sides: the new version is on the left. */
+  swapped?: boolean;
 }
 
 // The frontend never names a file: Rust owns the inputs. Null means that the
@@ -160,6 +166,8 @@ let view:
       scrollTop(): number;
       setScrollTop(top: number): void;
       setIntraline(marks: readonly LineMarks[]): void;
+      setReview(review: ReviewMarks | undefined): void;
+      selectedLines(side: "base" | "head"): LineRange;
       goToLine(side: "left" | "right", line: number): GoToResult;
       stepChange(direction: 1 | -1): void;
       state(): { expanded: number[]; cursor: Cursor | null };
@@ -330,6 +338,7 @@ function showNothing(kind: "list" | "no input" | "failed"): void {
   }
   updateComparisonControls();
   updateSurroundings();
+  showReview();
 }
 
 /** The input of the tab could not be read. The comparison of another tab must not stay. */
@@ -416,6 +425,7 @@ function show(c: Comparison): void {
     memory = { ...memory, scrollTop: pendingScroll ?? view.scrollTop(), ...view.state() };
   }
   pendingScroll = undefined;
+  keptFocus = reviewFocus();
   view?.dispose();
   const plain = typeof c.notice === "string";
   setStatus(
@@ -436,6 +446,7 @@ function show(c: Comparison): void {
     // A notice has no lines, and the next text is not the restored one.
     pendingScrollLine = 0;
     updateSurroundings();
+    showReview();
     if (focusNext) focusContent();
     focusNext = false;
     return;
@@ -466,6 +477,7 @@ function show(c: Comparison): void {
   if (restore.cursor) view.setCursor(restore.cursor);
   const drawn = view;
   updateSurroundings();
+  showReview();
   showIntraline();
   if (focusNext) focusContent();
   focusNext = false;
@@ -1662,6 +1674,7 @@ function inputChanged(): void {
   refreshListing();
   reviewContext++;
   reviewKey = null;
+  composing = undefined;
   renderFindings([]);
   updateSelectedCopy();
   if (retryFindingsButton) retryFindingsButton.hidden = true;
@@ -1736,11 +1749,149 @@ const review = document.getElementById("review");
 const reviewOpen = document.getElementById("review-open");
 /** Only a repository has a review: without one, the menu does not offer it. */
 function offerReview(offer: boolean): void {
-  if (review) review.hidden = !offer;
   if (reviewOpen) reviewOpen.hidden = !offer;
-  const panel = document.getElementById("review-panel");
-  if (!offer && panel && !panel.hidden) closePanels();
+  if (!offer) setReviewing(false);
 }
+
+// The review shows its bar below the comparison, and each finding below its line (#652).
+let reviewing = false;
+let shownFindings: Finding[] = [];
+// The finding that the person writes: its file and its lines. It waits while another
+// file is open.
+// `text` is the file that the lines are from: a refresh can move them.
+// Without a certain place, `lost` is true until the person selects lines again.
+let composing: { path: string; lines: LineRange; text: string; lost?: boolean } | undefined;
+const writes = (): boolean => composing !== undefined && composing.path === selectedPath;
+const findingForm = document.getElementById("finding-form") as HTMLFormElement | null;
+const findingLines = document.getElementById("finding-lines");
+const findingNotes = document.getElementById("f-notes") as HTMLTextAreaElement | null;
+const newFinding = document.getElementById("finding-new") as HTMLButtonElement | null;
+const reviewCards = document.getElementById("review-cards");
+
+/** The side with the version that a review is about: the new one, also after a swap. */
+const reviewSide = (): "base" | "head" => (last?.swapped ? "base" : "head");
+const reviewText = (): string => last?.[reviewSide()] ?? "";
+
+/** The open file changed under the form: its lines follow the selected text. */
+function followLines(): void {
+  if (!composing || composing.lost || !last || !writes()) return;
+  // The file of the form can still be on its way.
+  if (!last.sides.some((side) => side.label === composing?.path)) return;
+  const text = reviewText();
+  if (text === composing.text) return;
+  const moved = movedLines(splitLines(composing.text), splitLines(text), composing.lines);
+  composing = { ...composing, text, lines: moved ?? composing.lines, lost: !moved };
+  if (!moved) say("The selected lines changed. Select them again.");
+  updateReviewControls();
+}
+
+function setReviewing(on: boolean): void {
+  if (reviewing === on) return;
+  reviewing = on;
+  if (review) review.hidden = !on;
+  if (!on) {
+    const inside = review?.contains?.(document.activeElement) === true;
+    composing = undefined;
+    const panel = document.getElementById("review-panel");
+    if (panel && !panel.hidden) closePanels();
+    if (inside) moreOpen?.focus();
+  }
+  updateReviewControls();
+  showReview();
+}
+
+/** Show the findings of the open file at their lines, and the form of a new one. */
+function showReview(): void {
+  if (!reviewCards || !findingForm) return;
+  // A card moves into the new view: the field that had the focus keeps it.
+  const focused = keptFocus ?? reviewFocus();
+  keptFocus = undefined;
+  const cards: LineCard[] = [];
+  if (reviewing && last) {
+    for (const f of shownFindings) {
+      if (f.path !== selectedPath || f.resolved) continue;
+      cards.push({ line: f.end_line, node: findingCard(f, () => resolveFinding(f)) });
+    }
+  }
+  followLines();
+  findingForm.hidden = !writes();
+  if (composing && writes()) {
+    if (findingLines) {
+      findingLines.textContent = composing.lost ? "Lines changed" : linesText(composing.lines);
+    }
+    cards.push({ line: composing.lines.end, node: findingForm });
+  }
+  // A binary file or an image has no lines: the cards are above the bar.
+  reviewCards.replaceChildren(...(view ? [] : cards.map((c) => c.node)));
+  const marks = { side: reviewSide(), cards, addAt: writeFinding };
+  view?.setReview(reviewing && canReview() ? marks : undefined);
+  // Without its card the form waits in the page, with its text.
+  if (!writes()) review?.insertBefore(findingForm, reviewCards);
+  if (typeof focused === "string") {
+    for (const { node } of cards) {
+      node
+        .querySelector<HTMLElement>(`[data-finding="${focused}"]`)
+        ?.focus({ preventScroll: true });
+    }
+  } else focused?.focus({ preventScroll: true });
+}
+
+/** The control of a card that has the focus: a field of the form, or the finding whose
+ * button it is, because each finding gets a new card. */
+function reviewFocus(): HTMLElement | string | undefined {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return undefined;
+  return findingForm?.contains?.(active) ? active : active.dataset?.["finding"];
+}
+// The same, from before a view and its cards went away.
+let keptFocus: HTMLElement | string | undefined;
+
+/** Open the form of a new finding below its lines. A text that is there stays. */
+function writeFinding(lines: LineRange): void {
+  if (selectedPath === undefined) return;
+  composing = { path: selectedPath, lines, text: reviewText() };
+  showReview();
+  // The card brings itself into view when it gets the focus.
+  findingNotes?.focus({ preventScroll: true });
+  updateReviewControls();
+}
+
+function closeFinding(keepText = false): void {
+  composing = undefined;
+  if (findingNotes && !keepText) findingNotes.value = "";
+  showReview();
+  updateReviewControls();
+  if (view) view.focus();
+  else newFinding?.focus();
+}
+
+function resolveFinding(f: Finding): void {
+  invoke("resolve_finding", { id: f.id, resolved: !f.resolved })
+    .then(() => {
+      say(f.resolved ? "Finding reopened." : "Finding resolved.");
+      // Its card goes away with the button that had the focus.
+      if (document.activeElement?.getAttribute?.("data-finding") === String(f.id)) focusContent();
+      refreshFindings();
+    })
+    .catch((e: unknown) => sayInView(String(e)));
+}
+
+reviewOpen?.addEventListener("click", () => {
+  setReviewing(true);
+  (markButton?.disabled ? document.getElementById("review-close") : markButton)?.focus();
+});
+document.getElementById("review-close")?.addEventListener("click", () => setReviewing(false));
+newFinding?.addEventListener("click", () => {
+  if (writes() && !composing?.lost) findingNotes?.focus();
+  else writeFinding(view?.selectedLines(reviewSide()) ?? { start: 1, end: 1 });
+});
+document.getElementById("f-cancel")?.addEventListener("click", () => closeFinding());
+findingForm?.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  e.stopPropagation();
+  // The key is easy to press by mistake, so the text waits for the next finding.
+  closeFinding(true);
+});
 const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
 const addButton = document.getElementById("f-add") as HTMLButtonElement | null;
@@ -1780,13 +1931,20 @@ function selectFile(path: string | undefined): void {
     row.setAttribute("aria-current", String(row.dataset["path"] === path));
   }
   updateReviewControls();
+  showReview();
+}
+
+/** Two folders have no review. */
+function canReview(): boolean {
+  return selectedPath !== undefined && folders === null;
 }
 
 function updateReviewControls(): void {
-  // Two folders have no review.
-  const disabled = selectedPath === undefined || folders !== null || comparisonChangePending;
-  if (markButton) markButton.disabled = disabled;
-  if (addButton) addButton.disabled = disabled;
+  const disabled = !canReview() || comparisonChangePending;
+  for (const button of [markButton, addButton, newFinding]) if (button) button.disabled = disabled;
+  if (addButton && composing?.lost) addButton.disabled = true;
+  // One filled button at a time: Save finding, while the form is open.
+  markButton?.classList?.toggle("primary", !writes());
 }
 
 function selectedFindingIds(): number[] {
@@ -1806,6 +1964,8 @@ function updateSelectedCopy(): void {
 }
 
 function renderFindings(findings: Finding[], preserveSelection = false): void {
+  shownFindings = findings;
+  showReview();
   if (!findingsList) return;
   const selectedIds = new Set(
     preserveSelection
@@ -1830,11 +1990,7 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.textContent = f.resolved ? "Reopen" : "Resolve";
-      toggle.addEventListener("click", () => {
-        invoke("resolve_finding", { id: f.id, resolved: !f.resolved })
-          .then(() => refreshFindings())
-          .catch((e: unknown) => sayInView(String(e)));
-      });
+      toggle.addEventListener("click", () => resolveFinding(f));
       li.append(toggle);
       return li;
     }),
@@ -1898,27 +2054,37 @@ markButton?.addEventListener("click", () => {
     .catch((e: unknown) => sayInView(String(e)));
 });
 
-document.getElementById("finding-form")?.addEventListener("submit", (event) => {
+// A double click on Save finding must not add two.
+let savingFinding = false;
+findingForm?.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!selectedPath || comparisonChangePending) return;
+  if (!selectedPath || !composing || composing.lost || !writes()) return;
+  if (comparisonChangePending || savingFinding) return;
+  savingFinding = true;
+  const sent = composing;
+  const { start, end } = sent.lines;
   const value = (id: string): string =>
     (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement).value;
   invoke("add_review_finding", {
     input: {
       path: selectedPath,
-      start_line: Number(value("f-start")),
-      end_line: Number(value("f-end")),
+      start_line: start,
+      end_line: end,
       severity: value("f-severity"),
       category: value("f-category"),
       notes: value("f-notes"),
     },
   })
     .then(() => {
-      (document.getElementById("f-notes") as HTMLTextAreaElement).value = "";
+      // Another file or another finding can be open by now: its text stays.
+      if (composing === sent) closeFinding();
       say("Finding added.");
       refreshFindings();
     })
-    .catch((e: unknown) => sayInView(String(e)));
+    .catch((e: unknown) => sayInView(String(e)))
+    .finally(() => {
+      savingFinding = false;
+    });
 });
 
 function copyFindings(ids: number[] | null): void {

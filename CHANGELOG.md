@@ -14,8 +14,9 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Changed
 
-- The window shows a simple before and after (#650). One bar has the file name, the changes and one menu (**⋯**) with every other action. The two versions have the headings **Before** and **After**. **Options** and **Review** open beside the comparison, and **Compare revisions** opens a dialog.
+- The window shows a simple before and after (#650). One bar has the file name, the changes and one menu (**⋯**) with every other action. The two versions have the headings **Before** and **After**. **Options** opens beside the comparison, and **Compare revisions** opens a dialog.
 - **Settings**, **About Diffy**, **Sessions** and the comparison of pasted text are pages that fill the window (#651). Each saved session has its own **Open**, **Rename** and **Delete**.
+- A review shows its findings below their lines (#652). Select the lines, or click **+** at a line, and write the finding there: no line number is typed. A bar has **Mark reviewed**, **Add finding**, **Copy findings** and **Close review**. **Findings** has the list, the progress and the exports.
 - The changed files of a repository are a flat list, with the folder after the name (#650). Two folders keep their tree.
 - The tabs show only with more than one comparison, and the status line only when it has something to say (#650). In a narrow window the comparison has one column.
 - With no input, Diffy opens a start screen with a half for each side (#650, #651). Choose a file or a folder for **Before** and for **After**, in any order, or paste two texts. Before, it opened a sample.

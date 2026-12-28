@@ -4,6 +4,7 @@
 // never hidden.
 import { DEFAULT_CONTEXT, splitLines } from "./unified";
 import type { Hunk } from "./hunks";
+import type { LineRange } from "./reviewNotes";
 
 interface Marker {
   /** The 1-based row of the marker in the editor of each side. The rows differ after
@@ -104,6 +105,20 @@ export function collapseSideBySide(
     headNumbers: numB,
     markers,
   };
+}
+
+/** The lines that each row of one side stands for: a marker stands for all that it hides. */
+export function rowLines(
+  numbers: readonly (number | null)[],
+  markers: readonly Marker[],
+  side: "base" | "head",
+): LineRange[] {
+  const hidden = new Map(markers.map((m) => [m.rows[side], m.hidden]));
+  return numbers.map((n, i) => {
+    const fold = hidden.get(i + 1);
+    const start = fold?.[side] ?? n ?? 1;
+    return { start, end: start + (fold?.count ?? 1) - 1 };
+  });
 }
 
 /** The marker that hides a 1-based line of one side, if a marker does. */
