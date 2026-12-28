@@ -350,7 +350,13 @@ tryAgain?.addEventListener("click", () => {
   focusNext = true;
   // An answer that is the same is read out again: the person asked for it.
   if (failedReason) failedReason.textContent = "";
-  inputChanged();
+  // Rust keeps the bytes of two files, so it reads them again first.
+  invoke("read_again")
+    .then(inputChanged)
+    .catch((e: unknown) => {
+      // Another input can have opened meanwhile.
+      if (nothingOpen === "failed") showFailed(String(e));
+    });
 });
 
 function showLoaded(c: Comparison | null): void {
@@ -364,6 +370,15 @@ function setFilesOpen(open: boolean): void {
   if (open && narrowWindow.matches) closePanels();
   if (explorer) explorer.dataset["open"] = String(open);
   filesToggle?.setAttribute("aria-expanded", String(open));
+}
+
+/** Draw the comparison that is there again. It is no answer about a new input that is
+ * still on its way: when that one fails, this one must go. */
+function redrawLast(): void {
+  if (!last) return;
+  const waiting = awaitingInput;
+  show(last);
+  awaitingInput = waiting;
 }
 
 function show(c: Comparison): void {
@@ -518,7 +533,7 @@ function showSettingsMessage(text: string): void {
   settingsStatus.hidden = text === "";
 }
 
-// The settings as Rust last saved them. The Settings dialog shows these.
+// The settings as Rust last saved them. The Settings page shows these.
 let currentSettings: Settings = { ...DEFAULT_SETTINGS };
 
 /** Save `change`. A refused change goes to `onError` (a field of the Settings
@@ -2111,7 +2126,7 @@ function redrawView(): void {
   const focused = comparisonHasFocus();
   const cursor = view?.state().cursor;
   if (!last.notice && pendingScrollLine === 0) pendingScrollLine = view?.topLine() ?? 0;
-  show(last);
+  redrawLast();
   if (cursor) view?.setCursor(cursor);
   if (focused) view?.focus();
 }
@@ -2236,7 +2251,7 @@ sessionsOpen?.addEventListener("click", () => {
   void refreshSessions();
   sessionsDialog.showModal();
 });
-sessionsDialog?.addEventListener("close", () => disarmDelete());
+sessionsDialog?.addEventListener("close", () => disarmDelete(true));
 
 // Rename: a small dialog, because the window may not show a browser prompt. Rust
 // checks the name (1 to 100 characters) and says what is wrong.
@@ -2247,7 +2262,7 @@ let renaming = false;
 
 function startRename(entry: SavedEntry): void {
   if (!renameDialog || renameDialog.open) return;
-  disarmDelete();
+  disarmDelete(true);
   renameId = entry.id;
   // The stored name, exact: the row shows hidden characters as codes.
   if (renameName) renameName.value = entry.name;
@@ -2450,7 +2465,7 @@ refreshSessions();
 function setContextLines(n: number, redraw = true): void {
   contextLines = Math.min(MAX_CONTEXT_LINES, Math.max(0, Math.round(Number.isFinite(n) ? n : 3)));
   if (contextInput) contextInput.value = String(contextLines);
-  if (redraw && last) show(last);
+  if (redraw) redrawLast();
 }
 
 contextInput?.addEventListener("change", () => {
@@ -2485,7 +2500,7 @@ function setCollapseMode(collapse: boolean, redraw = true): void {
   if (allLines) allLines.checked = !collapseMode;
   // The number of context lines means nothing when every line shows.
   if (contextInput) contextInput.disabled = !collapseMode;
-  if (redraw && last) show(last);
+  if (redraw) redrawLast();
 }
 
 allLines?.addEventListener("change", () => {
@@ -2832,7 +2847,7 @@ profileSelect?.addEventListener("change", () => {
       setGeneratedSettings(a.show_generated, a.generated_globs);
       currentProfile = name ?? "";
       if (a.comparison) showIfPresent(a.comparison);
-      else if (last) show(last);
+      else redrawLast();
       saySession(name === null ? "Default settings applied." : `Profile applied: ${name}`);
     },
     (e) => {
@@ -3002,7 +3017,7 @@ function applySettings(s: Settings, globs: boolean): void {
   setContextLines(s.context_lines);
 }
 
-// The Settings dialog (A-03). Each field saves its change at once. The Changes in
+// The Settings page (A-03). Each field saves its change at once. The Changes in
 // a line control and the pattern box of the file list stay as shortcuts: they
 // write the same settings, and the dialog shows them.
 const settingsDialog = document.getElementById("settings") as HTMLDialogElement | null;
