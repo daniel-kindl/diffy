@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Added
+
+- An image shows its two versions side by side, each with its width, height and size (#645). It works for PNG, JPEG, GIF, WebP and BMP files in a repository, between two revisions, in two folders and in a pair of files.
+
 ### Fixed
 
 - After an export, a copy or a failed action of the review panel, the panel scrolls to the message (#627). Before, the reason for a refused export could be out of view.

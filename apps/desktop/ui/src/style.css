@@ -491,6 +491,26 @@ dialog [role="status"]:empty {
   padding: var(--space-4);
   overflow-wrap: anywhere;
 }
+.images {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.images figure {
+  margin: 0;
+}
+.images figcaption {
+  margin-bottom: var(--space-2);
+  color: var(--s-text-muted);
+}
+/* The squares show where the image is transparent. */
+.images img {
+  max-width: 100%;
+  outline: 1px solid var(--s-separator);
+  background: repeating-conic-gradient(var(--s-separator) 0 25%, var(--s-surface) 0 50%) 0 0 / 1rem
+    1rem;
+}
 .explorer ul {
   list-style: none;
   margin: 0;

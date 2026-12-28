@@ -138,8 +138,8 @@ def make_stub(theme=""):
       if (window.__folders && cmd === 'repository_files') return null;
       if (window.__folders && cmd === 'folder_files') {
         const file = (path, status) => ({ path, status, reviewed: false, generated: false });
-        return { files: [file('README.md', 'identical'), file('src/added.rs', 'added'), file('src/case.rs', 'renamed'), file('src/deleted.rs', 'deleted'),
-            file('src/locked.rs', 'unreadable'), file('src/main.rs', 'modified'), file('src/space.rs', 'equivalent')], total: 7, hidden: 0, generated: 0,
+        return { files: [file('README.md', 'identical'), file('logo.png', 'modified'), file('src/added.rs', 'added'), file('src/case.rs', 'renamed'), file('src/deleted.rs', 'deleted'),
+            file('src/locked.rs', 'unreadable'), file('src/main.rs', 'modified'), file('src/space.rs', 'equivalent')], total: 8, hidden: 0, generated: 0,
           folders: [{ path: 'void', status: 'deleted' }], notes: { 'src/case.rs': 'The name was src/Case.rs. The content is the same.' },
           base: '/a/old', head: '/a/new', state: { kind: window.__folders, done: 3, total: 7, message: null }, problems: 1, first_problem: 'src/locked.rs: Permission denied',
           gitignore: true, whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false };
@@ -148,6 +148,11 @@ def make_stub(theme=""):
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.sides = ['old', 'new'].map((side) => ({ label: `/a/${side}/${args.path}`, encoding: 'UTF-8', encoding_override: '', first_error: null }));
         c.notice = args.path === 'src/locked.rs' ? 'Not compared: Permission denied' : null;
+        // An image: a new version of 1 × 1 pixel, and a head that is too large to show.
+        if (args.path === 'logo.png') {
+          c.notice = 'This is an image. The bytes of the two files are different.';
+          c.images = [{ size: [1, 1], bytes: 43, url: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }, { size: [9000, 9000], bytes: 50000000, url: null }];
+        }
         return c;
       }
       if (cmd === 'repository_files') {

@@ -4,6 +4,7 @@
 //! method that changes the bytes.
 
 pub mod canonical;
+pub mod image;
 pub mod profile;
 pub mod text;
 

@@ -10,9 +10,11 @@ import os
 import shutil
 import signal
 import subprocess
+import struct
 import sys
 import tempfile
 import time
+import zlib
 
 import gi
 
@@ -46,17 +48,29 @@ def read(file):
         return ""
 
 
+def write_png(name, size, color):
+    """A square image of one color."""
+    pixels = (b"\0" + bytes(color) * size) * size
+    raw = b"\x89PNG\r\n\x1a\n"
+    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    for kind, data in ((b"IHDR", header), (b"IDAT", zlib.compress(pixels)), (b"IEND", b"")):
+        raw += struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    with open(path(name), "wb") as f:
+        f.write(raw)
+
+
 def git(*args):
     subprocess.run(["git", "-C", path("repo"), *args], check=True, stdout=subprocess.DEVNULL)
 
 
 def fixtures():
-    """A repository with a changed, a new, a deleted and a binary file, and two folders."""
+    """A repository with a changed, a new, a deleted and a binary file, an image, and two folders."""
     write("home/.local/share/dev.diffy.app/diffy.toml", "[app]\ncheck_updates = false\n")  # No network.
     lines = [f"line {n}\n" for n in range(1, 61)]
     write("repo/changed.txt", "".join(lines))
     write("repo/deleted.txt", "gone\n")
     write("repo/blob.bin", "\0a")
+    write_png("repo/logo.png", 64, (200, 0, 0))
     git("init", "-q", "-b", "main")
     git("config", "user.name", "t")
     git("config", "user.email", "t@example.com")
@@ -67,6 +81,7 @@ def fixtures():
     write("repo/changed.txt", "".join(lines))
     write("repo/new.txt", "new\n")
     write("repo/blob.bin", "\0b")
+    write_png("repo/logo.png", 96, (0, 0, 200))
     os.remove(path("repo/deleted.txt"))
     for side, text in (("old", "a\n"), ("new", "b\n")):
         write(f"{side}/same.txt", "same\n")
@@ -121,6 +136,14 @@ def named(name, role=None):
 def says(words):
     """Whether a text of the page, such as a status, has these words."""
     return any(words in text(node) for node, _, _ in nodes())
+
+
+def shows(node, color):
+    """Whether the middle of the node has this color on the screen."""
+    box = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+    place = f"1x1+{box.x + box.width // 2}+{box.y + box.height // 2}"
+    crop = ["import", "-window", "root", "-crop", place, "-depth", "8", "txt:-"]
+    return color in subprocess.run(crop, capture_output=True, text=True).stdout
 
 
 def wait(check, limit=LIMIT):
@@ -254,6 +277,19 @@ def jobs():
         click("Modified, changed.txt")
         expect(wait(lambda: says("another line")), "the text does not come back")
 
+    @check("an image shows both versions")
+    def _():
+        click("Modified, logo.png")
+        expect(wait(lambda: says("Base: 64 × 64 pixels")), "the size of the base image does not show")
+        expect(wait(lambda: says("Head: 96 × 96 pixels")), "the size of the head image does not show")
+        for name, color in (("Base image", "#C80000"), ("Head image", "#0000C8")):
+            expect(wait(lambda: shows(need(name), color)), f"the {name} does not show its color")
+        write_png("repo/logo.png", 32, (0, 200, 0))
+        expect(wait(lambda: says("Head: 32 × 32 pixels")), "the size does not follow the file")
+        expect(wait(lambda: shows(need("Head image"), "#00C800")), "the image does not follow the file")
+        click("Modified, changed.txt")
+        expect(wait(lambda: says("another line")), "the text does not come back")
+
     @check("the list follows the worktree")
     def _():
         write("repo/live.txt", "live\n")
@@ -328,7 +364,7 @@ def jobs():
         found = subprocess.run(
             ["git", "-C", path("repo"), "status", "--short"], check=True, capture_output=True, text=True
         ).stdout.split("\n")
-        expected = [" M blob.bin", " M changed.txt", " D deleted.txt", "?? live.txt", "?? new.txt", ""]
+        expected = [" M blob.bin", " M changed.txt", " D deleted.txt", " M logo.png", "?? live.txt", "?? new.txt", ""]
         expect(found == expected, f"git status gives {found}")
 
 
