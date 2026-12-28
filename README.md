@@ -67,7 +67,7 @@ The older text is on the left and the text of the worktree is on the right. `git
 
 The bar has the name of the open file, the number of changes with a button for the previous and the next one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source. The file list is on the left when there is more than one file. In a narrow window the comparison has one column, and the button **Files** opens the list.
 
-The menu has the other actions: a new comparison, **One column** or **Two columns**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options**, **Review** and **Sessions** open a panel beside the comparison. Escape closes the menu or the panel. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options**, **Review** and **Sessions** open a panel beside the comparison. Escape closes the menu or the panel. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
 ### Tabs
 
