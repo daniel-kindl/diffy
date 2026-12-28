@@ -102,8 +102,12 @@ mod appimage {
                 let _ = sender.send(Err(failures.join("; ")));
             })
             .map_err(|e| e.to_string())?;
-        // No result in time: the launcher still runs.
-        result.recv_timeout(limit).unwrap_or(Ok(()))
+        match result.recv_timeout(limit) {
+            Ok(result) => result,
+            // The launcher still runs.
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err("no launcher gave a result".into()),
+        }
     }
 
     /// The value of a variable without the paths in `bundle`, or `None` when nothing is left.
