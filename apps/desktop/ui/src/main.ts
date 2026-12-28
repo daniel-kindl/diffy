@@ -266,7 +266,7 @@ nextChange?.addEventListener("click", () => view?.stepChange(1));
 
 /** Give the focus to what the window shows now. */
 function focusContent(): void {
-  if (startBox && !startBox.hidden) document.getElementById("before-file")?.focus();
+  if (startBox && !startBox.hidden) document.getElementById("open-project")?.focus();
   else if (failedBox && !failedBox.hidden) tryAgain?.focus();
   else if (view) view.focus();
   else noticeBox?.focus();
@@ -813,10 +813,13 @@ function showFolderOptions(): void {
 const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
+const projectButton = document.getElementById("open-project") as HTMLButtonElement | null;
+
 function updateComparisonControls(): void {
   for (const { button, kind } of startButtons) {
     button.disabled = comparisonChangePending || (kind !== "paste" && choosing);
   }
+  if (projectButton) projectButton.disabled = comparisonChangePending || choosing;
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
@@ -2585,14 +2588,18 @@ type Chosen = { state: "opened" | "cancelled" } | { state: "waiting"; name: stri
 // read before Rust answers, and a cancel must change nothing. Rust tells the
 // page about a new pair with `diffy-changed` and `diffy-tabs-changed`, as for a
 // second diffy, so the reply only ends what belonged to the tab that went away.
-function chooseSide({ button, side, kind }: StartButton): void {
+function choose(
+  button: HTMLButtonElement,
+  request: () => Promise<Chosen>,
+  what: string,
+  // The side waits for the other one: the button to go to.
+  waits?: (name: string) => HTMLButtonElement | undefined,
+): void {
   if (choosing || comparisonChangePending) return;
   choosing = true;
   let next: HTMLButtonElement | undefined = button;
   updateComparisonControls();
-  // The side that the page does not show is not part of a new pair.
-  const keep = chosenSide !== undefined;
-  invoke<Chosen>("choose_side", { side, folder: kind === "folder", keep })
+  request()
     .then((result) => {
       if (result.state === "opened") {
         // A new tab is active: as for a tab switch, the search for renames of
@@ -2602,11 +2609,10 @@ function chooseSide({ button, side, kind }: StartButton): void {
       } else if (result.state === "waiting") {
         // Another input can have opened meanwhile. Then the choice is over.
         if (startBox?.hidden) return;
-        showChosen(side, result.name);
-        next = startButtons.find((b) => b.kind === kind && b.side !== side)?.button;
+        next = waits?.(result.name);
       }
     })
-    .catch((e: unknown) => fail(e, kind === "folder" ? "the folders" : "the files"))
+    .catch((e: unknown) => fail(e, what))
     .finally(() => {
       choosing = false;
       updateComparisonControls();
@@ -2616,6 +2622,24 @@ function chooseSide({ button, side, kind }: StartButton): void {
       else focusNext = true;
     });
 }
+
+function chooseSide({ button, side, kind }: StartButton): void {
+  const folder = kind === "folder";
+  // The side that the page does not show is not part of a new pair.
+  const keep = chosenSide !== undefined;
+  choose(
+    button,
+    () => invoke<Chosen>("choose_side", { side, folder, keep }),
+    folder ? "the folders" : "the files",
+    (name) => {
+      showChosen(side, name);
+      return startButtons.find((b) => b.kind === kind && b.side !== side)?.button;
+    },
+  );
+}
+projectButton?.addEventListener("click", () =>
+  choose(projectButton, () => invoke<Chosen>("open_project"), "the project"),
+);
 for (const start of startButtons) {
   start.button.addEventListener("click", () => {
     if (start.kind === "paste") openPaste(start);

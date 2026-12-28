@@ -82,6 +82,7 @@ const ids = [
   "before-file",
   "after-file",
   "before-folder",
+  "open-project",
   "before-chosen",
   "after-chosen",
   "start",
@@ -644,6 +645,44 @@ describe("open files", () => {
       folder: false,
       keep: false,
     });
+  });
+
+  it("opens a project with no path from the page, one dialog at a time", async () => {
+    const baseline = invoke.getMockImplementation();
+    let answer: (value: unknown) => void = () => {};
+    const waiting = new Promise((done) => {
+      answer = done;
+    });
+    invoke.mockImplementation((command, ...args) =>
+      command === "open_project" ? waiting : baseline?.(command, ...args),
+    );
+    element("rev-cancel").hidden = false;
+    element("open-project").click();
+    expect(element("open-project").disabled).toBe(true);
+    expect(element("before-file").disabled).toBe(true);
+    element("open-project").click();
+    expect(invoke.mock.calls.filter(([c]) => c === "open_project")).toEqual([["open_project"]]);
+    answer({ state: "opened" });
+    await vi.waitFor(() => expect(element("open-project").disabled).toBe(false));
+    // The search for renames of the tab that went away is over.
+    expect(element("rev-cancel").hidden).toBe(true);
+  });
+
+  it("a folder that is no project gives its error, and the focus stays", async () => {
+    const baseline = invoke.getMockImplementation();
+    invoke.mockImplementation((command, ...args) =>
+      command === "open_project"
+        ? Promise.reject(new Error("notes is not in a Git repository"))
+        : baseline?.(command, ...args),
+    );
+    element("open-project").click();
+    await vi.waitFor(() =>
+      expect(element("status").textContent).toContain(
+        "Diffy could not load the project: Error: notes is not in a Git repository",
+      ),
+    );
+    expect(element("open-project").disabled).toBe(false);
+    expect(element("open-project").focus).toHaveBeenCalled();
   });
 
   it("a cancel changes nothing that is shown", async () => {

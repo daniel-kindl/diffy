@@ -87,6 +87,7 @@ def fixtures():
         write(f"{side}/same.txt", "same\n")
         write(f"{side}/differs.txt", text)
     write("old/only-old.txt", "x\n")
+    os.symlink(path("repo"), path("home/repo"))  # For the dialog, which starts at home.
     # The stand-in for the browser and the file manager writes down what it gets.
     write("bin/xdg-open", f'#!/bin/sh\nenv > "{path("opened")}.new"\necho "TARGET=$1" >> "{path("opened")}.new"\nmv "{path("opened")}.new" "{path("opened")}"\n')
     os.chmod(path("bin/xdg-open"), 0o755)
@@ -395,6 +396,19 @@ def jobs():
             if side == "After":
                 expect(wait(lambda: says("differs.txt")), "the half does not name its file")
         need("differs.txt", "document frame")
+
+    @check("the start screen opens a project")
+    def _():
+        menu("New comparison")
+        click("Open project")
+        # The dialog starts in the home folder, where a link leads to the repository.
+        box = need("repo", "table cell").get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+        subprocess.run(["xdotool", "mousemove", str(box.x + 20), str(box.y + box.height // 2), "click", "1"], check=True)
+        time.sleep(0.3)
+        # "Open project" of the window starts with the same word.
+        next(node for node, role, name in nodes() if name == "Open" and role == "push button").do_action(0)
+        expect(gone("Choose the project folder"), "the dialog does not close")
+        need("Modified, changed.txt")
 
     @check("a session comes back after a restart")
     def _():

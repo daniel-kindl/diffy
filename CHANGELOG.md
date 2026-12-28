@@ -20,7 +20,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - A review shows its findings below their lines (#652). Select the lines, or click **+** at a line, and write the finding there: no line number is typed. A bar has **Mark reviewed**, **Add finding**, **Copy findings** and **Close review**. **Findings** has the list, the progress and the exports.
 - The changed files of a repository are a flat list, with the folder after the name (#650). Two folders keep their tree.
 - The tabs show only with more than one comparison, and the status line only when it has something to say (#650). In a narrow window the comparison has one column.
-- With no input, Diffy opens a start screen with a half for each side (#650, #651). Choose a file or a folder for **Before** and for **After**, in any order, or paste two texts. Before, it opened a sample.
+- With no input, Diffy opens a start screen with a half for each side (#650, #651). Choose a file or a folder for **Before** and for **After**, in any order, or paste two texts. Before, it opened a sample. **Open project** there opens a Git repository and lists its changed files (#667).
 - The theme button is gone (#650): change the theme in **Settings**. **Check for updates** is in **About Diffy** only.
 
 ### Fixed
