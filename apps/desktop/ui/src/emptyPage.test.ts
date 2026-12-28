@@ -61,7 +61,7 @@ class FixtureElement extends EventTarget {
 
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
-  tab-new before-file failed failed-reason try-again revisions-open view-mode counts more-open review review-open`.split(
+  tab-new open-project failed failed-reason try-again revisions-open view-mode counts more-open review review-open`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
@@ -205,7 +205,7 @@ describe("a window with no open file", () => {
     await start({});
     await vi.waitFor(() => expect(shown("start")).toBe(true));
     at("tab-new").click();
-    expect(at("before-file").focus).toHaveBeenCalled();
+    expect(at("open-project").focus).toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalledWith("new_tab");
   });
 

@@ -266,7 +266,7 @@ nextChange?.addEventListener("click", () => view?.stepChange(1));
 
 /** Give the focus to what the window shows now. */
 function focusContent(): void {
-  if (startBox && !startBox.hidden) document.getElementById("before-file")?.focus();
+  if (startBox && !startBox.hidden) document.getElementById("open-project")?.focus();
   else if (failedBox && !failedBox.hidden) tryAgain?.focus();
   else if (view) view.focus();
   else noticeBox?.focus();
