@@ -42,6 +42,7 @@ describe("sourceText", () => {
     ["HEAD:src/old.ts", "src/new.ts", "HEAD:src/old.ts"],
     ["src/new.ts", "HEAD:src/old.ts", "src/new.ts"],
     ["HEAD:gone.ts", "/dev/null", "Last commit"],
+    ["/dev/null", "added.ts", "No file"],
     ["C:\\a\\x.txt", "C:\\b\\x.txt", "C:\\a\\x.txt"],
   ])("says where %s beside %s comes from", (label, other, text) => {
     expect(sourceText({ ...side, label }, other)).toBe(text);
