@@ -12,8 +12,17 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 - An image shows its two versions side by side, each with its width, height and size (#645). It works for PNG, JPEG, GIF, WebP and BMP files in a repository, between two revisions, in two folders and in a pair of files.
 
+### Changed
+
+- The window shows a simple before and after (#650). One bar has the file name, the changes and one menu (**⋯**) with every other action. The two versions have the headings **Before** and **After**. **Options**, **Review** and **Sessions** open beside the comparison, and **Compare revisions** opens a dialog.
+- The changed files of a repository are a flat list, with the folder after the name (#650). Two folders keep their tree.
+- The tabs, the file list and the status line show only when there is something in them (#650). In a narrow window the comparison has one column.
+- With no input, Diffy opens a start screen with **Files**, **Folders** and **Text** (#650). Before, it opened a sample.
+- The theme button is gone (#650): change the theme in **Settings**. **Check for updates** is in **About Diffy** only.
+
 ### Fixed
 
+- A click on a row of folded lines opens those lines also when a change before it has more lines on one side (#650).
 - After an export, a copy or a failed action of the review panel, the panel scrolls to the message (#627). Before, the reason for a refused export could be out of view.
 - A deleted file in `git difftool` has the syntax colors of its language (#629).
 - On Windows, the title bar follows the theme that you select in Diffy (#631). Before, it always followed the theme of the system.

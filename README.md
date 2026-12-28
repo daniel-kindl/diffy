@@ -42,11 +42,11 @@ These builds are local only, as each release is (map decisions Q96 and Q98).
 The binary is named `diffy-desktop` for now. The commands below call it `diffy`.
 
 - `diffy <left> <right>` compares two files or [two folders](#compare-two-folders).
-- `diffy <repo-path>` opens a Git repository and lists its changed files as a folder tree. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** freezes what you see until you resume. The status shows live, paused, stale or error.
-- Select **Open files** to choose two files in the file dialogs of the system: first the base file (left), then the head file (right). Cancel either dialog to change nothing. The two files open like a second `diffy <left> <right>`.
-- Select **Open folders** to choose two folders in the same way.
-- Select **Paste text** to compare two text inputs without opening files. Select a changed file again
-  to mark it as reviewed or add a finding.
+- `diffy <repo-path>` opens a Git repository and lists its changed files. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** in the menu freezes what you see until you resume. The status shows live, paused, stale or error.
+- `diffy` with no path opens the start screen. **New comparison** in the menu (**⋯**) opens it too.
+  - **Files** opens the file dialog of the system two times: first for the file from before, then for the file from after. Cancel either dialog to change nothing. The two files open like a second `diffy <left> <right>`.
+  - **Folders** chooses two folders in the same way.
+  - **Text** compares two texts that you paste.
 - `diffy --help` and `diffy --version` print the usage and the version.
 
 Diffy does not change a file or a repository. It writes only its own data folder and a report file that you choose.
@@ -63,11 +63,17 @@ git config --global difftool.prompt false
 
 The older text is on the left and the text of the worktree is on the right. `git difftool` alone compares with the staged text, and `git difftool HEAD` compares with the last commit. A new or a deleted file has an empty side. Git waits for the command of each file: with no Diffy window open, it waits until you close the window. With one open, the file opens in a new tab and Git goes on.
 
+### The window
+
+The bar has the name of the open file, the number of changes with a button for the previous and the next one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source. The file list is on the left when there is more than one file. In a narrow window the comparison has one column, and the button **Files** opens the list.
+
+The menu has the other actions: a new comparison, **One column** or **Two columns**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options**, **Review** and **Sessions** open a panel beside the comparison. Escape closes the menu or the panel. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+
 ### Tabs
 
-The window has one tab for each comparison or review (Q25). **New tab** opens an empty tab. **Close tab** closes the active one, and the last tab is emptied instead of removed.
+The window has one tab for each comparison or review (Q25). The tabs show when there is more than one. **New comparison** opens an empty tab. **Close comparison** closes the active one, and the last tab is emptied instead of removed.
 
-A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected. Two files from **Open files** and two folders from **Open folders** open in the same way.
+A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected. Two files or two folders from the start screen open in the same way.
 
 What you open from inside the window replaces what the active tab shows. That means pasted text, a restored session and a revision comparison. A tab in the background keeps its comparison and its review. Diffy watches the repository or the two folders of the active tab only, and reads it again when you select the tab.
 
@@ -75,7 +81,7 @@ Tabs are not saved with a session. The selected file of a tab is not remembered 
 
 ### Compare two folders
 
-`diffy <old-folder> <new-folder>` and **Open folders** compare two folders, with or without Git. The file list shows every file of both folders, and each folder row has its counts. The status of a file is one of these:
+`diffy <old-folder> <new-folder>` and **Folders** on the start screen compare two folders, with or without Git. The file list shows every file of both folders as a tree, and each folder row has its counts. The status of a file is one of these:
 
 - **Added**, **Deleted** or **Modified**. A binary file is compared by its bytes.
 - **Identical**: the bytes are equal.
@@ -100,28 +106,30 @@ These rules apply to the whole comparison:
 
 ### Compare two revisions
 
-In the file list, open **Compare revisions**, type a base and a head, and select **Compare**. A name can be a branch, a tag, a commit id or an expression such as `HEAD~2`. Diffy resolves each name to a commit when the comparison opens, so a branch that moves later does not change what you see. There is no live status, because the two commits do not change. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. The search reads 256 MiB at most: it leaves out a file that does not fit, and says that it may have missed some. A search of more than 1,000,000 file pairs is skipped. **Back to the worktree** returns to the changes of the folder. A comparison of two revisions has its own review. A saved session keeps its two commits as the baseline, and a restore opens them again. If a commit is gone, the worktree shows and a note says so.
+Select **Compare revisions** in the menu, type the revision from before and the one from after, and select **Compare**. A name can be a branch, a tag, a commit id or an expression such as `HEAD~2`. Diffy resolves each name to a commit when the comparison opens, so a branch that moves later does not change what you see. There is no live status, because the two commits do not change. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. The search reads 256 MiB at most: it leaves out a file that does not fit, and says that it may have missed some. A search of more than 1,000,000 file pairs is skipped. **Show the worktree** in the same dialog returns to the changes of the folder. A comparison of two revisions has its own review. A saved session keeps its two commits as the baseline, and a restore opens them again. If a commit is gone, the worktree shows and a note says so.
 
 ### View options
 
-The bar shows the frequent actions: **Open files**, **Open folders**, **Paste text**, **Swap sides**, the view and the context. The other settings are behind three buttons at the end of the bar: **Options** (whitespace, CR, blank lines, changes in a line, context lines, the encoding of each side and **Check for updates**), **Sessions** and **Profile**. A button opens its panel with a click, Enter or Space. Escape or a click outside closes it. The status bar at the bottom shows the two sources, the live status, the session messages and the update messages.
-
-These settings change what the view shows. They never change the canonical diff or the anchors of a finding.
+Select **Options** in the menu. These settings change what the view shows. They never change the canonical diff or the anchors of a finding.
 
 - **Whitespace**: exact, ignore trailing, ignore amount or ignore all.
 - **Ignore CR at line end** and **Ignore blank lines**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
 - **Changes in a line**: words, characters or off.
-- **Context**: collapse the unchanged lines or show all. **Context lines** sets how many unchanged lines stay around a change (0 to 50, 3 by default).
+- **Context lines**: how many unchanged lines stay around a change (0 to 50, 3 by default). **Show all lines** shows the rest too.
 - **Profile**: save the settings under a name, apply them later and delete them. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
-- **Save session**: keep a comparison of two files, a comparison of two folders, or a changed file of a repository with its review, and restore, rename or delete it later. A session of two folders keeps the folders, the view settings, the filters of the list and the open file, if the list has it, and compares the folders again when you restore it. If a folder is missing, Diffy says which one and opens nothing. An older version of Diffy lists such a session but cannot open it. A comparison of pasted text cannot be saved yet.
+- **Encoding before** and **Encoding after**: read a side in another encoding.
+
+### Sessions
+
+Select **Sessions** in the menu. **Save session** keeps a comparison of two files, a comparison of two folders, or a changed file of a repository with its review, and restore, rename or delete it later. A session of two folders keeps the folders, the view settings, the filters of the list and the open file, if the list has it, and compares the folders again when you restore it. If a folder is missing, Diffy says which one and opens nothing. An older version of Diffy lists such a session but cannot open it. A comparison of pasted text cannot be saved yet.
 
 ### Updates
 
-Diffy checks for a newer version once at start, and again when you select **Options** > **Check for updates**. The check at start says something only when there is a newer version. Diffy never installs an update without your OK: select **Install and restart** in the status bar. Diffy downloads the update, checks its signature and the version that the signature names, and only then installs it (map decisions Q9, Q50 and Q73). On Linux, only the AppImage updates itself. A v0.0.x build uses the pre-release channel, and a release uses the stable channel (Q36, Q72). If the download breaks off or the signature does not match, Diffy keeps the installed version and shows the error in the status bar. On Linux, an AppImage that does not install is also put back. On Windows, the installer runs after Diffy closes, so the installer shows its own error. If an update did not install, Diffy says so at the next start (Q77).
+Diffy checks for a newer version once at start, and again when you select **Check for updates** in **About Diffy**. The check at start says something only when there is a newer version. Diffy never installs an update without your OK: select **Install and restart** in the status bar. Diffy downloads the update, checks its signature and the version that the signature names, and only then installs it (map decisions Q9, Q50 and Q73). On Linux, only the AppImage updates itself. A v0.0.x build uses the pre-release channel, and a release uses the stable channel (Q36, Q72). If the download breaks off or the signature does not match, Diffy keeps the installed version and shows the error in the status bar. On Linux, an AppImage that does not install is also put back. On Windows, the installer runs after Diffy closes, so the installer shows its own error. If an update did not install, Diffy says so at the next start (Q77).
 
 ### About
 
-Select **Options** > **About Diffy** to see:
+Select **About Diffy** in the menu to see:
 
 - The version, the build commit, the build date, and whether this is a release build or a local build.
 - The license (MIT OR Apache-2.0) and links to the repository, the release notes, the issue tracker, the license and the third-party notices. The notices link goes to the dependency graph of the repository on GitHub. Each link opens in your browser.
@@ -142,7 +150,7 @@ Diffy keeps its database (`diffy.db`), the copy of the database before a migrati
 
 ### Settings
 
-Select **Options** > **Settings**, or press Ctrl+, to change the settings. The dialog has three sections: Appearance, View and App. Each change applies at once and is saved. A value that is not valid shows its error next to the field and is not saved. **Reset** sets a section back to its defaults: press it two times.
+Select **Settings** in the menu, or press Ctrl+, to change the settings. The dialog has three sections: Appearance, View and App. Each change applies at once and is saved. A value that is not valid shows its error next to the field and is not saved. **Reset** sets a section back to its defaults: press it two times.
 
 Diffy keeps its settings in `diffy.toml` in its data folder. You can also edit the file by hand while Diffy is closed. Diffy reads it at start. A missing file or a missing key means the default.
 
@@ -161,10 +169,10 @@ check_updates = true        # check for a newer version at start
 log_level = "info"          # error, warn, info, debug or trace
 ```
 
-- Diffy writes the file only when you change a setting: in the Settings dialog, or with the shortcuts that write the same settings (the theme button, **Changes in a line** and the generated-file patterns). It writes a temporary file and then renames it, so a crash does not leave half a file.
+- Diffy writes the file only when you change a setting: in the Settings dialog, or with the shortcuts that write the same settings (**Changes in a line** and the generated-file patterns). It writes a temporary file and then renames it, so a crash does not leave half a file.
 - A key that Diffy does not know, and each comment, stays in the file.
 - A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid` (or `diffy.toml.invalid.2` when that copy exists). A file that Diffy cannot read is never changed: a change then lasts until Diffy closes.
-- The view and the context lines in the bar change the open comparison only. The Settings dialog changes the open comparison and the file, which sets them for a new start. A view profile or a restored session does not change the file.
+- **One column** in the menu and the context lines in **Options** change the open comparison only. The Settings dialog changes the open comparison and the file, which sets them for a new start. A view profile or a restored session does not change the file.
 - A new log level applies at the next start. The App section also shows the data folder and how to make the copy portable.
 - **Check for updates** always runs when you select it, also when `check_updates` is off.
 - Saved sessions, reviews and view profiles stay in the database.
@@ -203,7 +211,7 @@ The file keys follow the order of the file list and stop at its ends. They pass 
 
 Tab always moves the focus, so there is no keyboard trap.
 
-In a Git review, select the findings you want and click **Copy selected findings as Markdown**. To copy all unresolved findings instead, click **Copy unresolved findings as Markdown**.
+In a repository, select **Review** in the menu to mark the open file as reviewed and to add findings. Select the findings you want and click **Copy selected findings as Markdown**. To copy all unresolved findings instead, click **Copy unresolved findings as Markdown**.
 
 If clipboard access is blocked, Diffy shows the Markdown in a selectable field for manual copying.
 
@@ -217,7 +225,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
 The [release notes](docs/release-notes.md#known-limitations) list the limits of the whole app and what nobody has checked. These are the limits of single features:
 
-- A pair from **Open files** starts with the default whitespace mode, as a pair from a second `diffy` does.
+- A pair from **Files** on the start screen starts with the default whitespace mode, as a pair from a second `diffy` does.
 - The AppImage is about 90 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at the start, unless `check_updates` is off, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - Diffy opens a file of 64 MiB at most, both on disk and as UTF-8 text. For a larger file it shows an error with the limit. In a review, a file that grows over the limit shows as not reviewed.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.
