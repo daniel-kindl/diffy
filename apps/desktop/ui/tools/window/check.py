@@ -353,9 +353,13 @@ def jobs():
     def _():
         for side, folder in (("After", "new"), ("Before", "old")):
             click(f"{side}: File")
-            time.sleep(1.5)  # The dialog of GTK, as above.
+            need(f"Choose the {side} file")
+            time.sleep(1)  # The tree has the dialog before it takes keys.
+            key("ctrl+l")  # Open the field first: a typed "/" opens it too, but the next letter can get lost.
+            key("ctrl+a")
             type_text(path(f"{folder}/differs.txt"))
             key("Return")
+            expect(gone(f"Choose the {side} file"), "the dialog does not close")
             if side == "After":
                 expect(wait(lambda: says("differs.txt")), "the half does not name its file")
         need("differs.txt", "document frame")

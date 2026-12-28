@@ -146,10 +146,10 @@ pub async fn choose_side(
             *waiting.0.lock().map_err(|e| e.to_string())? = None;
         }
         let title = match (side, folder) {
-            (Side::Before, false) => "Choose the file from before",
-            (Side::After, false) => "Choose the file from after",
-            (Side::Before, true) => "Choose the folder from before",
-            (Side::After, true) => "Choose the folder from after",
+            (Side::Before, false) => "Choose the Before file",
+            (Side::After, false) => "Choose the After file",
+            (Side::Before, true) => "Choose the Before folder",
+            (Side::After, true) => "Choose the After folder",
         };
         let dialog = dialog(app, title);
         let path = if folder {
