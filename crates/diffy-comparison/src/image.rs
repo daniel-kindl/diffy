@@ -222,8 +222,13 @@ fn jpeg_size(raw: &[u8]) -> Option<(u32, u32)> {
 fn webp_frames(raw: &[u8]) -> u32 {
     let (mut at, mut frames) = (12, 0);
     while let Some(head) = raw.get(at..at + 8) {
-        frames += u32::from(&head[..4] == b"ANMF");
-        let length = (le16(&head[4..]) | le16(&head[6..]) << 16) as usize;
+        let mut length = (le16(&head[4..]) | le16(&head[6..]) << 16) as usize;
+        if &head[..4] == b"ANMF" {
+            frames += 1;
+            // Only the 16 bytes about the frame: a web view goes on with the chunks
+            // inside it, and there can be another frame.
+            length = length.min(16);
+        }
         at = at
             .saturating_add(8)
             .saturating_add(length)
@@ -404,6 +409,14 @@ mod tests {
             animated.extend(b"ANMF\x03\0\0\0abc\0");
         }
         assert_eq!(read(&animated).unwrap().frames, 4);
+        // A frame inside a frame, after the picture of the outer one.
+        let picture = [&b"0123456789abcdefVP8L\x03\0\0\0"[..], b"xyz\0"].concat();
+        let inner = [b"ANMF\x1c\0\0\0", &picture[..]].concat();
+        let mut nested = webp(b"VP8X", [0; 10]);
+        nested[16] = 10;
+        nested.extend(b"ANMF\x40\0\0\0");
+        nested.extend([picture, inner].concat());
+        assert_eq!(read(&nested).unwrap().frames, 2);
         // A length past the end of the file ends the count.
         animated.extend(b"ANMF\xff\xff\xff\xffANMF");
         assert_eq!(read(&animated).unwrap().frames, 5);
