@@ -139,7 +139,7 @@ def make_stub(theme=""):
       if (window.__folders && cmd === 'folder_files') {
         const file = (path, status) => ({ path, status, reviewed: false, generated: false });
         return { files: [file('README.md', 'identical'), file('logo.png', 'modified'), file('src/added.rs', 'added'), file('src/case.rs', 'renamed'), file('src/deleted.rs', 'deleted'),
-            file('src/locked.rs', 'unreadable'), file('src/main.rs', 'modified'), file('src/space.rs', 'equivalent')], total: 7, hidden: 0, generated: 0,
+            file('src/locked.rs', 'unreadable'), file('src/main.rs', 'modified'), file('src/space.rs', 'equivalent')], total: 8, hidden: 0, generated: 0,
           folders: [{ path: 'void', status: 'deleted' }], notes: { 'src/case.rs': 'The name was src/Case.rs. The content is the same.' },
           base: '/a/old', head: '/a/new', state: { kind: window.__folders, done: 3, total: 7, message: null }, problems: 1, first_problem: 'src/locked.rs: Permission denied',
           gitignore: true, whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false };
