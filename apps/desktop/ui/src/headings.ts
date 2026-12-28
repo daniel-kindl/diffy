@@ -42,6 +42,7 @@ export function titleText(labels: readonly string[]): string {
 /** Where a side comes from. The bar names the file, so a side of a repository says only its
  * revision, unless the file had another name there. */
 function originText(label: string, other: string): string {
+  if (label === "/dev/null") return "No file";
   const own = splitLabel(label, other);
   const beside = splitLabel(other, label);
   if (own.path !== beside.path && other !== "/dev/null") return visibleName(label);

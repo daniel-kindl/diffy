@@ -31,6 +31,12 @@ describe("session text", () => {
     );
   });
 
+  it("names a session of a new or a deleted file from its one name", () => {
+    const now = new Date(2026, 0, 5, 9, 7);
+    expect(sessionName("/dev/null", "/a/new.txt", now)).toBe("new.txt (2026-01-05 09:07)");
+    expect(sessionName("/a/old.txt", "/dev/null", now)).toBe("old.txt (2026-01-05 09:07)");
+  });
+
   it("trims a new name as Rust does", () => {
     expect(storedName(" \u0085\tinvoice\u00A0\n")).toBe("invoice");
     expect(storedName("\uFEFFinvoice ")).toBe("\uFEFFinvoice");
