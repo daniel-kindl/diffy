@@ -213,6 +213,10 @@ def start(*args):
     env = dict(os.environ, HOME=HOME, APPIMAGE_EXTRACT_AND_RUN="1", PATH=path("bin") + ":" + os.environ["PATH"])
     with open(os.path.join(OUT, "app.log"), "a") as log:
         process = subprocess.Popen([APP, *args], cwd=WORK, env=env, stdout=log, stderr=log, start_new_session=True)
+    # Let the page start before the first look at the tree. A look each 0.1 s while WebKit connects
+    # its accessibility can block WebKit: the window then stays empty (5 of 9 starts).
+    subprocess.run(["timeout", str(LIMIT), "xdotool", "search", "--sync", "--name", "^Diffy"], stdout=subprocess.DEVNULL)
+    time.sleep(2)
     need("Menu")
     # The window needs the focus of the display for the keyboard.
     windows = subprocess.run(["xdotool", "search", "--name", "^Diffy"], capture_output=True, text=True).stdout.split()
