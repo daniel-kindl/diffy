@@ -349,9 +349,19 @@ def jobs():
     stop(app)
     app = start()
 
+    @check("the start screen takes a file for each side")
+    def _():
+        for side, folder in (("After", "new"), ("Before", "old")):
+            click(f"{side}: File")
+            time.sleep(1.5)  # The dialog of GTK, as above.
+            type_text(path(f"{folder}/differs.txt"))
+            key("Return")
+            if side == "After":
+                expect(wait(lambda: says("differs.txt")), "the half does not name its file")
+        need("differs.txt", "document frame")
+
     @check("a session comes back after a restart")
     def _():
-        need("New comparison")
         menu("Sessions")
         click("Open changed.txt")
         need("Modified, changed.txt, reviewed")
