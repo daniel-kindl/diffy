@@ -1,0 +1,54 @@
+---
+colors:
+  chrome: { light: "#ececef", dark: "#141416" }
+  chromeHover: { light: "#e0e0e4", dark: "#2b2b30" }
+  surface: { light: "#ffffff", dark: "#202024" }
+  surfaceRaised: { light: "#f4f4f5", dark: "#27272a" }
+  separator: { light: "#d4d4d8", dark: "#3f3f46" }
+  border: { light: "#71717a", dark: "#71717a" }
+  text: { light: "#18181b", dark: "#fafafa" }
+  textMuted: { light: "#52525b", dark: "#a1a1aa" }
+  accent: { light: "#2563eb", dark: "#7aa2f7" }
+  added: { light: "#166534", dark: "#86d99b" }
+  removed: { light: "#b91c1c", dark: "#fca5a5" }
+  modified: { light: "#92400e", dark: "#fcd34d" }
+typography:
+  ui: system-ui
+  mono: Cascadia Mono, Consolas, DejaVu Sans Mono
+  size: { sm: 0.75rem, md: 0.875rem, lg: 1rem, xl: 1.125rem }
+spacing: { 1: 0.25rem, 2: 0.5rem, 3: 0.75rem, 4: 1rem, 6: 1.5rem }
+radius: { sm: 4px, md: 6px, lg: 8px }
+---
+
+# Design
+
+The values above come from `apps/desktop/ui/src/tokens.css`, which is the source. `tokens.test.ts` checks the contrast.
+
+## The idea
+
+A simple before and after. The code is the one raised surface. The bar, the file list and the panels are the quiet chrome around it.
+
+## Layout
+
+- One bar: the file name, the number of changes, previous and next, the menu.
+- Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
+- The file list shows for a repository and for two folders. The tabs show only with more than one comparison. The status line shows only when it has something to say.
+- A repository has a flat list: the status mark, the name, then the folder in a muted color. Two folders have a tree.
+- Options, Review and Sessions are panels beside the comparison.
+
+## Rules
+
+- A screen has one filled button at most.
+- No text explains the screen. Labels, values and errors are enough.
+- An empty or a failed state is one short message in the center.
+- A status has a mark (`+`, `-`, `~`) and a color, never the color alone.
+- Each margin, padding and gap is a spacing token.
+
+## Decision log
+
+- 2026-12-28, approved: a simple before and after, with one bar and one menu.
+- 2026-12-28, approved: full pages for Settings, About and Sessions, and a start screen with one half for each side (#651).
+- 2026-12-28, approved: the findings of a review at their lines (#652).
+- 2026-12-28, approved: the logo Fold, a letter D folded from one sheet, on violet `#5b3df5`.
+- 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
+- 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

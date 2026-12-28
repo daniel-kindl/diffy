@@ -2,6 +2,7 @@ import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  onChangePosition,
   onGoToLine,
   setCaretAnnouncer,
   setEditorTheme,
@@ -9,7 +10,7 @@ import {
   showUnified,
   type GoToResult,
 } from "./editor";
-import { nextPreference, parsePreference, resolveTheme, type ThemePreference } from "./theme";
+import { parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { comparedPath } from "./language";
 import { LEGACY_ENCODINGS } from "./encodings";
 import {
@@ -42,10 +43,11 @@ import {
   progressText,
   resultText,
   fileRowName,
+  statusMark,
   statusName,
   type FolderInfo,
 } from "./folders";
-import { rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
+import { flatRows, rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
 import { fileStep, opensSettings } from "./keys";
@@ -74,7 +76,9 @@ import {
   type Settings,
 } from "./settings";
 import { describeGoTo, parseLine, sideName } from "./goTo";
+import { changeText, sourceText, titleText } from "./headings";
 import { closeForDialog, setUpMenus } from "./menus";
+import { closePanels, focusLeaves, setUpPanels } from "./panels";
 import { isHarmless } from "./pageErrors";
 import { describeRestore, sessionName, storedName, type Restore } from "./sessionText";
 import { visibleName } from "./visibleName";
@@ -120,13 +124,10 @@ interface Comparison {
   images?: [Picture | null, Picture | null] | null;
 }
 
-// The frontend never names a file: Rust owns the inputs. With no input, a
-// small example shows the renderer.
-const sample = { base: "one\ntwo\nthree\n", head: "one\nTWO\nthree\nfour\n" };
-
-async function load(): Promise<Comparison> {
-  const current = await invoke<Comparison | null>("current_comparison");
-  return current ?? invoke<Comparison>("compare_text", { input: sample });
+// The frontend never names a file: Rust owns the inputs. Null means that the
+// active tab shows no comparison.
+function load(): Promise<Comparison | null> {
+  return invoke<Comparison | null>("current_comparison");
 }
 
 function describe(side: Side | undefined, fallback: string, plain: boolean): string {
@@ -144,6 +145,12 @@ const ignoreBlank = document.getElementById("ignore-blank") as HTMLInputElement 
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 setUpMenus();
+setUpPanels({
+  narrow: () => narrowWindow.matches,
+  opened: () => {
+    if (narrowWindow.matches) setFilesOpen(false);
+  },
+});
 const status = document.getElementById("status");
 const noticeBox = document.getElementById("notice");
 const noticeText = document.getElementById("notice-text");
@@ -154,6 +161,7 @@ let view:
       setScrollTop(top: number): void;
       setIntraline(marks: readonly LineMarks[]): void;
       goToLine(side: "left" | "right", line: number): GoToResult;
+      stepChange(direction: 1 | -1): void;
       state(): { expanded: number[]; cursor: Cursor | null };
       topLine(): number | null;
       scrollToLine(line: number): void;
@@ -170,12 +178,22 @@ let restoredSelection: string | null = null;
 // The list has the file of a restored session, but another change was running.
 let restoredFileWaits = false;
 let last: Comparison | undefined;
+// The view that the person or the settings want. A narrow window has no room for two
+// sides, so it shows one column until the person chooses the view by hand.
 let unifiedMode = false;
+let viewChosen = false;
+const narrowWindow = window.matchMedia("(max-width: 62rem)");
+// The view that the page has drawn.
+let drawnUnified = false;
+function isUnified(): boolean {
+  return unifiedMode || (!viewChosen && narrowWindow.matches);
+}
 let collapseMode = true;
 // The unchanged lines that stay around a change when the unchanged runs fold (Q82).
 let contextLines = 3;
 const MAX_CONTEXT_LINES = 50;
 const contextInput = document.getElementById("context-lines") as HTMLInputElement | null;
+const allLines = document.getElementById("all-lines") as HTMLInputElement | null;
 let comparisonChangePending = false;
 let refreshAfterChange = false;
 // A live refresh came during a change of the person: read again after it, and keep the selection.
@@ -188,20 +206,172 @@ const COMPARING = "Comparing…";
 const COMPARING_DELAY_MS = 300;
 let comparing = 0;
 let comparingTimer: ReturnType<typeof setTimeout> | undefined;
-let statusBeforeComparing = "";
+let statusBeforeComparing = { text: "", quiet: false };
 let pasteBusy = false;
 let openFilesBusy = false;
 
+// The parts of the window around the comparison: its name, the source of each side,
+// the count of the changes, and what shows when no file is open.
+const fileTitle = document.getElementById("file-title");
+const sidesBox = document.getElementById("sides");
+const sideBefore = document.getElementById("side-before");
+const sideAfter = document.getElementById("side-after");
+const busy = document.getElementById("busy");
+const changeCount = document.getElementById("change-count");
+const previousChange = document.getElementById("previous-change");
+const nextChange = document.getElementById("next-change");
+const startBox = document.getElementById("start");
+const moreOpen = document.getElementById("more-open");
+const filesToggle = document.getElementById("files-toggle");
+// The list of the active tab: undefined until Rust has answered, null when it has none.
+let listing: Listing | null | undefined;
+// What Rust answered when no file is open: a tab with a list, or a tab with no input.
+// Undefined until it has answered, so a comparison that loads shows no start screen.
+let nothingOpen: "list" | "no input" | undefined;
+// A dialog of the start screen opened an input: what shows next takes the focus.
+let focusNext = false;
+
+/** The status line. A `quiet` text is for a screen reader only: the window shows it in
+ * another place, as the headings do for the names of the two sides. */
+function setStatus(text: string, quiet = false): void {
+  if (!status) return;
+  status.textContent = text;
+  status.dataset["quiet"] = String(quiet);
+}
+
+/** The count of the changes, and the buttons that step through them. */
+function showChanges(at: number | null, total: number): void {
+  if (changeCount) {
+    changeCount.hidden = false;
+    changeCount.textContent = changeText(at, total);
+  }
+  for (const button of [previousChange, nextChange]) if (button) button.hidden = total === 0;
+}
+onChangePosition(showChanges);
+previousChange?.addEventListener("click", () => view?.stepChange(-1));
+nextChange?.addEventListener("click", () => view?.stepChange(1));
+
+/** Give the focus to what the window shows now. */
+function focusContent(): void {
+  if (startBox && !startBox.hidden) document.getElementById("open-files")?.focus();
+  else if (view) view.focus();
+  else noticeBox?.focus();
+}
+
+/** Show the parts that fit what is open: a comparison, a list or nothing. */
+function updateSurroundings(): void {
+  const open = last !== undefined;
+  const hasInput = open || nothingOpen === "list" || (listing ?? null) !== null;
+  for (const item of document.querySelectorAll<HTMLElement>("[data-needs]")) {
+    item.hidden = !(item.dataset["needs"] === "comparison" ? open : hasInput);
+  }
+  if (sidesBox) {
+    sidesBox.hidden = !open;
+    sidesBox.dataset["row"] = String(isUnified());
+  }
+  if (!view) {
+    for (const part of [changeCount, previousChange, nextChange]) if (part) part.hidden = true;
+  }
+  const revisionsOpen = document.getElementById("revisions-open");
+  if (revisionsOpen) revisionsOpen.hidden = !listing || folders !== null;
+  if (filesToggle) filesToggle.hidden = explorer?.hidden ?? true;
+  if (!open) showEmpty();
+  else if (startBox) startBox.hidden = true;
+}
+
+/** No file is open: say so beside a list, or offer the start screen without one. */
+function showEmpty(): void {
+  if (fileTitle) fileTitle.textContent = "Diffy";
+  if (startBox) startBox.hidden = nothingOpen !== "no input" || Boolean(listing);
+  const text =
+    // The comparison is still on its way.
+    !listing || nothingOpen === undefined
+      ? ""
+      : folders && isRunning(folders)
+        ? COMPARING
+        : listing.total === 0
+          ? "No changes"
+          : "Select a file";
+  if (noticeBox) noticeBox.hidden = text === "";
+  if (noticeText && noticeText.textContent !== text) noticeText.textContent = text;
+  if (focusNext && listing && nothingOpen !== undefined) {
+    focusNext = false;
+    focusContent();
+  }
+}
+
+/** The active tab has no open comparison. */
+function showNothing(kind: "list" | "no input"): void {
+  // A live refresh of a list with no open file leaves the list and a panel as they are.
+  if (last || nothingOpen !== kind) setFilesOpen(true);
+  nothingOpen = kind;
+  last = undefined;
+  view?.dispose();
+  view = undefined;
+  memory = undefined;
+  pendingScroll = undefined;
+  pendingScrollLine = 0;
+  refreshTabs();
+  setStatus("");
+  showImages(null);
+  for (const id of ["unified", "app"]) {
+    const part = document.getElementById(id);
+    if (part) part.hidden = true;
+  }
+  updateComparisonControls();
+  updateSurroundings();
+}
+
+/** An input could not open and the tab shows nothing else. The status says why. */
+function showNoInput(): void {
+  nothingOpen = "no input";
+  updateSurroundings();
+}
+
+function showLoaded(c: Comparison | null): void {
+  if (c) show(c);
+  else showNothing("no input");
+}
+
+/** A narrow window shows the file list over the comparison, and only when asked. */
+function setFilesOpen(open: boolean): void {
+  // The list and a panel lie at the same place there, so one closes the other.
+  if (open && narrowWindow.matches) closePanels();
+  if (explorer) explorer.dataset["open"] = String(open);
+  filesToggle?.setAttribute("aria-expanded", String(open));
+}
+
 function show(c: Comparison): void {
   if (!left || !right) return;
-  last = c;
-  // The title of the active tab follows what it shows.
-  refreshTabs();
-  // The page shows the mode that Rust used, also after a forwarded input.
+  // The page shows the options that Rust used, also after a forwarded input.
   if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
   if (ignoreCr) ignoreCr.checked = c.ignore_cr;
   if (ignoreBlank) ignoreBlank.checked = c.ignore_blank_lines;
   showFolderOptions();
+  // A repository or two folders with no open file: the reply has no sides.
+  if (c.sides.length === 0) {
+    showNothing("list");
+    return;
+  }
+  last = c;
+  nothingOpen = undefined;
+  drawnUnified = isUnified();
+  const labels = c.sides.map((x) => x.label);
+  if (fileTitle) {
+    fileTitle.textContent = titleText(labels);
+    fileTitle.title = visibleName(comparedPath(labels));
+  }
+  for (const [part, side] of [
+    [sideBefore, c.sides[0]],
+    [sideAfter, c.sides[1]],
+  ] as const) {
+    if (!part) continue;
+    part.textContent = part.title = sourceText(side);
+    // A warning about invalid bytes is never cut off.
+    part.dataset["warning"] = String((side?.first_error ?? null) !== null);
+  }
+  // The title of the active tab follows what it shows.
+  refreshTabs();
   // Remember where the user was, so a refresh keeps the place (L-04): the
   // scroll, the runs that were expanded and the cursor line.
   // A scroll that is still waiting for its first layout is the one to keep.
@@ -210,10 +380,11 @@ function show(c: Comparison): void {
   }
   pendingScroll = undefined;
   view?.dispose();
-  if (status) {
-    const plain = typeof c.notice === "string";
-    status.textContent = `${describe(c.sides[0], "Base", plain)} ↔ ${describe(c.sides[1], "Head", plain)}`;
-  }
+  const plain = typeof c.notice === "string";
+  setStatus(
+    `${describe(c.sides[0], "Before", plain)} ↔ ${describe(c.sides[1], "After", plain)}`,
+    true,
+  );
   updateComparisonControls();
   const notice = c.notice ?? "";
   if (noticeBox) noticeBox.hidden = notice === "";
@@ -227,16 +398,16 @@ function show(c: Comparison): void {
     view = undefined;
     // A notice has no lines, and the next text is not the restored one.
     pendingScrollLine = 0;
+    updateSurroundings();
+    if (focusNext) focusContent();
+    focusNext = false;
     return;
   }
-  const path = comparedPath(c.sides.map((x) => x.label));
-  const key = viewKey(
-    c.sides.map((x) => x.label),
-    unifiedMode,
-  );
+  const path = comparedPath(labels);
+  const key = viewKey(labels, isUnified());
   const hunks = hunksKey(c.hunks);
   const restore = stateToRestore(memory, key, hunks);
-  if (unifiedMode && unified && app) {
+  if (isUnified() && unified && app) {
     app.hidden = true;
     unified.hidden = false;
     view = showUnified(unified, c.base, c.head, c.hunks, path, collapseMode, contextLines);
@@ -255,8 +426,12 @@ function show(c: Comparison): void {
       contextLines,
     );
   }
-  showIntraline();
   if (restore.cursor) view.setCursor(restore.cursor);
+  const drawn = view;
+  updateSurroundings();
+  showIntraline();
+  if (focusNext) focusContent();
+  focusNext = false;
   // A restored session names its line: it replaces the pixel scroll of the place
   // before. The line stays until it is applied, so a second show() before the
   // first frame does not lose it. A failed read or a new action clears it.
@@ -266,7 +441,7 @@ function show(c: Comparison): void {
   // above has read the place of the load before.
   memory = { key, scrollTop: 0, hunks, expanded: [], cursor: null };
   if (line > 0) {
-    const shown = view;
+    const shown = drawn;
     requestAnimationFrame(() => {
       if (view !== shown) return;
       shown.scrollToLine(line);
@@ -274,7 +449,7 @@ function show(c: Comparison): void {
     });
   }
   if (top > 0) {
-    const shown = view;
+    const shown = drawn;
     pendingScroll = top;
     // The editors need their first layout before they can scroll. A newer view
     // makes this one stale.
@@ -384,6 +559,7 @@ const tabList = document.getElementById("tablist");
 // so the active mark, and the tab that Close tab closes, are never from an old reply.
 let tabsRequest = 0;
 let renderedTabs = "";
+const tabStrip = document.getElementById("tabs");
 const tabNew = document.getElementById("tab-new");
 const tabClose = document.getElementById("tab-close");
 let activeTab: number | undefined;
@@ -399,6 +575,10 @@ function renderTabs(reply: TabsReply): void {
   const same = JSON.stringify(reply.tabs);
   if (same === renderedTabs) return;
   renderedTabs = same;
+  // One comparison needs no strip. Its close button can have the focus.
+  const lost = reply.tabs.length < 2 && tabStrip?.contains?.(document.activeElement) === true;
+  if (tabStrip) tabStrip.hidden = reply.tabs.length < 2;
+  if (lost) moreOpen?.focus();
   const focused = (document.activeElement as HTMLElement | null)?.dataset["tabId"];
   tabList.replaceChildren(
     ...reply.tabs.map((t) => {
@@ -467,11 +647,17 @@ function closeTab(id: number): void {
 function newTab(): void {
   changeComparison(() => invoke<TabsReply>("new_tab"), tabChanged);
 }
-tabNew?.addEventListener("click", newTab);
-// Closes the tab that is active; the last tab is emptied, not removed.
-tabClose?.addEventListener("click", () => {
-  if (activeTab !== undefined) closeTab(activeTab);
+tabNew?.addEventListener("click", () => {
+  // The start screen shows already: a second empty tab would add nothing.
+  if (startBox && !startBox.hidden) focusContent();
+  else newTab();
 });
+// Closes the tab that is active; the last tab is emptied, not removed.
+for (const button of [tabClose, document.getElementById("comparison-close")]) {
+  button?.addEventListener("click", () => {
+    if (activeTab !== undefined) closeTab(activeTab);
+  });
+}
 
 // A forwarded input opens in a tab of its own: the strip is listed again.
 listen("diffy-tabs-changed", refreshTabs).catch(fail);
@@ -491,7 +677,7 @@ setCaretAnnouncer((text) => {
 
 function fail(e: unknown, what = "the comparison"): void {
   pendingScrollLine = 0;
-  if (status) status.textContent = `Diffy could not load ${what}: ${String(e)}`;
+  setStatus(`Diffy could not load ${what}: ${String(e)}`);
 }
 
 // Compare two revisions of the repository (R-01). Rust resolves the names to
@@ -503,8 +689,24 @@ const revCompare = document.getElementById("rev-compare") as HTMLButtonElement |
 const revWorktree = document.getElementById("rev-worktree") as HTMLButtonElement | null;
 const revStatus = document.getElementById("rev-status");
 const revCancel = document.getElementById("rev-cancel") as HTMLButtonElement | null;
+const revDialog = document.getElementById("revisions") as HTMLDialogElement | null;
+const revError = document.getElementById("rev-error");
+document.getElementById("revisions-open")?.addEventListener("click", () => {
+  if (!revDialog || revDialog.open) return;
+  if (revError) revError.textContent = "";
+  revDialog.showModal();
+  revBase?.focus();
+});
+document.getElementById("rev-close")?.addEventListener("click", () => revDialog?.close());
 function sayRevisions(text: string): void {
   if (revStatus) revStatus.textContent = text;
+}
+
+/** An error of the revisions form shows in the form, beside what to correct. */
+function sayRevisionError(text: string): void {
+  // The person can close the dialog before the answer comes.
+  if (!revDialog?.open) sayRevisions(text);
+  else if (revError) revError.textContent = text;
 }
 
 // The similarity rename search (Q67) runs in the background after the list shows.
@@ -594,8 +796,13 @@ function startComparing(): void {
   if (comparing > 1 || !status) return;
   comparingTimer = setTimeout(() => {
     comparingTimer = undefined;
-    statusBeforeComparing = status.textContent;
-    status.textContent = COMPARING;
+    statusBeforeComparing = {
+      text: status.textContent,
+      quiet: status.dataset["quiet"] === "true",
+    };
+    // The bar shows it: a line at the bottom would move the comparison.
+    setStatus(COMPARING, true);
+    if (busy) busy.hidden = false;
   }, COMPARING_DELAY_MS);
 }
 
@@ -606,7 +813,10 @@ function endComparing(): void {
   if (comparing > 0) return;
   clearTimeout(comparingTimer);
   comparingTimer = undefined;
-  if (status?.textContent === COMPARING) status.textContent = statusBeforeComparing;
+  if (busy) busy.hidden = true;
+  if (status?.textContent === COMPARING) {
+    setStatus(statusBeforeComparing.text, statusBeforeComparing.quiet);
+  }
 }
 
 function refreshComparison(): void {
@@ -619,10 +829,13 @@ function refreshComparison(): void {
   startComparing();
   load()
     .then((c) => {
-      if (revision === readRevision) show(c);
+      if (revision === readRevision) showLoaded(c);
     })
     .catch((e: unknown) => {
-      if (revision === readRevision) fail(e);
+      if (revision !== readRevision) return;
+      fail(e);
+      // Nothing is open and nothing opens: the person can choose another input.
+      if (!last && nothingOpen === undefined) showNoInput();
     })
     .finally(endComparing);
 }
@@ -694,7 +907,10 @@ function openFile(path: string, restoredLine?: number): void {
       if (fileOpen !== token || !c || refreshAfterChange) return;
       pendingScrollLine = restoredLine ?? 0;
       // The editors that had the focus go away: the new ones take it.
-      const focused = comparisonHasFocus();
+      // The list of a narrow window closes, so its focus goes to the file too.
+      const covers = narrowWindow.matches && explorer?.contains?.(document.activeElement);
+      const focused = comparisonHasFocus() || covers === true;
+      setFilesOpen(false);
       show(c);
       selectFile(path);
       if (focused) (c.notice ? noticeBox : view)?.focus();
@@ -718,7 +934,7 @@ function openFile(path: string, restoredLine?: number): void {
       const revision = ++readRevision;
       load()
         .then((c) => {
-          if (revision === readRevision) show(c);
+          if (revision === readRevision) showLoaded(c);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -860,7 +1076,6 @@ const folderStop = document.getElementById("folder-stop") as HTMLButtonElement |
 const folderAgain = document.getElementById("folder-again") as HTMLButtonElement | null;
 const folderProgress = document.getElementById("folder-progress");
 const folderStatus = document.getElementById("folder-status");
-const revisions = document.getElementById("revisions");
 const reviewedLabel = document.getElementById("reviewed-filter-label");
 // The counts of the listed files under each folder of two folders.
 let folderCounts = new Map<string, Map<string, number>>();
@@ -898,7 +1113,6 @@ function renderFolders(info: (Listing & FolderInfo) | null): void {
   }
   folders = info;
   if (folderTools) folderTools.hidden = info === null;
-  if (revisions) revisions.hidden = info !== null;
   if (reviewedLabel) reviewedLabel.hidden = info !== null;
   explorer?.setAttribute("aria-label", info ? "Compared files" : "Changed files");
   folderCounts = countByFolder(info?.files ?? []);
@@ -958,7 +1172,9 @@ function renderListing(l: Listing): void {
   if (!explorer || !list) return;
   explorer.hidden = false;
   if (counts) {
-    counts.textContent = `${String(l.files.length)} shown, ${String(l.hidden)} hidden, ${String(l.total)} ${folders ? "files" : "changed"}, ${String(l.generated)} generated`;
+    counts.textContent = `${String(l.files.length)} of ${String(l.total)} files`;
+    // The count says that a filter hides files. Without one the list says enough.
+    counts.dataset["quiet"] = String(l.hidden === 0);
   }
   // A filter can hide the file that is selected. Say so, so the person is not
   // left with a selection that is not in the list.
@@ -966,16 +1182,22 @@ function renderListing(l: Listing): void {
     const listed = l.files.some((f) => f.path === selectedPath);
     selected.textContent = `Selected: ${visibleName(selectedPath)}${listed ? "" : " (not in the list: a filter hides it)"}`;
   }
-  listTree = buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]);
+  listFiles = l.files;
+  // Two folders are a tree. The changed files of a repository are few: a flat list.
+  listTree = folders ? buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]) : undefined;
   const focused = focusedEntry();
-  listRows = treeRows(listTree, closedFolders);
+  listRows = makeRows();
   drawRows(focused);
 }
 
 // The listed files as a tree, and as the rows that are open (#469). The page
 // draws only the rows near the visible part of the explorer: a repository can
 // have tens of thousands of changed files.
+let listFiles: FileEntry[] = [];
 let listTree: TreeFolder<FileEntry> | undefined;
+function makeRows(closed: ReadonlySet<string> = closedFolders): Row<FileEntry>[] {
+  return listTree ? treeRows(listTree, closed) : flatRows(listFiles, (f) => f.path);
+}
 let listRows: Row<FileEntry>[] = [];
 // The height of one row in pixels, measured on a drawn row. 0 until then.
 let rowHeight = 0;
@@ -985,23 +1207,30 @@ const OVERSCAN = 20;
 const INDENT_PX = 14;
 
 /** The content of a file row: the status and the name. */
-function fileText(f: FileEntry, name: string): HTMLElement[] {
+function fileText(f: FileEntry, name: string, folder: string): HTMLElement[] {
   // The accessible name (fileRowName) holds the visible text (WCAG 2.5.3). The style
-  // draws the status letter for the eye, so the letter is no part of that text.
-  // The title has the full path, because the name has no folder in the tree.
-  const letter = document.createElement("span");
-  letter.className = "status-letter";
-  letter.dataset["letter"] = statusName(f.status)[0] ?? "?";
+  // draws the status mark for the eye, so the mark is no part of that text.
+  // The title has the full path, because the row can cut it.
+  const mark = document.createElement("span");
+  mark.className = "status-mark";
+  mark.dataset["mark"] = statusMark(f.status);
+  mark.dataset["status"] = f.status;
   const text = document.createElement("span");
+  text.className = "file-name";
   text.textContent = visibleName(name);
-  return [letter, text];
+  if (folder === "") return [mark, text];
+  const place = document.createElement("span");
+  place.className = "file-folder";
+  // The space keeps the two words apart for a screen reader. The row does not draw it.
+  place.textContent = ` ${visibleName(folder)}`;
+  return [mark, text, place];
 }
 
-function fileButton(f: FileEntry, name: string): HTMLButtonElement {
+function fileButton(f: FileEntry, name: string, folder: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.append(...fileText(f, name));
-  button.setAttribute("aria-label", fileRowName(f, visibleName(name)));
+  button.append(...fileText(f, name, folder));
+  button.setAttribute("aria-label", fileRowName(f, visibleName(`${name} ${folder}`.trim())));
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
   const note = folderNotes.get(f.path);
@@ -1039,8 +1268,7 @@ function folderButton(row: FolderRow): HTMLButtonElement {
     // folder that the person closed stays closed after a refresh.
     if (closedFolders.has(row.path)) closedFolders.delete(row.path);
     else closedFolders.add(row.path);
-    if (!listTree) return;
-    listRows = treeRows(listTree, closedFolders);
+    listRows = makeRows();
     drawRows({ attribute: "folder", value: row.path });
   });
   return button;
@@ -1054,7 +1282,7 @@ function rowItem(row: Row<FileEntry>): HTMLLIElement {
   li.setAttribute("aria-posinset", String(row.posinset));
   li.setAttribute("aria-setsize", String(row.setsize));
   li.style.paddingLeft = `${String((row.level - 1) * INDENT_PX)}px`;
-  li.append(row.kind === "folder" ? folderButton(row) : fileButton(row.item, row.name));
+  li.append(row.kind === "folder" ? folderButton(row) : fileButton(row.item, row.name, row.folder));
   return li;
 }
 
@@ -1129,7 +1357,7 @@ function drawRows(focused = focusedEntry(), follow = true): void {
 /** Bring the row of a file into view. A closed folder above it opens. When a row
  * has the focus, this row takes it. */
 function revealFile(path: string): void {
-  if (!list || !explorer || !listTree) return;
+  if (!list || !explorer) return;
   let opened = false;
   for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
     opened = closedFolders.delete(path.slice(0, at)) || opened;
@@ -1137,7 +1365,7 @@ function revealFile(path: string): void {
   const focused = focusedEntry() ? ({ attribute: "path", value: path } as const) : undefined;
   if (opened) {
     // The pane cannot scroll to rows that the list does not hold yet.
-    listRows = treeRows(listTree, closedFolders);
+    listRows = makeRows();
     drawRows(undefined, false);
   }
   const index = listRows.findIndex((r) => r.kind === "file" && r.item.path === path);
@@ -1152,10 +1380,8 @@ function revealFile(path: string): void {
 /** Open the next or the previous file with a difference, in the order of the
  * tree. A file that is still opening is the one to go on from. */
 function stepFile(step: 1 | -1): void {
-  if (!listTree || !explorer || explorer.hidden || fileRowsOff()) return;
-  const files = treeRows(listTree, new Set<string>()).flatMap((r) =>
-    r.kind === "file" ? [r.item] : [],
-  );
+  if (!explorer || explorer.hidden || fileRowsOff()) return;
+  const files = makeRows(new Set<string>()).flatMap((r) => (r.kind === "file" ? [r.item] : []));
   const from = files.findIndex((f) => f.path === (selectedPath ?? fileOpenPath));
   let at = from >= 0 ? from + step : step > 0 ? 0 : files.length - 1;
   for (let f = files[at]; f && !hasDifference(f.status); f = files[at]) at += step;
@@ -1163,8 +1389,8 @@ function stepFile(step: 1 | -1): void {
   if (next) {
     openFile(next.path);
     revealFile(next.path);
-  } else if (status) {
-    status.textContent = `The list has no ${step > 0 ? "next" : "previous"} changed file.`;
+  } else {
+    setStatus(`The list has no ${step > 0 ? "next" : "previous"} changed file.`);
   }
 }
 
@@ -1306,9 +1532,11 @@ function refreshListing(overview = true): void {
         refreshListing(overview);
         return;
       }
+      listing = l;
       if (l) renderListing(l);
       // The active tab has no list: the one of another tab must not stay.
       else if (explorer) explorer.hidden = true;
+      updateSurroundings();
       if (info) {
         openFileAgain(info);
         openRestoredFile(info);
@@ -1323,6 +1551,17 @@ function refreshListing(overview = true): void {
       // Another error is shown as any other error.
       if (isGlobError(message)) setGlobsMessage(message);
       else fail(e, "the changed files");
+      if (listing === undefined) {
+        // The files of the input before must not stay beside this one.
+        listing = null;
+        listFiles = [];
+        listTree = undefined;
+        listRows = [];
+        renderFolders(null);
+        if (list) drawRows();
+        if (counts) counts.textContent = "";
+        updateSurroundings();
+      }
     });
 }
 
@@ -1352,9 +1591,7 @@ globsInput?.addEventListener("input", () => {
 });
 refreshListing();
 
-// The theme follows the system until the user cycles the control. The choice
-// is a setting (A-02).
-const themeButton = document.getElementById("theme");
+// The theme follows the system until the person chooses one in the Settings (A-02).
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function applyTheme(pref: ThemePreference): void {
@@ -1369,23 +1606,20 @@ function applyTheme(pref: ThemePreference): void {
   if (!applied && document.readyState !== "complete") {
     window.addEventListener("load", () => applyTheme(preference), { once: true });
   }
-  if (themeButton) themeButton.textContent = `Theme: ${pref}`;
 }
 
 let preference: ThemePreference = DEFAULT_SETTINGS.theme;
 applyTheme(preference);
 systemDark.addEventListener("change", () => applyTheme(preference));
-themeButton?.addEventListener("click", () => {
-  preference = nextPreference(preference);
-  saveSetting({ theme: preference });
-  applyTheme(preference);
-});
 
 // A new input (from a second diffy, or a restored repository) replaces what is
 // shown: the selection, the review and the findings start again.
 function inputChanged(): void {
   fileOpenPath = "";
   openAgain = false;
+  // The list of the input before says nothing about this one.
+  listing = undefined;
+  nothingOpen = undefined;
   // The line of a session is not one of the new input.
   pendingScrollLine = 0;
   selectFile(undefined);
@@ -1408,11 +1642,12 @@ revForm?.addEventListener("submit", (event) => {
   changeComparison(
     () => invoke<null>("compare_revisions", { base, head }),
     () => {
+      revDialog?.close();
       const summary = `Showing the changes from ${base.trim()} to ${head.trim()}.`;
       inputChanged();
       startRenameSearch(summary);
     },
-    (e) => sayRevisions(`The revisions were not compared: ${String(e)}`),
+    (e) => sayRevisionError(`The revisions were not compared: ${String(e)}`),
   );
 });
 revCancel?.addEventListener("click", () => {
@@ -1424,11 +1659,12 @@ revWorktree?.addEventListener("click", () => {
   changeComparison(
     () => invoke<null>("compare_worktree"),
     () => {
+      revDialog?.close();
       stopRenameSearch();
       sayRevisions("Showing the worktree.");
       inputChanged();
     },
-    (e) => sayRevisions(`The worktree was not opened: ${String(e)}`),
+    (e) => sayRevisionError(`The worktree was not opened: ${String(e)}`),
   );
 });
 
@@ -1462,6 +1698,14 @@ interface FindingSelection {
 }
 
 const review = document.getElementById("review");
+const reviewOpen = document.getElementById("review-open");
+/** Only a repository has a review: without one, the menu does not offer it. */
+function offerReview(offer: boolean): void {
+  if (review) review.hidden = !offer;
+  if (reviewOpen) reviewOpen.hidden = !offer;
+  const panel = document.getElementById("review-panel");
+  if (!offer && panel && !panel.hidden) closePanels();
+}
 const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
 const addButton = document.getElementById("f-add") as HTMLButtonElement | null;
@@ -1579,7 +1823,7 @@ function refreshFindings(retry = false): void {
       if (request !== findingsRequest) return;
       if (result === null) {
         reviewKey = null;
-        if (review) review.hidden = true;
+        offerReview(false);
         renderFindings([]);
         if (retryFindingsButton) retryFindingsButton.hidden = true;
         say("");
@@ -1587,7 +1831,7 @@ function refreshFindings(retry = false): void {
       }
       const { review_key, findings } = result;
       reviewKey = review_key;
-      if (review) review.hidden = false;
+      offerReview(true);
       renderFindings(findings, previousReviewKey === review_key);
       if (retryFindingsButton) retryFindingsButton.hidden = true;
       if (manualCopy) manualCopy.hidden = true;
@@ -1598,7 +1842,7 @@ function refreshFindings(retry = false): void {
     })
     .catch((e: unknown) => {
       if (request !== findingsRequest) return;
-      if (review) review.hidden = false;
+      offerReview(true);
       if (retryFindingsButton) retryFindingsButton.hidden = false;
       (retry ? sayInView : say)(`${LOAD_ERROR} ${String(e)}. Retry to try again.`);
     });
@@ -1708,15 +1952,57 @@ exportHtmlButton?.addEventListener("click", () => exportReview("html"));
 
 refreshFindings();
 
-function setViewMode(unified: boolean, redraw = true): void {
+/** `chosen` is false for the view of the settings: a narrow window may then still
+ * show one column. */
+function setViewMode(unified: boolean, redraw = true, chosen = true): void {
   unifiedMode = unified;
+  viewChosen = chosen;
+  labelViewMode();
+  if (redraw) redrawView();
+}
+
+/** Draw the comparison again in the other view: the place, the cursor and the focus stay. */
+function redrawView(): void {
+  if (!last) return;
+  const focused = comparisonHasFocus();
+  const cursor = view?.state().cursor;
+  if (!last.notice && pendingScrollLine === 0) pendingScrollLine = view?.topLine() ?? 0;
+  show(last);
+  if (cursor) view?.setCursor(cursor);
+  if (focused) view?.focus();
+}
+
+/** The button offers the other view. */
+function labelViewMode(): void {
   const button = document.getElementById("view-mode");
-  if (button) button.textContent = `View: ${unifiedMode ? "unified" : "side by side"}`;
-  if (redraw && last) show(last);
+  if (button) button.textContent = isUnified() ? "Side by side" : "One column";
 }
 
 document.getElementById("view-mode")?.addEventListener("click", () => {
-  setViewMode(!unifiedMode);
+  setViewMode(!isUnified());
+});
+narrowWindow.addEventListener("change", () => {
+  labelViewMode();
+  if (last && drawnUnified !== isUnified()) redrawView();
+});
+filesToggle?.addEventListener("click", () => {
+  const open = filesToggle.getAttribute("aria-expanded") !== "true";
+  setFilesOpen(open);
+  if (open) search?.focus();
+});
+explorer?.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || !narrowWindow.matches || !last) return;
+  // The first Escape closes the open filter.
+  if (e.target instanceof Element && e.target.closest("details[open]")) return;
+  setFilesOpen(false);
+  filesToggle?.focus();
+});
+
+// The list must not cover a control that gets the focus (WCAG 2.4.11).
+explorer?.addEventListener("focusout", (e) => {
+  // The button closes the list by itself. The list does not cover it.
+  if (e.relatedTarget === filesToggle) return;
+  if (last && narrowWindow.matches && focusLeaves(explorer, e)) setFilesOpen(false);
 });
 
 // Saved sessions (C-08): Rust reads the paths of the open files and the files
@@ -1901,15 +2187,18 @@ deleteSessionButton?.addEventListener("click", () => {
 saveSessionButton?.addEventListener("click", () => {
   const [base, head] = last?.sides ?? [];
   if (comparisonChangePending) return;
-  if (!folders && (!base || !head)) {
+  if (!listing && (!base || !head)) {
     saySession("The session was not saved: no comparison is open.");
     return;
   }
   const [from, to] = folders ? [folders.base, folders.head] : [base?.label, head?.label];
-  const name = sessionName(from ?? "", to ?? "", new Date());
+  // A repository can have no open file: its session has the name of the tab.
+  const tab = tabList?.querySelector?.<HTMLElement>(".active")?.textContent ?? "";
+  const name = sessionName(from ?? (tab || "Repository"), to ?? "", new Date());
   invoke<number>("save_session", {
     input: {
       name,
+      // The choice, not the one column of a narrow window.
       view: unifiedMode ? "unified" : "side",
       intraline: intralineMode,
       collapse: collapseMode,
@@ -1938,7 +2227,7 @@ restoreSessionButton?.addEventListener("click", () => {
       if (!r.restored) return;
       selectFile(undefined);
       // The refresh below draws the restored files in the restored view.
-      setViewMode(r.view === "unified", false);
+      setViewMode(r.view === "unified", false, false);
       // The profile of the session: the intraline mode and the context collapse.
       intralineMode = parseMode(r.intraline);
       if (intralineSelect) intralineSelect.value = intralineMode;
@@ -2015,14 +2304,15 @@ function setGeneratedSettings(show: boolean, globs: readonly string[]): void {
 
 function setCollapseMode(collapse: boolean, redraw = true): void {
   collapseMode = collapse;
-  const button = document.getElementById("collapse-mode");
-  if (button) button.textContent = `Context: ${collapseMode ? "collapsed" : "all lines"}`;
+  if (allLines) allLines.checked = !collapseMode;
+  // The number of context lines means nothing when every line shows.
+  if (contextInput) contextInput.disabled = !collapseMode;
   if (redraw && last) show(last);
 }
 
-document.getElementById("collapse-mode")?.addEventListener("click", () => {
+allLines?.addEventListener("change", () => {
   markCustom();
-  setCollapseMode(!collapseMode);
+  setCollapseMode(!allLines.checked);
 });
 
 // Open two files from a file dialog (C-02b, Q87). Rust opens the dialog and
@@ -2036,6 +2326,7 @@ const openFiles = document.getElementById("open-files") as HTMLButtonElement | n
 function chooseInputs(button: HTMLButtonElement, command: string, what: string): void {
   if (openFilesBusy || comparisonChangePending) return;
   openFilesBusy = true;
+  let opened = false;
   updateComparisonControls();
   invoke<"opened" | "cancelled">(command)
     .then((result) => {
@@ -2043,12 +2334,16 @@ function chooseInputs(button: HTMLButtonElement, command: string, what: string):
       // A new tab is active: as for a tab switch, the search for renames of
       // the tab that went away is over.
       stopRenameSearch();
+      opened = true;
     })
     .catch((e: unknown) => fail(e, what))
     .finally(() => {
       openFilesBusy = false;
       updateComparisonControls();
-      button.focus();
+      if (!opened) button.focus();
+      // The input can be there already, or it comes with the next event.
+      else if (startBox?.hidden) focusContent();
+      else focusNext = true;
     });
 }
 openFiles?.addEventListener("click", () => {
@@ -2094,7 +2389,9 @@ pasteDialog?.addEventListener("cancel", (event) => {
 pasteDialog?.addEventListener("close", () => {
   if (pasteBase) pasteBase.value = "";
   if (pasteHead) pasteHead.value = "";
-  pasteOpen?.focus();
+  // Without a comparison the focus goes back to the button that opened the dialog.
+  if (startBox && !startBox.hidden) pasteOpen?.focus();
+  else focusContent();
 });
 document.getElementById("paste-form")?.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -2120,7 +2417,7 @@ document.getElementById("paste-form")?.addEventListener("submit", (event) => {
     () => {
       setPasteBusy(false);
       if (pasteDialog.open) pasteCompare?.focus();
-      else pasteOpen?.focus();
+      else focusContent();
     },
   );
 });
@@ -2139,8 +2436,8 @@ onGoToLine((side) => {
   if (!gotoDialog || gotoDialog.open || !view) return;
   gotoSide = side;
   // The unified view has only head numbers to go by.
-  const name = unifiedMode ? "head" : sideName(side);
-  if (gotoTitle) gotoTitle.textContent = `Go to line (${name} side)`;
+  const name = isUnified() ? "After" : sideName(side);
+  if (gotoTitle) gotoTitle.textContent = `Go to line in ${name}`;
   if (gotoStatus) gotoStatus.textContent = "";
   if (gotoInput) gotoInput.value = "";
   gotoDialog.showModal();
@@ -2158,7 +2455,7 @@ gotoForm?.addEventListener("submit", (event) => {
     return;
   }
   const result = view?.goToLine(gotoSide, line) ?? "outside";
-  const message = describeGoTo(result, line, unifiedMode ? "right" : gotoSide);
+  const message = describeGoTo(result, line, isUnified() ? "right" : gotoSide);
   if (message === undefined) {
     gotoDialog?.close();
     // The dialog gives the focus back to the page; the editor takes it again.
@@ -2184,6 +2481,8 @@ function renderLive(l: Live | null): void {
   if (liveStatus) {
     liveStatus.hidden = l === null;
     liveStatus.textContent = l ? liveText(l) : "";
+    // The usual state needs no words on the screen.
+    liveStatus.dataset["quiet"] = String(l?.status === "live");
   }
 }
 
@@ -2193,7 +2492,9 @@ liveToggle?.addEventListener("click", () => {
   invoke<Live | null>("set_live_paused", { paused })
     .then(renderLive)
     .catch((e: unknown) => {
-      if (liveStatus) liveStatus.textContent = `The live refresh could not change: ${String(e)}`;
+      if (!liveStatus) return;
+      liveStatus.textContent = `The live refresh could not change: ${String(e)}`;
+      liveStatus.dataset["quiet"] = "false";
     });
 });
 const liveListeners = [
@@ -2407,7 +2708,6 @@ void refreshProfiles();
 // checks once at start and says something only when there is an update. The
 // user starts the install with the button.
 const updateStatus = document.getElementById("update-status");
-const updateCheck = document.getElementById("update-check") as HTMLButtonElement | null;
 const updateInstall = document.getElementById("update-install") as HTMLButtonElement | null;
 let updateNotInstalled: string | undefined;
 
@@ -2422,26 +2722,17 @@ function showUpdate(view: UpdateView): void {
 }
 
 function checkForUpdate(manual: boolean): Promise<void> {
-  if (updateCheck) updateCheck.disabled = true;
-  if (manual && updateStatus) updateStatus.textContent = "Checking for updates.";
+  if (manual) showUpdate({ text: "Checking for updates.", canInstall: false });
   return invoke<unknown>("check_for_update", { manual })
     .catch((e: unknown) => ({ state: "failed", message: String(e) }))
     .then((answer) => {
       showUpdate(updateView(readCheck(answer), manual, updateNotInstalled));
       if (manual) updateNotInstalled = undefined;
-    })
-    .finally(() => {
-      if (updateCheck) updateCheck.disabled = false;
     });
 }
 
-updateCheck?.addEventListener("click", () => {
-  void checkForUpdate(true);
-});
-
 updateInstall?.addEventListener("click", () => {
   if (updateInstall) updateInstall.disabled = true;
-  if (updateCheck) updateCheck.disabled = true;
   if (updateStatus) updateStatus.textContent = INSTALLING;
   invoke("install_update")
     .catch((e: unknown) => {
@@ -2449,7 +2740,6 @@ updateInstall?.addEventListener("click", () => {
     })
     .finally(() => {
       if (updateInstall) updateInstall.disabled = false;
-      if (updateCheck) updateCheck.disabled = false;
     });
 });
 
@@ -2497,13 +2787,13 @@ function applySettings(s: Settings, globs: boolean): void {
     globsInput.value = s.generated_globs.join("\n");
     refreshListing(false);
   }
-  setViewMode(s.view === "unified");
+  setViewMode(s.view === "unified", true, false);
   setContextLines(s.context_lines);
 }
 
-// The Settings dialog (A-03). Each field saves its change at once. The theme
-// button, the Changes in a line menu and the pattern box of the explorer stay
-// as shortcuts: they write the same settings, and the dialog shows them.
+// The Settings dialog (A-03). Each field saves its change at once. The Changes in
+// a line control and the pattern box of the file list stay as shortcuts: they
+// write the same settings, and the dialog shows them.
 const settingsDialog = document.getElementById("settings") as HTMLDialogElement | null;
 const settingsStatus2 = document.getElementById("settings-dialog-status");
 const settingsContext = document.getElementById("settings-context") as HTMLInputElement | null;
@@ -2561,7 +2851,7 @@ function sayInSettings(text: string): void {
 
 function openSettings(): void {
   if (!settingsDialog || settingsDialog.open) return;
-  closeForDialog(document.getElementById("options-menu") as HTMLDetailsElement | null);
+  closeForDialog(document.getElementById("more-menu") as HTMLDetailsElement | null);
   fillSettings();
   disarmSettingsReset();
   sayInSettings("");
@@ -2735,7 +3025,7 @@ function fillAbout(view: AboutView): void {
 
 function openAbout(): void {
   if (!aboutDialog || aboutDialog.open) return;
-  closeForDialog(document.getElementById("options-menu") as HTMLDetailsElement | null);
+  closeForDialog(document.getElementById("more-menu") as HTMLDetailsElement | null);
   sayInAbout("");
   setText("about-update-status", updateStatus?.textContent ?? "");
   invoke<unknown>("about")

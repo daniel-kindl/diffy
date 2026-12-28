@@ -26,6 +26,8 @@ export interface FolderRow extends RowBase {
 interface FileRow<T> extends RowBase {
   kind: "file";
   item: T;
+  /** The folder that the row shows after the name. Empty in a tree. */
+  folder: string;
 }
 
 export type Row<T> = FolderRow | FileRow<T>;
@@ -57,11 +59,36 @@ export function treeRows<T>(root: TreeFolder<T>, closed: ReadonlySet<string>): R
     }
     for (const file of folder.files) {
       posinset += 1;
-      rows.push({ kind: "file", level, posinset, setsize, name: file.name, item: file.item });
+      rows.push({
+        kind: "file",
+        level,
+        posinset,
+        setsize,
+        name: file.name,
+        item: file.item,
+        folder: "",
+      });
     }
   };
   add(root, 1);
   return rows;
+}
+
+/** One row for each item, in the order of the list, with the folder after the name. */
+export function flatRows<T>(items: readonly T[], pathOf: (item: T) => string): Row<T>[] {
+  return items.map((item, i) => {
+    const path = pathOf(item);
+    const cut = path.lastIndexOf("/");
+    return {
+      kind: "file",
+      level: 1,
+      posinset: i + 1,
+      setsize: items.length,
+      name: path.slice(cut + 1),
+      folder: path.slice(0, Math.max(cut, 0)),
+      item,
+    };
+  });
 }
 
 /** The rows that a pane with no known size draws: a first screen. */

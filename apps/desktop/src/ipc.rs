@@ -272,7 +272,9 @@ pub struct SideInfo {
     pub first_error: Option<usize>,
 }
 
-pub fn compare(input: CompareInput) -> Result<Comparison, String> {
+/// The exact comparison of two texts, for the tests.
+#[cfg(test)]
+fn compare(input: CompareInput) -> Result<Comparison, String> {
     compare_view(input, ViewOptions::default())
 }
 
@@ -1835,7 +1837,7 @@ pub fn report_ui_error(message: String) {
 }
 
 /// Open two pasted texts as the current comparison. The texts become snapshots
-/// with the sources "Pasted text (base)" and "Pasted text (head)", so the swap
+/// with the sources "Pasted text (before)" and "Pasted text (after)", so the swap
 /// works as for files. The size limit of the IPC applies.
 pub fn open_text_session(input: CompareInput) -> Result<Session, String> {
     if input.base.len() > MAX_SIDE_BYTES || input.head.len() > MAX_SIDE_BYTES {
@@ -1843,11 +1845,11 @@ pub fn open_text_session(input: CompareInput) -> Result<Session, String> {
     }
     Ok(Session::new(
         Snapshot::new(
-            Source::Text("Pasted text (base)".into()),
+            Source::Text("Pasted text (before)".into()),
             input.base.into_bytes(),
         ),
         Snapshot::new(
-            Source::Text("Pasted text (head)".into()),
+            Source::Text("Pasted text (after)".into()),
             input.head.into_bytes(),
         ),
     ))
@@ -1882,11 +1884,6 @@ pub(crate) fn open_text_in(
     let comparison = session.comparison()?;
     store_unless_superseded(state, session, superseded)?;
     Ok(comparison)
-}
-
-#[tauri::command]
-pub fn compare_text(input: CompareInput) -> Result<Comparison, String> {
-    compare(input)
 }
 
 #[cfg(test)]
@@ -2802,15 +2799,15 @@ mod tests {
         .unwrap();
         let c = s.comparison().unwrap();
         assert_eq!(c.hunks.len(), 1);
-        assert_eq!(c.sides[0].label, "Pasted text (base)");
-        assert_eq!(c.sides[1].label, "Pasted text (head)");
+        assert_eq!(c.sides[0].label, "Pasted text (before)");
+        assert_eq!(c.sides[1].label, "Pasted text (after)");
         s.swap();
         let c = s.comparison().unwrap();
         assert_eq!(
             (c.base.as_str(), c.head.as_str()),
             ("one\nTWO\n", "one\ntwo\n")
         );
-        assert_eq!(c.sides[0].label, "Pasted text (head)");
+        assert_eq!(c.sides[0].label, "Pasted text (after)");
     }
 
     #[test]

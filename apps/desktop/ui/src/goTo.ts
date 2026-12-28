@@ -11,7 +11,7 @@ export function parseLine(text: string): number | undefined {
 }
 
 export function sideName(side: "left" | "right"): string {
-  return side === "left" ? "base" : "head";
+  return side === "left" ? "Before" : "After";
 }
 
 /** The message for a failed go to line, or undefined when it worked. */
@@ -24,8 +24,8 @@ export function describeGoTo(
     case "ok":
       return undefined;
     case "outside":
-      return `The ${sideName(side)} side has no line ${String(line)}.`;
+      return `${sideName(side)} has no line ${String(line)}.`;
     case "hidden":
-      return `Line ${String(line)} is inside a collapsed run. Choose "Context: all lines" to show it.`;
+      return `Line ${String(line)} is inside a collapsed run. Turn on "Show all lines" in the options to see it.`;
   }
 }

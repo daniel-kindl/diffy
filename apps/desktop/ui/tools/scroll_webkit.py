@@ -61,8 +61,8 @@ def js(code, then=None):
 FIRST_LINE = "(() => { const n = document.querySelector('#right .margin-view-overlays .line-numbers'); return String(n ? Number(n.textContent) : 0); })()"
 
 START = r"""(() => {
-  const button = document.getElementById('collapse-mode');
-  if (button.textContent.includes('collapsed')) button.click();
+  const box = document.getElementById('all-lines');
+  if (!box.checked) box.click();
   return 'ok';
 })()"""
 

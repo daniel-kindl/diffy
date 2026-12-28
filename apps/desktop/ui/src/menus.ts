@@ -1,4 +1,4 @@
-// The disclosures of the toolbar (#482): Options, Sessions and Profile.
+// The disclosures of the page (#482): the menu of the bar and the filter of the list.
 //
 // Each one is a native <details> with a <summary>, so it opens with a click,
 // Enter or Space, and a screen reader knows whether it is expanded. They hold
@@ -7,8 +7,8 @@
 // gives the focus back to the button when the focus was in the panel), and a
 // click outside closes. When the focus moves to a control outside, the panel
 // closes, so it never covers the focused control (WCAG 2.4.11). A dialog that a
-// disclosure opens keeps it open, so the dialog can give the focus back. Settings
-// and About close it with `closeForDialog`. The panel stays inside the window.
+// disclosure opens keeps it open, so the dialog can give the focus back. A button of
+// the menu closes it first, with `closeForDialog`. The panel stays inside the window.
 
 /**
  * Close an open disclosure because one of its buttons opens a dialog. The focus goes
@@ -45,6 +45,18 @@ export function setUpMenus(doc: Document = document): void {
   if (menus.length === 0) return;
 
   for (const menu of menus) {
+    // Each button of a menu of actions does its work and closes the menu. The focus is on
+    // the button of the menu first, so a dialog gives it back to a control that shows.
+    if (menu.classList.contains("actions")) {
+      menu.addEventListener(
+        "click",
+        (e) => {
+          if (e.target instanceof Element && e.target.closest(".menu-panel button"))
+            closeForDialog(menu);
+        },
+        { capture: true },
+      );
+    }
     menu.addEventListener("toggle", () => {
       if (!menu.open) return;
       for (const other of menus) if (other !== menu) other.open = false;

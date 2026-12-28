@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildTree } from "./tree";
-import { rowWindow, treeRows } from "./fileRows";
+import { flatRows, rowWindow, treeRows } from "./fileRows";
 
 const tree = (xs: string[]) => buildTree(xs, (p) => p);
 const shape = (rows: ReturnType<typeof treeRows<string>>) =>
@@ -41,6 +41,16 @@ describe("treeRows", () => {
     );
     const rows = treeRows(tree(paths), new Set());
     expect(rows.filter((r) => r.kind === "file")).toHaveLength(24000);
+  });
+});
+
+describe("flatRows", () => {
+  it("keeps the order of the list and puts the folder after the name", () => {
+    const rows = flatRows(["src/ui/m.ts", "README.md"], (p) => p);
+    expect(rows).toMatchObject([
+      { name: "m.ts", folder: "src/ui", level: 1, posinset: 1, setsize: 2, item: "src/ui/m.ts" },
+      { name: "README.md", folder: "", level: 1, posinset: 2, setsize: 2, item: "README.md" },
+    ]);
   });
 });
 

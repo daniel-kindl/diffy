@@ -6,8 +6,9 @@ import { DEFAULT_CONTEXT, splitLines } from "./unified";
 import type { Hunk } from "./hunks";
 
 interface Marker {
-  /** The 1-based row of the marker in both editors. */
-  line: number;
+  /** The 1-based row of the marker in the editor of each side. The rows differ after
+   * a change that has more lines on one side. */
+  rows: { base: number; head: number };
   /** The index of the unchanged run, to expand it. */
   run: number;
   /** The lines that the marker hides, as the first 1-based line of each side and the count. */
@@ -66,7 +67,7 @@ export function collapseSideBySide(
       numA.push(null);
       numB.push(null);
       markers.push({
-        line: outA.length,
+        rows: { base: outA.length, head: outB.length },
         run: index,
         hidden: { base: i + keepBefore + 1, head: j + keepBefore + 1, count: hidden },
       });

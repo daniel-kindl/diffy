@@ -28,8 +28,8 @@ const guard = setTimeout(() => {
 await page.load(1280, 720);
 // All lines, so that there is something to scroll through.
 await page.evaluate(String.raw`(async () => {
-  const button = document.getElementById('collapse-mode');
-  if (button.textContent.includes('collapsed')) { button.click(); await new Promise((r) => setTimeout(r, 3000)); }
+  const box = document.getElementById('all-lines');
+  if (!box.checked) { box.click(); await new Promise((r) => setTimeout(r, 3000)); }
   window.__frames = [];
   window.__recording = true;
   const frame = (t) => { window.__frames.push(t); if (window.__recording) requestAnimationFrame(frame); };

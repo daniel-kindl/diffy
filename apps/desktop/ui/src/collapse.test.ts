@@ -30,14 +30,14 @@ describe("collapseSideBySide", () => {
     expect(c.baseNumbers).toEqual([null, 7, 8, 9, 10, 11, 12, 13, null]);
     expect(c.headNumbers).toEqual(c.baseNumbers);
     expect(c.markers).toEqual([
-      { line: 1, run: 0, hidden: { base: 1, head: 1, count: 6 } },
-      { line: 9, run: 1, hidden: { base: 14, head: 14, count: 7 } },
+      { rows: { base: 1, head: 1 }, run: 0, hidden: { base: 1, head: 1, count: 6 } },
+      { rows: { base: 9, head: 9 }, run: 1, hidden: { base: 14, head: 14, count: 7 } },
     ]);
   });
 
   it("shows an expanded run in full", () => {
     const c = collapseSideBySide(base, head, hunks, 3, new Set([0]));
-    expect(c.markers.map((m) => [m.line, m.run])).toEqual([[14, 1]]);
+    expect(c.markers.map((m) => [m.rows.base, m.run])).toEqual([[14, 1]]);
     expect(c.baseNumbers.slice(0, 3)).toEqual([1, 2, 3]);
   });
 
@@ -59,7 +59,7 @@ describe("collapseSideBySide", () => {
   it("collapses a text with no change into one run", () => {
     const c = collapseSideBySide(base, base, [], 3, new Set());
     expect(c.base).toBe("20 unchanged lines\n");
-    expect(c.markers.map((m) => [m.line, m.run])).toEqual([[1, 0]]);
+    expect(c.markers.map((m) => [m.rows.base, m.run])).toEqual([[1, 0]]);
   });
 
   it("keeps a run that hides exactly one line and folds one that hides two", () => {
@@ -150,5 +150,14 @@ describe("collapseSideBySide with an ignored hunk", () => {
     );
     expect(c.hunks).toHaveLength(1);
     expect(c.hunks[0]?.ignored).toBe(true);
+  });
+
+  it("gives a marker the row of each side after a change with more lines on one side", () => {
+    const base = Array.from({ length: 30 }, (_, i) => `l${String(i)}`).join("\n");
+    const head = `${"new\n".repeat(2)}${base}`;
+    const added = [{ base: { start: 0, end: 0 }, head: { start: 0, end: 2 } }];
+    const c = collapseSideBySide(base, head, added);
+    expect(c.markers.map((m) => m.rows)).toEqual([{ base: 4, head: 6 }]);
+    expect(c.head.split("\n")[5]).toBe("27 unchanged lines");
   });
 });

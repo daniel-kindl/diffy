@@ -370,7 +370,6 @@ fn run_app(launch: cli::Launch) {
             folders::set_folder_gitignore,
             folders::stop_folder_comparison,
             folders::compare_folders_again,
-            ipc::compare_text,
             ipc::open_text,
             ipc::report_ui_error,
             ipc::current_comparison,
