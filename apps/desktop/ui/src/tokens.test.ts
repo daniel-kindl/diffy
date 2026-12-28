@@ -31,7 +31,6 @@ const TEXT: [string, string, number][] = [
   ["c-mark-modified", "c-chrome-hover", 4.5],
   ["c-mark-added", "c-line-added-bg", 4.5],
   ["c-mark-removed", "c-line-removed-bg", 4.5],
-  ["c-mark-modified", "c-line-modified-bg", 4.5],
 ];
 // Essential boundaries and the focus ring need 3:1 (WCAG 2.2 non-text contrast).
 // `s-border` is the boundary of a control. The quiet divider `s-separator` is
@@ -65,14 +64,17 @@ describe.each(Object.entries(themes))("%s theme", (_name, resolve) => {
 // is checked here.
 const MONACO_TEXT = { light: "#000000", dark: "#d4d4d4" } as const;
 describe.each(Object.entries(themes))("Monaco text on the %s line backgrounds", (name, resolve) => {
-  it.each(["c-line-added-bg", "c-line-removed-bg", "c-line-modified-bg", "c-line-collapsed-bg"])(
-    "%s is at least 4.5:1",
-    (bg) => {
-      expect(contrast(MONACO_TEXT[name as "light" | "dark"], resolve(bg))).toBeGreaterThanOrEqual(
-        4.5,
-      );
-    },
-  );
+  it.each([
+    "c-line-added-bg",
+    "c-line-removed-bg",
+    "c-word-added-bg",
+    "c-word-removed-bg",
+    "c-line-collapsed-bg",
+  ])("%s is at least 4.5:1", (bg) => {
+    expect(contrast(MONACO_TEXT[name as "light" | "dark"], resolve(bg))).toBeGreaterThanOrEqual(
+      4.5,
+    );
+  });
 });
 
 // The semantic values of spec section 15 (#479). Border is the separator; the
@@ -158,7 +160,7 @@ describe("token structure", () => {
   it("forced colors drop the line backgrounds, so the gutter marks carry the meaning", () => {
     const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
     expect(forced).toContain("--c-line-added-bg: transparent");
-    for (const mark of ['content: "+"', 'content: "-"', 'content: "~"']) {
+    for (const mark of ['content: "+"', 'content: "-"']) {
       expect(style).toContain(mark);
     }
   });
