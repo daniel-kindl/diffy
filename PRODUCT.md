@@ -35,13 +35,12 @@ Continuity: compare, inspect, record and revisit without losing context while th
 
 ## Brand Commitments
 
-- The approved logo: a blue open-book and code comparison symbol, red and green change indicators, a white review checkmark, a bold white Diffy wordmark on a dark graphite background (spec section 14). Its silhouette stays.
+- The approved logo is Fold (2026-12-28): a letter D folded from one sheet, white, lilac `#B9A8FF` and pink `#FFD1F0` on violet `#5B3DF5`. It replaces the open book of spec section 14. The source is `apps/desktop/icons-src/diffy.svg`.
 - Brand primitives: Graphite `#18181B`, Azure `#2563EB`, Silver `#A1A1AA`, Porcelain `#FAFAFA` (spec section 14).
 - Voice: plain, short sentences that name the action and the recovery.
 
 ## Evidence on Hand
 
-- The logo artwork (`image1.png`, kept by the owner). Production vector and small-size assets are not prepared yet.
 - No users, testimonials or benchmarks to quote. The measured performance is in `docs/benchmarks.md`.
 
 ## Product Principles

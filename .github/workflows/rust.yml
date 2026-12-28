@@ -23,9 +23,6 @@ env:
   # and the cache is smaller.
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
-  # The linker of LLVM, which comes with Rust. The tests on Windows mostly wait for the
-  # linker. The installer still uses the linker of Microsoft.
-  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
 
 jobs:
   rust:
@@ -74,8 +71,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-
+          # Cargo builds each dependency again after a change of RUSTFLAGS, the profile or the
+          # linker, and a cache with the same key is never saved again: raise the number then.
+          key: rust-2-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-2-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-
 
       - name: Check the format
         if: ${{ steps.scope.outputs.rust != 'false' }}

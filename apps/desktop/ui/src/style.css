@@ -1246,6 +1246,10 @@ dialog .segmented label {
   margin: 0;
   text-align: center;
 }
+.about-app .logo {
+  inline-size: 72px;
+  block-size: 72px;
+}
 .about-app .about-name {
   font-size: var(--t-size-2xl);
   font-weight: var(--t-weight-strong);

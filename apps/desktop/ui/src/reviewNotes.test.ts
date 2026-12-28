@@ -140,6 +140,9 @@ describe("the place of a card", () => {
     const deleted: FileRow = { other: { start: 2, end: 2 } };
     expect(rowForLine([row(1), deleted, deleted, row(2)], 1)).toBe(1);
     expect(rowForLine([row(1, 6), row(7), deleted, row(8)], 3)).toBe(1);
+    // A fold directly before a deleted line.
+    expect(rowForLine([row(1, 19), deleted, row(20, 59)], 5)).toBe(1);
+    expect(rowForLine([row(1, 19), deleted, row(20, 59)], 40)).toBe(3);
   });
 
   it("is at the same height on the other side", () => {

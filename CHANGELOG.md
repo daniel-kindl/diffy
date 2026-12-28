@@ -14,6 +14,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Changed
 
+- Diffy has a new logo: a letter D folded from one sheet, on violet (#659). The app icon and **About Diffy** show it.
 - The window shows a simple before and after (#650). One bar has the file name, the changes and one menu (**⋯**) with every other action. The two versions have the headings **Before** and **After**. **Options** opens beside the comparison, and **Compare revisions** opens a dialog.
 - **Settings**, **About Diffy**, **Sessions** and the comparison of pasted text are pages that fill the window (#651). Each saved session has its own **Open**, **Rename** and **Delete**.
 - A review shows its findings below their lines (#652). Select the lines, or click **+** at a line, and write the finding there: no line number is typed. A bar has **Mark reviewed**, **Add finding**, **Copy findings** and **Close review**. **Findings** has the list, the progress and the exports.

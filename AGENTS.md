@@ -36,12 +36,14 @@ These limits apply to every task. A project rule cannot remove them.
 The commands run from the repository root. The UI commands run in `apps/desktop/ui`, after `npm ci`, with Node.js 26.
 
 - Exercise: `apps/desktop/ui/tools/window/window.sh` (about 20 s after the build, 30 s for an AppImage, needs podman). It builds the page and the app, then drives the core jobs in the real window on Linux and prints PASS or FAIL for each. With the path of an AppImage it checks that one. Run it for a change that a person sees or that crosses the page and Rust. No command does this on Windows.
-- Fast check of the UI: `npm run format`, `npm test` and `npm run build` (about 3 s each).
+- Fast check of the UI: `npm run format`, `npm test` and `npm run build` (2 to 5 s each).
 - Fast check of the repository: `cargo fmt --all --check`, `node --test scripts/local/*.test.mjs` and `node scripts/local/check-pr-body.mjs body.md` (about 1 s each).
 - Focused check: `npx vitest run src/<name>.test.ts`, or `cargo test -p <crate> --locked <name>`.
+- Accessibility check of the UI, after `npm run build`: `GDK_BACKEND=x11 /usr/bin/python3 tools/axe_check.py` (about 60 s, every state in WebKit), or with a text from the name of a state for only those, such as `tools/axe_check.py about` (about 4 s). It needs a display, GTK 3 and WebKit2 4.1 with PyGObject. Add a state for a new page, panel or dialog.
+- Checks of the page in headless Chromium, after `npm run build` and with `CHROME` set to the browser: `node tools/list_check.mjs` for the file list (about 20 s), `node tools/scroll_check.mjs` for the editors (about 10 s) and `node tools/comparing_check.mjs` for the "Comparing…" state (about 90 s). CI does not run them.
 - Full check of Rust (minutes): `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`. The desktop crate needs the libraries of WebKitGTK. If the host has none, put `apps/desktop/ui/tools/window/container.sh` before the clippy command and before `cargo test -p diffy-desktop --locked`, and run `cargo test --workspace --exclude diffy-desktop --locked` on the host. The container has an old git and runs as root, so three tests of the other crates fail in it.
 - Coverage: `cargo +nightly-2026-11-30 llvm-cov --workspace --locked --branch --no-report`, then the `llvm-cov report` gates in `rust.yml`. The domain crates need 90 percent of lines and 85 percent of branches. The adapters and the desktop app need 75 percent of lines.
-- Only CI runs these: the axe check of the page (`tools/axe_check.py`, in `ui.yml`), actionlint and gitleaks (in `validate.yml`), and the benchmark against the base branch (in `bench.yml`, for a change of the comparison crates or the Cargo files).
+- Only CI runs these: actionlint and gitleaks (in `validate.yml`), and the benchmark against the base branch (in `bench.yml`, for a change of the comparison crates or the Cargo files).
 - Diagnose: a failed window check leaves a screenshot, the accessibility tree and `diffy.log` in `target/window`.
 
 ## Project facts
