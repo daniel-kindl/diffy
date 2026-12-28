@@ -56,6 +56,54 @@ pub struct Comparison {
     /// Why no text is shown, for example for a binary file. The
     /// two texts are empty then.
     pub notice: Option<String>,
+    /// The base and the head image of two versions of an image, in place of a
+    /// text. A side with no file has none.
+    pub images: Option<[Option<ImageDto>; 2]>,
+}
+
+/// One version of an image.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ImageDto {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+    /// The file as a `data:` URL, so the page reads no file. `None` for an image
+    /// that is too large to show.
+    pub url: Option<String>,
+}
+
+/// The largest image that the page gets. The web view decodes the whole picture,
+/// four bytes for each pixel, whatever the size of the file is.
+const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+
+/// The images of the two sides, when each side that has bytes is an image.
+fn images_of(sides: [&Snapshot; 2]) -> Option<[Option<ImageDto>; 2]> {
+    use base64::Engine;
+    let mut images = [None, None];
+    for (side, image) in sides.into_iter().zip(&mut images) {
+        let raw = side.raw();
+        if raw.is_empty() {
+            continue;
+        }
+        let diffy_comparison::image::Image {
+            mime,
+            width,
+            height,
+        } = diffy_comparison::image::read(raw)?;
+        let shown = raw.len() <= MAX_IMAGE_BYTES
+            && u64::from(width) * u64::from(height) <= MAX_IMAGE_PIXELS;
+        *image = Some(ImageDto {
+            width,
+            height,
+            bytes: raw.len(),
+            url: shown.then(|| {
+                let data = base64::engine::general_purpose::STANDARD.encode(raw);
+                format!("data:{mime};base64,{data}")
+            }),
+        });
+    }
+    Some(images)
 }
 
 /// How the view reads the lines to find its hunks: the whitespace mode and
@@ -270,6 +318,7 @@ pub fn compare_view(
         ignore_cr: options.ignore_cr,
         ignore_blank_lines: options.ignore_blank_lines,
         notice: None,
+        images: None,
     })
 }
 
@@ -483,7 +532,11 @@ impl Session {
     pub fn comparison(&self) -> Result<Comparison, String> {
         let (base, left) = decode_side(&self.left, self.left_encoding)?;
         let (head, right) = decode_side(&self.right, self.right_encoding)?;
-        let notice = (self.notice.clone()).or_else(|| self.binary_notice(&base, &head));
+        let (mut notice, mut images) = (self.notice.clone(), None);
+        if notice.is_none() && self.is_binary(&base, &head) {
+            images = images_of([&self.left, &self.right]);
+            notice = Some(self.binary_notice(images.is_some()));
+        }
         let (base, head) = if notice.is_some() {
             (String::new(), String::new())
         } else {
@@ -499,30 +552,37 @@ impl Session {
         )?;
         comparison.sides = vec![left, right];
         comparison.notice = notice;
+        comparison.images = images;
         Ok(comparison)
     }
 
-    /// The notice for a file that is not text: it has a NUL after the decoding, in
-    /// the sense of `equal_in_view`. A file in an old encoding stays a text, because
-    /// the person can select its encoding. A pasted text is always a text.
-    fn binary_notice(&self, base: &str, head: &str) -> Option<String> {
+    /// Whether a side is a file that is not text: it has a NUL after the decoding,
+    /// in the sense of `equal_in_view`. A file in an old encoding stays a text,
+    /// because the person can select its encoding. A pasted text is always a text.
+    fn is_binary(&self, base: &str, head: &str) -> bool {
         let binary = |side: &Snapshot, text: &str| {
             !matches!(side.source(), Source::Text(_)) && text.contains('\0')
         };
-        if !binary(&self.left, base) && !binary(&self.right, head) {
-            return None;
-        }
-        let notice = "This is a binary file, so it has no text to show.";
+        binary(&self.left, base) || binary(&self.right, head)
+    }
+
+    /// What a binary file shows in place of a text.
+    fn binary_notice(&self, image: bool) -> String {
+        let notice = if image {
+            "This is an image."
+        } else {
+            "This is a binary file, so it has no text to show."
+        };
         // Two files have bytes to compare. The text of a side is not the bytes of a
         // file: a symbolic link shows its target, and a missing side its path.
         let no_file =
             |side: &Snapshot| matches!(side.source(), Source::Text(_)) || side.raw().is_empty();
         if no_file(&self.left) || no_file(&self.right) {
-            return Some(notice.to_owned());
+            return notice.to_owned();
         }
         let same = self.left.raw() == self.right.raw();
         let what = if same { "equal" } else { "different" };
-        Some(format!("{notice} The bytes of the two files are {what}."))
+        format!("{notice} The bytes of the two files are {what}.")
     }
 }
 
@@ -1330,6 +1390,57 @@ mod repo_path_tests {
         let notice = "This is a binary file, so it has no text to show. The bytes of the two files are different.";
         assert_eq!(c.notice.as_deref(), Some(notice));
         assert_eq!((c.base + &c.head, c.hunks.len()), (String::new(), 0));
+    }
+
+    /// #645: two versions of an image come with their size and their bytes.
+    #[test]
+    fn a_pair_of_images_has_both_pictures() {
+        use crate::ipc::{ImageDto, MAX_IMAGE_BYTES, Session};
+        use diffy_comparison::{Snapshot, Source};
+        let png = |width: u32, height: u32, length: usize| {
+            let mut raw = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            raw.extend(width.to_be_bytes());
+            raw.extend(height.to_be_bytes());
+            raw.resize(length, 0);
+            raw
+        };
+        let file = |raw: &[u8]| Snapshot::new(Source::GitObject("HEAD:a".into()), raw.to_vec());
+        let compared = |left, right| Session::new(left, right).comparison().unwrap();
+
+        let c = compared(file(&png(2, 3, 24)), file(&png(4, 5, 27)));
+        let notice = "This is an image. The bytes of the two files are different.";
+        assert_eq!(c.notice.as_deref(), Some(notice));
+        assert_eq!((c.base + &c.head, c.hunks.len()), (String::new(), 0));
+        let [base, head] = c.images.unwrap();
+        let first = ImageDto {
+            width: 2,
+            height: 3,
+            bytes: 24,
+            url: Some("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAD".into()),
+        };
+        assert_eq!(base, Some(first));
+        let head = head.unwrap();
+        assert_eq!((head.width, head.height, head.bytes), (4, 5, 27));
+
+        // A new image has one side.
+        let c = compared(file(b""), file(&png(2, 3, 24)));
+        assert_eq!(c.notice.as_deref(), Some("This is an image."));
+        assert!(matches!(c.images, Some([None, Some(_)])));
+
+        // An image that would fill the memory is named, and the page does not get it.
+        for large in [png(8001, 8000, 24), png(2, 3, MAX_IMAGE_BYTES + 1)] {
+            let [_, head] = compared(file(b""), file(&large)).images.unwrap();
+            assert_eq!(head.unwrap().url, None);
+        }
+        let [_, head] = compared(file(b""), file(&png(8000, 8000, MAX_IMAGE_BYTES)))
+            .images
+            .unwrap();
+        assert!(head.unwrap().url.is_some());
+
+        // An image against another file is a binary file.
+        let c = compared(file(&png(2, 3, 24)), file(b"text"));
+        assert!(c.images.is_none());
+        assert!(c.notice.unwrap().starts_with("This is a binary file"));
     }
 
     #[test]

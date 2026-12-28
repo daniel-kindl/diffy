@@ -55,6 +55,7 @@ STATES = [
     ("two folders", FOLDERS.format("done")),
     ("two folders, file open", OPEN_FILE.format("src/main.rs", "true")),
     ("two folders, notice", OPEN_FILE.format("src/locked.rs", "false")),
+    ("two folders, image", OPEN_FILE.format("logo.png", "false")),
     ("two folders, comparing", FOLDERS.format("comparing")),
     ("go to line dialog", "document.getElementById('goto').showModal();"),
     ("rename dialog", "document.getElementById('rename').showModal();"),

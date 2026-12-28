@@ -21,6 +21,7 @@ import {
   type ViewMemory,
 } from "./viewMemory";
 import type { Hunk } from "./hunks";
+import { showImages, type Picture } from "./images";
 import { copyFindingMarkdown } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { renameText, type RenameOutcome } from "./revisionText";
@@ -113,8 +114,10 @@ interface Comparison {
   ignore_cr: boolean;
   /** A hunk of blank lines only is marked ignored. */
   ignore_blank_lines: boolean;
-  /** Why no text is shown, for example for a binary file of two folders. */
+  /** Why no text is shown, for example for a binary file. */
   notice?: string | null;
+  /** The base and the head version of an image. */
+  images?: [Picture | null, Picture | null] | null;
 }
 
 // The frontend never names a file: Rust owns the inputs. With no input, a
@@ -215,6 +218,7 @@ function show(c: Comparison): void {
   const notice = c.notice ?? "";
   if (noticeBox) noticeBox.hidden = notice === "";
   if (noticeText && noticeText.textContent !== notice) noticeText.textContent = notice;
+  showImages(c.images ?? null);
   const unified = document.getElementById("unified");
   const app = document.getElementById("app");
   if (notice !== "") {
