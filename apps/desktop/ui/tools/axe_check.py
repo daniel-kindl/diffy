@@ -218,7 +218,7 @@ def check(theme, state, setup, done):
 
 CASES = [(theme, name, setup) for theme in THEMES for name, setup in STATES if ONLY in name]
 if not CASES:
-    sys.exit(f"No state has the text {ONLY!r}. The states: {', '.join(name for name, _ in STATES)}")
+    sys.exit(f"No state has the text {ONLY!r}. The states:\n" + "\n".join(name for name, _ in STATES))
 waiting = list(CASES)
 
 
