@@ -1,6 +1,6 @@
 // Check the file list of a repository with very many changed files (#469), a
 // developer tool. It runs the built page with the stub backend in headless
-// Chromium (cdp.mjs) and a list of 24,000 files, 100 in each of 240 folders. The
+// Chromium (cdp.mjs) and a flat list of 24,000 files from 240 folders. The
 // page must draw only the rows near the visible part of the explorer, keep the
 // full height of the list, show the right rows after a scroll, draw a refresh of
 // the list without a long task, and keep the keyboard and the focus working.
@@ -13,9 +13,8 @@
 import { sleep, startPage } from "./cdp.mjs";
 
 const FILES = 24000;
-const PER_FOLDER = 100;
-// The rows of the list: the folder "junk", then each folder and its files.
-const ROWS = 1 + (FILES / PER_FOLDER) * (PER_FOLDER + 1);
+// One row for each file.
+const ROWS = FILES;
 
 let failed = false;
 function expect(ok, text) {
@@ -24,12 +23,7 @@ function expect(ok, text) {
 }
 
 /** The text of a row, as the page shows it, at a row index of the full list. */
-function expectedRow(index) {
-  if (index === 0) return "junk/";
-  const folder = Math.floor((index - 1) / (PER_FOLDER + 1));
-  const inFolder = (index - 1) % (PER_FOLDER + 1);
-  return inFolder === 0 ? `d${folder}/` : `f${folder * PER_FOLDER + inFolder - 1}.txt`;
-}
+const expectedRow = (index) => `f${index}.txt`;
 
 const page = await startPage({
   before: `window.__manyFiles = ${FILES}; window.__long = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push(Math.round(e.duration)); }).observe({ type: 'longtask', buffered: true });`,
@@ -43,7 +37,7 @@ const json = async (script) => JSON.parse(await page.evaluate(`JSON.stringify(${
 
 await page.load(1280, 720);
 for (let i = 0; i < 100; i++) {
-  if ((await json(`document.getElementById('counts').textContent`)).startsWith(`${FILES} shown`))
+  if ((await json(`document.getElementById('counts').textContent`)).startsWith(`${FILES} of`))
     break;
   await sleep(100);
 }
@@ -88,11 +82,11 @@ const seen = await json(`(() => {
   const el = document.elementFromPoint(r.left + 40, r.top + pane.clientHeight / 2);
   const index = Math.floor((pane.scrollTop + pane.clientHeight / 2 - ${size.listTop}) / ${size.row});
   const button = el && el.closest('li') && el.closest('li').querySelector('button');
-  const text = button ? button.textContent.replace(/[▾▸]\\s*/, '').replace(/ \\(.*\\)$/, '').trim() : null;
+  const text = button ? button.querySelector('.file-name').textContent : null;
   return { index, text };
 })()`);
 expect(
-  seen.text !== null && seen.text.endsWith(expectedRow(seen.index)),
+  seen.text === expectedRow(seen.index),
   `after a scroll, row ${seen.index} shows "${seen.text}" (expected "${expectedRow(seen.index)}")`,
 );
 

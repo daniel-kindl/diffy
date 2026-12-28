@@ -32,11 +32,11 @@ const HOLD_MS = 4000;
 const COMPARING = "Comparing…";
 const TEXT_200 =
   "html { font-size: 200% !important } * { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important } p { margin-bottom: 2em !important }";
-// BREAK=shift makes the status taller while it says "Comparing…": the layout
+// BREAK=shift makes the message taller while it says "Comparing…": the layout
 // check must fail.
 const BREAK =
   process.env.BREAK === "shift"
-    ? `document.addEventListener('DOMContentLoaded', () => { const s = document.getElementById('status'); new MutationObserver(() => { s.style.paddingBlock = s.textContent === ${JSON.stringify(COMPARING)} ? '20px' : ''; }).observe(s, { childList: true, characterData: true, subtree: true }); });`
+    ? `document.addEventListener('DOMContentLoaded', () => { const s = document.getElementById('busy'); new MutationObserver(() => { s.style.paddingBlock = s.hidden ? '' : '20px'; }).observe(s, { attributes: true, attributeFilter: ['hidden'] }); });`
     : "";
 
 let failed = false;
@@ -48,7 +48,9 @@ function expect(ok, text) {
 const GEOMETRY = String.raw`JSON.stringify((() => {
   const box = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.left), Math.round(b.width), Math.round(b.height)]; };
   const s = document.getElementById('status');
-  return { text: s.textContent, role: s.getAttribute('role'), cut: s.scrollWidth > s.clientWidth + 1,
+  const shown = document.getElementById('busy');
+  const text = shown.hidden ? s.textContent : shown.textContent;
+  return { text, said: s.textContent, role: s.getAttribute('role'), cut: shown.scrollWidth > shown.clientWidth + 1 || shown.getBoundingClientRect().right > innerWidth,
     app: box('#app'), bar: box('.bar'), page: document.documentElement.scrollWidth };
 })())`;
 
@@ -102,7 +104,10 @@ for (const [theme, forced] of [
     const during = await geometry(page);
     await shoot(page, `comparing-${name}`);
     expect(
-      during.text === COMPARING && during.role === "status" && !during.cut,
+      during.text === COMPARING &&
+        during.said === COMPARING &&
+        during.role === "status" &&
+        !during.cut,
       `${label}: the status says "${during.text}" (role ${during.role}), not cut`,
     );
     expect(

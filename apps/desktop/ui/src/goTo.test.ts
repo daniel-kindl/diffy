@@ -12,13 +12,13 @@ describe("go to line", () => {
 
   it("says nothing on success and names the side on a miss", () => {
     expect(describeGoTo("ok", 3, "right")).toBeUndefined();
-    expect(describeGoTo("outside", 99, "left")).toBe("The base side has no line 99.");
-    expect(describeGoTo("outside", 99, "right")).toBe("The head side has no line 99.");
+    expect(describeGoTo("outside", 99, "left")).toBe("Before has no line 99.");
+    expect(describeGoTo("outside", 99, "right")).toBe("After has no line 99.");
   });
 
   it("tells how to show a line inside a collapsed run", () => {
     expect(describeGoTo("hidden", 50, "right")).toBe(
-      'Line 50 is inside a collapsed run. Choose "Context: all lines" to show it.',
+      'Line 50 is inside a collapsed run. Turn on "Show all lines" in the options to see it.',
     );
   });
 });

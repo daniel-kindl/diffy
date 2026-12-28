@@ -37,6 +37,21 @@ export function statusName(status: string): string {
   return own ? own[1] : `${status.charAt(0).toUpperCase()}${status.slice(1)}`;
 }
 
+const MARKS: Record<string, string> = {
+  added: "+",
+  deleted: "-",
+  modified: "~",
+  renamed: "\u203a",
+  identical: "=",
+  equivalent: "\u2248",
+  unreadable: "!",
+};
+
+/** The mark of a status in the list. The gutter of the editors has the same ones. */
+export function statusMark(status: string): string {
+  return MARKS[status] ?? "?";
+}
+
 /** The accessible name of a file in the list: the status, the name and the review. */
 export function fileRowName(file: { status: string; reviewed: boolean }, name: string): string {
   return `${statusName(file.status)}, ${name}${file.reviewed ? ", reviewed" : ""}`;

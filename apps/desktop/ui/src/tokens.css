@@ -19,6 +19,10 @@
   --p-zinc-100: #f4f4f5;
   --p-porcelain: #fafafa;
   --p-white: #ffffff;
+  --p-mist: #ececef;
+  --p-mist-dark: #e0e0e4;
+  --p-ink: #141416;
+  --p-ink-light: #2b2b30;
   --p-azure: #2563eb;
   --p-azure-700: #1d4ed8;
   --p-azure-300: #93c5fd;
@@ -59,6 +63,7 @@
   --radius-md: 6px;
   --radius-lg: 8px;
   --control-height: 1.75rem;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.14);
   --shadow-overlay: 0 8px 24px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.12);
   --duration-fast: 150ms;
 }
@@ -66,6 +71,9 @@
 /* Semantic: meaning, light theme (spec 15). */
 :root {
   color-scheme: light;
+  /* What surrounds the comparison: the bar, the list and the panels. */
+  --s-chrome: var(--p-mist);
+  --s-chrome-hover: var(--p-mist-dark);
   --s-canvas: var(--p-porcelain);
   --s-surface: var(--p-white);
   --s-surface-raised: var(--p-zinc-100);
@@ -94,6 +102,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --s-chrome: var(--p-ink);
+    --s-chrome-hover: var(--p-ink-light);
     --s-canvas: var(--p-graphite);
     --s-surface: var(--p-zinc-850);
     --s-surface-raised: var(--p-zinc-800);
@@ -119,6 +129,8 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --s-chrome: var(--p-ink);
+  --s-chrome-hover: var(--p-ink-light);
   --s-canvas: var(--p-graphite);
   --s-surface: var(--p-zinc-850);
   --s-surface-raised: var(--p-zinc-800);
@@ -143,14 +155,13 @@
 
 /* Component: what a part of the UI uses. */
 :root {
-  --c-page-bg: var(--s-canvas);
-  --c-bar-bg: var(--s-surface-raised);
+  --c-page-bg: var(--s-chrome);
+  --c-chrome-hover: var(--s-chrome-hover);
+  --c-bar-bg: var(--s-chrome);
   --c-bar-fg: var(--s-text);
-  --c-bar-separator: var(--s-separator);
-  --c-explorer-bg: var(--s-canvas);
+  --c-explorer-bg: var(--s-chrome);
   --c-explorer-fg: var(--s-text);
   --c-explorer-muted: var(--s-text-muted);
-  --c-explorer-hover: var(--s-surface-raised);
   --c-focus-ring: var(--s-focus);
   --c-button-bg: var(--s-surface);
   --c-button-fg: var(--s-text);
@@ -183,13 +194,12 @@
 @media (forced-colors: active) {
   :root {
     --c-page-bg: Canvas;
+    --c-chrome-hover: Canvas;
     --c-bar-bg: Canvas;
     --c-bar-fg: CanvasText;
-    --c-bar-separator: CanvasText;
     --c-explorer-bg: Canvas;
     --c-explorer-fg: CanvasText;
     --c-explorer-muted: CanvasText;
-    --c-explorer-hover: Canvas;
     --c-focus-ring: Highlight;
     --c-button-bg: ButtonFace;
     --c-button-fg: ButtonText;

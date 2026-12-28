@@ -69,7 +69,7 @@ interface ThemeData {
 
 const strip = (hex: string) => hex.replace("#", "");
 
-/** The colors of the change marks in the minimap. They are not text. */
+/** The colors of the change marks beside the scroll bar. They are not text. */
 interface ChangeMarks {
   added: string;
   removed: string;
@@ -101,9 +101,9 @@ export function buildTheme(dark: boolean, bg: LineBackgrounds, marks?: ChangeMar
     colors: {
       "editor.background": bg.plain,
       ...(marks && {
-        "minimapGutter.addedBackground": marks.added,
-        "minimapGutter.deletedBackground": marks.removed,
-        "minimapGutter.modifiedBackground": marks.modified,
+        "editorOverviewRuler.addedForeground": marks.added,
+        "editorOverviewRuler.deletedForeground": marks.removed,
+        "editorOverviewRuler.modifiedForeground": marks.modified,
       }),
       "editor.foreground": fix(dark ? "#d4d4d4" : "#000000"),
       // Retain these non-token defaults from the two standalone base themes.
@@ -116,8 +116,8 @@ export function buildTheme(dark: boolean, bg: LineBackgrounds, marks?: ChangeMar
       ...bracketColors,
       "editorBracketHighlight.unexpectedBracket.foreground": fix("#ff1212"),
       // The line numbers are text too. The gutter marks are drawn by our CSS.
-      "editorLineNumber.foreground": fix(dark ? "#858585" : "#237893"),
-      "editorLineNumber.activeForeground": fix(dark ? "#c6c6c6" : "#0b216f"),
+      "editorLineNumber.foreground": fix(dark ? "#858585" : "#71717a"),
+      "editorLineNumber.activeForeground": fix(dark ? "#c6c6c6" : "#3f3f46"),
     },
   };
 }

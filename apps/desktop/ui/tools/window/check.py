@@ -195,9 +195,9 @@ def type_text(words):
     time.sleep(0.2)
 
 
-def menu(name, item):
-    """Open a menu of the bar and select an item with the keyboard and the tree."""
-    focus(name)
+def menu(item):
+    """Open the menu of the bar and select an item with the keyboard and the tree."""
+    focus("Menu")
     key("space")
     click(item)
 
@@ -210,7 +210,7 @@ def start(*args):
     env = dict(os.environ, HOME=HOME, APPIMAGE_EXTRACT_AND_RUN="1")
     with open(os.path.join(OUT, "app.log"), "a") as log:
         process = subprocess.Popen([APP, *args], cwd=WORK, env=env, stdout=log, stderr=log, start_new_session=True)
-    need("New tab", "push button")
+    need("Menu")
     # The window needs the focus of the display for the keyboard.
     windows = subprocess.run(["xdotool", "search", "--name", "^Diffy"], capture_output=True, text=True).stdout.split()
     subprocess.run(["xdotool", "windowactivate", windows[-1]], stderr=subprocess.DEVNULL)
@@ -222,7 +222,7 @@ def stop(process):
     """End the app. An AppImage is a parent with the app as its child: end both."""
     os.killpg(process.pid, signal.SIGTERM)
     process.wait(LIMIT)
-    expect(gone("New tab"), "the app does not stop")
+    expect(gone("Menu"), "the app does not stop")
 
 
 def fail(title, error):
@@ -280,13 +280,13 @@ def jobs():
     @check("an image shows both versions")
     def _():
         click("Modified, logo.png")
-        expect(wait(lambda: says("Base: 64 × 64 pixels")), "the size of the base image does not show")
-        expect(wait(lambda: says("Head: 96 × 96 pixels")), "the size of the head image does not show")
-        for name, color in (("Base image", "#C80000"), ("Head image", "#0000C8")):
+        expect(wait(lambda: says("Before: 64 × 64 pixels")), "the size of the base image does not show")
+        expect(wait(lambda: says("After: 96 × 96 pixels")), "the size of the head image does not show")
+        for name, color in (("Before image", "#C80000"), ("After image", "#0000C8")):
             expect(wait(lambda: shows(need(name), color)), f"the {name} does not show its color")
         write_png("repo/logo.png", 32, (0, 200, 0))
-        expect(wait(lambda: says("Head: 32 × 32 pixels")), "the size does not follow the file")
-        expect(wait(lambda: shows(need("Head image"), "#00C800")), "the image does not follow the file")
+        expect(wait(lambda: says("After: 32 × 32 pixels")), "the size does not follow the file")
+        expect(wait(lambda: shows(need("After image"), "#00C800")), "the image does not follow the file")
         click("Modified, changed.txt")
         expect(wait(lambda: says("another line")), "the text does not come back")
 
@@ -297,6 +297,7 @@ def jobs():
 
     @check("a finding and a reviewed file are kept")
     def _():
+        menu("Review")
         click("Mark file reviewed")
         need("Modified, changed.txt, reviewed")
         focus("Notes")
@@ -306,6 +307,8 @@ def jobs():
 
     @check("a report is saved")
     def _():
+        # The Escape after the check before closed the panel.
+        menu("Review")
         click("Export review as Markdown")
         time.sleep(1.5)  # The dialog of GTK is another window: it has no signal here.
         key("ctrl+a")
@@ -315,23 +318,26 @@ def jobs():
 
     @check("a session is saved")
     def _():
-        menu("Sessions", "Save session")
+        menu("Sessions")
+        click("Save session")
         expect(wait(lambda: says("Saved:")), "the status does not say that it is saved")
 
     @check("two revisions have no live status")
     def _():
-        need("Pause live")
-        focus("Compare revisions")
-        key("space")
-        key("Tab")
+        expect(wait(lambda: says("Live")), "the status does not say that it is live")
+        menu("Compare revisions")
+        # The dialog gives the focus to its first field.
+        need("Show the worktree")
+        key("ctrl+a")
         type_text("HEAD~1")
         key("Tab")
         type_text("HEAD")
         key("Return")
         expect(wait(lambda: says("Showing the changes from HEAD~1 to HEAD")), "the comparison does not open")
-        expect(gone("Pause live"), "the button Pause live still shows")
-        click("Back to the worktree")
-        need("Pause live")
+        expect(wait(lambda: not says("Live")), "the status still says that it is live")
+        menu("Compare revisions")
+        click("Show the worktree")
+        expect(wait(lambda: says("Live")), "the status does not say that it is live again")
 
     @check("a second start opens two folders in a tab")
     def _():
@@ -345,8 +351,11 @@ def jobs():
 
     @check("a session comes back after a restart")
     def _():
-        menu("Sessions", "Restore session")
+        need("New comparison")
+        menu("Sessions")
+        click("Restore session")
         need("Modified, changed.txt, reviewed")
+        menu("Review")
         need("major correctness")
 
     stop(app)

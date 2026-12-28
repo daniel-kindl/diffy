@@ -54,9 +54,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("showImages", () => {
   it("names the side and the size of each image", () => {
-    expect(imageFacts("Base", PICTURE)).toBe("Base: 1,200 × 30 pixels, 45,678 bytes");
-    expect(imageFacts("Base", { ...PICTURE, size: null })).toBe("Base: 45,678 bytes");
-    expect(imageFacts("Head", null)).toBe("Head: no image");
+    expect(imageFacts("Before", PICTURE)).toBe("Before: 1,200 × 30 pixels, 45,678 bytes");
+    expect(imageFacts("Before", { ...PICTURE, size: null })).toBe("Before: 45,678 bytes");
+    expect(imageFacts("After", null)).toBe("After: no image");
   });
 
   it("shows both versions, and a side with no file", () => {
@@ -67,7 +67,7 @@ describe("showImages", () => {
     expect(part("image-base-why").hidden).toBe(true);
     expect(part("image-head").children).toEqual([request(0)]);
     expect(request(0).src).toBe(PICTURE.url);
-    expect(request(0).alt).toBe("Head image");
+    expect(request(0).alt).toBe("After image");
   });
 
   it("says why an image does not show, and shows the next one", () => {
@@ -103,7 +103,7 @@ describe("showImages", () => {
     showImages([null, PICTURE]);
     request(0).onload();
     showImages([null, OTHER]);
-    expect(part("image-head-facts").textContent).toBe("Head: 2 × 3 pixels, 24 bytes");
+    expect(part("image-head-facts").textContent).toBe("After: 2 × 3 pixels, 24 bytes");
     expect(part("image-head").children).toEqual([]);
     request(0).onload();
     request(0).onerror();

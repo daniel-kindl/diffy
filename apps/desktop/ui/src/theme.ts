@@ -12,8 +12,3 @@ export function resolveTheme(pref: ThemePreference, systemDark: boolean): "light
 export function parsePreference(value: string | null): ThemePreference {
   return value === "light" || value === "dark" ? value : "system";
 }
-
-/** The next preference when the user cycles the control. */
-export function nextPreference(pref: ThemePreference): ThemePreference {
-  return pref === "system" ? "light" : pref === "light" ? "dark" : "system";
-}
