@@ -7,6 +7,7 @@ mod intraline;
 mod ipc;
 mod live;
 mod logging;
+mod outside;
 mod profiles;
 mod review;
 mod revisions;
