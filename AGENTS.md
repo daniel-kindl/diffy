@@ -49,7 +49,7 @@ The commands run from the repository root. The UI commands run in `apps/desktop/
 
 ## Project facts
 
-- Diffy is a stable local workbench since v1.0.0. It had v0.0.x pre-releases from v0.0.1 (2026-12-10), and v0.1.0 was its first release on the stable channel. The Rust crates are in `crates/` and the desktop app is in `apps/desktop/`. The Status section of [README.md](README.md#status) says which features are built.
+- Diffy is a stable local workbench since v1.0.0. It had v0.0.x pre-releases from v0.0.1 (2026-12-10), and v0.1.0 was its first release on the stable channel. The Rust crates are in `crates/` and the desktop app is in `apps/desktop/`. The [user guide](docs/guide.md) says which features are built.
 - The v0.1 plan and its open questions are in [docs/maps/diffy-v0.1.md](docs/maps/diffy-v0.1.md). The decisions are in [docs/adr/](docs/adr/).
 - The specification `Diffy_Master_Specification.md` is at the repository root and is not tracked in Git. The owner keeps it locally. See map decision Q39.
 - The default branch is `main`. Pull requests merge with squash merge only. Each pull request comes from the owner's GitHub account, so the `main` ruleset requires 0 approvals.
@@ -60,7 +60,7 @@ The commands run from the repository root. The UI commands run in `apps/desktop/
 - The CI workflow `.github/workflows/ui.yml` runs the UI checks.
 - The design record of the UI is `PRODUCT.md` and `DESIGN.md`.
 - The website is in `website/`, with its own `DESIGN.md`. `.github/workflows/website.yml` checks it, and a merge to `main` that changes `website/**` publishes it at https://daniel-kindl.github.io/diffy/. Its pictures show the latest release, so update them after a release that changes the window.
-- The user docs are `README.md` and `docs/release-notes.md`. The developer docs are `AGENTS.md`, the Contribute section of `README.md`, `CONTEXT.md`, `docs/benchmarks.md`, `docs/release-gate-v0.1.md` and `docs/release-gate-v1.0.md`. The project has no operator docs.
+- The user docs are `README.md`, `docs/guide.md` (each feature) and `docs/release-notes.md`. The user docs name no internal decision number. The developer docs are `AGENTS.md`, `CONTRIBUTING.md`, `CONTEXT.md`, `docs/benchmarks.md`, `docs/release-gate-v0.1.md` and `docs/release-gate-v1.0.md`. The project has no operator docs.
 - `scripts/local/check-pr-body.mjs` checks the body of each pull request. The body links an issue and has an Evidence section with one `Observability:` line. See the `dk-pr` skill. The script reads the pull request from `GITHUB_EVENT_PATH`, not from the environment.
 - Bot rule: the body check skips a pull request from a bot account (a login that ends in `[bot]`), for example Renovate. A dependency update from a bot has no issue to link. A bot pull request still needs the other CI checks and a review. The owner approved this rule on 2026-12-04 (#427).
 - CI scans the full Git history for secrets with gitleaks.

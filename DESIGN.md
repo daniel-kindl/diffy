@@ -45,6 +45,8 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - No text explains the screen. Labels, values and errors are enough.
 - An empty or a failed state is one short message in the center.
 - A status has a mark (`+`, `-`, `~`) and a color, never the color alone.
+- A line that changed is removed in Before (red, `-`) and added in After (green, `+`). The changed words have the darker tint of their side.
+- A heading says where a side comes from, not the path: the bar has the name of the file.
 - Each margin, padding and gap is a spacing token.
 
 ## Decision log
@@ -54,5 +56,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2026-12-28, approved: the findings of a review at their lines (#652).
 - 2026-12-28, approved: the logo Fold, a letter D folded from one sheet, on violet `#5b3df5`.
 - 2026-12-28, approved: **Open project** on the start screen.
+- 2026-12-28, approved: red and green sides in place of yellow, short sources, and a card with the finding as its main text (#669).
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

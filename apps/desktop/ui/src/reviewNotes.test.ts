@@ -9,6 +9,7 @@ import {
   movedLines,
   rowBeside,
   rowForLine,
+  rowIsLine,
   type FileRow,
   type LineRange,
 } from "./reviewNotes";
@@ -65,6 +66,11 @@ describe("the lines of selected rows", () => {
     expect(lines(rowOfLine(22), rowOfLine(23))).toEqual({ start: 22, end: 23 });
   });
 
+  it("tells a line from the fold that hides it", () => {
+    expect(rowIsLine(rows, rowForLine(rows, 20), 20)).toBe(true);
+    expect(rowIsLine(rows, rowForLine(rows, 5), 5)).toBe(false);
+    expect(rowIsLine(rows, rowForLine(rows, 16), 16)).toBe(false);
+  });
   it("knows each of two folds with only a deletion between them", () => {
     // Line 20 of 60 goes away, and no line shows beside the change.
     const [before, after] = [textOf(60), textOf(59)];
