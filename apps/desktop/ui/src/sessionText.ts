@@ -46,6 +46,9 @@ export function sessionName(left: string, right: string, now: Date): string {
   const short = (name: string) => (name.length > 30 ? `${name.slice(0, 29)}…` : name);
   if (right === "") return `${short(left)} (${when})`;
   if (repo) return `${short(baseName(right))} in a repository (${when})`;
+  // A new or a deleted file has a name on one side only.
+  if (left === "/dev/null") return `${short(baseName(right))} (${when})`;
+  if (right === "/dev/null") return `${short(baseName(left))} (${when})`;
   return `${short(baseName(left))} ↔ ${short(baseName(right))} (${when})`;
 }
 

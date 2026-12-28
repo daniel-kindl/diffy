@@ -412,8 +412,11 @@ function show(c: Comparison): void {
     [sideAfter, c.sides[1], c.sides[0]],
   ] as const) {
     if (!part) continue;
-    // An image has no text, so its bytes are not wrong.
-    const shown = side && c.images ? { ...side, encoding: "UTF-8", first_error: null } : side;
+    // An image or a binary file shows no text, so its bytes are not wrong.
+    const shown =
+      side && typeof c.notice === "string"
+        ? { ...side, encoding: "UTF-8", first_error: null }
+        : side;
     part.textContent = sourceText(shown, other?.label);
     part.title = visibleName(side?.label ?? "");
     // A warning about invalid bytes is never cut off.
