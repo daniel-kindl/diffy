@@ -60,9 +60,7 @@ jobs:
       - name: Install WebKit, PyGObject and Xvfb for the axe check
         if: ${{ runner.os == 'Linux' }}
         working-directory: .
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb
+        run: scripts/local/apt-install.sh python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb
 
       - name: Check the accessibility with axe-core
         if: ${{ runner.os == 'Linux' }}
