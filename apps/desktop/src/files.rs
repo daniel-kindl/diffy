@@ -58,8 +58,8 @@ pub(crate) fn read_named(path: &Path) -> Result<diffy_comparison::Snapshot, Stri
 /// an error that names it, and nothing changes.
 fn open_two_files<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
-    left: &PathBuf,
-    right: &PathBuf,
+    left: &Path,
+    right: &Path,
 ) -> Result<(), String> {
     let start = crate::Startup {
         session: Some(crate::ipc::Session::new(

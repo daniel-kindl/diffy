@@ -59,6 +59,8 @@ pub struct Comparison {
     /// The base and the head image of two versions of an image, in place of a
     /// text. A side with no file has none.
     pub images: Option<[Option<ImageDto>; 2]>,
+    /// The person swapped the sides: the new version is the base here.
+    pub swapped: bool,
 }
 
 /// One version of an image.
@@ -336,6 +338,7 @@ pub fn compare_view(
         ignore_blank_lines: options.ignore_blank_lines,
         notice: None,
         images: None,
+        swapped: false,
     })
 }
 
@@ -570,6 +573,7 @@ impl Session {
         comparison.sides = vec![left, right];
         comparison.notice = notice;
         comparison.images = images;
+        comparison.swapped = self.swapped;
         Ok(comparison)
     }
 
@@ -2518,6 +2522,7 @@ mod tests {
         let mut s = snaps(b"a\n", b"b\n");
         s.swap();
         let c = s.comparison().unwrap();
+        assert!(c.swapped, "the page finds the new version on the left");
         assert_eq!((c.base.as_str(), c.head.as_str()), ("b\n", "a\n"));
         assert_eq!(
             (c.sides[0].label.as_str(), c.sides[1].label.as_str()),

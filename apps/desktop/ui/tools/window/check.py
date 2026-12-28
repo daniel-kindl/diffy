@@ -300,13 +300,16 @@ def jobs():
         menu("Review")
         click("Mark reviewed")
         need("Modified, changed.txt, reviewed")
+        # The next change is line 30. The selection has it and line 31.
+        key("F3")
+        key("shift+Down", "shift+Down")
         click("Add finding")
         # The form below the line has the focus.
         need("Notes")
         time.sleep(0.3)
         type_text("check this")
         click("Save finding")
-        need("Finding, line")
+        need("Finding, lines 30–31")
         expect(wait(lambda: says("check this")), "the card does not show the notes")
 
     @check("a report is saved")
@@ -374,7 +377,7 @@ def jobs():
         click("Open changed.txt")
         need("Modified, changed.txt, reviewed")
         menu("Review")
-        need("Finding, line")
+        need("Finding, lines 30–31")
 
     stop(app)
 

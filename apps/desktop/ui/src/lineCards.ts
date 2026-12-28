@@ -1,7 +1,7 @@
 // Cards between the lines of an editor (#652). Monaco puts the text above its view zones,
 // so a control in a zone gets no click. The zone only makes the space, and the card is an
 // overlay that follows the zone.
-import type * as monaco from "monaco-editor/editor/editor.api.js";
+import * as monaco from "monaco-editor/editor/editor.api.js";
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
 
@@ -28,13 +28,34 @@ export function placeCards(
   other: Editor | undefined,
   places: readonly Place[],
 ): () => void {
-  const undo = places.map((place) => placeCard(editor, other, place));
+  const cards = places.map((place) => placeCard(editor, other, place));
+  // A card far from the visible lines is still in the Tab order, and the form of a new
+  // finding can start below the last visible line: what has the focus is always in view.
+  const reveal = (at: number) => {
+    const card = cards[at];
+    if (!card) return;
+    // The browser may have scrolled the frame of the editor for the focus.
+    const end = editor.getDomNode();
+    for (let e = card.box.parentElement; e && e !== end; e = e.parentElement) e.scrollTop = 0;
+    const above = cards.slice(0, at).filter((c, i) => places[i]?.row === places[at]?.row);
+    const top =
+      editor.getTopForLineNumber(places[at]?.row ?? 1) +
+      editor.getOption(monaco.editor.EditorOption.lineHeight) +
+      above.reduce((sum, c) => sum + c.box.offsetHeight, 0);
+    const lowest = top + card.box.offsetHeight - editor.getLayoutInfo().height;
+    editor.setScrollTop(Math.min(top, Math.max(editor.getScrollTop(), lowest)));
+  };
+  cards.forEach(({ box }, i) => box.addEventListener("focusin", () => reveal(i)));
   return () => {
-    for (const u of undo) u();
+    for (const card of cards) card.undo();
   };
 }
 
-function placeCard(editor: Editor, other: Editor | undefined, place: Place): () => void {
+function placeCard(
+  editor: Editor,
+  other: Editor | undefined,
+  place: Place,
+): { box: HTMLElement; undo: () => void } {
   const id = ++cardIds;
   const box = document.createElement("div");
   box.className = "line-card";
@@ -92,7 +113,7 @@ function placeCard(editor: Editor, other: Editor | undefined, place: Place): () 
     e.preventDefault();
   };
   box.addEventListener("wheel", wheel, { passive: false });
-  return () => {
+  const undo = () => {
     observer.disconnect();
     layout.dispose();
     box.removeEventListener("wheel", wheel);
@@ -103,13 +124,19 @@ function placeCard(editor: Editor, other: Editor | undefined, place: Place): () 
       owner.changeViewZones((accessor) => accessor.removeZone(zoneId));
     }
   };
+  return { box, undo };
 }
 
 /**
  * A button beside the line under the pointer. It is for the pointer only: with the
- * keyboard, the bar of the review adds a finding at the selected lines.
+ * keyboard, the bar of the review adds a finding at the selected lines. `lineAt` gives the
+ * line of a row, or undefined for a row that gets no button, such as folded lines.
  */
-export function hoverButton(editor: Editor, press: (row: number) => void): { dispose(): void } {
+export function hoverButton(
+  editor: Editor,
+  lineAt: (row: number) => number | undefined,
+  press: (line: number) => void,
+): { dispose(): void } {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "line-add";
@@ -118,6 +145,7 @@ export function hoverButton(editor: Editor, press: (row: number) => void): { dis
   button.title = "Add finding";
   button.textContent = "+";
   button.hidden = true;
+  let line = 0;
   let row = 0;
   const widget: monaco.editor.IOverlayWidget = {
     getId: () => "diffy.line-add",
@@ -130,14 +158,16 @@ export function hoverButton(editor: Editor, press: (row: number) => void): { dis
   };
   // The click must not take the selection: the finding can be for all of its lines.
   button.addEventListener("mousedown", (e) => e.preventDefault());
-  button.addEventListener("click", () => press(row));
+  button.addEventListener("click", () => press(line));
   const events = [
     editor.onMouseMove((e) => {
-      const at = e.target.position?.lineNumber;
       if (e.target.element === button) return;
-      button.hidden = at === undefined;
-      if (at === undefined) return;
+      const at = e.target.position?.lineNumber;
+      const found = at === undefined ? undefined : lineAt(at);
+      button.hidden = found === undefined;
+      if (at === undefined || found === undefined) return;
       row = at;
+      line = found;
       place();
     }),
     editor.onMouseLeave((e) => {

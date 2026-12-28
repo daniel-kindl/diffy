@@ -200,15 +200,15 @@ A PNG, JPEG, GIF, WebP or BMP file shows its two versions side by side, each wit
 
 For a side, you can select a legacy encoding in **Options**. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. **Swap sides** swaps the sides, and each source stays with its input.
 
-| Key              | Action                |
-| ---------------- | --------------------- |
-| F3, Alt+Down     | Next change           |
-| Shift+F3, Alt+Up | Previous change       |
-| Ctrl+F or Cmd+F  | Find                  |
-| Ctrl+G or Cmd+G  | Go to line            |
-| F6               | Switch the side       |
-| Alt+Page Down    | Next changed file     |
-| Alt+Page Up      | Previous changed file |
+| Key | Action |
+|---|---|
+| F3, Alt+Down | Next change |
+| Shift+F3, Alt+Up | Previous change |
+| Ctrl+F or Cmd+F | Find |
+| Ctrl+G or Cmd+G | Go to line |
+| F6 | Switch the side |
+| Alt+Page Down | Next changed file |
+| Alt+Page Up | Previous changed file |
 
 The file keys follow the order of the file list and stop at its ends. They pass over the files of two folders that are identical or equal, and the ones that a filter hides.
 
@@ -217,7 +217,7 @@ Tab always moves the focus, so there is no keyboard trap.
 In a repository, select **Review** in the menu. A bar opens below the comparison, and each unresolved finding of the file shows below its line.
 
 - **Mark reviewed** marks the open file as reviewed.
-- To add a finding, select its lines on the **After** side and click **Add finding**, or click **+** at a line. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
+- To add a finding, select its lines on the **After** side and click **Add finding**, or click **+** at a line. After **Swap sides** the new version, and so the findings, are on the **Before** side. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
 - **Resolve** on a finding takes it away from the code.
 - **Copy findings** copies all unresolved findings as Markdown.
 - **Findings** opens the list of all findings and the progress of the review. There you can reopen a finding, select findings for **Copy selected as Markdown**, and export the review.
