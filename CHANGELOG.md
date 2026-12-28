@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-28
+
+A new window with a simple before and after, red and green sides, findings below their lines and images side by side. Diffy now has one license, Apache-2.0. The database has no new migration.
+
 ### Added
 
 - An image shows its two versions side by side, each with its width, height and size (#645). It works for PNG, JPEG, GIF, WebP and BMP files in a repository, between two revisions, in two folders and in a pair of files.

@@ -1,6 +1,18 @@
 # Release notes
 
-These are the notes for v1.0.0 and the releases before it. Each release has a Linux AppImage and a Windows installer (map decision Q11).
+These are the notes for v1.1.0 and the releases before it. Each release has a Linux AppImage and a Windows installer (map decision Q11).
+
+## New in v1.1.0
+
+- The window shows a simple before and after: removed text is red on the left, added text is green on the right (#650, #669). One bar has the file name, the changes and one menu.
+- **Open project** on the start screen opens a Git repository and lists its changed files (#667).
+- Write a finding below its line: click **+** at the line (#652). No line number is typed.
+- An image shows its two versions side by side (#645).
+- **Settings**, **About Diffy** and **Sessions** are pages that fill the window (#651).
+- In the AppImage, the links and **Show** open the browser and the file manager (#665).
+- Diffy has a new logo (#659) and one license, Apache-2.0 (#670).
+
+An installed v0.1.0 or later updates itself to v1.1.0. The database has no new migration after v0.1.0. The [changelog](../CHANGELOG.md) has the full list.
 
 ## New in v1.0.0
 
