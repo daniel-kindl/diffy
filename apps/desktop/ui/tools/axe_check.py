@@ -177,6 +177,9 @@ def check(theme, state, setup, done):
   const shown = document.documentElement.getAttribute('data-theme');
   if (shown !== '""" + theme + """') throw new Error('the page shows the theme ' + shown + ', not """ + theme + """');
 """ + setup + """
+  // A button changes its color with the theme in a transition. On a busy runner it can still
+  // run, and axe would measure a color between the two themes.
+  for (const change of document.getAnimations()) if (change instanceof CSSTransition) change.finish();
   const r = await axe.run(document, { resultTypes: ['violations', 'incomplete'] });
   const slim = (list) => list.map(v => ({ id: v.id, impact: v.impact, help: v.help,
     nodes: v.nodes.slice(0, 5).map(n => ({ target: n.target.join(' '), summary: (n.failureSummary || '').split('\\n').slice(0, 3).join(' | ') })) }));
