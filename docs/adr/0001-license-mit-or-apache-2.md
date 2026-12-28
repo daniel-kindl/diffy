@@ -1,6 +1,6 @@
 # ADR 0001: License Diffy as MIT OR Apache-2.0
 
-Status: Accepted
+Status: Superseded by [ADR 0008](0008-license-apache-2.md)
 Affects: **
 
 ## Context

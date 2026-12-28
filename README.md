@@ -136,7 +136,7 @@ Diffy checks for a newer version once at start, and again when you select **Chec
 Select **About Diffy** in the menu to see:
 
 - The version, the build commit, the build date, and whether this is a release build or a local build.
-- The license (MIT OR Apache-2.0) and links to the repository, the release notes, the issue tracker, the license and the third-party notices. The notices link goes to the dependency graph of the repository on GitHub. Each link opens in your browser.
+- The license (Apache-2.0) and links to the repository, the release notes, the issue tracker, the license and the third-party notices. The notices link goes to the dependency graph of the repository on GitHub. Each link opens in your browser.
 - The update channel, with **Check for updates**.
 - The data mode and the paths of the data folder, the database, `diffy.toml` and the log. **Show** opens the folder in the file manager and selects the file when it exists.
 
@@ -255,9 +255,4 @@ The [release notes](docs/release-notes.md#known-limitations) list the limits of 
 
 ## License
 
-Diffy is licensed under either of these licenses, at your option:
-
-- [MIT](LICENSE-MIT)
-- [Apache-2.0](LICENSE-APACHE)
-
-See [ADR 0001](docs/adr/0001-license-mit-or-apache-2.md).
+[Apache-2.0](LICENSE). The versions up to 1.0.0 are also under the MIT license.
