@@ -803,8 +803,8 @@ fn read_pair_again(open: &Open) -> Result<(), String> {
         return Ok(());
     }
     let (left, right) = before.labels();
-    let (left, right) =
-        crate::cli::read_snapshots(left.as_ref(), right.as_ref()).map_err(|e| e.to_string())?;
+    let left = crate::files::read_named(left.as_ref())?;
+    let right = crate::files::read_named(right.as_ref())?;
     with_session(open, |s| {
         // Another input can have opened during the read.
         if s.same_inputs(&before) {
@@ -2488,7 +2488,8 @@ mod tests {
         read_pair_again(&open).unwrap();
         assert_eq!(compare().unwrap().unwrap().base, "a\n");
         std::fs::remove_file(&right).unwrap();
-        assert!(read_pair_again(&open).is_err());
+        let error = read_pair_again(&open).unwrap_err();
+        assert!(error.contains("b.txt"), "{error}");
         assert_eq!(compare().unwrap().unwrap().head, "b\n", "the pair stays");
     }
 

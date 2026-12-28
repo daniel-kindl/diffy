@@ -5,7 +5,7 @@
 //! path: it asks Rust to choose a side, and Rust keeps it until the other side
 //! is there. Then Rust opens the comparison.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// A side of the comparison, as the page names it.
@@ -40,6 +40,19 @@ pub enum Chosen {
     Cancelled,
 }
 
+/// Read a file. The error always names it.
+pub(crate) fn read_named(path: &Path) -> Result<diffy_comparison::Snapshot, String> {
+    crate::cli::read_snapshot(path).map_err(|e| {
+        let (error, name) = (e.to_string(), path.display().to_string());
+        // Some errors name the file already.
+        if error.starts_with(&name) {
+            error
+        } else {
+            format!("{name}: {error}")
+        }
+    })
+}
+
 /// Show the two chosen files like a second `diffy <left> <right>`: in a tab of
 /// their own, or in the tab that already shows them. A file that cannot be read is
 /// an error that names it, and nothing changes.
@@ -48,19 +61,11 @@ fn open_two_files<R: tauri::Runtime>(
     left: &PathBuf,
     right: &PathBuf,
 ) -> Result<(), String> {
-    let read = |path: &PathBuf| {
-        crate::cli::read_snapshot(path).map_err(|e| {
-            let (error, name) = (e.to_string(), path.display().to_string());
-            // Some errors name the file already.
-            if error.starts_with(&name) {
-                error
-            } else {
-                format!("{name}: {error}")
-            }
-        })
-    };
     let start = crate::Startup {
-        session: Some(crate::ipc::Session::new(read(left)?, read(right)?)),
+        session: Some(crate::ipc::Session::new(
+            read_named(left)?,
+            read_named(right)?,
+        )),
         ..crate::Startup::default()
     };
     crate::open_start(app, start, None).map(|_| ())
@@ -170,7 +175,6 @@ pub async fn choose_side(
 mod tests {
     use super::*;
     use crate::{ipc, live, revisions, tabs};
-    use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tauri::{Listener, Manager};

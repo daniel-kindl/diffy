@@ -352,9 +352,11 @@ tryAgain?.addEventListener("click", () => {
   if (failedReason) failedReason.textContent = "";
   // Rust keeps the bytes of two files, so it reads them again first.
   invoke("read_again")
-    .then(inputChanged)
-    .catch((e: unknown) => {
+    .then(() => {
       // Another input can have opened meanwhile.
+      if (nothingOpen === "failed") inputChanged();
+    })
+    .catch((e: unknown) => {
       if (nothingOpen === "failed") showFailed(String(e));
     });
 });

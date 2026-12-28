@@ -52,11 +52,32 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
+          # A release downloads each package again.
+          cache: ${{ github.workflow != 'release' && 'npm' || '' }}
           cache-dependency-path: apps/desktop/ui/package-lock.json
 
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal
+
+      # The compiled dependencies. A new compiler, a new Cargo.lock or a new system makes a
+      # new cache. A release (release.yml calls this workflow) has none: it compiles all.
+      - name: Read the version of the compiler
+        id: compiler
+        if: ${{ github.workflow == 'nsis' }}
+        shell: bash
+        run: echo "hash=$( (echo "$ImageOS"; rustc +stable -vV) | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the dependencies
+        id: cache
+        if: ${{ github.workflow == 'nsis' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: nsis-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: nsis-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-
 
       - name: Install the UI dependencies
         working-directory: apps/desktop/ui
@@ -86,3 +107,10 @@ jobs:
           path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 7
+
+      # The crates of the workspace change with each commit, so they stay out of the cache.
+      - name: Keep only the dependencies in a new cache
+        if: ${{ github.workflow == 'nsis' && steps.cache.outputs.cache-hit != 'true' }}
+        run: |
+          rm -rf target/release/bundle
+          cargo clean --release --workspace
