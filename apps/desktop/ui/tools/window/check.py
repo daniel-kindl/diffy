@@ -307,6 +307,8 @@ def jobs():
 
     @check("a report is saved")
     def _():
+        # The Escape after the check before closed the panel.
+        menu("Review")
         click("Export review as Markdown")
         time.sleep(1.5)  # The dialog of GTK is another window: it has no signal here.
         key("ctrl+a")
@@ -324,7 +326,8 @@ def jobs():
     def _():
         expect(wait(lambda: says("Live")), "the status does not say that it is live")
         menu("Compare revisions")
-        focus("Before", "entry")
+        # The dialog gives the focus to its first field.
+        need("Show the worktree")
         key("ctrl+a")
         type_text("HEAD~1")
         key("Tab")
