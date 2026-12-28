@@ -13,8 +13,9 @@ const PASTED = "Pasted text";
 /** A revision of Git before a path. One letter is a drive of Windows. */
 const REVISION = /^([^/\\:]{2,}):(.+)$/;
 
-/** The last part of a path, or the whole name when it has no part. */
-function lastPart(path: string): string {
+/** The last part of a path without its revision, or the whole name when it has no part. */
+function lastPart(label: string): string {
+  const path = REVISION.exec(label)?.[2] ?? label;
   return path.split(/[\\/]/).pop() || path;
 }
 

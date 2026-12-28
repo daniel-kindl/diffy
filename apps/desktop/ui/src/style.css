@@ -625,6 +625,9 @@ article.finding-card > p {
   min-width: 0;
   color: var(--c-muted);
 }
+.finding-card[data-at-line="true"] .finding-line {
+  display: none;
+}
 .finding-head button {
   margin-inline-start: auto;
 }

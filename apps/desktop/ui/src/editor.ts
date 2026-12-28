@@ -35,7 +35,14 @@ import {
 } from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
 import { hoverButton, placeCards, type LineCard } from "./lineCards";
-import { flipped, linesOfRows, rowBeside, rowForLine, type LineRange } from "./reviewNotes";
+import {
+  flipped,
+  linesOfRows,
+  rowBeside,
+  rowForLine,
+  rowIsLine,
+  type LineRange,
+} from "./reviewNotes";
 import type { Cursor } from "./viewMemory";
 import {
   DEFAULT_CONTEXT,
@@ -597,6 +604,7 @@ function buildEditors(
         beside,
         review.cards.map(({ line, node }) => {
           const row = rowForLine(rows, line);
+          node.dataset["atLine"] = String(rowIsLine(rows, row, line));
           return { row, beside: rowBeside(row, toBeside), node };
         }),
       );
@@ -851,6 +859,7 @@ export function showUnified(
         undefined,
         review.cards.map(({ line, node }) => {
           const row = rowForLine(rows, line);
+          node.dataset["atLine"] = String(rowIsLine(rows, row, line));
           return { row, beside: row, node };
         }),
       );

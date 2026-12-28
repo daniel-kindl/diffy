@@ -117,6 +117,12 @@ export function rowForLine(rows: readonly FileRow[], line: number): number {
   return (rows[at]?.own?.start ?? 0) <= line ? at + 1 : Math.max(1, at);
 }
 
+/** If a row is this line and not a fold that has it: the card then needs no line number. */
+export function rowIsLine(rows: readonly FileRow[], row: number, line: number): boolean {
+  const own = rows[row - 1]?.own;
+  return own?.start === line && own.end === line;
+}
+
 /** The row of the other editor that is beside a row, by the hunks in rows. */
 export function rowBeside(row: number, hunks: readonly Hunk[]): number {
   let shift = 0;
@@ -142,10 +148,12 @@ export function findingCard(f: CardFinding, resolve: () => void): HTMLElement {
   const severity = document.createElement("strong");
   severity.textContent = capital(f.severity);
   const facts = document.createElement("span");
-  facts.textContent =
-    f.end_line > f.start_line
-      ? `${capital(f.category)}, ${lines.toLowerCase()}`
-      : capital(f.category);
+  facts.textContent = capital(f.category);
+  // The editor hides the number of one line while the card is right below that line.
+  const at = document.createElement("span");
+  at.className = f.end_line > f.start_line ? "" : "finding-line";
+  at.textContent = `, ${lines.toLowerCase()}`;
+  facts.append(at);
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "Resolve";

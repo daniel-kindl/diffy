@@ -5,6 +5,8 @@ describe("titleText", () => {
   it.each([
     [["HEAD:src/main.rs", "src/main.rs"], "main.rs"],
     [["HEAD:src/old.rs", "src/new.rs"], "new.rs"],
+    [["README.md", "HEAD:README.md"], "README.md"],
+    [["abcdef0:README.md", "abcdef1:README.md"], "README.md"],
     [["/tmp/git-blob-1/main.rs", "/dev/null"], "main.rs"],
     [["C:\\a\\x.txt", "C:\\b\\x.txt"], "x.txt"],
     [["/a/old.txt", "/a/new.txt"], "old.txt → new.txt"],

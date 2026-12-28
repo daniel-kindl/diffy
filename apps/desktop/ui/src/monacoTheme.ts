@@ -1,7 +1,7 @@
 // Monaco themes whose syntax colors have enough contrast on every background
-// that a line can have in a diff: the plain editor, and the added, removed,
-// modified and collapsed lines. Monaco's own `vs` and `vs-dark` colors do not
-// (a keyword on a modified line is 3.1:1 in `vs-dark`), so each color is moved
+// that a line can have in a diff: the plain editor, the added, removed and
+// collapsed lines, and the changed words in a line. Monaco's own `vs` and
+// `vs-dark` colors do not (monacoTheme.test.ts has examples), so each color is moved
 // towards black (light) or white (dark) until it passes WCAG AA, 4.5:1.
 import { ensureContrast } from "./contrast";
 
