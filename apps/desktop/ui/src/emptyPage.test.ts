@@ -323,8 +323,8 @@ describe("the window around a comparison", () => {
   it("names the file and the source of each side", async () => {
     await start({ comparison: COMPARISON });
     expect(at("file-title").textContent).toBe("a.rs");
-    expect(at("side-before").textContent).toBe("HEAD:src/ui/a.rs");
-    expect(at("side-after").textContent).toBe("src/ui/a.rs");
+    expect(at("side-before").textContent).toBe("Last commit");
+    expect(at("side-after").textContent).toBe("Working copy");
     expect(["sides", "app"].filter(shown)).toEqual(["sides", "app"]);
     expect(["start", "failed", "notice", "tabs"].filter(shown)).toEqual([]);
     // The headings show the sources, so the status line is for a screen reader only.

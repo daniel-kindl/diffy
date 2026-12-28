@@ -407,12 +407,13 @@ function show(c: Comparison): void {
     fileTitle.textContent = titleText(labels);
     fileTitle.title = visibleName(comparedPath(labels));
   }
-  for (const [part, side] of [
-    [sideBefore, c.sides[0]],
-    [sideAfter, c.sides[1]],
+  for (const [part, side, other] of [
+    [sideBefore, c.sides[0], c.sides[1]],
+    [sideAfter, c.sides[1], c.sides[0]],
   ] as const) {
     if (!part) continue;
-    part.textContent = part.title = sourceText(side);
+    part.textContent = sourceText(side, other?.label);
+    part.title = visibleName(side?.label ?? "");
     // A warning about invalid bytes is never cut off.
     part.dataset["warning"] = String((side?.first_error ?? null) !== null);
   }

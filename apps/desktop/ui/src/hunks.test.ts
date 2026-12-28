@@ -26,11 +26,11 @@ describe("hunks", () => {
     const d = decorations(hunks);
     expect(d.left).toEqual([
       { startLine: 6, endLine: 6, kind: "removed" },
-      { startLine: 10, endLine: 10, kind: "modified" },
+      { startLine: 10, endLine: 10, kind: "removed" },
     ]);
     expect(d.right).toEqual([
       { startLine: 2, endLine: 3, kind: "added" },
-      { startLine: 11, endLine: 12, kind: "modified" },
+      { startLine: 11, endLine: 12, kind: "added" },
     ]);
   });
 
@@ -92,8 +92,8 @@ describe("ignored hunks (blank lines only)", () => {
 
   it("gives an ignored hunk no change mark", () => {
     const d = decorations(hunks);
-    expect(d.left).toEqual([{ startLine: 6, endLine: 6, kind: "modified" }]);
-    expect(d.right).toEqual([{ startLine: 8, endLine: 8, kind: "modified" }]);
+    expect(d.left).toEqual([{ startLine: 6, endLine: 6, kind: "removed" }]);
+    expect(d.right).toEqual([{ startLine: 8, endLine: 8, kind: "added" }]);
   });
 
   it("still gives the blank space that aligns the two sides", () => {

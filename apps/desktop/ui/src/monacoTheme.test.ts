@@ -15,7 +15,8 @@ function backgrounds(name: "light" | "dark"): LineBackgrounds {
     plain: r("s-surface"),
     added: r("c-line-added-bg"),
     removed: r("c-line-removed-bg"),
-    modified: r("c-line-modified-bg"),
+    addedWord: r("c-word-added-bg"),
+    removedWord: r("c-word-removed-bg"),
     collapsed: r("c-line-collapsed-bg"),
   };
 }
@@ -108,9 +109,9 @@ describe.each(["light", "dark"] as const)("the %s Monaco theme", (name) => {
 });
 
 describe("why the Monaco colors are not used as they are", () => {
-  it("a Monaco vs-dark keyword fails on the modified line background", () => {
-    expect(contrast("#569cd6", backgrounds("dark").modified)).toBeLessThan(4.5);
-    expect(contrast("#098658", backgrounds("light").removed)).toBeLessThan(4.5);
+  it("a Monaco vs-dark keyword fails on a changed word", () => {
+    expect(contrast("#569cd6", backgrounds("dark").addedWord)).toBeLessThan(4.5);
+    expect(contrast("#098658", backgrounds("light").removedWord)).toBeLessThan(4.5);
   });
 });
 
@@ -128,15 +129,15 @@ describe("change marks", () => {
     plain: "#ffffff",
     added: "#e6ffed",
     removed: "#ffeef0",
-    modified: "#fff5b1",
+    addedWord: "#acf2bd",
+    removedWord: "#fdb8c0",
     collapsed: "#f0f0f0",
   };
   it("gives the scroll bar its colors only when the marks are known", () => {
-    const marks = { added: "#116329", removed: "#82071e", modified: "#7d4e00" };
+    const marks = { added: "#116329", removed: "#82071e" };
     const colors = buildTheme(false, bg, marks).colors;
     expect(colors["editorOverviewRuler.addedForeground"]).toBe("#116329");
     expect(colors["editorOverviewRuler.deletedForeground"]).toBe("#82071e");
-    expect(colors["editorOverviewRuler.modifiedForeground"]).toBe("#7d4e00");
     expect(buildTheme(false, bg).colors["editorOverviewRuler.addedForeground"]).toBeUndefined();
   });
 });

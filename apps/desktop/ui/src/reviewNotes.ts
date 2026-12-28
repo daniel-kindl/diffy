@@ -142,10 +142,12 @@ export function findingCard(f: CardFinding, resolve: () => void): HTMLElement {
   const severity = document.createElement("strong");
   severity.textContent = capital(f.severity);
   const facts = document.createElement("span");
-  facts.textContent = `${capital(f.category)}, ${lines.toLowerCase()}`;
+  facts.textContent =
+    f.end_line > f.start_line
+      ? `${capital(f.category)}, ${lines.toLowerCase()}`
+      : capital(f.category);
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "quiet";
   button.textContent = "Resolve";
   button.dataset["finding"] = String(f.id);
   button.setAttribute("aria-label", `Resolve the finding at ${lines.toLowerCase()}`);

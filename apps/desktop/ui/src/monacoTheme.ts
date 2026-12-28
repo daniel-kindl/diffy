@@ -9,7 +9,8 @@ export interface LineBackgrounds {
   plain: string;
   added: string;
   removed: string;
-  modified: string;
+  addedWord: string;
+  removedWord: string;
   collapsed: string;
 }
 
@@ -73,11 +74,10 @@ const strip = (hex: string) => hex.replace("#", "");
 interface ChangeMarks {
   added: string;
   removed: string;
-  modified: string;
 }
 
 export function buildTheme(dark: boolean, bg: LineBackgrounds, marks?: ChangeMarks): ThemeData {
-  const all = [bg.plain, bg.added, bg.removed, bg.modified, bg.collapsed];
+  const all = [bg.plain, bg.added, bg.removed, bg.addedWord, bg.removedWord, bg.collapsed];
   const towards = dark ? "white" : "black";
   const fix = (c: string) => ensureContrast(c, all, MIN_CONTRAST, towards);
   const base = dark ? BASE_DARK : BASE_LIGHT;
@@ -103,7 +103,6 @@ export function buildTheme(dark: boolean, bg: LineBackgrounds, marks?: ChangeMar
       ...(marks && {
         "editorOverviewRuler.addedForeground": marks.added,
         "editorOverviewRuler.deletedForeground": marks.removed,
-        "editorOverviewRuler.modifiedForeground": marks.modified,
       }),
       "editor.foreground": fix(dark ? "#d4d4d4" : "#000000"),
       // Retain these non-token defaults from the two standalone base themes.

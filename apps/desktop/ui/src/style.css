@@ -377,7 +377,8 @@ dialog [role="status"]:empty {
   gap: var(--space-2);
   align-items: baseline;
   min-width: 0;
-  padding: var(--space-3) var(--space-4) var(--space-2) var(--space-6);
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
+  border-block-end: 1px solid var(--s-separator);
 }
 .sides h2 {
   margin: 0;
@@ -387,7 +388,6 @@ dialog [role="status"]:empty {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: var(--t-size-sm);
   color: var(--c-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -591,21 +591,30 @@ dialog [role="status"]:empty {
   font-size: var(--t-size-md);
   line-height: var(--t-line);
   color: var(--s-text);
-  background: var(--s-surface-raised);
+  background: var(--s-surface);
   border: 1px solid var(--s-separator);
-  border-inline-start: 3px solid var(--c-mark-modified);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
   user-select: text;
 }
 #review-cards .finding-card {
   margin: var(--space-2) var(--space-4);
 }
-.finding-card[data-severity="blocker"],
-.finding-card[data-severity="major"] {
-  border-inline-start-color: var(--c-mark-removed);
+.finding-head strong {
+  padding: 0 var(--space-2);
+  font-size: var(--t-size-sm);
+  line-height: 1.6;
+  color: var(--s-modified-fg);
+  background: var(--s-modified-bg);
+  border-radius: var(--radius-sm);
 }
-form.finding-card {
-  border-inline-start-color: var(--s-accent);
+.finding-card:is([data-severity="blocker"], [data-severity="major"]) .finding-head strong {
+  color: var(--s-removed-fg);
+  background: var(--s-removed-bg);
+}
+article.finding-card > p {
+  margin-top: var(--space-1);
+  font-size: var(--t-size-lg);
 }
 .finding-head {
   display: flex;
@@ -661,9 +670,6 @@ form.finding-card {
 .diffy-line-removed {
   background: var(--c-line-removed-bg);
 }
-.diffy-line-modified {
-  background: var(--c-line-modified-bg);
-}
 .diffy-line-collapsed {
   background: var(--c-line-collapsed-bg);
 }
@@ -672,8 +678,7 @@ form.finding-card {
   cursor: pointer;
 }
 .diffy-mark-added::before,
-.diffy-mark-removed::before,
-.diffy-mark-modified::before {
+.diffy-mark-removed::before {
   display: inline-block;
   width: 100%;
   text-align: center;
@@ -688,10 +693,6 @@ form.finding-card {
 .diffy-mark-removed::before {
   content: "-";
   color: var(--c-mark-removed);
-}
-.diffy-mark-modified::before {
-  content: "~";
-  color: var(--c-mark-modified);
 }
 /* Blank space that aligns the two sides: it is not a change. */
 .diffy-gap {
@@ -1319,17 +1320,20 @@ dialog .segmented label {
   }
 }
 
-/* The changed words or characters inside a changed line. An underline, so the
-   mark does not depend on its color alone, and it stays in forced colors. */
-.diffy-intra-removed,
-.diffy-intra-added {
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 2px;
-}
+/* The changed words or characters inside a changed line: the darker tint of its side. */
 .diffy-intra-removed {
-  text-decoration-color: var(--c-mark-removed);
+  background: var(--c-word-removed-bg);
+  border-radius: 2px;
 }
 .diffy-intra-added {
-  text-decoration-color: var(--c-mark-added);
+  background: var(--c-word-added-bg);
+  border-radius: 2px;
+}
+/* Forced colors have no tints. */
+@media (forced-colors: active) {
+  .diffy-intra-removed,
+  .diffy-intra-added {
+    text-decoration: underline 2px;
+    text-underline-offset: 2px;
+  }
 }

@@ -26,6 +26,18 @@ describe("sourceText", () => {
     expect(sourceText({ ...side, encoding: "UTF-16LE" })).toBe("/a/x.txt (UTF-16LE)");
     expect(sourceText({ ...side, first_error: 7 })).toBe("/a/x.txt (invalid bytes from offset 7)");
   });
+  it.each([
+    ["HEAD:src/a.ts", "src/a.ts", "Last commit"],
+    ["src/a.ts", "HEAD:src/a.ts", "Working copy"],
+    ["main~1:src/a.ts", "main:src/a.ts", "main~1"],
+    ["0123456789abcdef0123456789abcdef01234567:a.ts", "a.ts", "0123456"],
+    ["HEAD:src/old.ts", "src/new.ts", "HEAD:src/old.ts"],
+    ["src/new.ts", "HEAD:src/old.ts", "src/new.ts"],
+    ["HEAD:gone.ts", "/dev/null", "Last commit"],
+    ["C:\\a\\x.txt", "C:\\b\\x.txt", "C:\\a\\x.txt"],
+  ])("says where %s beside %s comes from", (label, other, text) => {
+    expect(sourceText({ ...side, label }, other)).toBe(text);
+  });
   it("is empty for pasted text and for no side", () => {
     expect(sourceText({ ...side, label: "Pasted text (before)" })).toBe("");
     expect(sourceText(undefined)).toBe("");
