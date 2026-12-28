@@ -72,4 +72,4 @@ Each requirement has an issue. Each issue except #156 was closed after its pull 
 
 ## Not checked
 
-The release notes list the manual checks that did not run, as Q100 requires: see [Not checked](release-notes.md#not-checked). They do not block the release.
+The release notes list the manual checks that did not run, as Q100 requires: see [Not checked](release-gate-v1.0.md#not-checked). They do not block the release.

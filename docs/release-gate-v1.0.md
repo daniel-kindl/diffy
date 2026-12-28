@@ -33,6 +33,42 @@ These are not in v1.0: remote review, incremental re-review, and the other v0.2 
 | Accessibility and visual QA completed | Pass, with limits | axe-core in the `ui` job. The keyboard, the names and the read-only state were checked in the real window through the accessibility interfaces of both systems, and two contrast themes on Windows. No check used the speech of a screen reader. |
 | Known limitations disclosed | Pass | [Known limitations](release-notes.md#known-limitations) |
 
+## Checked by hand
+
+An AI agent did these checks in the real window on 2026-12-27, with the keyboard and the accessibility interface of the system.
+
+**Linux, the 1.0 candidate.** Ubuntu 22.04 with X11, in a container with a virtual display:
+
+- A repository with live refresh, a reviewed file and a finding, both still there after a restart, and both exports.
+- `git difftool` for a modified, a new and a deleted file, with a window open.
+- Two folders with live refresh, and a saved session after a restart.
+- The focus after the Settings and About dialogs.
+
+KDE Wayland, in a virtual session on Bazzite: a repository, a reviewed file, the live refresh and a second start that opens in the running window.
+
+**Linux, v0.2.1.** The updates from v0.1.0 and v0.2.0 with a saved session, a failed update install, a start with no network, pasted text, two revisions, the folder dialog, a view profile, the settings and the portable mode.
+
+**Windows 11 26H2, the 1.0 candidate:**
+
+- No console window after a start from the Start menu, from Explorer or from the installer. The usage and the errors show in cmd, PowerShell and Git Bash.
+- `git difftool` for a modified, a new and a deleted file, with and without a window open.
+- The focus after the dialogs, the names and the read-only state in UI Automation, and a black and a white contrast theme.
+- Two files, pasted text, a repository with live refresh, a reviewed file and a finding, both exports, two folders, and a session, a profile and the theme after a restart.
+- No error in the log after 22 starts.
+
+**Windows 11, v0.2.1.** The updates from v0.1.0 to v0.2.0 and from v0.2.0 to v0.2.1 with a saved session, the settings and the portable mode.
+
 ## Not checked
 
-See [Not checked](release-notes.md#not-checked) in the release notes.
+These checks did not run. They are best effort (map decision Q100) and do not block the release.
+
+- The speech of Orca, Narrator and NVDA (Q37).
+- Typing with fcitx5 on Fedora (Q57, Q78).
+- The focus of the window after a second start in a real KDE Wayland session (#125).
+- A clean Windows 11 machine, with WebView2 from the installer.
+- A failed update install on Windows. Q77 and its tests cover the retry at the next start.
+- The file dialog of **Open files**.
+- **Show** and the links of the About page in a real file manager and browser (#565).
+- Scrolling in the real app window (Q59, Q79). The scroll was measured in headless Chromium and in WebKitGTK.
+- Windows 11 before 24H2.
+- The other performance targets on Windows, apart from the start.
