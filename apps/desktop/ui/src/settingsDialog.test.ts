@@ -28,23 +28,15 @@ describe("settings dialog", () => {
     }
   });
 
-  it("says where the data is and how to change it", () => {
-    const app = dataFolderText(
-      { mode: "app_data", path: "/home/a/.local/share/dev.diffy.app" },
-      undefined,
-    );
-    expect(app.mode).toContain("app data folder");
-    expect(app.path).toBe("/home/a/.local/share/dev.diffy.app");
-    expect(app.hint).toContain("create a folder named diffy-data");
-    const portable = dataFolderText({ mode: "portable", path: "/apps/diffy-data" }, undefined);
-    expect(portable.mode).toContain("Portable");
-    expect(portable.hint).toContain("move the diffy-data folder away");
-    const none = dataFolderText(undefined, "The portable data folder cannot be written.");
-    expect(none).toEqual({
-      mode: "None in this run.",
-      path: "",
-      hint: "The portable data folder cannot be written. The settings last until Diffy closes.",
+  it("says where the data is, or why there is none", () => {
+    expect(dataFolderText({ mode: "portable", path: "/apps/diffy-data" }, undefined)).toEqual({
+      path: "/apps/diffy-data",
+      error: "",
     });
-    expect(dataFolderText({ mode: "x" }, undefined).hint).toContain("Diffy has no data folder.");
+    expect(dataFolderText(undefined, "The portable data folder cannot be written.")).toEqual({
+      path: "",
+      error: "The portable data folder cannot be written. The settings last until Diffy closes.",
+    });
+    expect(dataFolderText({ mode: "x" }, undefined).error).toContain("Diffy has no data folder.");
   });
 });

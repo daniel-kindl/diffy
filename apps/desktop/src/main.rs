@@ -279,6 +279,7 @@ fn run_app(launch: cli::Launch) {
         .manage(updates::Updates::default())
         .manage(ipc::Open::default())
         .manage(ipc::FileOpens::default())
+        .manage(files::Waiting::default())
         .manage(ipc::Repository::default())
         .manage(revisions::RenameJob::default())
         .manage(tabs::Tabs::default())
@@ -363,8 +364,7 @@ fn run_app(launch: cli::Launch) {
             sessions::rename_session,
             sessions::delete_session,
             sessions::restore_session,
-            files::open_files,
-            files::open_folders,
+            files::choose_side,
             folders::folder_files,
             folders::open_folder_file,
             folders::set_folder_gitignore,
@@ -373,6 +373,7 @@ fn run_app(launch: cli::Launch) {
             ipc::open_text,
             ipc::report_ui_error,
             ipc::current_comparison,
+            ipc::read_again,
             ipc::select_encoding,
             ipc::select_whitespace,
             ipc::select_ignore_cr,

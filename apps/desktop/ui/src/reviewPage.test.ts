@@ -1,0 +1,362 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReviewMarks } from "./editor";
+
+// The review of a repository in the page: its bar, the cards at the lines and the form
+// (#652). The page runs with a fake document and a fake backend, as in emptyPage.test.ts.
+
+const { invoke, listen, editor } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  editor: {
+    onChangePosition: vi.fn(),
+    onGoToLine: vi.fn(),
+    setEditorTheme: vi.fn(),
+    setCaretAnnouncer: vi.fn(),
+    showComparison: vi.fn(),
+    showUnified: vi.fn(),
+  },
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen }));
+vi.mock("./editor", () => editor);
+
+class FixtureElement extends EventTarget {
+  value = "";
+  hidden = false;
+  disabled = false;
+  textContent = "";
+  title = "";
+  className = "";
+  scrollTop = 0;
+  clientHeight = 0;
+  dataset: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  style: Record<string, string> = {};
+  children: FixtureElement[] = [];
+  classList = { add: vi.fn(), toggle: vi.fn() };
+  focus = vi.fn(() => {
+    active = this;
+  });
+  scrollIntoView = vi.fn();
+  insertBefore = vi.fn();
+  contains(other: unknown): boolean {
+    return other === this;
+  }
+  get firstElementChild(): FixtureElement | null {
+    return this.children[0] ?? null;
+  }
+  getBoundingClientRect() {
+    return { top: 0, height: 0 };
+  }
+  click() {
+    if (!this.disabled) this.dispatchEvent(new Event("click"));
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes[name] = value;
+  }
+  getAttribute(name: string) {
+    return this.attributes[name] ?? null;
+  }
+  querySelector(): FixtureElement | null {
+    return null;
+  }
+  querySelectorAll(): FixtureElement[] {
+    return [];
+  }
+  append(...items: FixtureElement[]) {
+    this.children.push(...items);
+  }
+  replaceChildren(...children: FixtureElement[]) {
+    this.children = children;
+  }
+}
+
+const IDS = `status left right app unified sides side-before side-after file-title change-count
+  previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
+  tab-new failed failed-reason try-again revisions-open view-mode counts more-open review
+  review-open review-close review-cards review-status finding-form finding-lines finding-new
+  f-notes f-severity f-category f-add f-cancel mark-reviewed findings copy-findings`.split(/\s+/);
+let elements: Map<string, FixtureElement>;
+let active: FixtureElement | undefined;
+const at = (id: string): FixtureElement => {
+  const found = elements.get(id);
+  if (!found) throw Error(`missing test element ${id}`);
+  return found;
+};
+
+const FILES = ["src/a.rs", "src/b.rs"].map((path) => ({
+  path,
+  status: "modified",
+  generated: false,
+  reviewed: false,
+}));
+const finding = (id: number, path: string, line: number, resolved = false) => ({
+  id,
+  path,
+  start_line: line,
+  end_line: line + 1,
+  severity: "major",
+  category: "correctness",
+  notes: `note ${String(id)}`,
+  resolved,
+});
+const side = (label: string) => ({
+  label,
+  encoding: "UTF-8",
+  encoding_override: "",
+  first_error: null,
+});
+const comparisonOf = (path: string, head = "1\n2\n3\n4\n5\n6\n7\n8\n9\n") => ({
+  base: "a",
+  head,
+  swapped: false,
+  hunks: [],
+  sides: [side(`HEAD:${path}`), side(path)],
+});
+
+let findings: ReturnType<typeof finding>[];
+let marks: ReviewMarks | undefined;
+let live: () => void;
+let open: ReturnType<typeof comparisonOf>;
+const view = {
+  dispose: vi.fn(),
+  focus: vi.fn(),
+  stepChange: vi.fn(),
+  setIntraline: vi.fn(),
+  setReview: vi.fn((review: ReviewMarks | undefined) => {
+    marks = review;
+  }),
+  selectedLines: vi.fn(() => ({ start: 4, end: 6 })),
+  scrollTop: () => 0,
+  state: () => ({ expanded: [], cursor: { side: "right", line: 9 } }),
+  topLine: () => 7,
+  scrollToLine: vi.fn(),
+  setCursor: vi.fn(),
+};
+
+const lines = () => marks?.cards.map((c) => c.line);
+const isForm = (node: unknown) => node === at("finding-form");
+const called = (command: string) => invoke.mock.calls.filter(([name]) => name === command);
+const submit = () => at("finding-form").dispatchEvent(new Event("submit", { cancelable: true }));
+
+async function openFile(index: number) {
+  const path = FILES[index]?.path ?? "";
+  const rows = (node: FixtureElement): FixtureElement[] => [node, ...node.children.flatMap(rows)];
+  const row = rows(at("files")).find((node) => node.dataset["path"] === path);
+  if (!row) throw Error(`no row for ${path}`);
+  row.click();
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("open_repository_file", expect.objectContaining({ path })),
+  );
+  await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
+}
+
+beforeEach(async () => {
+  vi.resetModules();
+  findings = [
+    finding(1, "src/a.rs", 2),
+    finding(2, "src/b.rs", 8),
+    finding(3, "src/a.rs", 9, true),
+  ];
+  marks = undefined;
+  active = undefined;
+  elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
+  for (const id of ["start", "failed", "notice", "explorer", "sides", "review"])
+    at(id).hidden = true;
+  const query = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("window", {
+    addEventListener: vi.fn(),
+    clearTimeout: vi.fn(),
+    setTimeout: vi.fn(),
+    localStorage: { getItem: () => null },
+    matchMedia: () => query,
+  });
+  vi.stubGlobal("requestAnimationFrame", (draw: () => void) => queueMicrotask(draw));
+  vi.stubGlobal("Option", FixtureElement);
+  vi.stubGlobal("document", {
+    addEventListener: vi.fn(),
+    querySelector: () => null,
+    getElementById: (id: string) => elements.get(id) ?? null,
+    querySelectorAll: () => [],
+    createElement: () => new FixtureElement(),
+    documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
+    get activeElement() {
+      return active ?? null;
+    },
+  });
+  listen.mockImplementation(async (event: string, run: () => void) => {
+    if (event === "diffy-live-refreshed") live = run;
+    return () => undefined;
+  });
+  editor.showComparison.mockReturnValue(view);
+  editor.showUnified.mockReturnValue(view);
+  open = comparisonOf("src/a.rs");
+  invoke.mockImplementation(async (command: string, input?: { path?: string; id?: number }) => {
+    if (command === "open_repository_file") open = comparisonOf(input?.path ?? "");
+    if (command === "current_comparison" || command === "open_repository_file") return open;
+    if (command === "repository_files")
+      return { files: FILES, total: FILES.length, hidden: 0, generated: 0 };
+    if (command === "list_tabs") return { tabs: [{ id: 0, title: "t", active: true }] };
+    if (command === "review_findings") return { review_key: 1, findings };
+    if (command === "resolve_finding")
+      findings = findings.map((f) => (f.id === input?.id ? { ...f, resolved: true } : f));
+    return null;
+  });
+  await import("./main");
+  await vi.waitFor(() => expect(at("status").dataset["quiet"]).toBeDefined());
+  await vi.waitFor(() => expect(at("review-open").hidden).toBe(false));
+  await openFile(0);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe("the review of a repository", () => {
+  it("shows the unresolved findings of the open file only while it is open", async () => {
+    expect(at("review").hidden).toBe(true);
+    expect(marks).toBeUndefined();
+    at("review-open").click();
+    expect(at("review").hidden).toBe(false);
+    expect(lines()).toEqual([3]);
+    await openFile(1);
+    await vi.waitFor(() => expect(lines()).toEqual([9]));
+    at("review-close").click();
+    expect(at("review").hidden).toBe(true);
+    expect(marks).toBeUndefined();
+  });
+
+  it("adds a finding at the selected lines, with no typed number", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    expect(at("finding-lines").textContent).toBe("Lines 4–6");
+    expect(at("finding-form").hidden).toBe(false);
+    expect(marks?.cards.find((c) => isForm(c.node))?.line).toBe(6);
+    at("f-notes").value = "wrong";
+    at("f-severity").value = "minor";
+    at("f-category").value = "style";
+    submit();
+    expect(invoke).toHaveBeenCalledWith("add_review_finding", {
+      input: {
+        path: "src/a.rs",
+        start_line: 4,
+        end_line: 6,
+        severity: "minor",
+        category: "style",
+        notes: "wrong",
+      },
+    });
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
+    expect(at("f-notes").value).toBe("");
+    expect(at("review-status").textContent).toBe("Finding added.");
+  });
+
+  it("adds a finding at the line of the plus button", () => {
+    at("review-open").click();
+    marks?.addAt({ start: 12, end: 12 });
+    expect(at("finding-lines").textContent).toBe("Line 12");
+    expect(active).toBe(at("f-notes"));
+  });
+
+  it("keeps the text of the form when the file changes on the disk", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    at("f-notes").value = "half a thought";
+    const before = editor.showComparison.mock.calls.length;
+    live();
+    await vi.waitFor(() => expect(editor.showComparison.mock.calls.length).toBeGreaterThan(before));
+    await vi.waitFor(() => expect(marks?.cards.some((c) => isForm(c.node))).toBe(true));
+    expect(at("f-notes").value).toBe("half a thought");
+  });
+
+  it("moves the form with its lines when the file changes on the disk", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    open = comparisonOf("src/a.rs", `new\n${open.head}`);
+    live();
+    await vi.waitFor(() => expect(at("finding-lines").textContent).toBe("Lines 5–7"));
+    expect(marks?.cards.find((c) => isForm(c.node))?.line).toBe(7);
+  });
+
+  it("does not save a finding at lines that are gone", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    at("f-notes").value = "half a thought";
+    open = comparisonOf("src/a.rs", "all\nnew\n");
+    live();
+    await vi.waitFor(() => expect(at("finding-lines").textContent).toBe("Lines changed"));
+    expect(at("f-add").disabled).toBe(true);
+    submit();
+    expect(called("add_review_finding")).toEqual([]);
+    view.selectedLines.mockReturnValueOnce({ start: 2, end: 2 });
+    at("finding-new").click();
+    expect(at("finding-lines").textContent).toBe("Line 2");
+    expect(at("f-add").disabled).toBe(false);
+    expect(at("f-notes").value).toBe("half a thought");
+  });
+
+  it("is about the new version also after a swap", async () => {
+    open = { ...open, swapped: true };
+    live();
+    at("review-open").click();
+    await vi.waitFor(() => expect(marks?.side).toBe("base"));
+    at("finding-new").click();
+    expect(view.selectedLines).toHaveBeenLastCalledWith("base");
+  });
+
+  it("adds one finding for a double click", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    submit();
+    submit();
+    expect(called("add_review_finding")).toHaveLength(1);
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Finding added."));
+  });
+
+  it("shows the form only with its own file", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    at("f-notes").value = "half a thought";
+    await openFile(1);
+    expect(at("finding-form").hidden).toBe(true);
+    submit();
+    expect(called("add_review_finding")).toEqual([]);
+    await openFile(0);
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
+    expect(at("f-notes").value).toBe("half a thought");
+  });
+
+  it("does not drop the text of a newer finding when an older one is saved", async () => {
+    at("review-open").click();
+    at("finding-new").click();
+    at("f-notes").value = "first";
+    submit();
+    marks?.addAt({ start: 20, end: 20 });
+    at("f-notes").value = "second";
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Finding added."));
+    expect(at("finding-form").hidden).toBe(false);
+    expect(at("f-notes").value).toBe("second");
+  });
+
+  it("keeps the text after Escape and drops it after Cancel", () => {
+    at("review-open").click();
+    at("finding-new").click();
+    at("f-notes").value = "text";
+    at("finding-form").dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+    expect(at("finding-form").hidden).toBe(true);
+    expect(at("review").hidden).toBe(false);
+    expect(at("f-notes").value).toBe("text");
+    at("finding-new").click();
+    at("f-cancel").click();
+    expect(at("f-notes").value).toBe("");
+  });
+
+  it("takes the card away when the finding is resolved", async () => {
+    at("review-open").click();
+    const card = marks?.cards[0]?.node as unknown as FixtureElement;
+    card.children[0]?.children[2]?.click();
+    expect(invoke).toHaveBeenCalledWith("resolve_finding", { id: 1, resolved: true });
+    await vi.waitFor(() => expect(lines()).toEqual([]));
+  });
+});

@@ -59,6 +59,8 @@ pub struct Comparison {
     /// The base and the head image of two versions of an image, in place of a
     /// text. A side with no file has none.
     pub images: Option<[Option<ImageDto>; 2]>,
+    /// The person swapped the sides: the new version is the base here.
+    pub swapped: bool,
 }
 
 /// One version of an image.
@@ -336,6 +338,7 @@ pub fn compare_view(
         ignore_blank_lines: options.ignore_blank_lines,
         notice: None,
         images: None,
+        swapped: false,
     })
 }
 
@@ -570,6 +573,7 @@ impl Session {
         comparison.sides = vec![left, right];
         comparison.notice = notice;
         comparison.images = images;
+        comparison.swapped = self.swapped;
         Ok(comparison)
     }
 
@@ -788,6 +792,39 @@ pub async fn current_comparison(app: tauri::AppHandle) -> Result<Option<Comparis
         use tauri::Manager;
         let open = change_and_compute(&app.state::<Open>(), |_| Ok(()), Session::comparison)?;
         Ok(open.or_else(|| crate::folders::nothing_selected(app)))
+    })
+    .await
+}
+
+/// Read the files of an open pair again, for a person who changed a file that did not
+/// compare. A repository and two folders are watched, so they do not need it, and a
+/// pasted text has no file. When a file cannot be read, the pair stays as it is.
+fn read_pair_again(open: &Open) -> Result<(), String> {
+    let Some(before) = with_session(open, |s| Ok(s.clone()))? else {
+        return Ok(());
+    };
+    if !before.is_file_pair() || before.repo_path.is_some() || before.folder_path.is_some() {
+        return Ok(());
+    }
+    let (left, right) = before.labels();
+    let left = crate::files::read_named(left.as_ref())?;
+    let right = crate::files::read_named(right.as_ref())?;
+    with_session(open, |s| {
+        // Another input can have opened during the read.
+        if s.same_inputs(&before) {
+            s.left = left;
+            s.right = right;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn read_again(app: tauri::AppHandle) -> Result<(), String> {
+    off_main_thread(app, |app| {
+        use tauri::Manager;
+        read_pair_again(&app.state::<Open>())
     })
     .await
 }
@@ -2438,6 +2475,29 @@ mod tests {
     }
 
     #[test]
+    fn a_pair_that_did_not_compare_opens_after_its_file_changed() {
+        let d = tempfile::tempdir().unwrap();
+        let (left, right) = (d.path().join("a.txt"), d.path().join("b.txt"));
+        // In range on the disk, and over the limit as UTF-8: three bytes for each two.
+        let mut large = vec![0xFF, 0xFE];
+        large.extend([0x2D, 0x4E].repeat(MAX_SIDE_BYTES * 3 / 8));
+        std::fs::write(&left, large).unwrap();
+        std::fs::write(&right, "b\n").unwrap();
+        let (l, r) = crate::cli::read_snapshots(&left, &right).unwrap();
+        let open = Open(Mutex::new(Some(Session::new(l, r))));
+        let compare = || change_and_compute(&open, |_| Ok(()), Session::comparison);
+        assert!(compare().unwrap_err().contains("larger"));
+        std::fs::write(&left, "a\n").unwrap();
+        assert!(compare().is_err(), "Rust keeps the bytes");
+        read_pair_again(&open).unwrap();
+        assert_eq!(compare().unwrap().unwrap().base, "a\n");
+        std::fs::remove_file(&right).unwrap();
+        let error = read_pair_again(&open).unwrap_err();
+        assert!(error.contains("b.txt"), "{error}");
+        assert_eq!(compare().unwrap().unwrap().head, "b\n", "the pair stays");
+    }
+
+    #[test]
     fn a_legacy_encoding_is_selected_per_side_and_not_guessed() {
         let mut s = snaps(b"\xE8esky\n", b"\xE8esky\n");
         assert!(
@@ -2462,6 +2522,7 @@ mod tests {
         let mut s = snaps(b"a\n", b"b\n");
         s.swap();
         let c = s.comparison().unwrap();
+        assert!(c.swapped, "the page finds the new version on the left");
         assert_eq!((c.base.as_str(), c.head.as_str()), ("b\n", "a\n"));
         assert_eq!(
             (c.sides[0].label.as_str(), c.sides[1].label.as_str()),

@@ -43,6 +43,39 @@ for (const s of ['#left .monaco-editor', '#right .monaco-editor'])
   await until(() => bottom(s) <= document.querySelector('.statusbar').getBoundingClientRect().top + 1, s + ' covers the status bar');"""
 CLICK = "document.getElementById('{}').click(); await new Promise((r) => setTimeout(r, 500));"
 PANEL = CLICK + "await until(() => !document.getElementById('{}').hidden, 'the panel does not show');"
+PAGE = CLICK + "await until(() => !(!document.getElementById('{}').open), 'the page does not show');"
+# A new input that Rust cannot read: the comparison before must go away.
+FAILS = """window.__fails = 'src/main.rs: Permission denied';
+document.getElementById('tab-new').click();
+await new Promise((r) => setTimeout(r, 500));
+document.querySelector('#tablist button').click();
+await new Promise((r) => setTimeout(r, 500));
+await until(() => !document.getElementById('failed').hidden, 'no error shows');"""
+# The review of a file: its finding shows below its line.
+REVIEW = """document.querySelector('#files button[data-path="src/main.rs"]').click();
+await new Promise((r) => setTimeout(r, 500));
+""" + CLICK.format("review-open") + """
+await until(() => document.querySelector('.line-card .finding-card'), 'no finding at its line');"""
+# A finding is about the line of the caret, also below folded lines: the first change.
+WRITE = REVIEW + CLICK.format("next-change") + PANEL.format("finding-new", "finding-form") + """
+await until(() => document.getElementById('finding-lines').textContent === 'Line 20', 'the finding is about other lines');"""
+# The first card is partly above the view. A press on its button must not move the card, or
+# the release misses the button. The focus from the keyboard brings the card into view.
+PRESS = SHORTER + REVIEW + """
+const card = document.querySelector('.line-card');
+const resolve = card.querySelector('button');
+const top = () => card.getBoundingClientRect().top;
+const rest = top();
+card.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true }));
+await until(() => top() < rest - 30, 'the card does not scroll');
+const cut = top();
+resolve.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+resolve.focus();
+await new Promise((r) => setTimeout(r, 200));
+if (Math.abs(top() - cut) > 1) throw new Error('the card moves under the pointer');
+resolve.blur();
+resolve.focus();
+await until(() => top() > cut + 5, 'the card with the focus is not in view');"""
 # A repository with no open file: a live refresh reads the comparison again.
 NO_FILE = """window.__noFile = true;
 document.getElementById('tab-new').click();
@@ -58,8 +91,12 @@ STATES = [
     ("menu open", "document.getElementById('more-menu').open = true;"),
     ("filter open", "document.getElementById('filters').open = true;"),
     ("options open", PANEL.format("options-open", "options-panel")),
-    ("sessions open", PANEL.format("sessions-open", "sessions-panel")),
-    ("review open", PANEL.format("review-open", "review-panel")),
+    ("review open", REVIEW),
+    ("review, finding to write", WRITE),
+    ("one column, finding to write", CLICK.format("view-mode") + WRITE),
+    ("review, press on a card", PRESS),
+    ("review, findings open", REVIEW + PANEL.format("findings-open", "review-panel")),
+    ("narrow, review", WRITE),
     ("one column", CLICK.format("view-mode")),
     ("start screen and two tabs", PANEL.format("tab-new", "start")),
     ("no file open", NO_FILE),
@@ -75,10 +112,18 @@ STATES = [
     ("two folders, comparing", FOLDERS.format("comparing")),
     ("go to line dialog", "document.getElementById('goto').showModal();"),
     ("rename dialog", "document.getElementById('rename').showModal();"),
-    ("paste dialog", "document.getElementById('paste').showModal();"),
     ("profile dialog", "document.getElementById('profile-dialog').showModal();"),
-    ("settings dialog", "document.getElementById('settings-open').click(); await new Promise((r) => setTimeout(r, 300));"),
-    ("about dialog", "document.getElementById('about-open').click(); await new Promise((r) => setTimeout(r, 300));"),
+    ("start screen, one side chosen", PANEL.format("tab-new", "start") + CLICK.format("before-file")
+        + "await until(() => !(!document.getElementById('before-chosen').textContent), 'no name shows');"),
+    ("input that fails", FAILS),
+    ("paste page", PANEL.format("tab-new", "start") + PAGE.format("after-paste", "paste")),
+    ("settings page", PAGE.format("settings-open", "settings")),
+    ("about page", PAGE.format("about-open", "about")),
+    ("sessions page", PAGE.format("sessions-open", "sessions-page")
+        + "document.querySelector('#sessions button:last-child').click(); await new Promise((r) => setTimeout(r, 300));"),
+    ("narrow, settings page", PAGE.format("settings-open", "settings")),
+    ("narrow, about page", PAGE.format("about-open", "about")),
+    ("narrow, sessions page", PAGE.format("sessions-open", "sessions-page")),
 ]
 all_results = {}
 exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails

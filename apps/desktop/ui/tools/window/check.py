@@ -298,18 +298,25 @@ def jobs():
     @check("a finding and a reviewed file are kept")
     def _():
         menu("Review")
-        click("Mark file reviewed")
+        click("Mark reviewed")
         need("Modified, changed.txt, reviewed")
-        focus("Notes")
-        type_text("check this")
+        # The next change is line 30. The selection has it and line 31.
+        key("F3")
+        key("shift+Down", "shift+Down")
         click("Add finding")
-        need("major correctness")
+        # The form below the line has the focus.
+        need("Notes")
+        time.sleep(0.3)
+        type_text("check this")
+        click("Save finding")
+        need("Finding, lines 30–31")
+        expect(wait(lambda: says("check this")), "the card does not show the notes")
 
     @check("a report is saved")
     def _():
-        # The Escape after the check before closed the panel.
-        menu("Review")
-        click("Export review as Markdown")
+        click("Findings", "push button")
+        need("major correctness")
+        click("Export as Markdown")
         time.sleep(1.5)  # The dialog of GTK is another window: it has no signal here.
         key("ctrl+a")
         type_text(path("report.md"))
@@ -319,7 +326,7 @@ def jobs():
     @check("a session is saved")
     def _():
         menu("Sessions")
-        click("Save session")
+        click("Save current")
         expect(wait(lambda: says("Saved:")), "the status does not say that it is saved")
 
     @check("two revisions have no live status")
@@ -349,14 +356,28 @@ def jobs():
     stop(app)
     app = start()
 
+    @check("the start screen takes a file for each side")
+    def _():
+        for side, folder in (("After", "new"), ("Before", "old")):
+            click(f"{side}: File")
+            need(f"Choose the {side} file")
+            time.sleep(1)  # The tree has the dialog before it takes keys.
+            key("ctrl+l")  # Open the field first: a typed "/" opens it too, but the next letter can get lost.
+            key("ctrl+a")
+            type_text(path(f"{folder}/differs.txt"))
+            key("Return")
+            expect(gone(f"Choose the {side} file"), "the dialog does not close")
+            if side == "After":
+                expect(wait(lambda: says("differs.txt")), "the half does not name its file")
+        need("differs.txt", "document frame")
+
     @check("a session comes back after a restart")
     def _():
-        need("New comparison")
         menu("Sessions")
-        click("Restore session")
+        click("Open changed.txt")
         need("Modified, changed.txt, reviewed")
         menu("Review")
-        need("major correctness")
+        need("Finding, lines 30–31")
 
     stop(app)
 

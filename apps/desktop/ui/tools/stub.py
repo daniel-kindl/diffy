@@ -53,7 +53,9 @@ def make_stub(theme=""):
       total: 4, hidden: 1, generated: 1 },
     review_findings: { review_key: 0, findings: [ { id: 0, path: "src/main.rs",
       start_line: 3, end_line: 3, severity: "major", category: "correctness",
-      notes: "b changed to 3: is that intended?", resolved: false} ] },
+      notes: "b changed to 3: is that intended?", resolved: false},
+      { id: 1, path: "src/main.rs", start_line: 20, end_line: 20, severity: "minor", category: "style",
+      notes: "The value is ten times higher.", resolved: false} ] },
   };
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 0,
@@ -68,6 +70,8 @@ def make_stub(theme=""):
       const empty = (window.__tabs || []).some((t) => t.active && t.title === 'New tab');
       if (empty && ['current_comparison', 'repository_files', 'folder_files', 'review_findings', 'review_overview', 'live_status'].includes(cmd)) return null;
       // Rust answers with no sides (nothing_selected in folders.rs).
+      // window.__fails: the input of the tab cannot be read.
+      if (window.__fails && cmd === 'current_comparison') throw window.__fails;
       if (window.__noFile && cmd === 'current_comparison')
         return { base: '', head: '', hunks: [], sides: [], whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, notice: 'Select a file in the list.', images: null };
       if (window.__big && cmd === 'current_comparison') {
@@ -134,7 +138,12 @@ def make_stub(theme=""):
         if (args.mode !== 'exact') c.hunks = [c.hunks[1]];
         return c;
       }
-      if (cmd === 'open_files' || cmd === 'open_folders') return 'opened';
+      // The first side waits for the other one, as in files.rs.
+      if (cmd === 'choose_side') {
+        const waits = args.keep && window.__side && window.__side !== args.side;
+        window.__side = waits ? undefined : args.side;
+        return waits ? { state: 'opened' } : { state: 'waiting', name: args.folder ? 'src' : 'main.rs' };
+      }
       if (cmd === 'open_text') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
         c.sides = [{ label: 'Pasted text (before)', encoding: 'UTF-8', encoding_override: null, first_error: null }, { label: 'Pasted text (after)', encoding: 'UTF-8', encoding_override: null, first_error: null }];

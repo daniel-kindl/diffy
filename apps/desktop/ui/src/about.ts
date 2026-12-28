@@ -96,9 +96,7 @@ export function channelText(view: AboutView): string {
 }
 
 export function modeText(mode: AboutPaths["mode"]): string {
-  return mode === "portable"
-    ? "Portable: the diffy-data folder next to the app."
-    : "The app data folder of the system.";
+  return mode === "portable" ? "Portable, next to the app" : "App data folder of the system";
 }
 
 /** The details for a bug report: the version, the build, the system and the

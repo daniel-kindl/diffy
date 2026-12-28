@@ -1,21 +1,25 @@
-// The panels beside the comparison: Options, Sessions and Review. One is open at a
-// time. Its close button and Escape close it, and the focus goes back to the menu.
+// The panels beside the comparison: Options and the findings of a review. One is open at a
+// time. Its close button and Escape close it, and the focus goes back to the button that opened it.
 
-/** The button of the menu that opens a panel, and the panel. */
+/** The button that opens a panel, the panel, and the button that gets the focus after it. */
 const PANELS = [
-  ["options-open", "options-panel"],
-  ["sessions-open", "sessions-panel"],
-  ["review-open", "review-panel"],
+  ["options-open", "options-panel", "more-open"],
+  ["findings-open", "review-panel", "findings-open"],
 ] as const;
 
-/** Close the open panel. The focus goes to the menu when it was in the panel. */
+/** Close the open panel. The focus goes back when it was in the panel. */
 export function closePanels(doc: Document = document): void {
-  for (const [, id] of PANELS) {
+  for (const [, id, back] of PANELS) {
     const panel = doc.getElementById(id);
     if (!panel || panel.hidden) continue;
     const inside = panel.contains(doc.activeElement);
     panel.hidden = true;
-    if (inside) doc.getElementById("more-open")?.focus();
+    if (!inside) continue;
+    doc.getElementById(back)?.focus();
+    // The button can be away: the review closes together with its panel.
+    if (back !== "more-open" && doc.activeElement !== doc.getElementById(back)) {
+      doc.getElementById("more-open")?.focus();
+    }
   }
 }
 

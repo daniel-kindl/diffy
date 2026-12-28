@@ -33,7 +33,7 @@ beforeEach(() => {
   parts = {
     "options-open": new Part(),
     "options-panel": panel(),
-    "review-open": new Part(),
+    "findings-open": new Part(),
     "review-panel": panel(),
     "more-open": new Part(),
   };
@@ -49,7 +49,7 @@ describe("panels", () => {
     press(part("options-open"));
     expect(part("options-panel").hidden).toBe(false);
     expect(part("options-panel").controls[0]?.focus).toHaveBeenCalled();
-    press(part("review-open"));
+    press(part("findings-open"));
     expect(part("options-panel").hidden).toBe(true);
     expect(part("review-panel").hidden).toBe(false);
   });

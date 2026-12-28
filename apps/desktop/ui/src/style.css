@@ -60,14 +60,11 @@ textarea {
 
 /* Controls: one vocabulary for the whole window. A control is at least
    --control-height high (24 px or more, WCAG 2.5.8). */
-:is(.bar, .explorer, .panel, .start, .statusbar, dialog)
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog)
   :is(
     button,
     select,
-    input[type="text"],
-    input[type="number"],
-    input[type="search"],
-    input[type="password"]
+    input:where([type="text"], [type="number"], [type="search"], [type="password"])
   ) {
   box-sizing: border-box;
   min-height: var(--control-height);
@@ -78,7 +75,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: 0 var(--space-2);
 }
-:is(.explorer, .panel, dialog) textarea {
+:is(.explorer, .panel, .review, .line-card, dialog) textarea {
   box-sizing: border-box;
   font-family: var(--t-font-mono);
   font-size: var(--t-size-md);
@@ -88,7 +85,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
 }
-:is(.bar, .explorer, .panel, .start, .statusbar, dialog) button {
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog) button {
   color: var(--c-button-fg);
   background: var(--c-button-bg);
   border-color: var(--c-button-border);
@@ -97,33 +94,37 @@ textarea {
   white-space: nowrap;
   transition: background-color var(--duration-fast) ease-out;
 }
-:is(.bar, .explorer, .panel, .start, .statusbar, dialog) button:hover:not(:disabled) {
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog)
+  button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
 /* The action that completes a form or a dialog is the primary one. */
-:is(.panel, dialog) button[type="submit"] {
+:is(.panel, .stage, dialog) button[type="submit"],
+:is(.stage, dialog) button.primary {
   color: var(--c-button-primary-fg);
   background: var(--c-button-primary-bg);
   border-color: var(--c-button-primary-border);
   font-weight: var(--t-weight-strong);
 }
-:is(.panel, dialog) button[type="submit"]:hover:not(:disabled) {
+:is(.panel, .stage, dialog) button[type="submit"]:hover:not(:disabled),
+:is(.stage, dialog) button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
 }
 /* A quiet button has no box until the pointer is on it. */
-:is(.bar, .explorer, .panel) :is(button.quiet, summary) {
+:is(.bar, .explorer, .panel, .review, .line-card, dialog) :is(button.quiet, summary) {
   color: var(--c-button-fg);
   background: transparent;
   border-color: transparent;
 }
-:is(.bar, .explorer, .panel) button.quiet:has(> .icon) {
+:is(.bar, .explorer, .panel, .review, .line-card, dialog) button.quiet:has(> .icon) {
   min-inline-size: 2rem;
   padding: 0 var(--space-2);
 }
-:is(.bar, .explorer, .panel) button.quiet:hover:not(:disabled) {
+:is(.bar, .explorer, .panel, .review, .line-card, dialog) button.quiet:hover:not(:disabled) {
   background: var(--c-chrome-hover);
 }
-:is(.bar, .explorer, .panel, .start, dialog) :is(button, select, input, textarea):disabled,
+:is(.bar, .explorer, .panel, .start, .review, .line-card, dialog)
+  :is(button, select, input, textarea):disabled,
 dialog button[aria-disabled="true"] {
   cursor: default;
   color: var(--c-muted);
@@ -305,7 +306,7 @@ dialog button[aria-disabled="true"] {
   gap: var(--space-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.bar, .explorer, .panel, .start, .statusbar, dialog) button {
+  :is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog) button {
     transition: none;
   }
 }
@@ -354,7 +355,7 @@ dialog [role="status"]:empty {
   grid-row: 2;
   grid-column: 2;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
   margin: 0 var(--space-2) var(--space-2);
@@ -421,7 +422,8 @@ dialog [role="status"]:empty {
 .app,
 .unified,
 .notice,
-.start {
+.start,
+.failed {
   grid-row: 2;
   min-height: 0;
 }
@@ -465,25 +467,183 @@ dialog [role="status"]:empty {
   background: repeating-conic-gradient(var(--s-separator) 0 25%, var(--s-surface) 0 50%) 0 0 / 1rem
     1rem;
 }
-.start {
+/* The two sides before there is a comparison: the start screen and the page for pasted
+   text. */
+.halves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.half {
+  box-sizing: border-box;
+  min-width: 0;
+  background: var(--s-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+/* The halves are the surfaces then, not the box around them. */
+.stage:has(> .start:not([hidden])) {
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+}
+.start .half {
   display: grid;
   align-content: center;
   justify-items: center;
   gap: var(--space-4);
+  padding: var(--space-4);
 }
 .start h2 {
   margin: 0;
+  font-size: var(--t-size-2xl);
+}
+/* An empty line keeps its height, so the two halves stay level. */
+.chosen {
+  min-height: 1.5em;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 .start-choices {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 .start button {
   min-height: 2.25rem;
-  min-inline-size: 7rem;
+}
+.failed {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  overflow: auto;
+  padding: var(--space-4);
+}
+.failed :is(h2, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.failed p {
+  color: var(--c-muted);
+}
+
+/* The review: its bar below the comparison, and a card below the line of each finding. */
+.review {
+  grid-row: 3;
+  min-width: 0;
+  max-height: 60vh;
+  overflow: auto;
+  border-top: 1px solid var(--s-separator);
+}
+.review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-2);
+}
+.review-bar button {
+  white-space: nowrap;
+}
+.review-bar p {
+  flex: 1 1 8rem;
+  min-width: 0;
+  margin: 0;
+  padding-inline: var(--space-2);
+  color: var(--c-muted);
+  overflow-wrap: anywhere;
+}
+/* With no message only the push to the right is left. */
+.review-bar p:empty {
+  flex-basis: 0;
+  padding: 0;
+}
+#manual-copy {
+  padding: var(--space-2) var(--space-4);
+}
+#manual-copy textarea {
+  display: block;
+  inline-size: 100%;
+  margin-top: var(--space-1);
+}
+.line-card {
+  z-index: 4;
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-3) var(--space-2) var(--space-2);
+}
+.finding-card {
+  box-sizing: border-box;
+  max-inline-size: 44rem;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--t-font-ui);
+  font-size: var(--t-size-md);
+  line-height: var(--t-line);
+  color: var(--s-text);
+  background: var(--s-surface-raised);
+  border: 1px solid var(--s-separator);
+  border-inline-start: 3px solid var(--c-mark-modified);
+  border-radius: var(--radius-md);
+  user-select: text;
+}
+#review-cards .finding-card {
+  margin: var(--space-2) var(--space-4);
+}
+.finding-card[data-severity="blocker"],
+.finding-card[data-severity="major"] {
+  border-inline-start-color: var(--c-mark-removed);
+}
+form.finding-card {
+  border-inline-start-color: var(--s-accent);
+}
+.finding-head {
+  display: flex;
+  gap: 0 var(--space-2);
+  align-items: center;
+}
+.finding-head span {
+  min-width: 0;
+  color: var(--c-muted);
+}
+.finding-head button {
+  margin-inline-start: auto;
+}
+.finding-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.finding-card textarea {
+  display: block;
+  inline-size: 100%;
+  margin-block: var(--space-1) var(--space-2);
+  resize: vertical;
+}
+.finding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+.finding-actions select:last-of-type {
+  margin-inline-end: auto;
+}
+.monaco-editor .line-add {
+  inset-inline-start: 2px;
+  z-index: 5;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  padding: 0;
+  font: inherit;
   font-weight: var(--t-weight-strong);
+  color: var(--s-accent);
+  background: var(--s-surface);
+  border: 1px solid var(--s-accent);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
 }
 
 /* A change shows a mark in the gutter as well as a color. */
@@ -560,7 +720,8 @@ dialog [role="status"]:empty {
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
-  :is(.bar, .explorer, .panel, .start, dialog) :is(button, select, input, textarea):disabled,
+  :is(.bar, .explorer, .panel, .start, .review, .line-card, dialog)
+    :is(button, select, input, textarea):disabled,
   dialog button[aria-disabled="true"] {
     color: GrayText;
     border-color: GrayText;
@@ -750,7 +911,7 @@ dialog [role="status"]:empty {
   min-height: 1.5rem;
 }
 
-/* A panel beside the comparison: Options, Sessions or Review. */
+/* A panel beside the comparison: Options or the findings of a review. */
 .panel {
   grid-row: 2;
   grid-column: 3;
@@ -825,9 +986,6 @@ dialog [role="status"]:empty {
 #findings label {
   display: block;
 }
-#review-status {
-  white-space: pre-wrap;
-}
 
 /* Half a screen: the list and a panel lie over the comparison. */
 #files-toggle {
@@ -901,209 +1059,250 @@ dialog [role="status"] {
   margin: var(--space-2) 0;
   color: var(--c-muted);
 }
-/* Settings (A-03): one dialog, three sections divided by separators, not
-   boxes. Each change applies at once, so the dialog has no Save: Close only. */
-dialog.settings {
-  width: min(36rem, calc(100% - 2rem));
+/* A page: Settings, About, Sessions and pasted text. It fills the window. A bar with the
+   way back is at the top, and one column of cards is in the middle. */
+dialog.page {
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  padding: 0;
+  background: var(--c-page-bg);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
-.settings-head {
-  margin-bottom: var(--space-2);
+.page > form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-block-size: 100%;
 }
-.settings-head h2 {
-  margin-bottom: var(--space-1);
-}
-.settings-note,
-.settings-hint {
-  margin: 0;
-  font-size: var(--t-size-sm);
-  color: var(--c-muted);
-}
-.settings-hint {
-  margin-top: calc(-1 * var(--space-2));
-}
-.settings-section {
-  padding-block: var(--space-2) var(--space-4);
-  border-top: 1px solid var(--s-separator);
-}
-.settings-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.settings-section-head h3 {
-  margin: var(--space-3) 0 var(--space-1);
-}
-dialog.settings button.settings-reset {
-  margin: 0;
-  color: var(--c-muted);
-  background: transparent;
-  border-color: transparent;
-}
-dialog.settings button.settings-reset:hover:not(:disabled) {
-  color: var(--s-text);
-  background: var(--c-button-hover-bg);
-}
-dialog.settings button.settings-reset[data-armed="true"] {
-  color: var(--s-danger);
-  border-color: currentColor;
-}
-.settings-choice {
+.page-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  margin: var(--space-3) 0;
-  padding: 0;
-  border: 0;
-}
-.settings-choice legend {
-  inline-size: 100%;
-  padding: 0;
-  margin-bottom: var(--space-1);
-}
-dialog .settings-choice label,
-dialog label.settings-check {
-  display: inline-flex;
+  gap: var(--space-1) var(--space-2);
   align-items: center;
-  gap: var(--space-1);
-  min-height: var(--control-height);
+  box-sizing: border-box;
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-3);
+  background: var(--c-page-bg);
+}
+.page-bar h2 {
+  margin: 0;
+  font-size: var(--t-size-lg);
+}
+/* The message is beside the title, and the action stays at the end of the bar. */
+.page-bar > p[role="status"] {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.page-bar > button:last-child {
+  margin-inline-start: auto;
+}
+dialog.page button {
   margin: 0;
 }
-dialog label.settings-check {
+.page-column {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 38rem;
+  margin-inline: auto;
+  padding: var(--space-2) var(--space-6) var(--space-6);
+}
+.page-section {
   display: flex;
-  margin: var(--space-3) 0;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-height);
+  margin: var(--space-4) 0 var(--space-1);
 }
-.settings input[type="radio"] {
-  inline-size: 1rem;
-  block-size: 1rem;
-  margin: 0 var(--space-1) 0 0;
-  accent-color: var(--s-accent);
+.page-section h3 {
+  margin: 0;
+  font-size: var(--t-size-md);
 }
-dialog label.settings-field > :is(input[type="number"], select) {
-  display: block;
-  margin-top: var(--space-1);
+.page-section button {
+  color: var(--c-muted);
 }
-dialog label.settings-field > input[type="number"] {
-  inline-size: 6rem;
+.page-empty {
+  margin: var(--space-6) 0;
+  text-align: center;
+  color: var(--c-muted);
 }
-dialog label.settings-field > select {
-  min-inline-size: 12rem;
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--s-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
-.settings-error {
-  margin: var(--space-1) 0 0;
-  font-size: var(--t-size-sm);
-  color: var(--s-danger);
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
 }
-.settings-error:empty {
-  display: none;
+.row + .row {
+  border-top: 1px solid var(--s-separator);
 }
-.settings-data {
-  margin-top: var(--space-4);
+.row > .row-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
-.settings-data p {
-  margin: 0 0 var(--space-1);
-}
-.settings-data .settings-hint {
-  margin-top: var(--space-1);
-}
-.settings-data-label {
+#sessions .row-name {
   font-weight: var(--t-weight-strong);
 }
-.settings-path {
-  font-family: var(--t-font-mono);
-  font-size: var(--t-size-sm);
+.row-value {
+  min-width: 0;
+  margin: 0;
+  color: var(--c-muted);
   overflow-wrap: anywhere;
   user-select: text;
 }
-/* Close stays in view while the sections scroll: the row sticks to the
-   bottom edge of the dialog, over its padding. */
-.settings-actions {
-  position: sticky;
-  bottom: calc(-1 * var(--space-6));
+.row > dd.row-value:has(> button) {
   display: flex;
-  justify-content: flex-end;
-  margin-bottom: calc(-1 * var(--space-6));
-  padding-block: var(--space-3) var(--space-6);
-  background: var(--c-dialog-bg);
-  border-top: 1px solid var(--s-separator);
-}
-.settings-actions button {
-  margin: 0;
-}
-/* About (A-04): the same frame as Settings. The facts and the paths are
-   two-column lists; the paths are mono, as they are data. */
-.settings-actions {
   gap: var(--space-2);
+  align-items: center;
 }
-.about-facts,
-.about-paths {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-1) var(--space-4);
-  margin: var(--space-2) 0 0;
+.row > input[type="number"] {
+  inline-size: 5rem;
 }
-.about-facts > div,
-.about-paths > div {
-  display: contents;
-}
-.about-facts dt,
-.about-paths dt {
-  color: var(--c-muted);
-}
-.about-facts dd,
-.about-paths dd {
-  margin: 0;
-  min-inline-size: 0;
-}
-.about-facts dd.settings-path {
-  font-size: var(--t-size-md);
-}
-.about-paths dd {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.about-paths dt {
-  padding-top: 2px;
-}
-dialog.about button.about-show {
-  flex: none;
+.row > input[type="checkbox"] {
   margin: 0;
 }
-.about-line {
-  margin: var(--space-2) 0 0;
+.row.stack > * {
+  flex: 1 0 100%;
 }
-.about-line:empty {
+.row-error {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: var(--t-size-sm);
+  color: var(--s-danger);
+  overflow-wrap: anywhere;
+}
+.row-error:empty {
   display: none;
 }
-dialog.about #about-update-install {
-  margin: var(--space-2) 0 0;
+dialog button[data-armed="true"]:not(:disabled) {
+  color: var(--s-danger);
+  border-color: currentColor;
+}
+/* One of a few: the radio buttons of a group lie side by side in one box. */
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 2px;
+  background: var(--c-page-bg);
+  border-radius: var(--radius-md);
+}
+dialog .segmented label {
+  position: relative;
+  margin: 0;
+}
+.segmented input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.segmented span {
+  display: flex;
+  align-items: center;
+  min-height: 1.75rem;
+  padding-inline: var(--space-3);
+  color: var(--c-muted);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.segmented input:checked + span {
+  font-weight: var(--t-weight-strong);
+  color: var(--s-text);
+  background: var(--s-surface);
+  border-color: var(--c-field-border);
+}
+.segmented input:focus-visible + span {
+  outline: 2px solid var(--c-focus-ring);
+  outline-offset: 1px;
+}
+.about-app {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding-block: var(--space-4) var(--space-2);
+}
+.about-app p {
+  margin: 0;
+  text-align: center;
+}
+.about-app .about-name {
+  font-size: var(--t-size-2xl);
+  font-weight: var(--t-weight-strong);
+}
+.page .about-app button {
+  margin-top: var(--space-2);
 }
 .about-links {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-2) 0 var(--space-3);
+  margin: var(--space-4) calc(-1 * var(--space-3)) 0;
   padding: 0;
   list-style: none;
 }
-dialog.about .about-links button {
+.about-links button {
+  color: var(--c-muted);
+}
+.page .halves {
+  padding: 0 var(--space-2) var(--space-2);
+}
+.page .half {
+  display: grid;
+  grid-template-rows: auto minmax(6rem, 1fr);
+  gap: var(--space-2);
   margin: 0;
+  padding: var(--space-3);
+  font-size: var(--t-size-lg);
+  font-weight: var(--t-weight-strong);
 }
-.about-hint {
-  margin-top: 0;
+.page .half textarea {
+  max-height: none;
+  margin: 0;
+  font-weight: normal;
+  resize: none;
 }
-#about-status {
-  margin: var(--space-2) 0 0;
+@media (max-width: 40rem) {
+  .page-column {
+    padding-inline: var(--space-3);
+  }
 }
 
 @media (forced-colors: active) {
-  .settings-error,
-  dialog.settings button.settings-reset[data-armed="true"] {
+  .rows,
+  .half {
+    border: 1px solid CanvasText;
+  }
+  dialog .segmented input:checked + span {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .row-error,
+  dialog button[data-armed="true"]:not(:disabled) {
     color: CanvasText;
   }
-  dialog.settings button.settings-reset {
+  dialog button.quiet {
     border-color: ButtonText;
   }
 }
