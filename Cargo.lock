@@ -815,6 +815,7 @@ dependencies = [
  "diffy-review",
  "diffy-storage",
  "encoding_rs",
+ "open",
  "rusqlite",
  "semver",
  "serde",

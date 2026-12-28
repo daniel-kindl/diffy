@@ -3,11 +3,12 @@
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-/// Open `target`, a URL or a path, with the program that the system has for it.
+/// Open `target`, a URL or a path, with the program that the system has for it. It can wait
+/// some seconds for the result: do not call it on the thread of the window.
 pub fn open(app: &AppHandle, target: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    if let Some(bundle) = std::env::var_os("APPDIR").filter(|dir| !dir.is_empty()) {
-        return appimage::open(&bundle, target).map_err(|e| e.to_string());
+    if let Some(bundle) = appimage::of_this_program() {
+        return appimage::open(&bundle, target);
     }
     app.opener()
         .open_url(target, None::<&str>)
@@ -20,7 +21,14 @@ pub fn open(app: &AppHandle, target: &str) -> Result<(), String> {
 mod appimage {
     use std::ffi::{OsStr, OsString};
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::path::Path;
     use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// A launcher that still runs after this time has opened the target: `xdg-open` can run as
+    /// long as the program that it opens.
+    const HANDED_OVER: Duration = Duration::from_secs(3);
 
     /// Set by the AppImage, but with no path of its folder.
     const OWN: [&str; 5] = [
@@ -31,26 +39,71 @@ mod appimage {
         "PYTHONDONTWRITEBYTECODE",
     ];
 
-    pub fn open(bundle: &OsStr, target: &str) -> std::io::Result<()> {
-        let mut command = Command::new("xdg-open");
-        command
-            .arg(target)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .env_clear()
-            .envs(std::env::vars_os().filter_map(|(name, value)| {
+    /// The folder of the AppImage that this program runs from. Another AppImage that started this
+    /// program also leaves `APPDIR` in the environment.
+    pub fn of_this_program() -> Option<OsString> {
+        let bundle = std::env::var_os("APPDIR")?;
+        let program = std::env::current_exe().ok()?;
+        holds(Path::new(&bundle), &program).then_some(bundle)
+    }
+
+    pub fn holds(bundle: &Path, program: &Path) -> bool {
+        match (bundle.canonicalize(), program.canonicalize()) {
+            (Ok(bundle), Ok(program)) => program.starts_with(bundle),
+            _ => false,
+        }
+    }
+
+    pub fn open(bundle: &OsStr, target: &str) -> Result<(), String> {
+        let environment: Vec<(OsString, OsString)> = std::env::vars_os()
+            .filter_map(|(name, value)| {
                 let value = of_the_system(bundle, &name, value)?;
                 Some((name, value))
-            }));
-        let mut child = command.spawn()?;
-        // It can run as long as the program that it opens.
-        std::thread::spawn(move || match child.wait() {
-            Ok(status) if !status.success() => tracing::warn!("xdg-open ended with {status}"),
-            Ok(_) => {}
-            Err(e) => tracing::warn!("xdg-open did not end: {e}"),
-        });
-        Ok(())
+            })
+            .collect();
+        let mut launchers = open::commands(target);
+        for launcher in &mut launchers {
+            launcher.env_clear().envs(environment.iter().cloned());
+        }
+        launch(launchers, HANDED_OVER)
+    }
+
+    /// Start the first launcher that works. One that is missing or fails within `limit` gives the
+    /// next one its turn; a later failure does not, because the target could open twice.
+    pub fn launch(launchers: Vec<Command>, limit: Duration) -> Result<(), String> {
+        let (sender, result) = mpsc::channel();
+        // The thread also waits for the launcher that opened the target, so no zombie stays.
+        std::thread::Builder::new()
+            .name("open-outside".into())
+            .spawn(move || {
+                let start = Instant::now();
+                let mut failures = Vec::new();
+                for mut launcher in launchers {
+                    let name = launcher.get_program().to_string_lossy().into_owned();
+                    let status = launcher
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                    let failure = match status {
+                        Ok(status) if status.success() => {
+                            let _ = sender.send(Ok(()));
+                            return;
+                        }
+                        Ok(status) => format!("{name}: {status}"),
+                        Err(e) => format!("{name}: {e}"),
+                    };
+                    tracing::warn!("a launcher failed: {failure}");
+                    failures.push(failure);
+                    if start.elapsed() >= limit {
+                        return;
+                    }
+                }
+                let _ = sender.send(Err(failures.join("; ")));
+            })
+            .map_err(|e| e.to_string())?;
+        // No result in time: the launcher still runs.
+        result.recv_timeout(limit).unwrap_or(Ok(()))
     }
 
     /// The value of a variable without the paths in `bundle`, or `None` when nothing is left.
@@ -81,8 +134,61 @@ mod appimage {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::appimage::of_the_system;
+    use super::appimage::{holds, launch, of_the_system};
     use std::ffi::OsStr;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    const LONG: Duration = Duration::from_secs(60);
+
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    #[test]
+    fn a_launcher_that_is_missing_or_fails_gives_the_next_one_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut works = shell("echo x >> opened");
+        works.current_dir(dir.path());
+        let mut after = shell("echo x >> opened");
+        after.current_dir(dir.path());
+        let missing = Command::new("/no/such/launcher");
+        assert_eq!(
+            launch(vec![missing, shell("exit 4"), works, after], LONG),
+            Ok(())
+        );
+        let opened = std::fs::read_to_string(dir.path().join("opened")).unwrap();
+        assert_eq!(opened, "x\n", "it opens once");
+    }
+
+    #[test]
+    fn an_error_names_each_launcher_when_none_works() {
+        let missing = Command::new("/no/such/launcher");
+        let error = launch(vec![missing, shell("exit 4")], LONG).unwrap_err();
+        assert!(error.contains("/no/such/launcher: "), "{error}");
+        assert!(error.contains("sh: exit status: 4"), "{error}");
+    }
+
+    #[test]
+    fn a_launcher_that_still_runs_has_opened_the_target() {
+        let start = Instant::now();
+        let limit = Duration::from_millis(50);
+        assert_eq!(launch(vec![shell("sleep 5")], limit), Ok(()));
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn the_folder_of_another_appimage_does_not_hold_this_program() {
+        let own = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let program = own.path().join("diffy-desktop");
+        std::fs::write(&program, "").unwrap();
+        assert!(holds(own.path(), &program));
+        assert!(!holds(other.path(), &program));
+        assert!(!holds(std::path::Path::new(""), &program));
+    }
 
     fn cleaned(name: &str, value: &str) -> Option<String> {
         let bundle = OsStr::new("/tmp/.mount_Diffy.x");
