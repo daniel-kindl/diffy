@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 encoding_rs = "0.8.44"
+# A copy until a release after 0.3.4 has the fix: ADR 0002 has the steps to drop it.
 gix-imara-diff = { version = "0.3.4", path = "../gix-imara-diff" }
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.11.2"
