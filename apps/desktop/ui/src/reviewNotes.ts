@@ -49,42 +49,32 @@ export function flipped(hunks: readonly Hunk[]): Hunk[] {
 }
 
 /**
- * The lines that each row of an editor stands for, in a file of `total` lines. A row of
- * folded lines stands for all of them. `numbers` has the line of each row, null for a
- * fold, and 0 for a row with no line of this file.
+ * What a row of an editor stands for: its lines in the reviewed file, or else its lines in
+ * the other file. A row of folded lines stands for all of them.
  */
-export function rowRanges(
-  numbers: readonly (number | null)[],
-  total: number,
-): (LineRange | undefined)[] {
-  const inFile = (line: number) => Math.max(1, Math.min(line, total));
-  let before = 0;
-  return numbers.map((n, i) => {
-    if (n === 0) return undefined;
-    if (n !== null) {
-      before = n;
-      return { start: inFile(n), end: inFile(n) };
-    }
-    const next = numbers.slice(i + 1).find((later) => later !== null && later > 0);
-    return { start: inFile(before + 1), end: inFile((next ?? total + 1) - 1) };
-  });
+export interface FileRow {
+  own?: LineRange | undefined;
+  other?: LineRange | undefined;
 }
 
-/** The lines of the reviewed file for the rows of the other file in its own editor. */
-export function rangesBeside(
-  ranges: readonly (LineRange | undefined)[],
+/**
+ * The lines of the reviewed file for a selection of rows. An editor can have an empty row
+ * after the last line. `hunks` go from the other file to the reviewed one, which has
+ * `total` lines.
+ */
+export function linesOfRows(
+  rows: readonly FileRow[],
+  selected: LineRange,
   total: number,
   hunks: readonly Hunk[],
-): LineRange[] {
-  const line = (n: number) => Math.max(1, Math.min(headLine(n, hunks), total));
-  return ranges.map((r) => ({ start: line(r?.start ?? 1), end: line(r?.end ?? 1) }));
-}
-
-/** The lines for a selection of rows. An editor can have an empty row after the last line. */
-export function linesOfRows(ranges: readonly LineRange[], rows: LineRange): LineRange {
-  const at = (row: number) => ranges[Math.min(row, ranges.length) - 1];
-  const start = at(rows.start)?.start ?? 1;
-  return { start, end: Math.max(start, at(rows.end)?.end ?? start) };
+): LineRange {
+  const at = (row: number, end: "start" | "end"): number => {
+    const { own, other } = rows[Math.min(row, rows.length) - 1] ?? {};
+    const line = own ? own[end] : other ? headLine(other[end], hunks) : 1;
+    return Math.max(1, Math.min(line, total));
+  };
+  const start = at(selected.start, "start");
+  return { start, end: Math.max(start, at(selected.end, "end")) };
 }
 
 /**
@@ -97,6 +87,8 @@ export function movedLines(
   after: readonly string[],
   at: LineRange,
 ): LineRange | undefined {
+  // An empty file has no line, and its finding is at line 1.
+  if (at.end > before.length) return undefined;
   const least = Math.min(before.length, after.length);
   let top = 0;
   while (top < least && before[top] === after[top]) top++;
@@ -116,14 +108,13 @@ export function movedLines(
 }
 
 /**
- * The 1-based row of the editor for a line of its side. `numbers` has the line of each
- * row, and null for a row of folded lines. A line in a fold gives the row of the fold,
- * and a line after the end gives the last row.
+ * The 1-based row of the editor for a line of the reviewed file. A line in a fold gives the
+ * row of the fold, and a line after the end gives the last row.
  */
-export function rowForLine(numbers: readonly (number | null)[], line: number): number {
-  const later = numbers.findIndex((n) => n !== null && n >= line);
-  if (later < 0) return Math.max(1, numbers.length);
-  return numbers[later] === line ? later + 1 : Math.max(1, later);
+export function rowForLine(rows: readonly FileRow[], line: number): number {
+  const at = rows.findIndex(({ own }) => own !== undefined && own.end >= line);
+  if (at < 0) return Math.max(1, rows.length);
+  return (rows[at]?.own?.start ?? 0) <= line ? at + 1 : Math.max(1, at);
 }
 
 /** The row of the other editor that is beside a row, by the hunks in rows. */

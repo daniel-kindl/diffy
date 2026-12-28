@@ -25,18 +25,17 @@ import {
 } from "./hunks";
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
-import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
+import {
+  collapseSideBySide,
+  firstNumberFrom,
+  markerHiding,
+  rowAtOrAfter,
+  rowLines,
+  rowOf,
+} from "./collapse";
 import { rowMarks, type LineMarks } from "./intraline";
 import { hoverButton, placeCards, type LineCard } from "./lineCards";
-import {
-  flipped,
-  linesOfRows,
-  rangesBeside,
-  rowBeside,
-  rowForLine,
-  rowRanges,
-  type LineRange,
-} from "./reviewNotes";
+import { flipped, linesOfRows, rowBeside, rowForLine, type LineRange } from "./reviewNotes";
 import type { Cursor } from "./viewMemory";
 import {
   DEFAULT_CONTEXT,
@@ -239,7 +238,6 @@ interface ComparisonView {
   setIntraline(marks: readonly LineMarks[]): void;
   /** Show the review at its lines, or take it away. */
   setReview(review: ReviewMarks | undefined): void;
-  /** The lines of the new version that are selected, or the line of the caret. */
   /** The selected lines, as lines of the file on `side`. */
   selectedLines(side: "base" | "head"): LineRange;
   /** Go to a line by its shown number. A folded run that hides it is opened. */
@@ -559,24 +557,23 @@ function buildEditors(
   let clearReview = () => {};
   // What the rows of the two editors stand for in the file of one side.
   const reviewed = (side: "base" | "head") => {
-    const own = side === "base" ? baseNumbers : headNumbers;
-    const other = side === "base" ? headNumbers : baseNumbers;
-    const total = totals[side];
-    const otherTotal = totals[side === "base" ? "head" : "base"];
-    const toOwn = side === "base" ? flipped(changes) : changes;
+    const beside = side === "base" ? "head" : "base";
+    const lines = { base: baseNumbers, head: headNumbers };
+    const rowsOf = (of: "base" | "head") => rowLines(lines[of], markers, of);
     return {
       editor: side === "base" ? left : right,
       beside: side === "base" ? right : left,
-      numbers: own,
-      total,
-      ranges: rangesBeside(rowRanges(own, total), total, []),
-      besideRanges: rangesBeside(rowRanges(other, otherTotal), total, toOwn),
+      numbers: lines[side],
+      total: totals[side],
+      rows: rowsOf(side).map((own) => ({ own })),
+      besideRows: () => rowsOf(beside).map((other) => ({ other })),
+      toOwn: side === "base" ? flipped(changes) : changes,
       toBeside: side === "base" ? flipped(hunks) : hunks,
     };
   };
   const selectedLines = (side: "base" | "head"): LineRange => {
-    const { editor, ranges, besideRanges } = reviewed(side);
-    return linesOfRows(active === editor ? ranges : besideRanges, selectedRows(active));
+    const { editor, rows, besideRows, total, toOwn } = reviewed(side);
+    return linesOfRows(active === editor ? rows : besideRows(), selectedRows(active), total, toOwn);
   };
   return {
     left,
@@ -586,7 +583,7 @@ function buildEditors(
       clearReview();
       clearReview = () => {};
       if (!review) return;
-      const { editor, beside, numbers, total, toBeside } = reviewed(review.side);
+      const { editor, beside, numbers, rows, total, toBeside } = reviewed(review.side);
       const lineAt = (row: number): number | undefined => {
         if (total === 0) return 1;
         const line = numbers[row - 1];
@@ -600,7 +597,7 @@ function buildEditors(
         editor,
         beside,
         review.cards.map(({ line, node }) => {
-          const row = rowForLine(numbers, line);
+          const row = rowForLine(rows, line);
           return { row, beside: rowBeside(row, toBeside), node };
         }),
       );
@@ -819,22 +816,22 @@ export function showUnified(
   editor.onDidFocusEditorText(() => announceRow(editor.getPosition()?.lineNumber ?? 1));
   const intra = editor.createDecorationsCollection();
   let clearReview = () => {};
-  // A row of the other file has no line of the reviewed one: 0 is before every line.
   const reviewed = (side: "base" | "head") => {
-    const other = side === "base" ? "head" : "base";
-    const numbers = lines.map((l) => (l.kind === "collapsed" ? null : (l[side] ?? 0)));
-    const total = splitLines(side === "base" ? base : head).length;
-    const own = rowRanges(numbers, total);
-    const toOwn = side === "base" ? flipped(hunks) : hunks;
-    const besideRanges = rangesBeside(
-      lines.map((l) => (l[other] === null ? undefined : { start: l[other], end: l[other] })),
-      total,
-      toOwn,
-    );
-    return { numbers, ranges: besideRanges.map((beside, i) => own[i] ?? beside) };
+    const one = (n: number | null) => (n === null ? undefined : { start: n, end: n });
+    return {
+      rows: lines.map((l) => ({
+        own: l.folded?.[side] ?? one(l[side]),
+        other: one(l[side === "base" ? "head" : "base"]),
+      })),
+      total: splitLines(side === "base" ? base : head).length,
+      toOwn: side === "base" ? flipped(hunks) : hunks,
+    };
   };
-  const selectedLines = (side: "base" | "head"): LineRange =>
-    linesOfRows(reviewed(side).ranges, selectedRows(editor));
+  const linesAt = (side: "base" | "head", selected: LineRange): LineRange => {
+    const { rows, total, toOwn } = reviewed(side);
+    return linesOfRows(rows, selected, total, toOwn);
+  };
+  const selectedLines = (side: "base" | "head"): LineRange => linesAt(side, selectedRows(editor));
   return {
     editor,
     selectedLines,
@@ -842,8 +839,11 @@ export function showUnified(
       clearReview();
       clearReview = () => {};
       if (!review) return;
-      const { numbers, ranges } = reviewed(review.side);
-      const lineAt = (row: number) => (numbers[row - 1] == null ? undefined : ranges[row - 1]?.end);
+      const { rows } = reviewed(review.side);
+      const lineAt = (row: number) =>
+        lines[row - 1]?.kind === "collapsed" || row > lines.length
+          ? undefined
+          : linesAt(review.side, { start: row, end: row }).end;
       const add = hoverButton(editor, lineAt, (line) =>
         review.addAt(pressedLines(selectedLines(review.side), line)),
       );
@@ -851,7 +851,7 @@ export function showUnified(
         editor,
         undefined,
         review.cards.map(({ line, node }) => {
-          const row = rowForLine(numbers, line);
+          const row = rowForLine(rows, line);
           return { row, beside: row, node };
         }),
       );

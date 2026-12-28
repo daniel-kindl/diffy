@@ -45,7 +45,18 @@ export function placeCards(
     const lowest = top + card.box.offsetHeight - editor.getLayoutInfo().height;
     editor.setScrollTop(Math.min(top, Math.max(editor.getScrollTop(), lowest)));
   };
-  cards.forEach(({ box }, i) => box.addEventListener("focusin", () => reveal(i)));
+  cards.forEach(({ box }, i) => {
+    // A press on a button gives it the focus. If the card moved then, the release would
+    // miss the button, and the browser would send no click.
+    let pressed = false;
+    box.addEventListener("mousedown", () => {
+      pressed = true;
+      setTimeout(() => (pressed = false));
+    });
+    box.addEventListener("focusin", () => {
+      if (!pressed) reveal(i);
+    });
+  });
   return () => {
     for (const card of cards) card.undo();
   };
