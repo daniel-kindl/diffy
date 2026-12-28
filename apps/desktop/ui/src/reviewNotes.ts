@@ -73,7 +73,7 @@ export function findingCard(f: CardFinding, resolve: () => void): HTMLElement {
   const card = document.createElement("article");
   card.className = "finding-card";
   card.dataset["severity"] = f.severity;
-  card.setAttribute("aria-label", `Finding, ${lines}`);
+  card.setAttribute("aria-label", `Finding, ${lines.toLowerCase()}`);
   const head = document.createElement("div");
   head.className = "finding-head";
   const severity = document.createElement("strong");
