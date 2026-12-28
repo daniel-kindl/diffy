@@ -18,7 +18,7 @@ when a violation of any impact is found, otherwise 0. A rule that axe cannot
 decide (an "incomplete" result, for example a contrast over a background
 image) is listed but does not fail the run.
 """
-import functools, http.server, threading
+import functools, gc, http.server, threading
 import gi, sys, json, os
 gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1')
 from gi.repository import Gtk, WebKit2, GLib
@@ -222,7 +222,13 @@ if not CASES:
 waiting = list(CASES)
 
 
+# Only this thread may destroy a WebKit view. The server has threads too, and a garbage
+# collection in one of them would abort the run, so it happens here, between the states.
+gc.disable()
+
+
 def run_next():
+    gc.collect()
     if waiting:
         check(*waiting.pop(0), run_next)
     elif len(all_results) == len(CASES):
