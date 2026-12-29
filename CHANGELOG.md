@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-29
+
+A review goes from file to file without detours, long changes are easier to read, and the window has the violet of the logo. The database has no new migration.
+
 ### Added
 
 - **Mark not reviewed** takes the reviewed mark of a file back, and **Next unreviewed** opens the next file to review.
