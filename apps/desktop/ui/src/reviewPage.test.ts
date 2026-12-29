@@ -459,6 +459,57 @@ describe("the review of a repository", () => {
     expect(open.sides[1]?.label).toBe("src/b.rs");
   });
 
+  /** The answer to a command waits until the test gives it. */
+  const defer = (wanted: string) => {
+    const answer = { resolve: (): void => undefined, reject: (_: Error): void => undefined };
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command !== wanted) return backend?.(command, input) as unknown;
+      return new Promise<void>((resolve, reject) => {
+        answer.resolve = resolve;
+        answer.reject = reject;
+      });
+    });
+    return answer;
+  };
+  const resolveButton = () => {
+    const card = marks?.cards[0]?.node as unknown as FixtureElement;
+    return everyNode(card).find((n) => n.textContent === "Resolve");
+  };
+
+  it("does not say on another file that a finding of the file before is resolved", async () => {
+    at("review-open").click();
+    const answer = defer("resolve_finding");
+    resolveButton()?.click();
+    expect(called("resolve_finding")).toHaveLength(1);
+    await openFile(1);
+    const reads = called("review_findings").length;
+    answer.resolve();
+    await vi.waitFor(() => expect(called("review_findings").length).toBeGreaterThan(reads));
+    expect(at("review-status").textContent).toBe("");
+  });
+
+  it.each([
+    ["mark_file_reviewed", () => at("mark-reviewed").click()],
+    ["resolve_finding", () => resolveButton()?.click()],
+    [
+      "add_review_finding",
+      () => {
+        at("finding-new").click();
+        at("f-notes").value = "note";
+        submit();
+      },
+    ],
+  ])("names the file before when its %s fails on another file", async (command, act) => {
+    at("review-open").click();
+    const answer = defer(command);
+    act();
+    expect(called(command)).toHaveLength(1);
+    await openFile(1);
+    answer.reject(new Error("locked"));
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("src/a.rs: Error: locked"));
+  });
+
   it("does not drop the text of a newer finding when an older one is saved", async () => {
     at("review-open").click();
     at("finding-new").click();
