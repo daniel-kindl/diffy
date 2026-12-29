@@ -427,6 +427,33 @@ describe("the review of a repository", () => {
     await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
   });
 
+  it("opens the next file also while no file is open", async () => {
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "open_repository_file" && input?.path === "src/b.rs") throw Error("gone");
+      return backend?.(command, input) as unknown;
+    });
+    press("n");
+    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
+    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(false));
+    expect(at("mark-reviewed").disabled).toBe(true);
+    press("n");
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenLastCalledWith("open_repository_file", { path: "src/a.rs" }),
+    );
+  });
+
+  it("does not go back to a file that is reviewed before the list says so", async () => {
+    reviewed.add("src/b.rs");
+    live();
+    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
+    defer("repository_files");
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(at("mark-reviewed").textContent).toBe("Mark not reviewed"));
+    await openFile(1);
+    expect(at("next-unreviewed").disabled).toBe(true);
+  });
+
   it("does the steps of a review with the keyboard", async () => {
     press("r");
     expect(at("review").hidden).toBe(false);

@@ -1777,6 +1777,7 @@ const reviewOpen = document.getElementById("review-open");
 function offerReview(offer: boolean): void {
   if (reviewOpen) reviewOpen.hidden = !offer;
   if (!offer) setReviewing(false);
+  updateReviewControls();
 }
 
 // The review shows its bar below the comparison, and each finding below its line (#652).
@@ -1996,7 +1997,8 @@ function updateReviewControls(): void {
   for (const button of [markButton, addButton, newFinding]) if (button) button.disabled = disabled;
   if (addButton && composing?.lost) addButton.disabled = true;
   const reviewed = selectedPath !== undefined && reviewedPaths.has(selectedPath);
-  const next = canReview() && nextToReview() !== undefined;
+  // The next file can open also while none is open, for example at the start.
+  const next = reviewKey !== null && folders === null && nextToReview() !== undefined;
   if (markButton) markButton.textContent = reviewed ? "Mark not reviewed" : "Mark reviewed";
   if (nextUnreviewed) nextUnreviewed.disabled = comparisonChangePending || !next;
   // One filled button at a time, for the next step: Save finding, while the form is open.
@@ -2133,7 +2135,10 @@ markButton?.addEventListener("click", (e) => {
 function nextToReview(): FileEntry | undefined {
   const files = listedFiles();
   const from = files.findIndex((f) => f.path === (selectedPath ?? fileOpenPath));
-  return [...files.slice(from + 1), ...files.slice(0, Math.max(from, 0))].find((f) => !f.reviewed);
+  // The list can be older than the last mark.
+  return [...files.slice(from + 1), ...files.slice(0, Math.max(from, 0))].find(
+    (f) => !reviewedPaths.has(f.path),
+  );
 }
 
 nextUnreviewed?.addEventListener("click", () => {

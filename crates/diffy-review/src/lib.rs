@@ -321,7 +321,8 @@ impl ReviewSession {
                 }
                 let more = text.split('\n').count() - quoted.len();
                 if more > 0 {
-                    out.push_str(&format!("  and {more} more lines\n"));
+                    let noun = if more == 1 { "line" } else { "lines" };
+                    out.push_str(&format!("  and {more} more {noun}\n"));
                 }
             }
             for line in f.notes.lines() {
@@ -486,6 +487,18 @@ mod tests {
             md.ends_with("\n  20\n  ```\n  and 3 more lines\n  tidy\n"),
             "{md}"
         );
+    }
+
+    #[test]
+    fn markdown_counts_one_more_line_as_one() {
+        let mut s = session();
+        let long = Anchor {
+            text: Some(vec!["x"; MAX_QUOTED_LINES + 1].join("\n")),
+            ..anchor()
+        };
+        s.add_finding(long, Severity::Nit, Category::Style, "tidy".into());
+        let md = s.findings_markdown(None, true);
+        assert!(md.contains("\n  and 1 more line\n"), "{md}");
     }
 
     #[test]
