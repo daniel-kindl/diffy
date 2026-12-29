@@ -62,10 +62,10 @@ export function fileRowName(
   return [
     statusName(file.status),
     name,
+    ...(file.reviewed ? ["reviewed"] : []),
     ...(added > 0 ? [`${String(added)} added`] : []),
     ...(removed > 0 ? [`${String(removed)} removed`] : []),
     ...(findings > 0 ? [`${String(findings)} ${findings === 1 ? "finding" : "findings"}`] : []),
-    ...(file.reviewed ? ["reviewed"] : []),
   ].join(", ");
 }
 
