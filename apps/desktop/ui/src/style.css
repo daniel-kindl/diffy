@@ -188,6 +188,15 @@ dialog button[aria-disabled="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* In a narrow window the name has the room, and the bar stays one row. */
+@media (max-width: 40rem) {
+  .title-folder {
+    display: none;
+  }
+  .bar .title {
+    flex: 1 1 0;
+  }
+}
 .bar button[aria-pressed="true"] {
   background: var(--s-selection);
 }

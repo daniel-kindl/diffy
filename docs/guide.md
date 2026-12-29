@@ -25,6 +25,7 @@ Start Diffy and select **Open project**, or give it a path. The commands below c
 - `diffy <repo-path>` opens a Git repository and lists its changed files. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** in the menu freezes what you see until you resume. The status shows live, paused, stale or error.
 - `diffy` with no path opens the start screen. **New comparison** in the menu (**⋯**) opens it too.
   - **Open project** opens the folder of a Git repository, like `diffy <repo-path>`.
+  - **Recent projects** has the last five projects that you opened. A project whose folder is missing does not show.
   - It has a half for each side, **Before** and **After**. Choose a **File** or a **Folder** in each half, in any order. When both sides are there, they open like a second `diffy <left> <right>`. A file and a folder do not compare, so the newer choice stays.
   - **Paste** compares two texts that you paste.
 - `diffy --help` and `diffy --version` print the usage and the version.
@@ -33,9 +34,9 @@ Diffy does not change a file or a repository. It writes only its own data folder
 
 ## The window
 
-The bar has the name of the open file, the number of changes with a button for the previous and the next one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. In a narrow window the comparison has one column, and the button **Files** opens the list.
+The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Review** in a repository, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. In a narrow window the comparison has one column, and the button **Files** opens the list.
 
-The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Review**, **Sessions**, **Settings** and **About Diffy**. **Options** opens a panel beside the comparison, and **Review** a bar below it. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Sessions**, **Settings** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
 When Diffy cannot compare the input of a tab, the tab gives the reason. **Try again** reads the files again.
 
@@ -51,7 +52,9 @@ Tabs are not saved with a session. The selected file of a tab is not remembered 
 
 ## Review changes
 
-In a repository, select **Review** in the menu. A bar opens below the comparison, and each unresolved finding of the file shows below its line.
+In a repository, select **Review** in the bar. A bar opens below the comparison, and each unresolved finding of the file shows below its line. Select **Review** again to close it.
+
+The file list shows how many files are reviewed. Each file has the number of its unresolved findings and its added (`+`) and removed (`−`) lines, as `git diff --numstat` counts them: the whitespace options do not change them. A binary file and a file of more than 1 MiB have no count.
 
 - **Mark reviewed** marks the open file as reviewed. **Mark not reviewed** takes the mark back. A file that changes after the mark loses it.
 - **Next unreviewed** opens the next file of the list that is not reviewed. After the last file it goes on at the start.
@@ -172,7 +175,7 @@ Select **About Diffy** in the menu to see:
 
 ## Data folder
 
-Diffy keeps its database (`diffy.db`), the copy of the database before a migration, its [settings](#settings) (`diffy.toml`), the state of an update and its [log](#log) in one data folder. Diffy never uploads them.
+Diffy keeps its database (`diffy.db`), which also has the paths of the recent projects, the copy of the database before a migration, its [settings](#settings) (`diffy.toml`), the state of an update and its [log](#log) in one data folder. Diffy never uploads them.
 
 - By default, the data folder is the app data folder of the system: `~/.local/share/dev.diffy.app` on Linux, and `%APPDATA%\dev.diffy.app` on Windows.
 - Portable mode: make a folder named `diffy-data` next to the app, then start Diffy. On Linux, put it next to the AppImage file. On Windows, put it next to `diffy-desktop.exe`, for example in `%LOCALAPPDATA%\Diffy`. Diffy then keeps its database, its settings, its update state and its log in that folder. It does not copy the data of the app data folder.
