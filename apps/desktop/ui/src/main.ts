@@ -967,6 +967,7 @@ function openFile(path: string, restoredLine?: number): void {
       const focused = comparisonHasFocus() || covers === true;
       setFilesOpen(false);
       show(c);
+      clearMessageOfOtherFile(path);
       selectFile(path);
       if (focused) (c.notice ? noticeBox : view)?.focus();
     })
@@ -1875,14 +1876,16 @@ function closeFinding(keepText = false): void {
 }
 
 function resolveFinding(f: Finding): void {
+  const path = selectedPath;
   invoke("resolve_finding", { id: f.id, resolved: !f.resolved })
     .then(() => {
-      say(f.resolved ? "Finding reopened." : "Finding resolved.");
+      // Another file can be open by now.
+      if (path === selectedPath) say(f.resolved ? "Finding reopened." : "Finding resolved.");
       // Its card goes away with the button that had the focus.
       if (document.activeElement?.getAttribute?.("data-finding") === String(f.id)) focusContent();
       refreshFindings();
     })
-    .catch((e: unknown) => sayInView(String(e)));
+    .catch((e: unknown) => sayFailure(f.path, e));
 }
 
 reviewOpen?.addEventListener("click", () => {
@@ -1921,8 +1924,26 @@ let reviewContext = 0;
 // An export of the review waits for the save dialog.
 let exportBusy = false;
 
+// The file that was open at the last message. None is set while a file opens: such a message
+// belongs to the file that opens next, so that nobody misses it.
+let messagePath: string | undefined;
+
 function say(message: string): void {
+  messagePath = selectedPath;
   if (reviewStatus) reviewStatus.textContent = message;
+}
+
+/** A message is about the file or the review as it was: it does not stay for the
+ * next file. A failed load of the findings stays, beside its Retry. */
+function clearMessageOfOtherFile(path: string): void {
+  if (path === messagePath) return;
+  const message = reviewStatus?.textContent ?? "";
+  if (messagePath === undefined && message !== "") {
+    messagePath = path;
+    return;
+  }
+  if (!message.startsWith(LOAD_ERROR)) say("");
+  if (manualCopy) manualCopy.hidden = true;
 }
 
 // The message is the last line of a panel that scrolls, so it can be below the
@@ -1930,6 +1951,11 @@ function say(message: string): void {
 function sayInView(message: string): void {
   say(message);
   reviewStatus?.scrollIntoView({ block: "nearest" });
+}
+/** An action on a file failed. Another file can be open by now: then the message names its
+ * own file, because an error must not get lost. */
+function sayFailure(path: string, error: unknown): void {
+  sayInView(path === selectedPath ? String(error) : `${visibleName(path)}: ${String(error)}`);
 }
 
 function selectFile(path: string | undefined): void {
@@ -2055,12 +2081,14 @@ retryFindingsButton?.addEventListener("click", () => {
 
 markButton?.addEventListener("click", () => {
   if (!selectedPath || comparisonChangePending) return;
-  invoke("mark_file_reviewed", { path: selectedPath })
+  const path = selectedPath;
+  invoke("mark_file_reviewed", { path })
     .then(() => {
-      say("Marked as reviewed.");
+      // Another file can be open by now.
+      if (path === selectedPath) say("Marked as reviewed.");
       refreshListing();
     })
-    .catch((e: unknown) => sayInView(String(e)));
+    .catch((e: unknown) => sayFailure(path, e));
 });
 
 // A double click on Save finding must not add two.
@@ -2071,12 +2099,13 @@ findingForm?.addEventListener("submit", (event) => {
   if (comparisonChangePending || savingFinding) return;
   savingFinding = true;
   const sent = composing;
+  const path = selectedPath;
   const { start, end } = sent.lines;
   const value = (id: string): string =>
     (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement).value;
   invoke("add_review_finding", {
     input: {
-      path: selectedPath,
+      path,
       start_line: start,
       end_line: end,
       severity: value("f-severity"),
@@ -2087,10 +2116,10 @@ findingForm?.addEventListener("submit", (event) => {
     .then(() => {
       // Another file or another finding can be open by now: its text stays.
       if (composing === sent) closeFinding();
-      say("Finding added.");
+      if (path === selectedPath) say("Finding added.");
       refreshFindings();
     })
-    .catch((e: unknown) => sayInView(String(e)))
+    .catch((e: unknown) => sayFailure(path, e))
     .finally(() => {
       savingFinding = false;
     });

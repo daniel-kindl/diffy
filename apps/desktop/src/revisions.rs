@@ -24,6 +24,7 @@ fn probe(repository: &Mutex<Option<RepoState>>) -> Result<RepoState, String> {
         files: Vec::new(),
         db: r.db.clone(),
         revisions: None,
+        told: crate::review::Told::default(),
     })
 }
 

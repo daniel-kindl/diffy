@@ -320,6 +320,18 @@ def jobs():
         need("Finding, lines 30–31")
         expect(wait(lambda: says("check this")), "the card does not show the notes")
 
+    @check("a reviewed file that is not open loses its mark when it changes")
+    def _():
+        click("Added, new.txt")
+        expect(wait(lambda: says("new.txt")), "the other file does not open")
+        reviewed = read(path("repo/changed.txt"))
+        write("repo/changed.txt", reviewed + "one more line\n")
+        expect(gone("Modified, changed.txt, reviewed"), "the mark stays")
+        write("repo/changed.txt", reviewed)
+        need("Modified, changed.txt, reviewed")
+        click("Modified, changed.txt")
+        expect(wait(lambda: says("another line")), "the text does not come back")
+
     @check("a report is saved")
     def _():
         click("Findings", "push button")

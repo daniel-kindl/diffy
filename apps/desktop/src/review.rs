@@ -11,6 +11,7 @@ use diffy_review::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::sync::Mutex;
 
 /// The most bytes of the notes of one finding.
 pub const MAX_NOTES_BYTES: usize = 20_000;
@@ -624,19 +625,61 @@ pub enum Exported {
     Cancelled,
 }
 
+/// What the page was last told about the review: the reviewed files of the list,
+/// and the count of the findings that no longer fit. `None` before the first read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    pub reviewed: Option<HashSet<String>>,
+    pub outdated: Option<usize>,
+}
+
+/// Whether the content of the files now gives another review than the page shows.
+/// A file that was modified before and after has the same entry in the list, so
+/// only its content tells. It reads the files with no lock held. A review that
+/// cannot be read changes nothing on the page.
+pub fn differs_from_told(repo: &Mutex<Option<RepoState>>) -> Result<bool, String> {
+    let copy = repo
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?
+        .as_ref()
+        .filter(|r| r.told != Told::default())
+        .map(copy_of);
+    let Some(r) = copy else {
+        return Ok(false);
+    };
+    let Ok(now) = judge(&r) else {
+        return Ok(false);
+    };
+    let reviewed: HashSet<String> = now
+        .current
+        .iter()
+        .filter(|(path, id)| !now.session.needs_review(path, **id))
+        .map(|(path, _)| path.clone())
+        .collect();
+    Ok(r.told.reviewed.is_some_and(|told| told != reviewed)
+        || r.told
+            .outdated
+            .is_some_and(|told| told != now.overview.outdated))
+}
+
 /// A copy of the open repository, so a slow step does not hold the lock.
 fn copy_open(state: &Repository) -> Result<Option<RepoState>, String> {
     let guard = state
         .0
         .lock()
         .map_err(|_| "the repository is locked".to_owned())?;
-    Ok(guard.as_ref().map(|r| RepoState {
+    Ok(guard.as_ref().map(copy_of))
+}
+
+fn copy_of(r: &RepoState) -> RepoState {
+    RepoState {
         review_key: r.review_key,
         root: r.root.clone(),
         files: r.files.clone(),
         db: r.db.clone(),
         revisions: r.revisions.clone(),
-    }))
+        told: r.told.clone(),
+    }
 }
 
 /// The file format of a report.
@@ -744,7 +787,19 @@ fn pick_save<R: tauri::Runtime>(
 pub fn review_overview(state: tauri::State<'_, Repository>) -> Result<Option<OverviewDto>, String> {
     // Copy what the count needs and free the lock: it reads each file with a
     // reviewed mark or a finding.
-    copy_open(&state)?.as_ref().map(overview_of).transpose()
+    let Some(copy) = copy_open(&state)? else {
+        return Ok(None);
+    };
+    let overview = overview_of(&copy)?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    // Another repository may have been opened meanwhile.
+    if let Some(r) = guard.as_mut().filter(|r| r.review_key == copy.review_key) {
+        r.told.outdated = Some(overview.outdated);
+    }
+    Ok(Some(overview))
 }
 
 #[tauri::command]

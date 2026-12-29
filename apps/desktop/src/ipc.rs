@@ -903,6 +903,8 @@ pub struct RepoState {
     pub db: Option<std::path::PathBuf>,
     /// `Some` when the repository shows two revisions and not the worktree.
     pub revisions: Option<Revisions>,
+    /// What the page shows of the review, for the live refresh.
+    pub told: crate::review::Told,
 }
 
 /// Two commits of the repository that are compared (R-01). The ids are the full
@@ -1025,6 +1027,7 @@ impl RepoState {
             files,
             db: None,
             revisions: None,
+            told: crate::review::Told::default(),
         })
     }
 
@@ -1077,6 +1080,7 @@ impl RepoState {
                 head,
                 renamed_from,
             }),
+            told: crate::review::Told::default(),
         })
     }
 
@@ -1750,16 +1754,18 @@ pub fn repository_files(
     state: tauri::State<'_, Repository>,
     input: ListInput,
 ) -> Result<Option<ListingDto>, String> {
-    let guard = state
+    let mut guard = state
         .0
         .lock()
         .map_err(|_| "the repository is locked".to_owned())?;
     guard
-        .as_ref()
+        .as_mut()
         .map(|r| {
             // A review state that cannot load shows every file as not reviewed.
             let reviewed = crate::review::reviewed_paths(r).unwrap_or_default();
-            list_files(&r.files, &reviewed, &input)
+            let listing = list_files(&r.files, &reviewed, &input)?;
+            r.told.reviewed = Some(reviewed);
+            Ok(listing)
         })
         .transpose()
 }

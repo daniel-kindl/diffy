@@ -103,9 +103,10 @@ pub struct Live {
 /// of the repository. It returns whether something that the page shows changed,
 /// or `None` when the refresh was cancelled.
 ///
-/// The refresh is a job of three steps: the scan of the worktree (no lock), the
+/// The refresh is a job of four steps: the scan of the worktree (no lock), the
 /// replacement of the file list and the rebuild of the open file (under the
-/// locks), and the replacement of the open comparison. `cancelled` is asked
+/// locks), the replacement of the open comparison, and the check of the review
+/// marks (no lock). `cancelled` is asked
 /// before each step that changes shared state, so a refresh of an older
 /// repository never writes into the state of a newer one. A single call (the Git
 /// status) is not interrupted: the cancel is acknowledged at the next step.
@@ -176,6 +177,13 @@ pub fn refresh_in(
                 *guard = Some(new);
                 changed = true;
             }
+        }
+    }
+    // Step 4: the marks of the files that are not open.
+    if !changed {
+        changed = crate::review::differs_from_told(repo)?;
+        if cancelled() {
+            return Ok(None);
         }
     }
     Ok(Some(changed))
@@ -582,6 +590,83 @@ mod tests {
             .map(|f| f.path.clone())
             .collect();
         assert_eq!(paths, vec!["a.txt", "new.txt"]);
+    }
+
+    /// What the page does after a refresh and after a mark: read the list and the counts.
+    fn page_reads(app: &tauri::App<tauri::test::MockRuntime>) -> (bool, usize) {
+        use tauri::Manager;
+        let input = crate::ipc::ListInput {
+            search: String::new(),
+            show_generated: false,
+            generated_globs: Vec::new(),
+            status: None,
+            reviewed: None,
+        };
+        let list = crate::ipc::repository_files(app.state(), input).unwrap();
+        let counts = crate::review::review_overview(app.state()).unwrap();
+        let first = list.unwrap().files.remove(0);
+        assert_eq!(first.path, "a.txt");
+        (first.reviewed, counts.unwrap().outdated)
+    }
+
+    /// The app with a repository whose review state is saved, and no open file.
+    fn app_with_a_review(
+        d: &tempfile::TempDir,
+        db: &tempfile::TempDir,
+        review: impl FnOnce(&RepoState),
+    ) -> tauri::App<tauri::test::MockRuntime> {
+        use tauri::Manager;
+        let mut state = RepoState::open(d.path()).unwrap();
+        state.db = Some(db.path().join("diffy.db"));
+        review(&state);
+        let app = tauri::test::mock_app();
+        app.manage(Repository(Mutex::new(Some(state))));
+        app
+    }
+
+    #[test]
+    fn a_refresh_shows_that_a_reviewed_file_that_is_not_open_changed_again() {
+        use tauri::Manager;
+        let (d, db) = (repo_with_a_change(), tempfile::tempdir().unwrap());
+        let app = app_with_a_review(&d, &db, |r| {
+            crate::review::mark_reviewed(r, "a.txt").unwrap();
+        });
+        let repository = app.state::<Repository>();
+        assert_eq!(page_reads(&app), (true, 0));
+        // The mark is on the page already: a calm refresh shows nothing.
+        assert!(!refresh(&repository.0, &Open::default()));
+
+        // The file is modified before and after, so the list of files is equal.
+        std::fs::write(d.path().join("a.txt"), "three\n").unwrap();
+        assert!(refresh(&repository.0, &Open::default()));
+        assert_eq!(page_reads(&app), (false, 0));
+        assert!(!refresh(&repository.0, &Open::default()));
+
+        // The reviewed content comes back, and so does the mark.
+        std::fs::write(d.path().join("a.txt"), "two\n").unwrap();
+        assert!(refresh(&repository.0, &Open::default()));
+        assert_eq!(page_reads(&app), (true, 0));
+    }
+
+    #[test]
+    fn a_refresh_shows_that_a_finding_no_longer_fits_a_file_that_is_not_open() {
+        use tauri::Manager;
+        let (d, db) = (repo_with_a_change(), tempfile::tempdir().unwrap());
+        let app = app_with_a_review(&d, &db, |r| {
+            let input = serde_json::json!({
+                "path": "a.txt", "start_line": 1, "end_line": 1,
+                "severity": "major", "category": "security", "notes": "check this",
+            });
+            crate::review::add_finding(r, &serde_json::from_value(input).unwrap()).unwrap();
+        });
+        let repository = app.state::<Repository>();
+        assert_eq!(page_reads(&app), (false, 0));
+        assert!(!refresh(&repository.0, &Open::default()));
+
+        std::fs::write(d.path().join("a.txt"), "three\n").unwrap();
+        assert!(refresh(&repository.0, &Open::default()));
+        assert_eq!(page_reads(&app), (false, 1));
+        assert!(!refresh(&repository.0, &Open::default()));
     }
 
     #[test]
