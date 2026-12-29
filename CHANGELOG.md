@@ -8,6 +8,10 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Fixed
+
+- **Copy findings** and **Copy selected as Markdown** write to the clipboard on Linux. Before, Diffy said that the clipboard access failed and showed the Markdown to copy by hand.
+
 ## [1.1.0] - 2026-12-28
 
 A new window with a simple before and after, red and green sides, findings below their lines and images side by side. Diffy now has one license, Apache-2.0. The database has no new migration.

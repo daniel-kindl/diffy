@@ -24,7 +24,7 @@ import {
 } from "./viewMemory";
 import type { Hunk } from "./hunks";
 import { showImages, type Picture } from "./images";
-import { copyFindingMarkdown } from "./findingCopy";
+import { copyFindingMarkdown, writeClipboard } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { renameText, type RenameOutcome } from "./revisionText";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
@@ -2104,7 +2104,7 @@ function copyFindings(ids: number[] | null): void {
   const selection: FindingSelection = { review_key: key, ids };
   copyFindingMarkdown(
     () => invoke<string>("findings_markdown", { selection }),
-    (text) => navigator.clipboard.writeText(text),
+    writeClipboard,
     ids === null ? "No unresolved findings." : "No selected findings.",
     isCurrent,
   )
@@ -2113,7 +2113,7 @@ function copyFindings(ids: number[] | null): void {
       if (result.kind === "manual") {
         if (manualCopy) manualCopy.hidden = false;
         if (manualCopyText) manualCopyText.value = result.markdown;
-        sayInView("Clipboard access failed. Copy the Markdown shown below manually.");
+        sayInView("Clipboard access failed. Copy the Markdown above.");
       } else {
         if (manualCopy) manualCopy.hidden = true;
         if (manualCopyText) manualCopyText.value = "";
