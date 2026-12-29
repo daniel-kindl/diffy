@@ -113,6 +113,27 @@ export function collapseSideBySide(
   };
 }
 
+/** The line beside the marker of a run, at its change. It is on the base side when the change
+ * has no lines in the head. `step` goes from the marker to that line. */
+export function besideMarker(
+  { markers, baseNumbers, headNumbers }: Collapsed,
+  run: number,
+): { side: "base" | "head"; row: number; line: number; step: 1 | -1 } | undefined {
+  const rows = markers.find((m) => m.run === run)?.rows;
+  if (!rows) return undefined;
+  // The first run has its change below the marker, the others have one above it.
+  const step = rows.base === 1 && rows.head === 1 ? 1 : -1;
+  for (const [side, numbers] of [
+    ["head", headNumbers],
+    ["base", baseNumbers],
+  ] as const) {
+    const row = rows[side] + step;
+    const line = numbers[row - 1];
+    if (line != null) return { side, row, line, step };
+  }
+  return undefined;
+}
+
 /** The lines that each row of one side stands for: a marker stands for all that it hides. */
 export function rowLines(
   numbers: readonly (number | null)[],

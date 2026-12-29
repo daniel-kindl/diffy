@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { collapseSideBySide, firstNumberFrom, markerHiding, rowAtOrAfter, rowOf } from "./collapse";
+import {
+  besideMarker,
+  collapseSideBySide,
+  firstNumberFrom,
+  markerHiding,
+  rowAtOrAfter,
+  rowOf,
+} from "./collapse";
 import type { Hunk } from "./hunks";
 
 const numbered = (n: number, mark = "") =>
@@ -195,5 +202,37 @@ describe("collapseSideBySide with an ignored hunk", () => {
     const c = collapseSideBySide(base, head, added);
     expect(c.markers.map((m) => m.rows)).toEqual([{ base: 4, head: 6 }]);
     expect(c.head.split("\n")[5]).toBe("27 unchanged lines");
+  });
+});
+
+describe("besideMarker", () => {
+  const text = numbered(20);
+  const beside = (hunk: Hunk, run: number, context: number) =>
+    besideMarker(collapseSideBySide(text, text, [hunk], context), run);
+
+  it("is the line at the change, below the first marker and above the others", () => {
+    const hunk = { base: { start: 9, end: 10 }, head: { start: 9, end: 10 } };
+    expect(beside(hunk, 0, 3)).toEqual({ side: "head", row: 2, line: 7, step: 1 });
+    expect(beside(hunk, 1, 3)).toEqual({ side: "head", row: 8, line: 13, step: -1 });
+  });
+
+  it("is a removed line when no line of the head is beside the marker", () => {
+    const removed = (start: number) => {
+      const hunk = { base: { start, end: start + 2 }, head: { start, end: start } };
+      const head = text
+        .split("\n")
+        .filter((_, i) => i !== start && i !== start + 1)
+        .join("\n");
+      return collapseSideBySide(text, head, [hunk], 0);
+    };
+    expect(besideMarker(removed(9), 0)).toEqual({ side: "base", row: 2, line: 10, step: 1 });
+    expect(besideMarker(removed(9), 1)).toEqual({ side: "base", row: 3, line: 11, step: -1 });
+    // The marker is the first row of the head, but its change is above it.
+    expect(besideMarker(removed(0), 1)).toEqual({ side: "base", row: 2, line: 2, step: -1 });
+  });
+
+  it("is nothing for a run that has no marker", () => {
+    const hunk = { base: { start: 1, end: 2 }, head: { start: 1, end: 2 } };
+    expect(beside(hunk, 0, 3)).toBeUndefined();
   });
 });

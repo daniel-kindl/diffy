@@ -25,6 +25,7 @@ import {
 import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import {
+  besideMarker,
   collapseSideBySide,
   EXPAND_STEP,
   firstNumberFrom,
@@ -335,18 +336,25 @@ export function showComparison(
    * the screen, and the row of the first new line beside it is the answer. */
   function rebuild(run: number, lines: number): number | undefined {
     const top = current.scrollTop();
-    const row = lastCollapsed?.markers.find((m) => m.run === run)?.rows.head;
-    // The first run has its change below the marker, the others have one above it.
-    const step = row === 1 ? 1 : -1;
-    const kept = row === undefined ? null : (lastCollapsed?.headNumbers[row - 1 + step] ?? null);
-    const offset = kept === null ? 0 : current.right.getTopForLineNumber((row ?? 1) + step) - top;
+    const marker = lastCollapsed?.markers.find((m) => m.run === run)?.rows.head;
+    const kept = lastCollapsed && besideMarker(lastCollapsed, run);
+    const editor = () => (kept?.side === "base" ? current.left : current.right);
+    const offset = kept ? editor().getTopForLineNumber(kept.row) - top : 0;
     expanded.set(run, (expanded.get(run) ?? 0) + lines);
     current.dispose();
     current = build();
     current.setReview(review);
-    const now = kept === null ? undefined : rowOf(lastCollapsed?.headNumbers ?? [], kept);
-    current.setScrollTop(now === undefined ? top : current.right.getTopForLineNumber(now) - offset);
-    return now === undefined ? row : now - step;
+    const numbers = {
+      base: lastCollapsed?.baseNumbers ?? [],
+      head: lastCollapsed?.headNumbers ?? [],
+    };
+    const now = kept && rowOf(numbers[kept.side], kept.line);
+    current.setScrollTop(now === undefined ? top : editor().getTopForLineNumber(now) - offset);
+    if (!kept || now === undefined) return marker;
+    const row = now - kept.step;
+    if (kept.side === "head") return row;
+    const line = numbers.base[row - 1];
+    return line == null ? marker : rowOf(numbers.head, headLine(line, hunks));
   }
   function build(): ComparisonView {
     const c = collapse ? collapseSideBySide(base, head, hunks, context, expanded) : undefined;
@@ -453,11 +461,11 @@ function keepLevel(
   hunks: readonly Hunk[],
   wrap: boolean,
 ): { dispose(): void } {
-  const lineHeight = left.getOption(monaco.editor.EditorOption.lineHeight);
   const none = new Map<number, number>();
   const ids: Record<"base" | "head", string[]> = { base: [], head: [] };
   let shown: string | undefined;
   const level = () => {
+    const lineHeight = left.getOption(monaco.editor.EditorOption.lineHeight);
     const extra = wrap
       ? { base: wrappedRows(left, lineHeight), head: wrappedRows(right, lineHeight) }
       : { base: none, head: none };

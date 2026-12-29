@@ -355,7 +355,9 @@ def jobs():
         # The clipboard of the display, not the one that a test stands in for.
         focus("Search")
         key("ctrl+v")
-        expect(wait(lambda: says("check this")), "the clipboard does not have the finding")
+        # The card of the finding has the same words, so only the text of the field counts.
+        pasted = wait(lambda: "check this" in text(need("Search")))
+        expect(pasted, "the clipboard does not have the finding")
         key("ctrl+a", "BackSpace")
         need("Modified, changed.txt, reviewed")
 
