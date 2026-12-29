@@ -5,7 +5,10 @@ const memory = (key: string, scrollTop: number, hunks = "h"): ViewMemory => ({
   key,
   scrollTop,
   hunks,
-  expanded: [1, 3],
+  expanded: [
+    [1, 20],
+    [3, 40],
+  ],
   cursor: { side: "right", line: 42 },
 });
 
@@ -42,7 +45,10 @@ describe("viewMemory", () => {
   it("restores the expanded runs and the cursor only for the same place and changes", () => {
     const key = viewKey(["a", "b"], false);
     expect(stateToRestore(memory(key, 0), key, "h")).toEqual({
-      expanded: [1, 3],
+      expanded: [
+        [1, 20],
+        [3, 40],
+      ],
       cursor: { side: "right", line: 42 },
     });
     const none = { expanded: [], cursor: null };

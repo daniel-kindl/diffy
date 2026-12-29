@@ -4,12 +4,15 @@
 import { parseGlobs } from "./globs";
 import { parseMode, type IntralineMode } from "./intraline";
 import { parsePreference, type ThemePreference } from "./theme";
+import { parseWrap, type WrapMode } from "./wrap";
 
 export interface Settings {
   theme: ThemePreference;
   view: "side_by_side" | "unified";
   context_lines: number;
   intraline: IntralineMode;
+  /** Whether long lines wrap: in files of prose, always or never. */
+  wrap: WrapMode;
   generated_globs: string[];
   check_updates: boolean;
   log_level: string;
@@ -25,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   view: "side_by_side",
   context_lines: 3,
   intraline: "word",
+  wrap: "text",
   generated_globs: [],
   check_updates: true,
   log_level: "info",
@@ -48,6 +52,7 @@ export function readSettingsView(value: unknown): SettingsView {
       context_lines:
         Number.isInteger(context) && context >= 0 && context <= 50 ? context : d.context_lines,
       intraline: parseMode(text(s.intraline)),
+      wrap: parseWrap(text(s.wrap)),
       generated_globs: Array.isArray(s.generated_globs)
         ? s.generated_globs.filter((g): g is string => typeof g === "string")
         : d.generated_globs,

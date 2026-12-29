@@ -12,10 +12,13 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 - **Mark not reviewed** takes the reviewed mark of a file back, and **Next unreviewed** opens the next file to review.
 - The review has shortcuts: Alt+R marks the file, Alt+A adds a finding and Alt+N opens the next file to review.
+- **Wrap long lines** in **Options** and in **Settings** wraps the lines of text files, of every file or of none. Text files, such as Markdown, wrap by default. The two sides stay level.
 - A finding in **Findings** is a card with its severity, and its file and lines are a link to the code.
 
 ### Changed
 
+- A click on folded lines shows 20 lines more at each change, and the change stays in its place. Before, it showed all of them and went to the first one.
+- A line that was written again has no marks on its words: they marked everything but a few words that were equal by chance.
 - The copied findings quote their lines, and they say when the lines are of the working copy. Before, they named only the last commit, which can have other lines.
 
 ### Fixed

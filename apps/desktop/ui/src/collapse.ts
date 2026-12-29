@@ -27,12 +27,16 @@ interface Collapsed {
   markers: Marker[];
 }
 
+/** The lines that one click on a marker shows at each end that is beside a change. */
+export const EXPAND_STEP = 20;
+
+/** `expanded` has the lines that are open at each end of a run, by the index of the run. */
 export function collapseSideBySide(
   base: string,
   head: string,
   hunks: readonly Hunk[],
   context: number = DEFAULT_CONTEXT,
-  expanded: ReadonlySet<number> = new Set(),
+  expanded: ReadonlyMap<number, number> = new Map(),
 ): Collapsed {
   const a = splitLines(base);
   const b = splitLines(head);
@@ -48,10 +52,12 @@ export function collapseSideBySide(
 
   const unchanged = (length: number, first: boolean, last: boolean): void => {
     const index = run++;
-    const before = first ? 0 : context;
-    const after = last ? 0 : context;
+    // The run opens beside a change. A text with no change opens from its start.
+    const open = expanded.get(index) ?? 0;
+    const before = (first ? 0 : context) + (first && !last ? 0 : open);
+    const after = last ? 0 : context + open;
     const hidden = length - before - after;
-    const collapse = hidden > 1 && !expanded.has(index);
+    const collapse = hidden > 1;
     const keepBefore = collapse ? before : length;
     const keepAfter = collapse ? after : 0;
     const row = (k: number) => {
@@ -105,6 +111,27 @@ export function collapseSideBySide(
     headNumbers: numB,
     markers,
   };
+}
+
+/** The line beside the marker of a run, at its change. It is on the base side when the change
+ * has no lines in the head. `step` goes from the marker to that line. */
+export function besideMarker(
+  { markers, baseNumbers, headNumbers }: Collapsed,
+  run: number,
+): { side: "base" | "head"; row: number; line: number; step: 1 | -1 } | undefined {
+  const rows = markers.find((m) => m.run === run)?.rows;
+  if (!rows) return undefined;
+  // The first run has its change below the marker, the others have one above it.
+  const step = rows.base === 1 && rows.head === 1 ? 1 : -1;
+  for (const [side, numbers] of [
+    ["head", headNumbers],
+    ["base", baseNumbers],
+  ] as const) {
+    const row = rows[side] + step;
+    const line = numbers[row - 1];
+    if (line != null) return { side, row, line, step };
+  }
+  return undefined;
 }
 
 /** The lines that each row of one side stands for: a marker stands for all that it hides. */

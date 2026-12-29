@@ -132,6 +132,7 @@ const SETTINGS = {
     view: "side_by_side",
     context_lines: 3,
     intraline: "word",
+    wrap: "text",
     generated_globs: ["saved/**"],
     check_updates: true,
     log_level: "info",
@@ -345,7 +346,13 @@ describe("settings dialog", () => {
     now.mockReturnValue(2000);
     view.click();
     expect(invoke).toHaveBeenCalledWith("change_settings", {
-      change: { view: "side_by_side", context_lines: 3, intraline: "word", generated_globs: [] },
+      change: {
+        view: "side_by_side",
+        context_lines: 3,
+        intraline: "word",
+        wrap: "text",
+        generated_globs: [],
+      },
     });
     expect(view.dataset["armed"]).toBe("false");
     now.mockRestore();

@@ -6,7 +6,7 @@ export type Section = "appearance" | "view" | "app";
 
 const SECTION_KEYS: Record<Section, (keyof Settings)[]> = {
   appearance: ["theme"],
-  view: ["view", "context_lines", "intraline", "generated_globs"],
+  view: ["view", "context_lines", "intraline", "wrap", "generated_globs"],
   app: ["check_updates", "log_level"],
 };
 
