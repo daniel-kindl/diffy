@@ -160,6 +160,13 @@ describe("token structure", () => {
     expect(style).toContain("border-color: var(--c-button-primary-border)");
   });
 
+  it("shows a pressed button in the bar in forced colors", () => {
+    const forced = style.slice(style.indexOf("@media (forced-colors: active)"));
+    expect(forced).toMatch(
+      /\.bar button\[aria-pressed="true"\]\s*\{[^}]*forced-color-adjust: none;[^}]*background: Highlight;/,
+    );
+  });
+
   it("forced colors drop the line backgrounds, so the gutter marks carry the meaning", () => {
     const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
     expect(forced).toContain("--c-line-added-bg: transparent");
