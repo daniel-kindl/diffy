@@ -327,6 +327,41 @@ describe("the review of a repository", () => {
     expect(at("f-notes").value).toBe("half a thought");
   });
 
+  it("clears the message about a file when another file opens", async () => {
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Marked as reviewed."));
+    await openFile(1);
+    expect(at("review-status").textContent).toBe("");
+  });
+
+  it("keeps the message about a file when the file changes on the disk", async () => {
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Marked as reviewed."));
+    const before = editor.showComparison.mock.calls.length;
+    open = comparisonOf("src/a.rs", `new\n${open.head}`);
+    live();
+    await vi.waitFor(() => expect(editor.showComparison.mock.calls.length).toBeGreaterThan(before));
+    expect(at("review-status").textContent).toBe("Marked as reviewed.");
+  });
+
+  it("does not say on another file that the file before is reviewed", async () => {
+    let marked = (): void => undefined;
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "mark_file_reviewed")
+        return new Promise<void>((resolve) => {
+          marked = resolve;
+        });
+      return backend?.(command, input) as unknown;
+    });
+    at("mark-reviewed").click();
+    await openFile(1);
+    const lists = called("repository_files").length;
+    marked();
+    await vi.waitFor(() => expect(called("repository_files").length).toBeGreaterThan(lists));
+    expect(at("review-status").textContent).toBe("");
+  });
+
   it("does not drop the text of a newer finding when an older one is saved", async () => {
     at("review-open").click();
     at("finding-new").click();
