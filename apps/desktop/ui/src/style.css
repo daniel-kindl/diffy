@@ -197,7 +197,8 @@ dialog button[aria-disabled="true"] {
     flex: 1 1 0;
   }
 }
-.bar button[aria-pressed="true"] {
+.bar button[aria-pressed="true"],
+.bar button[aria-pressed="true"]:hover:not(:disabled) {
   background: var(--s-selection);
 }
 .change-count {
@@ -795,7 +796,8 @@ article.finding-card > p {
   .bar .actions .menu-panel button {
     border-color: Canvas;
   }
-  .bar button[aria-pressed="true"] {
+  .bar button[aria-pressed="true"],
+  .bar button[aria-pressed="true"]:hover:not(:disabled) {
     forced-color-adjust: none;
     color: HighlightText;
     background: Highlight;
