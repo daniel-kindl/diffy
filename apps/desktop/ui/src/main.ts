@@ -304,6 +304,7 @@ function updateSurroundings(): void {
 function showEmpty(): void {
   if (fileTitle) fileTitle.textContent = "Diffy";
   if (fileFolder) fileFolder.textContent = "";
+  for (const part of [fileTitle, fileFolder]) if (part) part.title = "";
   if (startBox) {
     const offered = !startBox.hidden;
     startBox.hidden = nothingOpen !== "no input" || Boolean(listing);

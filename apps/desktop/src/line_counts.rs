@@ -88,7 +88,10 @@ fn counts_in(state: &Repository, paths: &[String]) -> Result<Vec<LineCount>, Str
         .map_err(|_| "the repository is locked".to_owned())?;
     // Another repository may have been opened meanwhile.
     if let Some(r) = guard.as_mut().filter(|r| r.review_key == copy.review_key) {
-        r.counted.head = counted.head;
+        // Counts from an earlier commit stay out of date until the list is read again.
+        if r.counted.files.is_empty() {
+            r.counted.head = counted.head;
+        }
         r.counted.files.extend(counted.files);
     }
     Ok(counts)
@@ -183,6 +186,9 @@ mod tests {
         asked(&state, &["a.txt"]);
         assert!(!differs(&state.0).unwrap());
         git(d.path(), &["commit", "-q", "--allow-empty", "-m", "second"]);
+        assert!(differs(&state.0).unwrap());
+        // The counts of another file after the commit do not hide it.
+        asked(&state, &["b.txt"]);
         assert!(differs(&state.0).unwrap());
     }
 }

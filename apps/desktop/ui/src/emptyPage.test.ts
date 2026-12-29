@@ -323,6 +323,8 @@ describe("a window with no open file", () => {
     expect(shown("sides")).toBe(false);
     expect(view.dispose).toHaveBeenCalled();
     expect(at("file-title").textContent).toBe("Diffy");
+    // No path of the file before waits in a tooltip.
+    expect([at("file-title").title, at("file-folder").title]).toEqual(["", ""]);
   });
 
   it("drops the files of the input before when the new list fails", async () => {
