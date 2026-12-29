@@ -1924,19 +1924,25 @@ let reviewContext = 0;
 // An export of the review waits for the save dialog.
 let exportBusy = false;
 
+// The file that was open at the last message. None is set while a file opens: such a message
+// belongs to the file that opens next, so that nobody misses it.
+let messagePath: string | undefined;
+
 function say(message: string): void {
+  messagePath = selectedPath;
   if (reviewStatus) reviewStatus.textContent = message;
 }
-
-// The file that opened last. It stays while a file opens and `selectedPath` is not set.
-let shownPath: string | undefined;
 
 /** A message is about the file or the review as it was: it does not stay for the
  * next file. A failed load of the findings stays, beside its Retry. */
 function clearMessageOfOtherFile(path: string): void {
-  if (path === shownPath) return;
-  shownPath = path;
-  if (!reviewStatus?.textContent?.startsWith(LOAD_ERROR)) say("");
+  if (path === messagePath) return;
+  const message = reviewStatus?.textContent ?? "";
+  if (messagePath === undefined && message !== "") {
+    messagePath = path;
+    return;
+  }
+  if (!message.startsWith(LOAD_ERROR)) say("");
   if (manualCopy) manualCopy.hidden = true;
 }
 
