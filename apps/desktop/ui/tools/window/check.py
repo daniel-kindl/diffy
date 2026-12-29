@@ -320,6 +320,17 @@ def jobs():
         need("Finding, lines 30–31")
         expect(wait(lambda: says("check this")), "the card does not show the notes")
 
+    @check("the findings reach the clipboard")
+    def _():
+        click("Copy findings")
+        expect(wait(lambda: says("Copied to the clipboard.")), "the page does not say that it copied")
+        # The clipboard of the display, not the one that a test stands in for.
+        focus("Search")
+        key("ctrl+v")
+        expect(wait(lambda: says("check this")), "the clipboard does not have the finding")
+        key("ctrl+a", "BackSpace")
+        need("Modified, changed.txt, reviewed")
+
     @check("a report is saved")
     def _():
         click("Findings", "push button")
