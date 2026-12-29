@@ -1876,14 +1876,16 @@ function closeFinding(keepText = false): void {
 }
 
 function resolveFinding(f: Finding): void {
+  const path = selectedPath;
   invoke("resolve_finding", { id: f.id, resolved: !f.resolved })
     .then(() => {
-      say(f.resolved ? "Finding reopened." : "Finding resolved.");
+      // Another file can be open by now.
+      if (path === selectedPath) say(f.resolved ? "Finding reopened." : "Finding resolved.");
       // Its card goes away with the button that had the focus.
       if (document.activeElement?.getAttribute?.("data-finding") === String(f.id)) focusContent();
       refreshFindings();
     })
-    .catch((e: unknown) => sayInView(String(e)));
+    .catch((e: unknown) => sayFailure(f.path, e));
 }
 
 reviewOpen?.addEventListener("click", () => {
@@ -1943,6 +1945,11 @@ function clearMessageOfOtherFile(path: string): void {
 function sayInView(message: string): void {
   say(message);
   reviewStatus?.scrollIntoView({ block: "nearest" });
+}
+/** An action on a file failed. Another file can be open by now: then the message names its
+ * own file, because an error must not get lost. */
+function sayFailure(path: string, error: unknown): void {
+  sayInView(path === selectedPath ? String(error) : `${visibleName(path)}: ${String(error)}`);
 }
 
 function selectFile(path: string | undefined): void {
@@ -2075,7 +2082,7 @@ markButton?.addEventListener("click", () => {
       if (path === selectedPath) say("Marked as reviewed.");
       refreshListing();
     })
-    .catch((e: unknown) => sayInView(String(e)));
+    .catch((e: unknown) => sayFailure(path, e));
 });
 
 // A double click on Save finding must not add two.
@@ -2106,7 +2113,7 @@ findingForm?.addEventListener("submit", (event) => {
       if (path === selectedPath) say("Finding added.");
       refreshFindings();
     })
-    .catch((e: unknown) => sayInView(String(e)))
+    .catch((e: unknown) => sayFailure(path, e))
     .finally(() => {
       savingFinding = false;
     });
