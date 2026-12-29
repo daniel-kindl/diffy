@@ -35,8 +35,21 @@ export async function copyFindingMarkdown(
     : { kind: "manual", markdown: text };
 }
 
-/** Write a text that comes later. Call it in the event of the click. */
-export async function writeClipboard(text: Promise<string>): Promise<void> {
+/** Write a text that comes later. Call it in the event of the click.
+ *
+ * In WebKit, Monaco starts a write of its own on each click (its
+ * `installWebKitWriteTextWorkaround`), and a new write cancels the one before. So this
+ * one starts after the handlers of the click. A timer keeps the permission of the click,
+ * and an answer of Rust does not. */
+export function writeClipboard(text: Promise<string>): Promise<void> {
+  return new Promise((done, failed) => {
+    setTimeout(() => {
+      writeNow(text).then(done, failed);
+    });
+  });
+}
+
+async function writeNow(text: Promise<string>): Promise<void> {
   try {
     const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
     blob.catch(() => undefined);

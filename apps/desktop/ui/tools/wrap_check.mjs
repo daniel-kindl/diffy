@@ -38,8 +38,8 @@ const uneven = ([left, right]) =>
 const wraps = ([left]) => (left.tops[2] ?? 0) - (left.tops[1] ?? 0) > 30;
 
 for (const [width, height] of [
-  [1280, 1400],
-  [1000, 1800],
+  [1280, 5000],
+  [1000, 7000],
 ]) {
   await page.load(width, height);
   await page.evaluate("document.getElementById('all-lines').click()");
