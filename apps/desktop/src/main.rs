@@ -392,6 +392,7 @@ fn run_app(launch: cli::Launch) {
             tabs::select_tab,
             tabs::close_tab,
             review::mark_file_reviewed,
+            review::unmark_file_reviewed,
             review::add_review_finding,
             review::review_findings,
             review::review_overview,

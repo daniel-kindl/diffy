@@ -135,6 +135,11 @@ impl ReviewSession {
         self.review.files.insert(path.to_owned(), content);
     }
 
+    /// The person takes the reviewed mark of a file back.
+    pub fn unmark_reviewed(&mut self, path: &str) {
+        self.review.files.remove(path);
+    }
+
     /// The files that were marked reviewed, with the content they had then.
     pub fn reviewed_files(&self) -> impl Iterator<Item = (&str, ContentId)> {
         self.review.files.iter().map(|(p, id)| (p.as_str(), *id))
@@ -203,6 +208,9 @@ pub fn lines_of(content: &[u8]) -> Vec<&[u8]> {
 
 /// The most bytes of anchor text that a finding keeps.
 pub const MAX_ANCHOR_TEXT_BYTES: usize = 64 * 1024;
+
+/// The most lines that the Markdown for an agent quotes of one finding.
+const MAX_QUOTED_LINES: usize = 20;
 
 /// The note of the reviewer. The original anchor never changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,8 +285,10 @@ impl ReviewSession {
 
     /// The findings as Markdown for an agent (Q28). `selected` picks findings
     /// by ID. With `None`, it takes each unresolved finding. Each finding
-    /// shows its file, its 1-based lines, severity, category and notes.
-    pub fn findings_markdown(&self, selected: Option<&[FindingId]>) -> String {
+    /// shows its file, its 1-based lines, the text of the lines, severity,
+    /// category and notes. In a `worktree` review the lines are of the working
+    /// copy, and the commit below it can have others.
+    pub fn findings_markdown(&self, selected: Option<&[FindingId]>, worktree: bool) -> String {
         let mut out = String::new();
         for f in self.review.findings.iter().filter(|f| match selected {
             Some(ids) => ids.contains(&f.id),
@@ -290,13 +300,30 @@ impl ReviewSession {
             } else {
                 format!("{a}-{b}")
             };
+            let revision = report::code(&f.anchor.revision);
+            let source = match (worktree, f.anchor.revision.is_empty()) {
+                (true, true) => "in the working copy".to_owned(),
+                (true, false) => format!("in the working copy, on commit {revision}"),
+                (false, _) => format!("at {revision}"),
+            };
             out.push_str(&format!(
-                "- **{:?}** ({:?}) {} at {}\n",
+                "- **{:?}** ({:?}) {} {source}\n",
                 f.severity,
                 f.category,
                 report::code(&format!("{}:{lines}", f.anchor.path)),
-                report::code(&f.anchor.revision)
             ));
+            if let Some(text) = &f.anchor.text {
+                let quoted: Vec<&str> = text.split('\n').take(MAX_QUOTED_LINES).collect();
+                let mut block = String::new();
+                report::fenced(&mut block, &quoted.join("\n"));
+                for line in block.lines() {
+                    out.push_str(&format!("  {line}\n"));
+                }
+                let more = text.split('\n').count() - quoted.len();
+                if more > 0 {
+                    out.push_str(&format!("  and {more} more lines\n"));
+                }
+            }
             for line in f.notes.lines() {
                 out.push_str(&format!("  {line}\n"));
             }

@@ -1623,6 +1623,8 @@ pub struct ListingDto {
     pub total: usize,
     pub hidden: usize,
     pub generated: usize,
+    /// Each reviewed file, also one that a filter hides: it can be open.
+    pub reviewed: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1742,6 +1744,11 @@ pub fn list_files(
         total: l.counts.total,
         hidden: l.counts.hidden,
         generated: l.counts.generated,
+        reviewed: files
+            .iter()
+            .filter(|f| f.reviewed)
+            .map(|f| f.path.clone())
+            .collect(),
     })
 }
 

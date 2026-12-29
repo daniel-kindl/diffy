@@ -53,11 +53,12 @@ Tabs are not saved with a session. The selected file of a tab is not remembered 
 
 In a repository, select **Review** in the menu. A bar opens below the comparison, and each unresolved finding of the file shows below its line.
 
-- **Mark reviewed** marks the open file as reviewed.
+- **Mark reviewed** marks the open file as reviewed. **Mark not reviewed** takes the mark back. A file that changes after the mark loses it.
+- **Next unreviewed** opens the next file of the list that is not reviewed. After the last file it goes on at the start.
 - To add a finding, select its lines on the **After** side and click **Add finding**, or click **+** at a line. After **Swap sides** the new version, and so the findings, are on the **Before** side. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
 - **Resolve** on a finding takes it away from the code.
-- **Copy findings** copies all unresolved findings as Markdown.
-- **Findings** opens the list of all findings and the progress of the review. There you can reopen a finding, select findings for **Copy selected as Markdown**, and export the review.
+- **Copy findings** copies all unresolved findings as Markdown. Each one has its file, its lines, the text of the lines (20 at most) and the notes. It says whether the lines are of the working copy or of a commit.
+- **Findings** opens the list of all findings and the progress of the review. Click the file and the lines of a finding to go there. You can also reopen a finding, select findings for **Copy selected as Markdown**, and export the review.
 - **Close review** hides the bar and the findings. They stay saved.
 
 If clipboard access is blocked, Diffy shows the Markdown in a selectable field for manual copying.
@@ -77,8 +78,11 @@ Click **Export as HTML** to save the same report as one HTML page that opens in 
 | F6 | Switch the side |
 | Alt+Page Down | Next changed file |
 | Alt+Page Up | Previous changed file |
+| Alt+R | Mark the file as reviewed or not |
+| Alt+A | Add a finding at the selected lines |
+| Alt+N | Next file that is not reviewed |
 
-The file keys follow the order of the file list and stop at its ends. They pass over the files of two folders that are identical or equal, and the ones that a filter hides.
+The file keys follow the order of the file list and stop at its ends. They pass over the files of two folders that are identical or equal, and the ones that a filter hides. The review keys work in a repository, and they open the review.
 
 Tab always moves the focus, so there is no keyboard trap.
 

@@ -154,7 +154,7 @@ const press = (key: string, more = {}) => {
     ...more,
   };
   for (const [type, run] of vi.mocked(document.addEventListener).mock.calls)
-    if (type === "keydown") (run as (e: typeof event) => void)(event);
+    if (type === "keydown") (run as unknown as (e: typeof event) => void)(event);
 };
 const texts = (node: FixtureElement): string =>
   [node.textContent, ...node.children.filter((c) => typeof c === "object").map(texts)].join(" ");

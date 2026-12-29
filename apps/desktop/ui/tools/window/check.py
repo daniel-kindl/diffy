@@ -320,6 +320,23 @@ def jobs():
         need("Finding, lines 30–31")
         expect(wait(lambda: says("check this")), "the card does not show the notes")
 
+    @check("the keyboard takes a mark back and goes to the next file")
+    def _():
+        key("alt+r")
+        expect(gone("Modified, changed.txt, reviewed"), "the mark stays")
+        key("alt+r")
+        need("Modified, changed.txt, reviewed")
+        key("alt+n")
+        expect(wait(lambda: not says("another line")), "no other file opens")
+
+    @check("a finding in the list leads to its lines")
+    def _():
+        click("Findings", "push button")
+        click("changed.txt, lines 30–31")
+        expect(wait(lambda: says("another line")), "the file of the finding does not open")
+        need("Finding, lines 30–31")
+        click("Close findings")
+
     @check("the findings reach the clipboard")
     def _():
         click("Copy findings")

@@ -32,8 +32,7 @@ import { Confirm } from "./confirm";
 import { overviewText, type Overview } from "./overview";
 import { INSTALLING, installFailedText, readCheck, updateView, type UpdateView } from "./updates";
 import { dataFolderProblem } from "./dataFolder";
-import { describeReviewFinding } from "./findingText";
-import { findingCard, linesText, movedLines, type LineRange } from "./reviewNotes";
+import { findingCard, findingRow, linesText, movedLines, type LineRange } from "./reviewNotes";
 import { splitLines } from "./unified";
 import type { LineCard } from "./lineCards";
 import { liveButtonText, liveText, type Live } from "./liveText";
@@ -54,7 +53,7 @@ import {
 import { flatRows, rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
-import { fileStep, opensSettings } from "./keys";
+import { fileStep, opensSettings, reviewStep } from "./keys";
 import {
   channelText,
   detailsText,
@@ -941,8 +940,9 @@ function comparisonHasFocus(): boolean {
 }
 
 /** Open a file of the list: of the repository, or of the two folders (FD-02). The
- * file of a restored session has its line, and the page opens it by itself. */
-function openFile(path: string, restoredLine?: number): void {
+ * file of a restored session has its line, and the page opens it by itself. `opened` runs
+ * when the file shows. */
+function openFile(path: string, restoredLine?: number, opened?: () => void): void {
   if (fileRowsOff()) return;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
@@ -970,6 +970,11 @@ function openFile(path: string, restoredLine?: number): void {
       clearMessageOfOtherFile(path);
       selectFile(path);
       if (focused) (c.notice ? noticeBox : view)?.focus();
+      // The editors get their size first: a line can come to the middle only then.
+      if (opened)
+        requestAnimationFrame(() => {
+          if (path === selectedPath) opened();
+        });
     })
     .catch((e: unknown) => {
       failed = e;
@@ -1118,6 +1123,8 @@ interface Listing {
   total: number;
   hidden: number;
   generated: number;
+  /** Only a repository has reviewed files. */
+  reviewed?: string[];
 }
 
 const explorer = document.getElementById("explorer");
@@ -1239,17 +1246,21 @@ function renderListing(l: Listing): void {
     selected.textContent = `Selected: ${visibleName(selectedPath)}${listed ? "" : " (not in the list: a filter hides it)"}`;
   }
   listFiles = l.files;
+  reviewedPaths = new Set(l.reviewed);
   // Two folders are a tree. The changed files of a repository are few: a flat list.
   listTree = folders ? buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]) : undefined;
   const focused = focusedEntry();
   listRows = makeRows();
   drawRows(focused);
+  updateReviewControls();
 }
 
 // The listed files as a tree, and as the rows that are open (#469). The page
 // draws only the rows near the visible part of the explorer: a repository can
 // have tens of thousands of changed files.
 let listFiles: FileEntry[] = [];
+// Each reviewed file, also one that a filter hides.
+let reviewedPaths = new Set<string>();
 let listTree: TreeFolder<FileEntry> | undefined;
 function makeRows(closed: ReadonlySet<string> = closedFolders): Row<FileEntry>[] {
   return listTree ? treeRows(listTree, closed) : flatRows(listFiles, (f) => f.path);
@@ -1433,11 +1444,16 @@ function revealFile(path: string): void {
   restoreFocus(list, focused);
 }
 
+/** The files that the filters show, in the order of the list, also in closed folders. */
+function listedFiles(): FileEntry[] {
+  return makeRows(new Set<string>()).flatMap((r) => (r.kind === "file" ? [r.item] : []));
+}
+
 /** Open the next or the previous file with a difference, in the order of the
  * tree. A file that is still opening is the one to go on from. */
 function stepFile(step: 1 | -1): void {
   if (!explorer || explorer.hidden || fileRowsOff()) return;
-  const files = makeRows(new Set<string>()).flatMap((r) => (r.kind === "file" ? [r.item] : []));
+  const files = listedFiles();
   const from = files.findIndex((f) => f.path === (selectedPath ?? fileOpenPath));
   let at = from >= 0 ? from + step : step > 0 ? 0 : files.length - 1;
   for (let f = files[at]; f && !hasDifference(f.status); f = files[at]) at += step;
@@ -1904,6 +1920,7 @@ findingForm?.addEventListener("keydown", (e) => {
 });
 const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
+const nextUnreviewed = document.getElementById("next-unreviewed") as HTMLButtonElement | null;
 const addButton = document.getElementById("f-add") as HTMLButtonElement | null;
 const findingsList = document.getElementById("findings");
 const copySelectedButton = document.getElementById(
@@ -1965,8 +1982,13 @@ function updateReviewControls(): void {
   const disabled = !canReview() || comparisonChangePending;
   for (const button of [markButton, addButton, newFinding]) if (button) button.disabled = disabled;
   if (addButton && composing?.lost) addButton.disabled = true;
-  // One filled button at a time: Save finding, while the form is open.
-  markButton?.classList?.toggle("primary", !writes());
+  const reviewed = selectedPath !== undefined && reviewedPaths.has(selectedPath);
+  const next = canReview() && nextToReview() !== undefined;
+  if (markButton) markButton.textContent = reviewed ? "Mark not reviewed" : "Mark reviewed";
+  if (nextUnreviewed) nextUnreviewed.disabled = comparisonChangePending || !next;
+  // One filled button at a time, for the next step: Save finding, while the form is open.
+  markButton?.classList?.toggle("primary", !writes() && !reviewed);
+  nextUnreviewed?.classList?.toggle("primary", !writes() && reviewed && next);
 }
 
 function selectedFindingIds(): number[] {
@@ -1998,26 +2020,30 @@ function renderFindings(findings: Finding[], preserveSelection = false): void {
       : [],
   );
   findingsList.replaceChildren(
-    ...findings.map((f) => {
-      const li = document.createElement("li");
-      li.setAttribute("aria-label", describeReviewFinding(f));
-      const label = document.createElement("label");
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.value = String(f.id);
-      checkbox.checked = selectedIds.has(f.id);
-      checkbox.addEventListener("change", updateSelectedCopy);
-      label.append(checkbox, ` ${describeReviewFinding(f)} `);
-      li.append(label);
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.textContent = f.resolved ? "Reopen" : "Resolve";
-      toggle.addEventListener("click", () => resolveFinding(f));
-      li.append(toggle);
-      return li;
-    }),
+    ...findings.map((f) =>
+      findingRow(f, selectedIds.has(f.id), {
+        open: () => showFinding(f),
+        toggle: () => resolveFinding(f),
+        select: updateSelectedCopy,
+      }),
+    ),
   );
   updateSelectedCopy();
+}
+
+/** Go to the lines of a finding, in the open file or in its own one. */
+function showFinding(f: Finding): void {
+  // In a narrow window the list lies over the comparison.
+  if (narrowWindow.matches) closePanels();
+  if (f.path !== selectedPath) openFile(f.path, undefined, () => goToFinding(f));
+  else goToFinding(f);
+}
+
+function goToFinding(f: Finding): void {
+  const result = view?.goToLine(reviewSide() === "base" ? "left" : "right", f.start_line);
+  // An image has no lines, and a file can be shorter than when the finding was made.
+  if (result === "outside") sayInView("The file does not have these lines any more.");
+  if (result !== "ok") focusContent();
 }
 
 let findingsRequest = 0;
@@ -2066,17 +2092,63 @@ retryFindingsButton?.addEventListener("click", () => {
   refreshFindings(true);
 });
 
-markButton?.addEventListener("click", () => {
-  if (!selectedPath || comparisonChangePending) return;
+let markingFile = false;
+markButton?.addEventListener("click", (e) => {
+  if (!selectedPath || comparisonChangePending || markingFile) return;
+  // The second click of a double click would take the mark back.
+  if (e.detail > 1) return;
   const path = selectedPath;
-  invoke("mark_file_reviewed", { path })
+  const mark = !reviewedPaths.has(path);
+  markingFile = true;
+  invoke(mark ? "mark_file_reviewed" : "unmark_file_reviewed", { path })
     .then(() => {
+      if (mark) reviewedPaths.add(path);
+      else reviewedPaths.delete(path);
+      updateReviewControls();
       // Another file can be open by now.
-      if (path === selectedPath) say("Marked as reviewed.");
+      if (path === selectedPath) say(mark ? "Marked as reviewed." : "Marked as not reviewed.");
       refreshListing();
     })
-    .catch((e: unknown) => sayInView(String(e)));
+    .catch((e: unknown) => sayInView(String(e)))
+    .finally(() => {
+      markingFile = false;
+    });
 });
+
+/** The next listed file to review after the open one, and from the start of the list after
+ * the last one. */
+function nextToReview(): FileEntry | undefined {
+  const files = listedFiles();
+  const from = files.findIndex((f) => f.path === (selectedPath ?? fileOpenPath));
+  return [...files.slice(from + 1), ...files.slice(0, Math.max(from, 0))].find((f) => !f.reviewed);
+}
+
+nextUnreviewed?.addEventListener("click", () => {
+  const next = nextToReview();
+  if (!next || fileRowsOff()) return;
+  // The button goes off while the file opens, and the next step is to read the file.
+  focusNext = true;
+  openFile(next.path);
+  revealFile(next.path);
+});
+
+document.addEventListener(
+  "keydown",
+  (e) => {
+    const step = reviewStep(e);
+    // Two folders and two files have no review.
+    if (step === undefined || reviewKey === null || document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    setReviewing(true);
+    if (step === "mark") markButton?.click();
+    else if (step === "add") newFinding?.click();
+    else if (nextToReview()) nextUnreviewed?.click();
+    else say("The list has no other file to review.");
+  },
+  true,
+);
 
 // A double click on Save finding must not add two.
 let savingFinding = false;

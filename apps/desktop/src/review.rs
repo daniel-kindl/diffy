@@ -212,6 +212,13 @@ pub fn mark_reviewed(r: &RepoState, path: &str) -> Result<(), String> {
     save(&mut conn, &session)
 }
 
+pub fn unmark_reviewed(r: &RepoState, path: &str) -> Result<(), String> {
+    changed(r, path)?;
+    let (mut conn, mut session) = load(r)?;
+    session.unmark_reviewed(path);
+    save(&mut conn, &session)
+}
+
 pub fn add_finding(r: &RepoState, input: &AddFindingInput) -> Result<u64, String> {
     changed(r, &input.path)?;
     if input.start_line == 0 || input.end_line < input.start_line || input.end_line > MAX_LINE {
@@ -282,7 +289,7 @@ pub fn set_resolved(r: &RepoState, id: u64, resolved: bool) -> Result<(), String
 pub fn markdown(r: &RepoState, selected: Option<&[u64]>) -> Result<String, String> {
     let (_, session) = load(r)?;
     let ids: Option<Vec<FindingId>> = selected.map(|s| s.iter().map(|i| FindingId(*i)).collect());
-    Ok(session.findings_markdown(ids.as_deref()))
+    Ok(session.findings_markdown(ids.as_deref(), r.revisions.is_none()))
 }
 
 fn with_repo<T>(
@@ -301,6 +308,14 @@ fn with_repo<T>(
 #[tauri::command]
 pub fn mark_file_reviewed(state: tauri::State<'_, Repository>, path: String) -> Result<(), String> {
     with_repo(&state, |r| mark_reviewed(r, &path))
+}
+
+#[tauri::command]
+pub fn unmark_file_reviewed(
+    state: tauri::State<'_, Repository>,
+    path: String,
+) -> Result<(), String> {
+    with_repo(&state, |r| unmark_reviewed(r, &path))
 }
 
 #[tauri::command]

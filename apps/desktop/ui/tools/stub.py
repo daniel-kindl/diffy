@@ -179,7 +179,8 @@ def make_stub(theme=""):
           (!i.status || f.status === i.status) &&
           (i.reviewed === null || i.reviewed === undefined || f.reviewed === i.reviewed) &&
           (i.show_generated || !f.generated));
-        return { files: shown, total: all.length, hidden: all.length - shown.length, generated: 0 };
+        return { files: shown, total: all.length, hidden: all.length - shown.length, generated: 0,
+          reviewed: all.filter((f) => f.reviewed).map((f) => f.path) };
       }
       if (cmd === 'open_repository_file') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
