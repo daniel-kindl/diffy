@@ -147,4 +147,32 @@ describe("writeClipboard", () => {
     await writeClipboard(Promise.resolve("notes"));
     expect(writeText).toHaveBeenCalledExactlyOnceWith("notes");
   });
+
+  it("is not cancelled by a write that another handler of the click starts", async () => {
+    // WebKit keeps only the newest write. Monaco starts one on each click.
+    let cancel: (() => void) | undefined;
+    const written: string[] = [];
+    const write = async ([item]: { text: Promise<Blob> }[]) => {
+      cancel?.();
+      const cancelled = new Promise<never>((_, reject) => {
+        cancel = () => reject(new Error("NotAllowedError"));
+      });
+      const blob = await Promise.race([item?.text, cancelled]);
+      written.push((await blob?.text()) ?? "");
+    };
+    class Item {
+      text: Promise<Blob>;
+      constructor(types: Record<string, Promise<Blob>>) {
+        this.text = types["text/plain"] ?? Promise.reject(new Error("no text"));
+      }
+    }
+    vi.stubGlobal("ClipboardItem", Item);
+    vi.stubGlobal("navigator", {
+      clipboard: { write, writeText: async () => Promise.reject(new Error("NotAllowedError")) },
+    });
+    const copied = writeClipboard(Promise.resolve("notes"));
+    write([new Item({ "text/plain": new Promise(() => undefined) })]).catch(() => undefined);
+    await copied;
+    expect(written).toEqual(["notes"]);
+  });
 });
