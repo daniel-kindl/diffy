@@ -163,8 +163,15 @@ describe("token structure", () => {
   it("shows a pressed button in the bar in forced colors", () => {
     const forced = style.slice(style.indexOf("@media (forced-colors: active)"));
     expect(forced).toMatch(
-      /\.bar button\[aria-pressed="true"\]\s*\{[^}]*forced-color-adjust: none;[^}]*background: Highlight;/,
+      /\.bar button\[aria-pressed="true"\][^{}]*\{[^}]*forced-color-adjust: none;[^}]*background: Highlight;/,
     );
+  });
+
+  it("keeps the look of a pressed button in the bar under the pointer", () => {
+    // The hover rule of a quiet button is as specific, so the pressed rules name the hover too.
+    const pressed =
+      /\.bar button\[aria-pressed="true"\],\s*\.bar button\[aria-pressed="true"\]:hover:not\(:disabled\) \{/g;
+    expect(style.match(pressed)).toHaveLength(2);
   });
 
   it("forced colors drop the line backgrounds, so the gutter marks carry the meaning", () => {
