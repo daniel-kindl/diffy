@@ -278,6 +278,15 @@ def jobs():
         expect(wait(lambda: says("line 30")), "the old line does not show")
         expect(wait(lambda: says("another line")), "the new line does not show")
 
+    @check("a fold opens step by step beside its change")
+    def _():
+        # The caret goes to the change, over its 3 lines of context, to the fold.
+        key("F3")
+        expect(wait(lambda: says("26 unchanged lines")), "the lines before the change are not folded")
+        key("Up", "Up", "Up", "Up", "Return")
+        expect(wait(lambda: says("6 unchanged lines") and not says("26 unchanged lines")), "the fold does not open by 20 lines")
+        expect(says("another line"), "the change does not stay in the window")
+
     @check("a binary file has a notice")
     def _():
         click("Modified, blob.bin")

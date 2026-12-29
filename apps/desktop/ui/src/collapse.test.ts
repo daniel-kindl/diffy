@@ -12,7 +12,7 @@ describe("collapseSideBySide", () => {
   const hunks: Hunk[] = [{ base: { start: 9, end: 10 }, head: { start: 9, end: 10 } }];
 
   it("folds each long unchanged run into one marker row on both sides", () => {
-    const c = collapseSideBySide(base, head, hunks, 3, new Set());
+    const c = collapseSideBySide(base, head, hunks, 3, new Map());
     expect(c.base.split("\n").filter(Boolean)).toEqual([
       "6 unchanged lines",
       "l7",
@@ -36,13 +36,49 @@ describe("collapseSideBySide", () => {
   });
 
   it("shows an expanded run in full", () => {
-    const c = collapseSideBySide(base, head, hunks, 3, new Set([0]));
+    const c = collapseSideBySide(base, head, hunks, 3, new Map([[0, Infinity]]));
     expect(c.markers.map((m) => [m.rows.base, m.run])).toEqual([[14, 1]]);
     expect(c.baseNumbers.slice(0, 3)).toEqual([1, 2, 3]);
   });
 
+  it("opens a run beside its changes, and keeps the rest folded", () => {
+    const b = numbered(200);
+    const h = b.replace("l101\n", "new\n").replace("l161\n", "new\n");
+    const hs: Hunk[] = [
+      { base: { start: 100, end: 101 }, head: { start: 100, end: 101 } },
+      { base: { start: 160, end: 161 }, head: { start: 160, end: 161 } },
+    ];
+    const hidden = (open: [number, number][]) =>
+      collapseSideBySide(b, h, hs, 3, new Map(open)).markers.map((m) => [
+        m.hidden.head,
+        m.hidden.head + m.hidden.count - 1,
+      ]);
+    expect(hidden([])).toEqual([
+      [1, 97],
+      [105, 157],
+      [165, 200],
+    ]);
+    expect(
+      hidden([
+        [0, 20],
+        [1, 20],
+        [2, 20],
+      ]),
+    ).toEqual([
+      [1, 77],
+      [125, 137],
+      [185, 200],
+    ]);
+    expect(hidden([[1, 40]]).map(([first]) => first)).toEqual([1, 165]);
+  });
+
+  it("opens a text with no change from its start", () => {
+    const c = collapseSideBySide(numbered(50), numbered(50), [], 3, new Map([[0, 20]]));
+    expect(c.markers.map((m) => m.hidden)).toEqual([{ base: 21, head: 21, count: 30 }]);
+  });
+
   it("keeps a run that hides one line or fewer", () => {
-    const c = collapseSideBySide(base, head, hunks, 10, new Set());
+    const c = collapseSideBySide(base, head, hunks, 10, new Map());
     expect(c.markers).toEqual([]);
     expect(c.base).toBe(base);
   });
@@ -50,14 +86,14 @@ describe("collapseSideBySide", () => {
   it("uses the head numbers after an insertion", () => {
     const h = numbered(20).replace("l10\n", "l10\nnew\n");
     const ins: Hunk[] = [{ base: { start: 10, end: 10 }, head: { start: 10, end: 11 } }];
-    const c = collapseSideBySide(base, h, ins, 3, new Set());
+    const c = collapseSideBySide(base, h, ins, 3, new Map());
     expect(c.baseNumbers).toEqual([null, 8, 9, 10, 11, 12, 13, null]);
     expect(c.hunks).toEqual([{ base: { start: 4, end: 4 }, head: { start: 4, end: 5 } }]);
     expect(c.headNumbers).toEqual([null, 8, 9, 10, 11, 12, 13, 14, null]);
   });
 
   it("collapses a text with no change into one run", () => {
-    const c = collapseSideBySide(base, base, [], 3, new Set());
+    const c = collapseSideBySide(base, base, [], 3, new Map());
     expect(c.base).toBe("20 unchanged lines\n");
     expect(c.markers.map((m) => [m.rows.base, m.run])).toEqual([[1, 0]]);
   });
@@ -67,8 +103,8 @@ describe("collapseSideBySide", () => {
     const b = numbered(12);
     const h = b.replace("l6\n", "L6\n");
     const one: Hunk[] = [{ base: { start: 5, end: 6 }, head: { start: 5, end: 6 } }];
-    expect(collapseSideBySide(b, h, one, 4, new Set()).markers.map((m) => m.run)).toEqual([1]);
-    expect(collapseSideBySide(b, h, one, 3, new Set()).markers.map((m) => m.run)).toEqual([0, 1]);
+    expect(collapseSideBySide(b, h, one, 4, new Map()).markers.map((m) => m.run)).toEqual([1]);
+    expect(collapseSideBySide(b, h, one, 3, new Map()).markers.map((m) => m.run)).toEqual([0, 1]);
   });
 
   it("handles a hunk at the start, adjacent hunks and a deletion", () => {
@@ -78,13 +114,13 @@ describe("collapseSideBySide", () => {
       { base: { start: 0, end: 2 }, head: { start: 0, end: 1 } },
       { base: { start: 4, end: 5 }, head: { start: 3, end: 3 } },
     ];
-    const c = collapseSideBySide(b, h, hs, 3, new Set());
+    const c = collapseSideBySide(b, h, hs, 3, new Map());
     expect(c.hunks[0]).toEqual({ base: { start: 0, end: 2 }, head: { start: 0, end: 1 } });
     expect(c.baseNumbers.filter((n) => n === null)).toHaveLength(c.markers.length);
   });
 
   it("finds the marker that hides a line, and the row that shows one", () => {
-    const c = collapseSideBySide(base, head, hunks, 3, new Set());
+    const c = collapseSideBySide(base, head, hunks, 3, new Map());
     expect(markerHiding(c.markers, "head", 3)?.run).toBe(0);
     expect(markerHiding(c.markers, "head", 14)?.run).toBe(1);
     expect(markerHiding(c.markers, "head", 20)?.run).toBe(1);
@@ -96,7 +132,7 @@ describe("collapseSideBySide", () => {
   it("counts the hidden lines of each side after an insertion", () => {
     const h = numbered(20).replace("l10\n", "l10\nnew\n");
     const ins: Hunk[] = [{ base: { start: 10, end: 10 }, head: { start: 10, end: 11 } }];
-    const c = collapseSideBySide(base, h, ins, 3, new Set());
+    const c = collapseSideBySide(base, h, ins, 3, new Map());
     // The trailing run starts at base line 11 and head line 12, and keeps 3 lines.
     expect(c.markers[1]?.hidden).toEqual({ base: 14, head: 15, count: 7 });
   });
@@ -109,7 +145,7 @@ describe("collapseSideBySide", () => {
       { base: { start: 4, end: 5 }, head: { start: 4, end: 4 } },
       { base: { start: 25, end: 26 }, head: { start: 24, end: 25 } },
     ];
-    const c = collapseSideBySide(b, h, hs, 3, new Set());
+    const c = collapseSideBySide(b, h, hs, 3, new Map());
     const middle = c.markers.find((m) => m.run === 1);
     // The run holds base lines 6-25 and head lines 5-24; 3 lines are kept at each end.
     expect(middle?.hidden).toEqual({ base: 9, head: 8, count: 14 });
@@ -118,7 +154,7 @@ describe("collapseSideBySide", () => {
     expect(markerHiding(c.markers, "base", 22)?.run).toBe(1);
     expect(markerHiding(c.markers, "base", 23)).toBeUndefined();
     // After the first run is expanded, the later marker still hides the same lines.
-    const open = collapseSideBySide(b, h, hs, 3, new Set([0]));
+    const open = collapseSideBySide(b, h, hs, 3, new Map([[0, Infinity]]));
     expect(open.markers.find((m) => m.run === 1)?.hidden).toEqual(middle?.hidden);
   });
 
@@ -146,7 +182,7 @@ describe("collapseSideBySide with an ignored hunk", () => {
       head,
       [{ base: { start: 10, end: 10 }, head: { start: 10, end: 11 }, ignored: true }],
       3,
-      new Set(),
+      new Map(),
     );
     expect(c.hunks).toHaveLength(1);
     expect(c.hunks[0]?.ignored).toBe(true);

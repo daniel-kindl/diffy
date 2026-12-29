@@ -8,6 +8,7 @@ describe("settings answer", () => {
       view: "unified",
       context_lines: 0,
       intraline: "character",
+      wrap: "always",
       generated_globs: ["dist/**"],
       check_updates: false,
       log_level: "debug",

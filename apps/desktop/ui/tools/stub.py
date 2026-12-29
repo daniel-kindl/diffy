@@ -31,8 +31,8 @@ def make_stub(theme=""):
     // The data folder of the run (A-01).
     data_folder: { mode: 'app_data', path: '/home/a/.local/share/dev.diffy.app' },
     // The settings of diffy.toml (A-02).
-    get_settings: { settings: { theme: '""" + (theme or "system") + """', view: 'side_by_side', context_lines: 3, intraline: 'word', generated_globs: [], check_updates: true, log_level: 'info' }, warnings: [] },
-    change_settings: { settings: { theme: 'system', view: 'side_by_side', context_lines: 3, intraline: 'word', generated_globs: [], check_updates: true, log_level: 'info' }, warnings: [] },
+    get_settings: { settings: { theme: '""" + (theme or "system") + """', view: 'side_by_side', context_lines: 3, intraline: 'word', wrap: 'text', generated_globs: [], check_updates: true, log_level: 'info' }, warnings: [] },
+    change_settings: { settings: { theme: 'system', view: 'side_by_side', context_lines: 3, intraline: 'word', wrap: 'text', generated_globs: [], check_updates: true, log_level: 'info' }, warnings: [] },
     import_browser_settings: true,
     // The About page (A-04).
     about: { build: { version: '0.1.0', commit: '0123456789abcdef0123456789abcdef01234567', date: '2026-12-10', kind: 'local' }, os: 'linux', arch: 'x86_64', channel: 'prerelease', channel_note: null, data: { Ok: { mode: 'app_data', folder: '/home/a/.local/share/dev.diffy.app', database: '/home/a/.local/share/dev.diffy.app/diffy.db', settings: '/home/a/.local/share/dev.diffy.app/diffy.toml', log: '/home/a/.local/share/dev.diffy.app/diffy.log' } } },
@@ -86,6 +86,19 @@ def make_stub(theme=""):
         }
         return { whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, base: baseLines.join('\\n') + '\\n', head: headLines.join('\\n') + '\\n',
           sides: [{ label: 'HEAD:big.rs', encoding: 'UTF-8', encoding_override: '', first_error: null }, { label: 'big.rs', encoding: 'UTF-8', encoding_override: '', first_error: null }], hunks };
+      }
+      // window.__prose: a text with long lines, for the wrap (wrap_check.mjs).
+      if (window.__prose && cmd === 'current_comparison') {
+        const long = (i, words) => i + ' ' + Array.from({ length: words }, (_, k) => 'word' + (k % 7)).join(' ');
+        const baseLines = Array.from({ length: 30 }, (_, i) => long(i, i % 4 === 0 ? 90 : 3));
+        const headLines = baseLines.slice();
+        headLines[5] = long(5, 120);
+        headLines[8] = long(8, 4);
+        headLines.splice(15, 0, long('new', 100), 'new');
+        const at = (b, bn, h, hn) => ({ base: { start: b, end: b + bn }, head: { start: h, end: h + hn } });
+        return { whitespace: 'exact', ignore_cr: false, ignore_blank_lines: false, base: baseLines.join('\\n') + '\\n', head: headLines.join('\\n') + '\\n',
+          sides: [{ label: 'HEAD:notes.md', encoding: 'UTF-8', encoding_override: '', first_error: null }, { label: 'notes.md', encoding: 'UTF-8', encoding_override: '', first_error: null }],
+          hunks: [at(5, 1, 5, 1), at(8, 1, 8, 1), at(15, 0, 15, 2)] };
       }
       // window.__manyFiles = n: a repository with n untracked files, 100 in each folder (#469).
       if (window.__manyFiles && cmd === 'repository_files') {

@@ -42,6 +42,22 @@ fn utf16(line: &str, byte: usize) -> u32 {
     line[..byte].encode_utf16().count() as u32
 }
 
+/// Whether less than half of the shorter line is in both lines. The marks of a line that
+/// was written again are a patchwork of the few words that happen to be equal, and the
+/// color of the line already says that it changed. Whitespace does not count.
+fn is_rewritten(
+    (old, removed): (&str, &[std::ops::Range<usize>]),
+    (new, added): (&str, &[std::ops::Range<usize>]),
+) -> bool {
+    let visible = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
+    let marked = |line: &str, ranges: &[std::ops::Range<usize>]| -> usize {
+        ranges.iter().map(|r| visible(&line[r.clone()])).sum()
+    };
+    let (all_old, all_new) = (visible(old), visible(new));
+    let kept = (all_old - marked(old, removed)).min(all_new - marked(new, added));
+    kept * 2 < all_old.min(all_new)
+}
+
 pub fn marks(base: &str, head: &str, hunks: &[HunkDto], mode: Intraline) -> Vec<LineMarks> {
     if mode == Intraline::Off {
         return Vec::new();
@@ -69,6 +85,9 @@ pub fn marks(base: &str, head: &str, hunks: &[HunkDto], mode: Intraline) -> Vec<
                 continue;
             }
             let (l, r) = intraline(old, new, mode);
+            if is_rewritten((old, &l), (new, &r)) {
+                continue;
+            }
             let convert = |line: &str, ranges: Vec<std::ops::Range<usize>>| {
                 ranges
                     .into_iter()
@@ -161,6 +180,32 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_line_that_was_written_again_has_no_marks() {
+        let marks_of = |old: &str, new: &str, mode| {
+            marks(
+                &format!("{old}\n"),
+                &format!("{new}\n"),
+                &[hunk((0, 1), (0, 1))],
+                mode,
+            )
+        };
+        let old = "The tool reads a file and shows it to the user.";
+        let new = "Review the changes of an agent before a commit to main.";
+        for mode in [Intraline::Word, Intraline::Character] {
+            assert_eq!(marks_of(old, new, mode), vec![], "{mode:?}");
+        }
+        // A long addition keeps the whole old line, so it is marked.
+        let added = marks_of(
+            "run()",
+            "run(first, second, third, fourth)",
+            Intraline::Word,
+        );
+        assert_eq!(added.iter().map(|m| m.side).collect::<Vec<_>>(), ["head"]);
+        // A change of the indent only is no new line.
+        assert!(!marks_of("  a = 1", "    a = 1", Intraline::Word).is_empty());
     }
 
     #[test]

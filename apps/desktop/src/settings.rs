@@ -34,6 +34,8 @@ pub struct Settings {
     pub context_lines: u32,
     /// The marks inside a changed line: `off`, `word` or `character`.
     pub intraline: String,
+    /// Whether long lines wrap: in files of prose (`text`), `always` or `never`.
+    pub wrap: String,
     /// The patterns of generated files, one glob each.
     pub generated_globs: Vec<String>,
     /// Check for a newer version at start.
@@ -49,6 +51,7 @@ impl Default for Settings {
             view: "side_by_side".into(),
             context_lines: 3,
             intraline: "word".into(),
+            wrap: "text".into(),
             generated_globs: Vec::new(),
             check_updates: true,
             log_level: "info".into(),
@@ -59,6 +62,7 @@ impl Default for Settings {
 const THEMES: &[&str] = &["system", "light", "dark"];
 const VIEWS: &[&str] = &["side_by_side", "unified"];
 const INTRALINE: &[&str] = &["off", "word", "character"];
+const WRAPS: &[&str] = &["text", "always", "never"];
 const LOG_LEVELS: &[&str] = &["error", "warn", "info", "debug", "trace"];
 const MAX_CONTEXT_LINES: u32 = 50;
 
@@ -69,17 +73,19 @@ enum Key {
     View,
     ContextLines,
     Intraline,
+    Wrap,
     GeneratedGlobs,
     CheckUpdates,
     LogLevel,
 }
 
 impl Key {
-    const ALL: [Key; 7] = [
+    const ALL: [Key; 8] = [
         Key::Theme,
         Key::View,
         Key::ContextLines,
         Key::Intraline,
+        Key::Wrap,
         Key::GeneratedGlobs,
         Key::CheckUpdates,
         Key::LogLevel,
@@ -91,6 +97,7 @@ impl Key {
             Key::View => ("view", "mode"),
             Key::ContextLines => ("view", "context_lines"),
             Key::Intraline => ("view", "intraline"),
+            Key::Wrap => ("view", "wrap"),
             Key::GeneratedGlobs => ("view", "generated_globs"),
             Key::CheckUpdates => ("app", "check_updates"),
             Key::LogLevel => ("app", "log_level"),
@@ -117,6 +124,7 @@ fn read_value(settings: &mut Settings, key: Key, v: &toml_edit::Value) -> bool {
         Key::Intraline => one_of(v, INTRALINE)
             .map(|s| settings.intraline = s)
             .is_some(),
+        Key::Wrap => one_of(v, WRAPS).map(|s| settings.wrap = s).is_some(),
         Key::LogLevel => one_of(v, LOG_LEVELS)
             .map(|s| settings.log_level = s)
             .is_some(),
@@ -145,6 +153,7 @@ fn file_value(settings: &Settings, key: Key) -> Item {
         Key::Theme => value(settings.theme.as_str()),
         Key::View => value(settings.view.as_str()),
         Key::Intraline => value(settings.intraline.as_str()),
+        Key::Wrap => value(settings.wrap.as_str()),
         Key::LogLevel => value(settings.log_level.as_str()),
         Key::ContextLines => value(i64::from(settings.context_lines)),
         Key::CheckUpdates => value(settings.check_updates),
@@ -201,6 +210,7 @@ pub struct Change {
     pub view: Option<String>,
     pub context_lines: Option<u32>,
     pub intraline: Option<String>,
+    pub wrap: Option<String>,
     pub generated_globs: Option<Vec<String>>,
     pub check_updates: Option<bool>,
     pub log_level: Option<String>,
@@ -236,6 +246,11 @@ impl Change {
             check("The intraline mode", &v, INTRALINE)?;
             next.intraline = v;
             keys.push(Key::Intraline);
+        }
+        if let Some(v) = self.wrap {
+            check("The wrap of long lines", &v, WRAPS)?;
+            next.wrap = v;
+            keys.push(Key::Wrap);
         }
         if let Some(v) = self.log_level {
             check("The log level", &v, LOG_LEVELS)?;
@@ -564,6 +579,7 @@ theme = "dark"
 mode = "unified"
 context_lines = 0
 intraline = "character"
+wrap = "always"
 generated_globs = ["dist/**", "*.min.js"]
 
 [app]
@@ -579,6 +595,7 @@ log_level = "debug"
                 view: "unified".into(),
                 context_lines: 0,
                 intraline: "character".into(),
+                wrap: "always".into(),
                 generated_globs: vec!["dist/**".into(), "*.min.js".into()],
                 check_updates: false,
                 log_level: "debug".into(),
@@ -682,6 +699,10 @@ log_level = "debug"
             },
             Change {
                 log_level: Some("loud".into()),
+                ..Change::default()
+            },
+            Change {
+                wrap: Some("sometimes".into()),
                 ..Change::default()
             },
         ] {

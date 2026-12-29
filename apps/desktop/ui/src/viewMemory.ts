@@ -14,12 +14,15 @@ export interface Cursor {
   selection?: SelectionRange;
 }
 
+/** The runs that the person opened, with the lines that show at each end of a run. */
+export type Expanded = readonly (readonly [run: number, lines: number])[];
+
 export interface ViewMemory {
   key: string;
   scrollTop: number;
   /** The identity of the hunks that the expanded runs and the cursor belong to. */
   hunks: string;
-  expanded: number[];
+  expanded: Expanded;
   cursor: Cursor | null;
 }
 
@@ -47,7 +50,7 @@ export function stateToRestore(
   memory: ViewMemory | undefined,
   key: string,
   hunks: string,
-): { expanded: number[]; cursor: Cursor | null } {
+): { expanded: Expanded; cursor: Cursor | null } {
   if (memory && memory.key === key && memory.hunks === hunks) {
     return { expanded: memory.expanded, cursor: memory.cursor };
   }

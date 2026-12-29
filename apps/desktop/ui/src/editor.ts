@@ -15,7 +15,6 @@ import { selectionToLines, selectionToRows } from "./selection";
 import {
   describeCaret,
   decorations,
-  gaps,
   removedAt,
   changeAt,
   hunkStarts,
@@ -27,6 +26,7 @@ import { actionFor } from "./keys";
 import { languageOf } from "./language";
 import {
   collapseSideBySide,
+  EXPAND_STEP,
   firstNumberFrom,
   markerHiding,
   rowAtOrAfter,
@@ -37,13 +37,14 @@ import { rowMarks, type LineMarks } from "./intraline";
 import { hoverButton, placeCards, type LineCard } from "./lineCards";
 import {
   flipped,
+  headLine,
   linesOfRows,
   rowBeside,
   rowForLine,
   rowIsLine,
   type LineRange,
 } from "./reviewNotes";
-import type { Cursor } from "./viewMemory";
+import type { Cursor, Expanded } from "./viewMemory";
 import {
   DEFAULT_CONTEXT,
   splitLines,
@@ -52,6 +53,7 @@ import {
   lineLabel,
   unifiedLines,
 } from "./unified";
+import { levels, widest } from "./wrap";
 
 /**
  * The result of a go to line. "hidden" means the line is inside a folded run
@@ -116,6 +118,7 @@ function create(
   text: string,
   label: string,
   path: string,
+  wrap: boolean,
 ): monaco.editor.IStandaloneCodeEditor {
   const editor = monaco.editor.create(el, {
     value: text,
@@ -132,6 +135,8 @@ function create(
     overviewRulerBorder: false,
     scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
     scrollBeyondLastLine: false,
+    wordWrap: wrap ? "on" : "off",
+    wrappingIndent: "same",
     renderLineHighlight: "none",
     accessibilitySupport: "on",
     ariaLabel: label,
@@ -251,7 +256,7 @@ interface ComparisonView {
   /** Go to the next or the previous change, as F3 does. */
   stepChange(direction: 1 | -1): void;
   /** What a refresh must keep: the expanded runs and the cursor line. */
-  state(): { expanded: number[]; cursor: Cursor | null };
+  state(): { expanded: Expanded; cursor: Cursor | null };
   /** The first visible line of the head side, or null when no line shows. */
   topLine(): number | null;
   /** Scroll so that a head line, or the next one that shows, is at the top. */
@@ -307,7 +312,7 @@ function announceCaret(text: string): void {
 /**
  * Show a comparison: raw text of each side and the canonical hunks. Long
  * unchanged runs collapse to a marker row (Q82). A click on a marker, or Enter
- * on its row, expands that run.
+ * on its row, shows more lines of that run.
  */
 export function showComparison(
   leftEl: HTMLElement,
@@ -317,21 +322,31 @@ export function showComparison(
   hunks: readonly Hunk[],
   path = "",
   collapse = true,
-  initialExpanded: readonly number[] = [],
+  initialExpanded: Expanded = [],
   context = DEFAULT_CONTEXT,
+  wrap = false,
 ): ComparisonView {
-  const expanded = new Set<number>(initialExpanded);
+  const expanded = new Map(initialExpanded);
   let marks: readonly LineMarks[] = [];
   let review: ReviewMarks | undefined;
   let lastCollapsed: ReturnType<typeof collapseSideBySide> | undefined;
   let current = build();
-  function rebuild(run: number): void {
+  /** Show more lines of a run. The line beside the marker, at the change, keeps its place on
+   * the screen, and the row of the first new line beside it is the answer. */
+  function rebuild(run: number, lines: number): number | undefined {
     const top = current.scrollTop();
-    expanded.add(run);
+    const row = lastCollapsed?.markers.find((m) => m.run === run)?.rows.head;
+    // The first run has its change below the marker, the others have one above it.
+    const step = row === 1 ? 1 : -1;
+    const kept = row === undefined ? null : (lastCollapsed?.headNumbers[row - 1 + step] ?? null);
+    const offset = kept === null ? 0 : current.right.getTopForLineNumber((row ?? 1) + step) - top;
+    expanded.set(run, (expanded.get(run) ?? 0) + lines);
     current.dispose();
     current = build();
     current.setReview(review);
-    current.setScrollTop(top);
+    const now = kept === null ? undefined : rowOf(lastCollapsed?.headNumbers ?? [], kept);
+    current.setScrollTop(now === undefined ? top : current.right.getTopForLineNumber(now) - offset);
+    return now === undefined ? row : now - step;
   }
   function build(): ComparisonView {
     const c = collapse ? collapseSideBySide(base, head, hunks, context, expanded) : undefined;
@@ -344,13 +359,19 @@ export function showComparison(
       c?.hunks ?? hunks,
       path,
       c,
-      (run, line, side) => {
-        // Rebuild after the event handler returns, then put the cursor on the
-        // first row of the expanded run and keep the focus and the scroll.
+      (run, side) => {
+        // Rebuild after the event handler returns, then put the cursor on the new
+        // line beside the change and keep the focus.
         requestAnimationFrame(() => {
-          rebuild(run);
+          const row = rebuild(run, EXPAND_STEP);
           const editor = side === "left" ? current.left : current.right;
-          editor.setPosition({ lineNumber: line, column: 1 });
+          // An unchanged line has the same distance to its change on both sides.
+          const line = lastCollapsed?.headNumbers[(row ?? 1) - 1];
+          const at =
+            side === "left" && line != null
+              ? rowOf(lastCollapsed?.baseNumbers ?? [], headLine(line, flipped(hunks)))
+              : row;
+          editor.setPosition({ lineNumber: at ?? 1, column: 1 });
           editor.focus();
         });
       },
@@ -358,6 +379,7 @@ export function showComparison(
       // collapsed rows.
       hunks,
       { base: splitLines(base).length, head: splitLines(head).length },
+      wrap,
     );
     view.setIntraline(marks);
     return view;
@@ -388,7 +410,7 @@ export function showComparison(
         ? markerHiding(lastCollapsed.markers, side === "left" ? "base" : "head", line)
         : undefined;
       if (!marker) return "outside";
-      rebuild(marker.run);
+      rebuild(marker.run, Infinity);
       return current.goToLine(side, line);
     },
     stepChange: (direction: 1 | -1) => {
@@ -407,6 +429,86 @@ export function showComparison(
   };
 }
 
+/** The rows that wrap, with their height above one line. */
+function wrappedRows(editor: monaco.editor.IStandaloneCodeEditor, lineHeight: number) {
+  const extra = new Map<number, number>();
+  const model = editor.getModel();
+  const { wrappingColumn } = editor.getOption(monaco.editor.EditorOption.wrappingInfo);
+  if (!model || wrappingColumn <= 0) return extra;
+  const { tabSize } = model.getOptions();
+  model.getLinesContent().forEach((text, i) => {
+    // To ask Monaco for each row of a long file takes long, and most rows are short.
+    if (widest(text, tabSize) <= wrappingColumn) return;
+    const row = i + 1;
+    const height = editor.getBottomForLineNumber(row) - editor.getTopForLineNumber(row);
+    if (height > lineHeight) extra.set(row, height - lineHeight);
+  });
+  return extra;
+}
+
+/** Put the blank space in the two editors, and again when a new width wraps other rows. */
+function keepLevel(
+  left: monaco.editor.IStandaloneCodeEditor,
+  right: monaco.editor.IStandaloneCodeEditor,
+  hunks: readonly Hunk[],
+  wrap: boolean,
+): { dispose(): void } {
+  const lineHeight = left.getOption(monaco.editor.EditorOption.lineHeight);
+  const none = new Map<number, number>();
+  const ids: Record<"base" | "head", string[]> = { base: [], head: [] };
+  let shown: string | undefined;
+  const level = () => {
+    const extra = wrap
+      ? { base: wrappedRows(left, lineHeight), head: wrappedRows(right, lineHeight) }
+      : { base: none, head: none };
+    const spaces = levels(hunks, extra, lineHeight);
+    const next = JSON.stringify(spaces);
+    if (next === shown) return;
+    shown = next;
+    for (const [side, editor] of [
+      ["base", left],
+      ["head", right],
+    ] as const) {
+      editor.changeViewZones((accessor) => {
+        for (const id of ids[side]) accessor.removeZone(id);
+        ids[side] = spaces
+          .filter((space) => space.side === side)
+          .map((space) => {
+            const node = document.createElement("div");
+            node.className = "diffy-gap";
+            return accessor.addZone({
+              afterLineNumber: space.afterLine,
+              // The card of a finding after the same row is below the wrapped lines of
+              // the row, and above the space of a change.
+              ordinal: space.kind === "row" ? 0 : 10_000,
+              heightInPx: space.height,
+              domNode: node,
+            });
+          });
+      });
+    }
+  };
+  level();
+  if (!wrap) return { dispose: () => undefined };
+  // The new width is known here, and the new rows only after the event.
+  let frame = 0;
+  const later = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(level);
+  };
+  later();
+  const events = [left, right].flatMap((editor) => [
+    editor.onDidLayoutChange(later),
+    editor.onDidChangeConfiguration(later),
+  ]);
+  return {
+    dispose() {
+      cancelAnimationFrame(frame);
+      for (const event of events) event.dispose();
+    },
+  };
+}
+
 function buildEditors(
   leftEl: HTMLElement,
   rightEl: HTMLElement,
@@ -415,13 +517,14 @@ function buildEditors(
   hunks: readonly Hunk[],
   path: string,
   collapsed: ReturnType<typeof collapseSideBySide> | undefined,
-  expand: (run: number, line: number, side: "left" | "right") => void,
+  expand: (run: number, side: "left" | "right") => void,
   changes: readonly Hunk[],
   // The lines of the two files. The texts here have one row for a fold.
   totals: { base: number; head: number },
+  wrap: boolean,
 ): ComparisonView {
-  const left = create(leftEl, base, "Before", path);
-  const right = create(rightEl, head, "After", path);
+  const left = create(leftEl, base, "Before", path, wrap);
+  const right = create(rightEl, head, "After", path, wrap);
   if (collapsed) {
     const label = (numbers: (number | null)[]) => (n: number) => numbers[n - 1]?.toString() ?? "";
     left.updateOptions({ lineNumbers: label(collapsed.baseNumbers) });
@@ -445,7 +548,7 @@ function buildEditors(
   const mr = right.createDecorationsCollection(folded(runs.right.keys()));
   const expandAt = (line: number | undefined, side: "left" | "right") => {
     const run = line === undefined ? undefined : runs[side].get(line);
-    if (run !== undefined && line !== undefined) expand(run, line, side);
+    if (run !== undefined) expand(run, side);
   };
   for (const [editor, side] of [
     [left, "left"],
@@ -477,15 +580,9 @@ function buildEditors(
       options: { overviewRuler: rulerMark("removed") },
     })),
   ]);
-  // Blank space on the shorter side of each hunk, so unchanged lines are at the
-  // same height on both sides (C-05).
-  for (const g of gaps(hunks)) {
-    (g.side === "base" ? left : right).changeViewZones((accessor) => {
-      const node = document.createElement("div");
-      node.className = "diffy-gap";
-      accessor.addZone({ afterLineNumber: g.afterLine, heightInLines: g.lines, domNode: node });
-    });
-  }
+  // Blank space on the shorter side of each hunk and beside a wrapped row, so unchanged
+  // lines are at the same height on both sides (C-05).
+  const leveling = keepLevel(left, right, hunks, wrap);
   // The two editors scroll together. The flag stops one from calling the other back.
   let syncing = false;
   const follow = (
@@ -698,6 +795,7 @@ function buildEditors(
       document.removeEventListener("keydown", onKey, true);
       // A pending announcement belongs to the view that goes away.
       clearTimeout(caretTimer);
+      leveling.dispose();
       syncLeft.dispose();
       syncRight.dispose();
       l.clear();
@@ -721,7 +819,7 @@ interface UnifiedView {
   stepChange(direction: 1 | -1): void;
   /** Go to a head line number. Only the head side has numbers in this view. */
   goToLine(side: "left" | "right", line: number): GoToResult;
-  state(): { expanded: number[]; cursor: Cursor | null };
+  state(): { expanded: Expanded; cursor: Cursor | null };
   topLine(): number | null;
   scrollToLine(line: number): void;
   setCursor(cursor: Cursor): void;
@@ -738,11 +836,12 @@ export function showUnified(
   path = "",
   collapse = true,
   context = DEFAULT_CONTEXT,
+  wrap = false,
 ): UnifiedView {
   const all = unifiedLines(base, head, hunks);
   // Unchanged runs collapse to a marker line by default (Q82). A change is never hidden.
   const lines = collapse ? collapseUnchanged(all, context) : all;
-  const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path);
+  const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path, wrap);
   editor.updateOptions({
     // The number column shows the base and the head number of each line.
     lineNumbers: (n: number) => lineLabel(lines[n - 1]),

@@ -20,6 +20,7 @@ import {
   stateToRestore,
   viewKey,
   type Cursor,
+  type Expanded,
   type ViewMemory,
 } from "./viewMemory";
 import type { Hunk } from "./hunks";
@@ -85,6 +86,7 @@ import { closePanels, focusLeaves, setUpPanels } from "./panels";
 import { isHarmless } from "./pageErrors";
 import { describeRestore, sessionName, storedName, type Restore } from "./sessionText";
 import { visibleName } from "./visibleName";
+import { parseWrap, wraps, type WrapMode } from "./wrap";
 
 // A page that fails to run leaves a trace on the standard error output of Rust.
 function report(message: string): void {
@@ -169,7 +171,7 @@ let view:
       selectedLines(side: "base" | "head"): LineRange;
       goToLine(side: "left" | "right", line: number): GoToResult;
       stepChange(direction: 1 | -1): void;
-      state(): { expanded: number[]; cursor: Cursor | null };
+      state(): { expanded: Expanded; cursor: Cursor | null };
       topLine(): number | null;
       scrollToLine(line: number): void;
       setCursor(cursor: Cursor): void;
@@ -189,6 +191,7 @@ let last: Comparison | undefined;
 // sides, so it shows one column until the person chooses the view by hand.
 let unifiedMode = false;
 let viewChosen = false;
+let wrapMode: WrapMode = DEFAULT_SETTINGS.wrap;
 const narrowWindow = window.matchMedia("(max-width: 62rem)");
 // The view that the page has drawn.
 let drawnUnified = false;
@@ -460,10 +463,11 @@ function show(c: Comparison): void {
   const key = viewKey(labels, isUnified());
   const hunks = hunksKey(c.hunks);
   const restore = stateToRestore(memory, key, hunks);
+  const wrap = wraps(wrapMode, path);
   if (isUnified() && unified && app) {
     app.hidden = true;
     unified.hidden = false;
-    view = showUnified(unified, c.base, c.head, c.hunks, path, collapseMode, contextLines);
+    view = showUnified(unified, c.base, c.head, c.hunks, path, collapseMode, contextLines, wrap);
   } else {
     if (unified) unified.hidden = true;
     if (app) app.hidden = false;
@@ -477,6 +481,7 @@ function show(c: Comparison): void {
       collapseMode,
       restore.expanded,
       contextLines,
+      wrap,
     );
   }
   if (restore.cursor) view.setCursor(restore.cursor);
@@ -596,6 +601,21 @@ intralineSelect?.addEventListener("change", () => {
   saveSetting({ intraline: intralineMode });
   showIntraline();
 });
+
+// The wrap of long lines, a setting too.
+const wrapSelect = document.getElementById("wrap-mode") as HTMLSelectElement | null;
+wrapSelect?.addEventListener("change", () => {
+  setWrap(parseWrap(wrapSelect.value));
+  saveSetting({ wrap: wrapMode });
+});
+
+/** Show the open file again with the new wrap, at the same line. */
+function setWrap(mode: WrapMode): void {
+  if (wrapSelect) wrapSelect.value = mode;
+  if (mode === wrapMode) return;
+  wrapMode = mode;
+  redrawView();
+}
 
 // The tabs (Q25): one for each comparison or review session. Rust keeps the state
 // of each tab and swaps it on a switch; the page only lists the tabs, and reads the
@@ -3173,6 +3193,7 @@ function applySettings(s: Settings, globs: boolean): void {
     globsInput.value = s.generated_globs.join("\n");
     refreshListing(false);
   }
+  setWrap(s.wrap);
   setViewMode(s.view === "unified", true, false);
   setContextLines(s.context_lines);
 }
@@ -3185,6 +3206,7 @@ const settingsStatus2 = document.getElementById("settings-dialog-status");
 const settingsContext = document.getElementById("settings-context") as HTMLInputElement | null;
 const settingsContextError = document.getElementById("settings-context-error");
 const settingsIntraline = document.getElementById("settings-intraline") as HTMLSelectElement | null;
+const settingsWrap = document.getElementById("settings-wrap") as HTMLSelectElement | null;
 const settingsGlobs = document.getElementById("settings-globs") as HTMLTextAreaElement | null;
 const settingsGlobsError = document.getElementById("settings-globs-error");
 const settingsUpdates = document.getElementById("settings-updates") as HTMLInputElement | null;
@@ -3211,6 +3233,7 @@ function fillSettings(): void {
   if (settingsContext) settingsContext.value = String(s.context_lines);
   setFieldError(settingsContext, settingsContextError, "");
   if (settingsIntraline) settingsIntraline.value = s.intraline;
+  if (settingsWrap) settingsWrap.value = s.wrap;
   if (settingsGlobs) settingsGlobs.value = s.generated_globs.join("\n");
   setFieldError(settingsGlobs, settingsGlobsError, "");
   if (settingsUpdates) settingsUpdates.checked = s.check_updates;
@@ -3304,6 +3327,10 @@ settingsIntraline?.addEventListener("change", () => {
   if (intralineSelect) intralineSelect.value = intralineMode;
   showIntraline();
   void saveSetting({ intraline: intralineMode }, sayInSettings);
+});
+settingsWrap?.addEventListener("change", () => {
+  setWrap(parseWrap(settingsWrap.value));
+  void saveSetting({ wrap: wrapMode }, sayInSettings);
 });
 settingsGlobs?.addEventListener("change", () => {
   const globs = parseGlobs(settingsGlobs.value);
