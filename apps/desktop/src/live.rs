@@ -103,9 +103,10 @@ pub struct Live {
 /// of the repository. It returns whether something that the page shows changed,
 /// or `None` when the refresh was cancelled.
 ///
-/// The refresh is a job of three steps: the scan of the worktree (no lock), the
+/// The refresh is a job of four steps: the scan of the worktree (no lock), the
 /// replacement of the file list and the rebuild of the open file (under the
-/// locks), and the replacement of the open comparison. `cancelled` is asked
+/// locks), the replacement of the open comparison, and the check of the review
+/// marks (no lock). `cancelled` is asked
 /// before each step that changes shared state, so a refresh of an older
 /// repository never writes into the state of a newer one. A single call (the Git
 /// status) is not interrupted: the cancel is acknowledged at the next step.
@@ -176,6 +177,13 @@ pub fn refresh_in(
                 *guard = Some(new);
                 changed = true;
             }
+        }
+    }
+    // Step 4: the marks of the files that are not open.
+    if !changed {
+        changed = crate::review::differs_from_told(repo)?;
+        if cancelled() {
+            return Ok(None);
         }
     }
     Ok(Some(changed))

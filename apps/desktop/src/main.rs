@@ -439,6 +439,7 @@ mod tests {
             files: Vec::new(),
             db: None,
             revisions: None,
+            told: review::Told::default(),
         };
         attach_db(app.handle(), &mut repo);
         assert_eq!(repo.db, Some(db));

@@ -8,6 +8,11 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Fixed
+
+- A file that changes after you marked it as reviewed loses its mark at once, also while another file is open. Before, the mark stayed until the list was read again. The count of the findings that no longer fit follows the file in the same way.
+- A message of the review, such as "Marked as reviewed.", goes away when you open another file.
+
 ## [1.1.0] - 2026-12-28
 
 A new window with a simple before and after, red and green sides, findings below their lines and images side by side. Diffy now has one license, Apache-2.0. The database has no new migration.
