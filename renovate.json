@@ -27,6 +27,12 @@
       "matchDatasources": ["github-runners"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "Keep TypeScript of the website at what its tools accept: typescript-eslint 8 takes less than 6.1, and @astrojs/check 0.9 takes 5 and 6. Remove this rule when both accept 7.",
+      "matchFileNames": ["website/package.json"],
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<6.1"
     }
   ]
 }
