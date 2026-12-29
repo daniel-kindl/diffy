@@ -39,6 +39,18 @@ export function titleText(labels: readonly string[]): string {
   return visibleName(same ? compared : names.join(" → "));
 }
 
+/** The folder of the open file, beside its name. Two files of different folders have none. */
+export function folderText(labels: readonly string[]): string {
+  const [base = "", head = ""] = labels;
+  if (labels.some((l) => l.startsWith(PASTED))) return "";
+  const paths = [splitLabel(base, head).path, splitLabel(head, base).path];
+  const folderOf = (path: string): string => /^(.*)[\\/]/.exec(path)?.[1] ?? "";
+  const git = base !== splitLabel(base, head).path || head !== splitLabel(head, base).path;
+  const folder = folderOf(comparedPath(paths));
+  const one = git || labels.includes("/dev/null") || paths.every((p) => folderOf(p) === folder);
+  return one ? visibleName(folder) : "";
+}
+
 /** Where a side comes from. The bar names the file, so a side of a repository says only its
  * revision, unless the file had another name there. */
 function originText(label: string, other: string): string {

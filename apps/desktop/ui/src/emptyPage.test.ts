@@ -60,7 +60,7 @@ class FixtureElement extends EventTarget {
 }
 
 const IDS = `status left right app unified sides side-before side-after file-title change-count
-  previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
+  previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder recent recent-list
   tab-new open-project failed failed-reason try-again revisions-open view-mode counts more-open review review-open`.split(
   /\s+/,
 );
@@ -107,6 +107,7 @@ interface Backend {
   files?: unknown[] | (() => unknown) | null;
   tabs?: number;
   narrow?: boolean;
+  recent?: { id: string; name: string; place: string }[];
 }
 
 /** Start the page. It gives a function that turns the window narrow or wide. */
@@ -115,6 +116,7 @@ async function start({
   comparison = files && NOTHING_SELECTED,
   tabs = 1,
   narrow = false,
+  recent = [],
 }: Backend) {
   vi.resetModules();
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
@@ -127,6 +129,7 @@ async function start({
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
     clearTimeout: vi.fn(),
+    setTimeout: vi.fn(),
     localStorage: { getItem: () => null },
     matchMedia: (text: string) => (text.includes("max-width") ? narrowQuery : query),
   });
@@ -158,6 +161,8 @@ async function start({
     if (command === "current_comparison")
       return typeof comparison === "function" ? (comparison as () => unknown)() : comparison;
     if (command === "open_repository_file") return COMPARISON;
+    if (command === "recent_projects") return recent;
+    if (command === "open_recent_project") return { state: "opened" };
     if (command === "repository_files")
       if (typeof files === "function") return (files as () => unknown)();
       else return files && { files, total: files.length, hidden: 0, generated: 0 };
@@ -199,6 +204,23 @@ describe("a window with no open file", () => {
     expect(needs.map((n) => n.hidden)).toEqual([true, true]);
     expect(shown("revisions-open")).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith("compare_text", expect.anything());
+  });
+
+  it("offers the recent projects, and opens one by its id", async () => {
+    await start({ recent: [{ id: "7f", name: "shop", place: "~/work/shop" }] });
+    await vi.waitFor(() => expect(shown("recent")).toBe(true));
+    const [button] = at("recent-list").children.map((item) => item.firstElementChild);
+    expect(button?.title).toBe("~/work/shop");
+    button?.click();
+    expect(invoke).toHaveBeenCalledWith("open_recent_project", { id: "7f" });
+    expect(button?.disabled).toBe(true);
+    await vi.waitFor(() => expect(button?.disabled).toBe(false));
+  });
+
+  it("has no list of projects before the first one", async () => {
+    await start({});
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("recent_projects"));
+    await vi.waitFor(() => expect(shown("recent")).toBe(false));
   });
 
   it("does not open a second empty tab", async () => {
@@ -301,6 +323,8 @@ describe("a window with no open file", () => {
     expect(shown("sides")).toBe(false);
     expect(view.dispose).toHaveBeenCalled();
     expect(at("file-title").textContent).toBe("Diffy");
+    // No path of the file before waits in a tooltip.
+    expect([at("file-title").title, at("file-folder").title]).toEqual(["", ""]);
   });
 
   it("drops the files of the input before when the new list fails", async () => {
@@ -369,7 +393,7 @@ describe("the window around a comparison", () => {
       "Modified, a.rs src/ui, reviewed",
       "Added, README.md",
     ]);
-    expect(buttons[0]?.children.map((c) => c.textContent)).toEqual(["", "a.rs", " src/ui"]);
+    expect(buttons[0]?.children.map((c) => c.textContent)).toEqual(["", "a.rs", " src/ui", ""]);
     expect(buttons.map((b) => b?.children[0]?.dataset["mark"])).toEqual(["~", "+"]);
   });
 

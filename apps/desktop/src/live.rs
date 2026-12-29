@@ -179,9 +179,9 @@ pub fn refresh_in(
             }
         }
     }
-    // Step 4: the marks of the files that are not open.
+    // Step 4: the marks and the line counts of the files that are not open.
     if !changed {
-        changed = crate::review::differs_from_told(repo)?;
+        changed = crate::line_counts::differs(repo)? || crate::review::differs_from_told(repo)?;
         if cancelled() {
             return Ok(None);
         }

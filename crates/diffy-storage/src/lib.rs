@@ -204,6 +204,7 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
 }
 
 pub mod profiles;
+pub mod recent;
 pub mod review_store;
 pub mod sessions;
 

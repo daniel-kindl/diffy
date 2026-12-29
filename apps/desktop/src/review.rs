@@ -678,7 +678,7 @@ pub fn differs_from_told(repo: &Mutex<Option<RepoState>>) -> Result<bool, String
 }
 
 /// A copy of the open repository, so a slow step does not hold the lock.
-fn copy_open(state: &Repository) -> Result<Option<RepoState>, String> {
+pub(crate) fn copy_open(state: &Repository) -> Result<Option<RepoState>, String> {
     let guard = state
         .0
         .lock()
@@ -686,7 +686,7 @@ fn copy_open(state: &Repository) -> Result<Option<RepoState>, String> {
     Ok(guard.as_ref().map(copy_of))
 }
 
-fn copy_of(r: &RepoState) -> RepoState {
+pub(crate) fn copy_of(r: &RepoState) -> RepoState {
     RepoState {
         review_key: r.review_key,
         root: r.root.clone(),
@@ -694,6 +694,7 @@ fn copy_of(r: &RepoState) -> RepoState {
         db: r.db.clone(),
         revisions: r.revisions.clone(),
         told: r.told.clone(),
+        counted: r.counted.clone(),
     }
 }
 

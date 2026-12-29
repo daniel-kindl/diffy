@@ -314,7 +314,9 @@ def jobs():
 
     @check("a finding and a reviewed file are kept")
     def _():
-        menu("Review")
+        need("Modified, changed.txt, 1 added, 1 removed")
+        click("Review", "toggle button")
+        need("0 of")
         click("Mark reviewed")
         need("Modified, changed.txt, reviewed")
         # The next change is line 30. The selection has it and line 31.
@@ -461,12 +463,18 @@ def jobs():
         expect(gone("Choose the project folder"), "the dialog does not close")
         need("Modified, changed.txt")
 
+    @check("the start screen opens a recent project")
+    def _():
+        menu("New comparison")
+        click("repo", "push button")
+        need("Modified, changed.txt")
+
     @check("a session comes back after a restart")
     def _():
         menu("Sessions")
         click("Open changed.txt")
         need("Modified, changed.txt, reviewed")
-        menu("Review")
+        click("Review", "toggle button")
         need("Finding, lines 30–31")
 
     stop(app)

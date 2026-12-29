@@ -25,6 +25,7 @@ fn probe(repository: &Mutex<Option<RepoState>>) -> Result<RepoState, String> {
         db: r.db.clone(),
         revisions: None,
         told: crate::review::Told::default(),
+        counted: crate::line_counts::Counted::default(),
     })
 }
 

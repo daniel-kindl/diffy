@@ -169,7 +169,7 @@ dialog button[aria-disabled="true"] {
   background: var(--c-bar-bg);
 }
 .bar .title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
   padding-inline: var(--space-2);
@@ -177,6 +177,28 @@ dialog button[aria-disabled="true"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* It has the room that is left, so it is cut before the name. */
+.title-folder {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  color: var(--c-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* In a narrow window the name has the room, and the bar stays one row. */
+@media (max-width: 40rem) {
+  .title-folder {
+    display: none;
+  }
+  .bar .title {
+    flex: 1 1 0;
+  }
+}
+.bar button[aria-pressed="true"] {
+  background: var(--s-selection);
 }
 .change-count {
   margin: 0;
@@ -191,7 +213,7 @@ dialog button[aria-disabled="true"] {
 }
 /* In the narrowest window it stands in for the name of the file too. */
 @media (max-width: 24rem) {
-  .title:has(+ #busy:not([hidden])) {
+  :is(.title, .title-folder):has(~ #busy:not([hidden])) {
     display: none;
   }
   #busy {
@@ -490,7 +512,52 @@ dialog [role="status"]:empty {
   box-shadow: none;
 }
 .start {
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(min-content, 1fr);
+  overflow: auto;
+}
+.recent {
+  grid-column: 1 / -1;
+  justify-self: center;
+  box-sizing: border-box;
+  inline-size: min(32rem, 100%);
+  margin-block-end: var(--space-4);
+  /* Room for the focus ring and the shadow inside the box that scrolls. */
+  padding-inline: var(--space-1);
+}
+.start .recent h2 {
+  margin-block-end: var(--space-2);
+  font-size: var(--t-size-md);
+}
+.recent li + li {
+  border-top: 1px solid var(--s-separator);
+}
+.start .recent-project {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  inline-size: 100%;
+  padding: var(--space-2) var(--space-3);
+  text-align: start;
+  background: transparent;
+  border-color: transparent;
+  border-radius: var(--radius-lg);
+}
+.start .recent-project:hover:not(:disabled) {
+  background: var(--c-button-hover-bg);
+}
+.recent-name {
+  flex: none;
+  max-inline-size: 60%;
+  font-weight: var(--t-weight-strong);
+}
+.recent-place {
+  min-inline-size: 0;
+  color: var(--c-muted);
+}
+.recent-project span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #open-project {
   grid-column: 1 / -1;
@@ -728,6 +795,12 @@ article.finding-card > p {
   .bar .actions .menu-panel button {
     border-color: Canvas;
   }
+  .bar button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    border-color: Highlight;
+  }
   .stage {
     border: 1px solid CanvasText;
   }
@@ -785,6 +858,19 @@ article.finding-card > p {
 .explorer .menu-panel :is(select, textarea) {
   box-sizing: border-box;
   inline-size: 100%;
+}
+.explorer .review-progress {
+  padding: 0 var(--space-2) var(--space-2);
+  font-size: var(--t-size-sm);
+  color: var(--c-explorer-muted);
+}
+.explorer .review-progress p {
+  margin: 0 0 var(--space-1);
+}
+.explorer .review-progress progress {
+  display: block;
+  inline-size: 100%;
+  accent-color: var(--s-accent);
 }
 .explorer #counts {
   margin: 0 0 var(--space-1);
@@ -905,8 +991,35 @@ article.finding-card > p {
   content: "\2713";
   content: "\2713" / "";
   flex: none;
-  margin-inline-start: auto;
   color: var(--s-success);
+}
+/* The findings and the changed lines, at the end of the row. */
+.explorer .row-facts {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  margin-inline-start: auto;
+  font-size: var(--t-size-sm);
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}
+.explorer .row-facts > span::before {
+  /* No alternative text, as for the status mark. */
+  content: attr(data-fact);
+  content: attr(data-fact) / "";
+}
+.explorer .row-added {
+  color: var(--c-mark-added);
+}
+.explorer .row-removed {
+  color: var(--c-mark-removed);
+}
+.explorer .row-findings {
+  padding-inline: var(--space-2);
+  color: var(--s-danger);
+  background: var(--s-removed-bg);
+  border-radius: var(--radius-lg);
 }
 
 /* Labels with their control, in the filter and in the panels. */

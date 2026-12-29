@@ -25,6 +25,10 @@ def make_stub(theme=""):
     live_status: { status: 'live', paused: false, waiting: false, error: null },
     review_overview: { files_total: 5, files_reviewed: 3, findings_total: 4, findings_unresolved: 3, blockers_unresolved: 1, outdated: 2, progress_percent: 60 },
     delete_session: null,
+    // The facts of the file rows and the projects of the start screen (#688).
+    line_counts: [{ path: 'README.md', added: 9, removed: 4 }, { path: 'crates/core/src/live.rs', added: 1284, removed: 312 }, { path: 'crates/core/src/tabs.rs', added: 61, removed: 0 }, { path: 'src/main.rs', added: 2, removed: 1 }],
+    recent_projects: [{ id: '1', name: 'diffy', place: '~/projects/diffy' }, { id: '2', name: 'a-project-with-a-long-name', place: '~/work/clients/2026/a-project-with-a-long-name' }],
+    open_recent_project: { state: 'opened' },
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
     // The update check (spec section 17). ?update shows an available update.
     update_not_installed: null,
@@ -50,7 +54,7 @@ def make_stub(theme=""):
       { path: "crates/core/src/tabs.rs", status: "added", generated: false, reviewed: false },
       { path: "src/lib.rs", status: "added", generated: false, reviewed: false },
       { path: "src/main.rs", status: "modified", generated: false, reviewed: true } ],
-      total: 4, hidden: 1, generated: 1 },
+      total: 5, hidden: 0, generated: 1, reviewed: ['src/main.rs'] },
     review_findings: { review_key: 0, findings: [ { id: 0, path: "src/main.rs",
       start_line: 3, end_line: 3, severity: "major", category: "correctness",
       notes: "b changed to 3: is that intended?", resolved: false},

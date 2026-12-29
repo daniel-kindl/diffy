@@ -12,6 +12,8 @@ const TEXT: [string, string, number][] = [
   ["s-danger", "s-surface", 4.5],
   ["s-warning", "s-surface", 4.5],
   ["s-text", "s-selection", 4.5],
+  ["s-accent", "s-chrome", 4.5],
+  ["s-danger", "s-removed-bg", 4.5],
   ["s-text", "s-surface", 4.5],
   ["s-text", "s-surface-raised", 4.5],
   ["s-text-muted", "s-surface", 4.5],
@@ -78,7 +80,8 @@ describe.each(Object.entries(themes))("Monaco text on the %s line backgrounds", 
 });
 
 // The semantic values of spec section 15 (#479). Border is the separator; the
-// boundary of a control is darker, so it reaches 3:1.
+// boundary of a control is darker, so it reaches 3:1. The accent, the focus and the
+// selection are the violet of the logo (#688).
 const SPEC_15: Record<string, { light: string; dark: string }> = {
   "s-canvas": { dark: "#18181B", light: "#FAFAFA" },
   "s-surface": { dark: "#202024", light: "#FFFFFF" },
@@ -86,9 +89,9 @@ const SPEC_15: Record<string, { light: string; dark: string }> = {
   "s-separator": { dark: "#3F3F46", light: "#D4D4D8" },
   "s-text": { dark: "#FAFAFA", light: "#18181B" },
   "s-text-muted": { dark: "#A1A1AA", light: "#52525B" },
-  "s-accent": { dark: "#7AA2F7", light: "#2563EB" },
-  "s-focus": { dark: "#93C5FD", light: "#1D4ED8" },
-  "s-selection": { dark: "#293D5E", light: "#DBEAFE" },
+  "s-accent": { dark: "#B9A8FF", light: "#5B3DF5" },
+  "s-focus": { dark: "#CFC4FF", light: "#4527D6" },
+  "s-selection": { dark: "#3A3162", light: "#E6E1FE" },
   "s-success": { dark: "#86D99B", light: "#166534" },
   "s-danger": { dark: "#FCA5A5", light: "#B91C1C" },
   "s-warning": { dark: "#FCD34D", light: "#92400E" },
@@ -155,6 +158,13 @@ describe("token structure", () => {
     const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
     expect(forced).toContain("--c-button-primary-border: ButtonText");
     expect(style).toContain("border-color: var(--c-button-primary-border)");
+  });
+
+  it("shows a pressed button in the bar in forced colors", () => {
+    const forced = style.slice(style.indexOf("@media (forced-colors: active)"));
+    expect(forced).toMatch(
+      /\.bar button\[aria-pressed="true"\]\s*\{[^}]*forced-color-adjust: none;[^}]*background: Highlight;/,
+    );
   });
 
   it("forced colors drop the line backgrounds, so the gutter marks carry the meaning", () => {

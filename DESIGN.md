@@ -8,7 +8,10 @@ colors:
   border: { light: "#71717a", dark: "#71717a" }
   text: { light: "#18181b", dark: "#fafafa" }
   textMuted: { light: "#52525b", dark: "#a1a1aa" }
-  accent: { light: "#2563eb", dark: "#7aa2f7" }
+  accent: { light: "#5b3df5", dark: "#b9a8ff" }
+  onAccent: { light: "#ffffff", dark: "#18181b" }
+  focus: { light: "#4527d6", dark: "#cfc4ff" }
+  selection: { light: "#e6e1fe", dark: "#3a3162" }
   added: { light: "#166534", dark: "#86d99b" }
   removed: { light: "#b91c1c", dark: "#fca5a5" }
   modified: { light: "#92400e", dark: "#fcd34d" }
@@ -30,14 +33,14 @@ A simple before and after. The code is the one raised surface. The bar, the file
 
 ## Layout
 
-- One bar: the file name, the number of changes, previous and next, the menu.
+- One bar: the file name with its folder in a muted color, the number of changes, previous and next, **Review**, the menu. **Review** stays pressed while the review is open.
 - Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
 - The file list shows for a repository and for two folders. The tabs show only with more than one comparison. The status line shows only when it has something to say.
-- A repository has a flat list: the status mark, the name, then the folder in a muted color. Two folders have a tree.
+- A repository has a flat list: the status mark, the name, then the folder in a muted color. At the end of a row are the open findings, the added and the removed lines, and a check for a reviewed file. The progress of the review is above the list. Two folders have a tree.
 - A review has a bar below the comparison with its actions. A finding is a card below its line, on the After side. The other side stays level.
 - Options and the list of all findings are panels beside the comparison.
 - Settings, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
-- The start screen has **Open project** at the top, its one filled button, and a half for each side. A side that is chosen shows its name.
+- The start screen has **Open project** at the top, its one filled button, then the recent projects, and a half for each side. A side that is chosen shows its name.
 
 ## Rules
 
@@ -57,5 +60,10 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2026-12-28, approved: the logo Fold, a letter D folded from one sheet, on violet `#5b3df5`.
 - 2026-12-28, approved: **Open project** on the start screen.
 - 2026-12-28, approved: red and green sides in place of yellow, short sources, and a card with the finding as its main text (#669).
+- 2026-12-29, approved: **Review** in the bar, out of the menu (#688).
+- 2026-12-29, approved: the folder in a muted color beside the file name (#688).
+- 2026-12-29, approved: the changed lines, the open findings and the progress of the review in the file list (#688).
+- 2026-12-29, approved: the recent projects on the start screen (#688).
+- 2026-12-29, approved: the violet of the logo as the accent, in place of blue (#688).
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

@@ -39,7 +39,7 @@ Diffy tells you when there is a new version and installs it when you say so.
 
 Select **Open project** and choose the folder of a Git repository. The changed files are on the left: click one to see it.
 
-To write a finding, open **Review** in the menu (**⋯**) and click **+** at a line. **Copy findings** gives you a Markdown list that you can paste to your agent.
+To write a finding, select **Review** and click **+** at a line. **Copy findings** gives you a Markdown list that you can paste to your agent.
 
 You can also start Diffy with a path:
 

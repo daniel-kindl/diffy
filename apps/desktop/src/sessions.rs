@@ -687,6 +687,14 @@ fn restore_in_tab<R: tauri::Runtime>(
         tabs.close_active_folder();
         // The restored input is watched, and the old one is not.
         crate::live::watch_active(app);
+        let root = repository
+            .0
+            .lock()
+            .ok()
+            .and_then(|r| r.as_ref().map(|r| r.root.clone()));
+        if let Some(root) = root {
+            crate::recent::remember(Some(db), &root);
+        }
     }
     Ok(restore)
 }

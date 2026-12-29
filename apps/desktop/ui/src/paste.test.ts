@@ -119,6 +119,8 @@ beforeEach(async () => {
   element("f-add").disabled = true;
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
+    clearTimeout: vi.fn(),
+    setTimeout: vi.fn(),
     localStorage: { getItem: vi.fn() },
     matchMedia: () => ({ matches: false, addEventListener: vi.fn() }),
   });
@@ -166,6 +168,8 @@ beforeEach(async () => {
           hidden: 0,
           generated: 0,
         };
+      case "review_findings":
+        return { review_key: 1, findings: [] };
       default:
         return [];
     }
