@@ -53,8 +53,28 @@ export function statusMark(status: string): string {
 }
 
 /** The accessible name of a file in the list: the status, the name and the review. */
-export function fileRowName(file: { status: string; reviewed: boolean }, name: string): string {
-  return `${statusName(file.status)}, ${name}${file.reviewed ? ", reviewed" : ""}`;
+export function fileRowName(
+  file: { status: string; reviewed: boolean },
+  name: string,
+  facts: RowFacts = {},
+): string {
+  const { added = 0, removed = 0, findings = 0 } = facts;
+  return [
+    statusName(file.status),
+    name,
+    ...(added > 0 ? [`${String(added)} added`] : []),
+    ...(removed > 0 ? [`${String(removed)} removed`] : []),
+    ...(findings > 0 ? [`${String(findings)} ${findings === 1 ? "finding" : "findings"}`] : []),
+    ...(file.reviewed ? ["reviewed"] : []),
+  ].join(", ");
+}
+
+/** What a file row of a repository says besides its name. */
+export interface RowFacts {
+  added?: number;
+  removed?: number;
+  /** The findings that are not resolved. */
+  findings?: number;
 }
 
 /** Does a file with this status have a difference, or can it have one? */

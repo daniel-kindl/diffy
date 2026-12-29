@@ -45,6 +45,9 @@ class FixtureElement extends EventTarget {
   get firstElementChild(): FixtureElement | null {
     return this.children[0] ?? null;
   }
+  get lastElementChild(): FixtureElement | null {
+    return this.children.at(-1) ?? null;
+  }
   getBoundingClientRect() {
     return { top: 0, height: 0 };
   }
@@ -76,7 +79,7 @@ const IDS = `status left right app unified sides side-before side-after file-tit
   tab-new failed failed-reason try-again revisions-open view-mode counts more-open review
   review-open review-close review-cards review-status finding-form finding-lines finding-new
   f-notes f-severity f-category f-add f-cancel mark-reviewed next-unreviewed findings
-  copy-findings`.split(/\s+/);
+  copy-findings file-folder progress progress-text progress-bar`.split(/\s+/);
 let elements: Map<string, FixtureElement>;
 let active: FixtureElement | undefined;
 const at = (id: string): FixtureElement => {
@@ -118,6 +121,7 @@ const comparisonOf = (path: string, head = "1\n2\n3\n4\n5\n6\n7\n8\n9\n") => ({
 let findings: ReturnType<typeof finding>[];
 let marks: ReviewMarks | undefined;
 let reviewed: Set<string>;
+let counts: { path: string; added: number; removed: number }[];
 let live: () => void;
 let open: ReturnType<typeof comparisonOf>;
 const view = {
@@ -185,6 +189,7 @@ beforeEach(async () => {
   ];
   marks = undefined;
   reviewed = new Set();
+  counts = [{ path: "src/a.rs", added: 12, removed: 3 }];
   active = undefined;
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
   for (const id of ["start", "failed", "notice", "explorer", "sides", "review"])
@@ -232,6 +237,7 @@ beforeEach(async () => {
     if (command === "unmark_file_reviewed") reviewed.delete(input?.path ?? "");
     if (command === "list_tabs") return { tabs: [{ id: 0, title: "t", active: true }] };
     if (command === "review_findings") return { review_key: 1, findings };
+    if (command === "line_counts") return counts;
     if (command === "resolve_finding")
       findings = findings.map((f) => (f.id === input?.id ? { ...f, resolved: true } : f));
     return null;
@@ -490,5 +496,82 @@ describe("the review of a repository", () => {
     card.children[0]?.children[2]?.click();
     expect(invoke).toHaveBeenCalledWith("resolve_finding", { id: 1, resolved: true });
     await vi.waitFor(() => expect(lines()).toEqual([]));
+  });
+});
+
+describe("the bar and the list of a review", () => {
+  const button = (index: number) => at("files").children[index]?.firstElementChild;
+  const facts = (index: number) =>
+    button(index)
+      ?.children.at(-1)
+      ?.children.map((c) => c.dataset["fact"]);
+  /** The scroll has come to rest: the page asks for the counts of its rows. */
+  const rest = () => {
+    const [run] = vi.mocked(window.setTimeout).mock.calls.at(-1) ?? [];
+    (run as () => void)();
+  };
+
+  it("opens and closes the review with its button", () => {
+    expect(at("review-open").getAttribute("aria-pressed")).not.toBe("true");
+    at("review-open").click();
+    expect(at("review-open").getAttribute("aria-pressed")).toBe("true");
+    expect(at("review").hidden).toBe(false);
+    at("review-open").click();
+    expect(at("review-open").getAttribute("aria-pressed")).toBe("false");
+    expect(at("review").hidden).toBe(true);
+  });
+
+  it("names the folder beside the file", () => {
+    expect(at("file-title").textContent).toBe("a.rs");
+    expect(at("file-folder").textContent).toBe("src");
+  });
+
+  it("shows the findings and the changed lines of each file", async () => {
+    rest();
+    await vi.waitFor(() => expect(facts(0)).toEqual(["1", "+12", "\u22123"]));
+    expect(called("line_counts")).toEqual([["line_counts", { paths: ["src/a.rs", "src/b.rs"] }]]);
+    expect(button(0)?.getAttribute("aria-label")).toBe(
+      "Modified, a.rs src, 12 added, 3 removed, 1 finding",
+    );
+    // A file with no count, such as an image, has only its finding.
+    expect(facts(1)).toEqual(["1"]);
+    rest();
+    expect(called("line_counts")).toHaveLength(1);
+  });
+
+  it("counts again after a live refresh, and never shows the numbers of an older list", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation((command: string, ...more: unknown[]) =>
+      command === "line_counts"
+        ? new Promise((done) => {
+            answer = done;
+          })
+        : backend?.(command, ...more),
+    );
+    rest();
+    const late = answer;
+    const before = button(0);
+    live();
+    await vi.waitFor(() => expect(button(0)).not.toBe(before));
+    late([{ path: "src/a.rs", added: 99, removed: 0 }]);
+    await vi.waitFor(() => {
+      rest();
+      expect(called("line_counts")).toHaveLength(2);
+    });
+    expect(facts(0)).toEqual(["1"]);
+    const row = button(0);
+    answer([{ path: "src/a.rs", added: 5, removed: 0 }]);
+    await vi.waitFor(() => expect(facts(0)).toEqual(["1", "+5"]));
+    expect(button(0), "the row stays, and so does its focus").toBe(row);
+  });
+
+  it("says how many files are reviewed", async () => {
+    expect(at("progress").hidden).toBe(false);
+    expect(at("progress-text").textContent).toBe("0 of 2 reviewed");
+    at("review-open").click();
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
+    expect(at("progress-bar").value).toBe(1);
   });
 });

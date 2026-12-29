@@ -47,6 +47,7 @@ import {
   progressText,
   resultText,
   fileRowName,
+  type RowFacts,
   statusMark,
   statusName,
   type FolderInfo,
@@ -80,7 +81,7 @@ import {
   type Settings,
 } from "./settings";
 import { describeGoTo, parseLine, sideName } from "./goTo";
-import { changeText, sourceText, titleText } from "./headings";
+import { changeText, folderText, sourceText, titleText } from "./headings";
 import { closeForDialog, setUpMenus } from "./menus";
 import { closePanels, focusLeaves, setUpPanels } from "./panels";
 import { isHarmless } from "./pageErrors";
@@ -222,6 +223,7 @@ let pasteBusy = false;
 // The parts of the window around the comparison: its name, the source of each side,
 // the count of the changes, and what shows when no file is open.
 const fileTitle = document.getElementById("file-title");
+const fileFolder = document.getElementById("file-folder");
 const sidesBox = document.getElementById("sides");
 const sideBefore = document.getElementById("side-before");
 const sideAfter = document.getElementById("side-after");
@@ -301,7 +303,12 @@ function updateSurroundings(): void {
 /** No file is open: say so beside a list, or offer the start screen without one. */
 function showEmpty(): void {
   if (fileTitle) fileTitle.textContent = "Diffy";
-  if (startBox) startBox.hidden = nothingOpen !== "no input" || Boolean(listing);
+  if (fileFolder) fileFolder.textContent = "";
+  if (startBox) {
+    const offered = !startBox.hidden;
+    startBox.hidden = nothingOpen !== "no input" || Boolean(listing);
+    if (!offered && !startBox.hidden) refreshRecent();
+  }
   const text =
     // The comparison is still on its way.
     !listing || nothingOpen === undefined || nothingOpen === "failed"
@@ -408,6 +415,10 @@ function show(c: Comparison): void {
   if (fileTitle) {
     fileTitle.textContent = titleText(labels);
     fileTitle.title = visibleName(comparedPath(labels));
+  }
+  if (fileFolder) {
+    fileFolder.textContent = folderText(labels);
+    fileFolder.title = fileFolder.textContent;
   }
   for (const [part, side, other] of [
     [sideBefore, c.sides[0], c.sides[1]],
@@ -845,6 +856,7 @@ function updateComparisonControls(): void {
     button.disabled = comparisonChangePending || (kind !== "paste" && choosing);
   }
   if (projectButton) projectButton.disabled = comparisonChangePending || choosing;
+  for (const button of recentButtons) button.disabled = comparisonChangePending || choosing;
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
@@ -1153,6 +1165,10 @@ const generated = document.getElementById("generated") as HTMLInputElement | nul
 const list = document.getElementById("files");
 const counts = document.getElementById("counts");
 
+const progressBox = document.getElementById("progress");
+const progressLabel = document.getElementById("progress-text");
+const progressBar = document.getElementById("progress-bar") as HTMLProgressElement | null;
+
 const folderTools = document.getElementById("folder-tools");
 const folderGitignore = document.getElementById("folder-gitignore") as HTMLInputElement | null;
 const folderStop = document.getElementById("folder-stop") as HTMLButtonElement | null;
@@ -1267,6 +1283,17 @@ function renderListing(l: Listing): void {
   }
   listFiles = l.files;
   reviewedPaths = new Set(l.reviewed);
+  if (progressBox) progressBox.hidden = folders !== null || l.total === 0;
+  if (progressLabel) {
+    progressLabel.textContent = `${String(reviewedPaths.size)} of ${String(l.total)} reviewed`;
+  }
+  if (progressBar) {
+    progressBar.max = Math.max(l.total, 1);
+    progressBar.value = reviewedPaths.size;
+  }
+  // The files can have other lines now. The numbers stay until the new ones are there.
+  countsWanted = new Set();
+  countsRound++;
   // Two folders are a tree. The changed files of a repository are few: a flat list.
   listTree = folders ? buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]) : undefined;
   const focused = focusedEntry();
@@ -1313,11 +1340,101 @@ function fileText(f: FileEntry, name: string, folder: string): HTMLElement[] {
   return [mark, text, place];
 }
 
+// The added and removed lines of the files that were drawn, by path. A file with no
+// entry has no count, such as an image. Only a repository has them.
+const lineCounts = new Map<string, { added: number; removed: number }>();
+// The files that Rust was asked for since the last list.
+let countsWanted = new Set<string>();
+let countsRound = 0;
+let countsTimer: number | undefined;
+let countsRunning = false;
+// The most files of one request (MAX_FILES in line_counts.rs).
+const MAX_COUNTED = 200;
+
+/** Ask for the counts of the rows that are drawn, after a scroll has come to rest. One
+ * request runs at a time, so a long scroll makes no queue. */
+function wantLineCounts(): void {
+  if (folders || countsRunning) return;
+  window.clearTimeout(countsTimer);
+  countsTimer = window.setTimeout(readLineCounts, 60);
+}
+
+function readLineCounts(): void {
+  if (!drawn || folders || countsRunning) return;
+  const paths = listRows
+    .slice(drawn.start, drawn.end)
+    .flatMap((r) => (r.kind === "file" && !countsWanted.has(r.item.path) ? [r.item.path] : []))
+    .slice(0, MAX_COUNTED);
+  if (paths.length === 0) return;
+  const round = countsRound;
+  for (const path of paths) countsWanted.add(path);
+  countsRunning = true;
+  invoke<{ path: string; added: number; removed: number }[] | null>("line_counts", { paths })
+    .catch(() => null)
+    .then((counts) => {
+      countsRunning = false;
+      // An answer about the list before says nothing about this one.
+      if (round === countsRound) {
+        for (const path of paths) lineCounts.delete(path);
+        for (const c of counts ?? []) lineCounts.set(c.path, c);
+        updateRowFacts();
+      }
+      wantLineCounts();
+    });
+}
+
+/** Write the facts into the rows that are drawn. The rows stay, so the focus does too. */
+function updateRowFacts(): void {
+  for (const item of Array.from(list?.children ?? [])) {
+    const button = item.firstElementChild as HTMLElement | null;
+    const path = button?.dataset["path"];
+    const row = listRows.find((r) => r.kind === "file" && r.item.path === path);
+    const box = button?.lastElementChild;
+    if (button && box && row?.kind === "file") {
+      showFacts(button, box, row.item, row.name, row.folder);
+    }
+  }
+}
+
+/** The number of findings and of changed lines at the end of a row. The style draws them
+ * from the attributes, as it does the status mark: the accessible name says them in words. */
+function showFacts(
+  button: HTMLElement,
+  box: Element,
+  f: FileEntry,
+  name: string,
+  folder: string,
+): void {
+  const facts: RowFacts = folders
+    ? {}
+    : {
+        ...lineCounts.get(f.path),
+        findings: shownFindings.filter((x) => x.path === f.path && !x.resolved).length,
+      };
+  button.setAttribute("aria-label", fileRowName(f, visibleName(`${name} ${folder}`.trim()), facts));
+  const parts = [
+    ["findings", facts.findings, ""],
+    ["added", facts.added, "+"],
+    ["removed", facts.removed, "\u2212"],
+  ] as const;
+  box.replaceChildren(
+    ...parts.flatMap(([kind, count, sign]) => {
+      if (!count) return [];
+      const part = document.createElement("span");
+      part.className = `row-${kind}`;
+      part.dataset["fact"] = `${sign}${String(count)}`;
+      return [part];
+    }),
+  );
+}
+
 function fileButton(f: FileEntry, name: string, folder: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.append(...fileText(f, name, folder));
-  button.setAttribute("aria-label", fileRowName(f, visibleName(`${name} ${folder}`.trim())));
+  const facts = document.createElement("span");
+  facts.className = "row-facts";
+  button.append(...fileText(f, name, folder), facts);
+  showFacts(button, facts, f, name, folder);
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
   const note = folderNotes.get(f.path);
@@ -1403,6 +1520,7 @@ function placeRows(list: HTMLElement, start: number, end: number): void {
  */
 function drawRows(focused = focusedEntry(), follow = true): void {
   if (!list || !explorer) return;
+  wantLineCounts();
   const pane = explorer.getBoundingClientRect();
   const listTop = list.getBoundingClientRect().top - pane.top + explorer.scrollTop;
   const range = () =>
@@ -1711,6 +1829,8 @@ function inputChanged(): void {
   openAgain = false;
   // The list of the input before says nothing about this one.
   listing = undefined;
+  lineCounts.clear();
+  countsRound++;
   nothingOpen = undefined;
   awaitingInput = true;
   // The line of a session is not one of the new input.
@@ -1793,7 +1913,7 @@ interface FindingSelection {
 
 const review = document.getElementById("review");
 const reviewOpen = document.getElementById("review-open");
-/** Only a repository has a review: without one, the menu does not offer it. */
+/** Only a repository has a review: without one, the bar does not offer it. */
 function offerReview(offer: boolean): void {
   if (reviewOpen) reviewOpen.hidden = !offer;
   if (!offer) setReviewing(false);
@@ -1834,13 +1954,14 @@ function followLines(): void {
 function setReviewing(on: boolean): void {
   if (reviewing === on) return;
   reviewing = on;
+  reviewOpen?.setAttribute("aria-pressed", String(on));
   if (review) review.hidden = !on;
   if (!on) {
     const inside = review?.contains?.(document.activeElement) === true;
     composing = undefined;
     const panel = document.getElementById("review-panel");
     if (panel && !panel.hidden) closePanels();
-    if (inside) moreOpen?.focus();
+    if (inside) (reviewOpen?.hidden ? moreOpen : reviewOpen)?.focus();
   }
   updateReviewControls();
   showReview();
@@ -1923,6 +2044,10 @@ function resolveFinding(f: Finding): void {
 }
 
 reviewOpen?.addEventListener("click", () => {
+  if (reviewing) {
+    setReviewing(false);
+    return;
+  }
   setReviewing(true);
   (markButton?.disabled ? document.getElementById("review-close") : markButton)?.focus();
 });
@@ -2029,6 +2154,7 @@ function updateSelectedCopy(): void {
 
 function renderFindings(findings: Finding[], preserveSelection = false): void {
   shownFindings = findings;
+  updateRowFacts();
   showReview();
   if (!findingsList) return;
   const selectedIds = new Set(
@@ -2750,6 +2876,54 @@ function chooseSide({ button, side, kind }: StartButton): void {
       return startButtons.find((b) => b.kind === kind && b.side !== side)?.button;
     },
   );
+}
+
+interface RecentProject {
+  id: string;
+  name: string;
+  place: string;
+}
+const recentBox = document.getElementById("recent");
+const recentList = document.getElementById("recent-list");
+let recentButtons: HTMLButtonElement[] = [];
+
+/** The projects that opened last. Rust keeps the paths and opens one by its id (Q87).
+ * Without them the start screen has all its other ways. */
+function refreshRecent(): void {
+  invoke<RecentProject[] | null>("recent_projects")
+    .catch(() => null)
+    .then((projects) => {
+      recentButtons = (projects ?? []).map((project) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "recent-project";
+        const name = document.createElement("span");
+        name.className = "recent-name";
+        name.textContent = visibleName(project.name);
+        const place = document.createElement("span");
+        place.className = "recent-place";
+        place.textContent = visibleName(project.place);
+        button.append(name, " ", place);
+        button.title = place.textContent;
+        button.addEventListener("click", () =>
+          choose(
+            button,
+            () => invoke<Chosen>("open_recent_project", { id: project.id }),
+            "the project",
+          ),
+        );
+        return button;
+      });
+      recentList?.replaceChildren(
+        ...recentButtons.map((button) => {
+          const item = document.createElement("li");
+          item.append(button);
+          return item;
+        }),
+      );
+      if (recentBox) recentBox.hidden = recentButtons.length === 0;
+      updateComparisonControls();
+    });
 }
 projectButton?.addEventListener("click", () =>
   choose(projectButton, () => invoke<Chosen>("open_project"), "the project"),

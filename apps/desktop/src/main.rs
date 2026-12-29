@@ -5,10 +5,12 @@ mod files;
 mod folders;
 mod intraline;
 mod ipc;
+mod line_counts;
 mod live;
 mod logging;
 mod outside;
 mod profiles;
+mod recent;
 mod review;
 mod revisions;
 mod sessions;
@@ -237,12 +239,16 @@ fn open_start<R: tauri::Runtime>(
         if let Some(r) = repository.as_mut() {
             r.db = db.map(std::path::Path::to_path_buf);
         }
+        let root = repository.as_ref().map(|r| r.root.clone());
         was_new = app.state::<tabs::Tabs>().open_in_tab(
             &app.state::<ipc::Repository>().0,
             &app.state::<ipc::Open>(),
             start.session,
             repository,
         );
+        if let (Ok(_), Some(root)) = (&was_new, root) {
+            recent::remember(db, &root);
+        }
         // The repository of the active tab is watched, and the old one is not.
         // A tab that was selected, not opened, was not watched in the background:
         // it is read again. A tab with no repository watches nothing.
@@ -333,6 +339,7 @@ fn run_app(launch: cli::Launch) {
             if let Ok(mut repo) = app.state::<ipc::Repository>().0.lock() {
                 *repo = start.repository.map(|mut r| {
                     attach_db(app.handle(), &mut r);
+                    recent::remember(r.db.as_deref(), &r.root);
                     r
                 });
             }
@@ -367,6 +374,8 @@ fn run_app(launch: cli::Launch) {
             sessions::restore_session,
             files::choose_side,
             files::open_project,
+            recent::recent_projects,
+            recent::open_recent_project,
             folders::folder_files,
             folders::open_folder_file,
             folders::set_folder_gitignore,
@@ -383,6 +392,7 @@ fn run_app(launch: cli::Launch) {
             ipc::swap_sides,
             ipc::repository_files,
             ipc::open_repository_file,
+            line_counts::line_counts,
             revisions::compare_revisions,
             revisions::compare_worktree,
             revisions::detect_renames,
@@ -441,6 +451,7 @@ mod tests {
             db: None,
             revisions: None,
             told: review::Told::default(),
+            counted: line_counts::Counted::default(),
         };
         attach_db(app.handle(), &mut repo);
         assert_eq!(repo.db, Some(db));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeText, sourceText, titleText } from "./headings";
+import { changeText, sourceText, folderText, titleText } from "./headings";
 
 describe("titleText", () => {
   it.each([
@@ -59,5 +59,22 @@ describe("changeText", () => {
     expect(changeText(null, 1)).toBe("1 change");
     expect(changeText(null, 3)).toBe("3 changes");
     expect(changeText(1, 3)).toBe("2 of 3");
+  });
+});
+
+describe("the folder of the open file", () => {
+  it.each([
+    [["HEAD:src/ui/a.rs", "src/ui/a.rs"], "src/ui"],
+    [["HEAD:a.rs", "a.rs"], ""],
+    [["0123456:old/a.rs", "89abcde:new/a.rs"], "new"],
+    [["/dev/null", "/tmp/x/new.txt"], "/tmp/x"],
+    [["/tmp/x/a.txt", "/tmp/x/b.txt"], "/tmp/x"],
+    [["C:\\x\\a.txt", "C:\\x\\b.txt"], "C:\\x"],
+    // Two folders: the bar cannot name one of them.
+    [["/tmp/x/a.txt", "/tmp/y/a.txt"], ""],
+    [["Pasted text (before)", "Pasted text (after)"], ""],
+    [[], ""],
+  ])("of %j is %s", (labels, folder) => {
+    expect(folderText(labels)).toBe(folder);
   });
 });

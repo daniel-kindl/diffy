@@ -75,4 +75,10 @@ describe("fileRowName", () => {
       "Added, new.py, reviewed",
     );
   });
+  it("says the lines and the findings before the review", () => {
+    const facts = { added: 12, removed: 1, findings: 2 };
+    expect(fileRowName({ status: "modified", reviewed: true }, "calc.py", facts)).toBe(
+      "Modified, calc.py, 12 added, 1 removed, 2 findings, reviewed",
+    );
+  });
 });

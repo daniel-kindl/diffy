@@ -905,6 +905,8 @@ pub struct RepoState {
     pub revisions: Option<Revisions>,
     /// What the page shows of the review, for the live refresh.
     pub told: crate::review::Told,
+    /// What the line counts of the page are from, for the live refresh.
+    pub counted: crate::line_counts::Counted,
 }
 
 /// Two commits of the repository that are compared (R-01). The ids are the full
@@ -1028,6 +1030,7 @@ impl RepoState {
             db: None,
             revisions: None,
             told: crate::review::Told::default(),
+            counted: crate::line_counts::Counted::default(),
         })
     }
 
@@ -1081,6 +1084,7 @@ impl RepoState {
                 renamed_from,
             }),
             told: crate::review::Told::default(),
+            counted: crate::line_counts::Counted::default(),
         })
     }
 
@@ -1155,11 +1159,15 @@ impl RepoState {
 
     /// The comparison of `HEAD` against the worktree for one changed file.
     pub fn session_for(&self, path: &str) -> Result<Session, String> {
+        self.session_up_to(path, MAX_SIDE_BYTES as u64)
+    }
+
+    /// The same with another limit: a side that is larger is an error.
+    pub(crate) fn session_up_to(&self, path: &str, limit: u64) -> Result<Session, String> {
         if !self.files.iter().any(|f| f.path == path) {
             return Err(format!("{path} is not a changed file"));
         }
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
-        let limit = MAX_SIDE_BYTES as u64;
         if let Some(r) = &self.revisions {
             // Two revisions: both sides come from the commits, and a renamed
             // file has its old path on the base side.
@@ -1772,6 +1780,8 @@ pub fn repository_files(
             let reviewed = crate::review::reviewed_paths(r).unwrap_or_default();
             let listing = list_files(&r.files, &reviewed, &input)?;
             r.told.reviewed = Some(reviewed);
+            // The page asks for the counts of its rows again.
+            r.counted = crate::line_counts::Counted::default();
             Ok(listing)
         })
         .transpose()

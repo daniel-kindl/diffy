@@ -5,7 +5,7 @@
  * tokens.test.ts against WCAG 2.2 AA.
  */
 
-/* Primitive: raw values. The brand primitives of spec 14 (Graphite, Azure,
+/* Primitive: raw values. The brand primitives (Graphite, Violet, Lilac,
    Silver, Porcelain) and the neutral and state steps of the spec 15 table. */
 :root {
   --p-graphite: #18181b;
@@ -23,12 +23,12 @@
   --p-mist-dark: #e0e0e4;
   --p-ink: #141416;
   --p-ink-light: #2b2b30;
-  --p-azure: #2563eb;
-  --p-azure-700: #1d4ed8;
-  --p-azure-300: #93c5fd;
-  --p-azure-100: #dbeafe;
-  --p-periwinkle: #7aa2f7;
-  --p-navy: #293d5e;
+  --p-violet: #5b3df5;
+  --p-violet-700: #4527d6;
+  --p-violet-100: #e6e1fe;
+  --p-violet-950: #3a3162;
+  --p-lilac: #b9a8ff;
+  --p-lilac-200: #cfc4ff;
   --p-green-800: #166534;
   --p-green-300: #86d99b;
   --p-green-200: #bbf7d0;
@@ -90,10 +90,10 @@
   --s-border: var(--p-zinc-500);
   --s-text: var(--p-graphite);
   --s-text-muted: var(--p-zinc-600);
-  --s-accent: var(--p-azure);
+  --s-accent: var(--p-violet);
   --s-on-accent: var(--p-white);
-  --s-focus: var(--p-azure-700);
-  --s-selection: var(--p-azure-100);
+  --s-focus: var(--p-violet-700);
+  --s-selection: var(--p-violet-100);
   --s-success: var(--p-green-800);
   --s-danger: var(--p-red-700);
   --s-warning: var(--p-amber-800);
@@ -122,10 +122,10 @@
     --s-border: var(--p-zinc-500);
     --s-text: var(--p-porcelain);
     --s-text-muted: var(--p-silver);
-    --s-accent: var(--p-periwinkle);
+    --s-accent: var(--p-lilac);
     --s-on-accent: var(--p-graphite);
-    --s-focus: var(--p-azure-300);
-    --s-selection: var(--p-navy);
+    --s-focus: var(--p-lilac-200);
+    --s-selection: var(--p-violet-950);
     --s-success: var(--p-green-300);
     --s-danger: var(--p-red-300);
     --s-warning: var(--p-amber-300);
@@ -153,10 +153,10 @@
   --s-border: var(--p-zinc-500);
   --s-text: var(--p-porcelain);
   --s-text-muted: var(--p-silver);
-  --s-accent: var(--p-periwinkle);
+  --s-accent: var(--p-lilac);
   --s-on-accent: var(--p-graphite);
-  --s-focus: var(--p-azure-300);
-  --s-selection: var(--p-navy);
+  --s-focus: var(--p-lilac-200);
+  --s-selection: var(--p-violet-950);
   --s-success: var(--p-green-300);
   --s-danger: var(--p-red-300);
   --s-warning: var(--p-amber-300);
