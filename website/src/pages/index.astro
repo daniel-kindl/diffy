@@ -81,7 +81,7 @@ const imageUrl = new URL(`${base}social.png`, Astro.site).href;
           },
         }}
       >
-        <pre slot="before"><code>{`- **Major** (Correctness) \`src/price.ts:14\` at \`494b2cc39cd791c993f3156c9ff3fdd161663381\`\n  A 20 % coupon takes off 20 times the price.`}</code></pre>
+        <pre slot="before"><code>{`- **Major** (Correctness) \`src/price.ts:14\` in the working copy, on commit \`9ce838b20aace9e5c737661320b64acdccf67bbe\`\n  \`\`\`text\n    return sum - sum * coupon.percent;\n  \`\`\`\n  A 20 % coupon takes off 20 times the price.`}</code></pre>
         <img
           slot="over"
           class="earlier"

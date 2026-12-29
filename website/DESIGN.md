@@ -42,6 +42,8 @@ The page sells Diffy to a person who works with AI agents.
 ## Pictures
 
 - Show the real window of the latest release in the dark theme. Never draw the app or a picture for it.
+- The AppImage ignores `GTK_THEME`. Start it with `APPIMAGE_GTK_THEME=Adwaita:dark`.
+- Crop the Before and the After to the same width, so that their lines are level.
 - The two images are the old and the new logo of Diffy, from the history of the repository.
 - `node tools/social.ts` makes the picture of a shared link from the built page.
 
