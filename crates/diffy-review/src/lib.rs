@@ -347,7 +347,7 @@ mod tests {
             ..anchor()
         };
         s.add_finding(anchor, Severity::Nit, Category::Style, "note".into());
-        let md = s.findings_markdown(None);
+        let md = s.findings_markdown(None, false);
         let first = md.lines().next().unwrap();
         assert!(
             first.contains("``a`b\u{FFFD}- [x](https://example.com)`.rs:4-5``"),
@@ -429,14 +429,45 @@ mod tests {
         );
         let b = s.add_finding(anchor(), Severity::Nit, Category::Style, "tidy".into());
         s.set_resolved(b, true);
-        let md = s.findings_markdown(None);
+        let md = s.findings_markdown(None, false);
         assert_eq!(
             md,
             "- **Major** (Security) `a.rs:4-5` at `aaa`\n  line one\n  line two\n"
         );
-        let md = s.findings_markdown(Some(&[b]));
+        let md = s.findings_markdown(Some(&[b]), false);
         assert!(md.contains("tidy") && !md.contains("line one"));
         let _ = a;
+    }
+
+    #[test]
+    fn markdown_quotes_the_first_lines_of_a_long_finding() {
+        let mut s = session();
+        let numbers: Vec<String> = (1..=MAX_QUOTED_LINES + 3).map(|n| n.to_string()).collect();
+        let long = Anchor {
+            revision: String::new(),
+            text: Some(numbers.join("\n")),
+            ..anchor()
+        };
+        s.add_finding(long, Severity::Nit, Category::Style, "tidy".into());
+        let md = s.findings_markdown(None, true);
+        // A repository without a commit has no revision to name.
+        assert!(
+            md.starts_with("- **Nit** (Style) `a.rs:4-5` in the working copy\n"),
+            "{md}"
+        );
+        assert!(
+            md.ends_with("\n  20\n  ```\n  and 3 more lines\n  tidy\n"),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_reviewed_any_more_needs_review() {
+        let mut s = session();
+        s.mark_reviewed("a.rs", id("v1"));
+        s.unmark_reviewed("a.rs");
+        assert!(s.needs_review("a.rs", id("v1")));
+        assert_eq!(s.reviewed_files().count(), 0);
     }
 
     #[test]

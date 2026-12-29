@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionFor, fileStep, type KeyInfo, opensSettings } from "./keys";
+import { actionFor, fileStep, type KeyInfo, opensSettings, reviewStep } from "./keys";
 
 const k = (key: string, mods: Partial<KeyInfo> = {}): KeyInfo => ({
   key,
@@ -29,6 +29,20 @@ describe("actionFor", () => {
     ["Ctrl+Shift+f", k("f", { ctrlKey: true, shiftKey: true }), undefined],
   ])("%s", (_name, info, action) => {
     expect(actionFor(info)).toBe(action);
+  });
+});
+
+describe("reviewStep", () => {
+  it.each([
+    ["Alt+R", k("r", { altKey: true }), "mark"],
+    ["Alt+N", k("n", { altKey: true }), "next"],
+    ["Alt+A with Caps Lock", k("A", { altKey: true }), "add"],
+    // AltGr is Ctrl+Alt on Windows, and it types a character.
+    ["AltGr+A", k("a", { altKey: true, ctrlKey: true }), undefined],
+    ["Alt+Shift+R", k("R", { altKey: true, shiftKey: true }), undefined],
+    ["a plain letter", k("r"), undefined],
+  ])("%s", (_name, info, step) => {
+    expect(reviewStep(info)).toBe(step);
   });
 });
 

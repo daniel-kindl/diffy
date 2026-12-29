@@ -848,6 +848,46 @@ mod tests {
         assert!(reviewed_paths(&state).unwrap().is_empty());
     }
 
+    #[test]
+    fn a_reviewed_mark_can_be_taken_back() {
+        let (_d, _db, state) = fixture();
+        mark_reviewed(&state, "a.txt").unwrap();
+        unmark_reviewed(&state, "a.txt").unwrap();
+        assert!(reviewed_paths(&state).unwrap().is_empty());
+        assert_eq!(overview_of(&state).unwrap().files_reviewed, 0);
+        assert!(unmark_reviewed(&state, "no-such.txt").is_err());
+    }
+
+    /// The commit does not have the lines of the working copy, so the text names both
+    /// and quotes the lines.
+    #[test]
+    fn markdown_says_where_the_lines_are_and_quotes_them() {
+        let (d, _db, state) = fixture();
+        let mut one = input("a.txt");
+        one.end_line = 2;
+        add_finding(&state, &one).unwrap();
+        let commit = head_commit(&state).unwrap();
+        assert_eq!(
+            markdown(&state, None).unwrap(),
+            format!(
+                "- **Major** (Security) `a.txt:2` in the working copy, on commit `{commit}`\n  ```text\n  TWO\n  ```\n  check this\n"
+            )
+        );
+
+        crate::testutil::git(d.path(), &["commit", "-qam", "second"]);
+        let two = RepoState {
+            db: state.db.clone(),
+            ..state.compare_revisions("HEAD~1", "HEAD").unwrap()
+        };
+        add_finding(&two, &one).unwrap();
+        let head = head_commit(&two).unwrap();
+        let md = markdown(&two, None).unwrap();
+        assert!(
+            md.contains(&format!("`a.txt:2` at `{head}`\n  ```text\n  TWO\n")),
+            "{md}"
+        );
+    }
+
     /// #594: a reviewed file can grow. The sparse file takes no disk space.
     #[test]
     fn a_reviewed_file_that_grows_over_the_limit_needs_review_and_is_not_read() {
