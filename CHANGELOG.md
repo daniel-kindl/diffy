@@ -10,6 +10,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Fixed
 
+- **Copy findings** and **Copy selected as Markdown** write to the clipboard on Linux. Before, Diffy said that the clipboard access failed and showed the Markdown to copy by hand.
 - A file that changes after you marked it as reviewed loses its mark at once, also while another file is open. Before, the mark stayed until the list was read again. The count of the findings that no longer fit follows the file in the same way.
 - A message of the review, such as "Marked as reviewed.", goes away when you open another file.
 
