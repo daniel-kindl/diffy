@@ -76,7 +76,7 @@ const IDS = `status left right app unified sides side-before side-after file-tit
   tab-new failed failed-reason try-again revisions-open view-mode counts more-open review
   review-open review-close review-cards review-status finding-form finding-lines finding-new
   f-notes f-severity f-category f-add f-cancel mark-reviewed next-unreviewed findings
-  copy-findings`.split(/\s+/);
+  copy-findings sessions selected`.split(/\s+/);
 let elements: Map<string, FixtureElement>;
 let active: FixtureElement | undefined;
 const at = (id: string): FixtureElement => {
@@ -231,6 +231,7 @@ beforeEach(async () => {
     if (command === "mark_file_reviewed") reviewed.add(input?.path ?? "");
     if (command === "unmark_file_reviewed") reviewed.delete(input?.path ?? "");
     if (command === "list_tabs") return { tabs: [{ id: 0, title: "t", active: true }] };
+    if (command === "list_sessions") return [{ id: 7, name: "s" }];
     if (command === "review_findings") return { review_key: 1, findings };
     if (command === "resolve_finding")
       findings = findings.map((f) => (f.id === input?.id ? { ...f, resolved: true } : f));
@@ -426,6 +427,33 @@ describe("the review of a repository", () => {
     await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
   });
 
+  it("opens the next file also while no file is open", async () => {
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "open_repository_file" && input?.path === "src/b.rs") throw Error("gone");
+      return backend?.(command, input) as unknown;
+    });
+    press("n");
+    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
+    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(false));
+    expect(at("mark-reviewed").disabled).toBe(true);
+    press("n");
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenLastCalledWith("open_repository_file", { path: "src/a.rs" }),
+    );
+  });
+
+  it("does not go back to a file that is reviewed before the list says so", async () => {
+    reviewed.add("src/b.rs");
+    live();
+    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
+    defer("repository_files");
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(at("mark-reviewed").textContent).toBe("Mark not reviewed"));
+    await openFile(1);
+    expect(at("next-unreviewed").disabled).toBe(true);
+  });
+
   it("does the steps of a review with the keyboard", async () => {
     press("r");
     expect(at("review").hidden).toBe(false);
@@ -508,6 +536,69 @@ describe("the review of a repository", () => {
     await openFile(1);
     answer.reject(new Error("locked"));
     await vi.waitFor(() => expect(at("review-status").textContent).toBe("src/a.rs: Error: locked"));
+  });
+
+  it("keeps the failure of the file before while the next file still opens", async () => {
+    const marked = defer("mark_file_reviewed");
+    at("mark-reviewed").click();
+    const backend = invoke.getMockImplementation();
+    let opened = (): void => undefined;
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "open_repository_file")
+        await new Promise<void>((resolve) => {
+          opened = resolve;
+        });
+      return backend?.(command, input) as unknown;
+    });
+    const opening = openFile(1);
+    await vi.waitFor(() => expect(called("open_repository_file")).toHaveLength(2));
+    marked.reject(new Error("locked"));
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("src/a.rs: Error: locked"));
+    opened();
+    await opening;
+    expect(at("review-status").textContent).toBe("src/a.rs: Error: locked");
+    invoke.mockImplementation(backend ?? (async () => null));
+    await openFile(0);
+    expect(at("review-status").textContent).toBe("");
+  });
+
+  it("clears the message about the file of a restored session", async () => {
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command !== "restore_session") return backend?.(command, input) as unknown;
+      open = comparisonOf("src/b.rs");
+      return {
+        restored: true,
+        left: "unchanged",
+        right: "unchanged",
+        left_path: "/x/repo",
+        right_path: "/x/repo",
+        view: "side",
+        intraline: "word",
+        collapse: true,
+        context_lines: 3,
+        show_generated: false,
+        generated_globs: [],
+        scroll_line: 0,
+        repository: true,
+        folders: false,
+        search: "",
+        status: null,
+        revisions: false,
+        selected_file: "src/b.rs",
+        note: null,
+      };
+    });
+    const openButton = () => everyNode(at("sessions")).find((n) => n.textContent === "Open");
+    await vi.waitFor(() => expect(openButton()?.disabled).toBe(false));
+    openButton()?.click();
+    await vi.waitFor(() => expect(at("selected").textContent).toBe("Selected: src/b.rs"));
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Marked as reviewed."));
+    expect(called("mark_file_reviewed").at(-1)?.[1]).toMatchObject({ path: "src/b.rs" });
+    await openFile(0);
+    expect(at("review-status").textContent).toBe("");
   });
 
   it("does not drop the text of a newer finding when an older one is saved", async () => {
