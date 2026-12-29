@@ -1080,6 +1080,7 @@ impl RepoState {
                 head,
                 renamed_from,
             }),
+            told: crate::review::Told::default(),
         })
     }
 
