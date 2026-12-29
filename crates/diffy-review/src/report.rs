@@ -254,7 +254,7 @@ pub(crate) fn code(text: &str) -> String {
 
 /// Text in a fenced code block that the text cannot close: the fence is longer
 /// than each run of backticks in it. Line endings become `\n`.
-fn fenced(out: &mut String, text: &str) {
+pub(crate) fn fenced(out: &mut String, text: &str) {
     let ticks = "`".repeat((longest_backtick_run(text) + 1).max(3));
     out.push_str(&ticks);
     out.push_str("text\n");

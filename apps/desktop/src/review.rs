@@ -212,6 +212,13 @@ pub fn mark_reviewed(r: &RepoState, path: &str) -> Result<(), String> {
     save(&mut conn, &session)
 }
 
+pub fn unmark_reviewed(r: &RepoState, path: &str) -> Result<(), String> {
+    changed(r, path)?;
+    let (mut conn, mut session) = load(r)?;
+    session.unmark_reviewed(path);
+    save(&mut conn, &session)
+}
+
 pub fn add_finding(r: &RepoState, input: &AddFindingInput) -> Result<u64, String> {
     changed(r, &input.path)?;
     if input.start_line == 0 || input.end_line < input.start_line || input.end_line > MAX_LINE {
@@ -282,7 +289,7 @@ pub fn set_resolved(r: &RepoState, id: u64, resolved: bool) -> Result<(), String
 pub fn markdown(r: &RepoState, selected: Option<&[u64]>) -> Result<String, String> {
     let (_, session) = load(r)?;
     let ids: Option<Vec<FindingId>> = selected.map(|s| s.iter().map(|i| FindingId(*i)).collect());
-    Ok(session.findings_markdown(ids.as_deref()))
+    Ok(session.findings_markdown(ids.as_deref(), r.revisions.is_none()))
 }
 
 fn with_repo<T>(
@@ -301,6 +308,14 @@ fn with_repo<T>(
 #[tauri::command]
 pub fn mark_file_reviewed(state: tauri::State<'_, Repository>, path: String) -> Result<(), String> {
     with_repo(&state, |r| mark_reviewed(r, &path))
+}
+
+#[tauri::command]
+pub fn unmark_file_reviewed(
+    state: tauri::State<'_, Repository>,
+    path: String,
+) -> Result<(), String> {
+    with_repo(&state, |r| unmark_reviewed(r, &path))
 }
 
 #[tauri::command]
@@ -846,6 +861,46 @@ mod tests {
         assert!(reviewed_paths(&state).unwrap().contains("a.txt"));
         fs::write(d.path().join("a.txt"), "one\nTHREE\n").unwrap();
         assert!(reviewed_paths(&state).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reviewed_mark_can_be_taken_back() {
+        let (_d, _db, state) = fixture();
+        mark_reviewed(&state, "a.txt").unwrap();
+        unmark_reviewed(&state, "a.txt").unwrap();
+        assert!(reviewed_paths(&state).unwrap().is_empty());
+        assert_eq!(overview_of(&state).unwrap().files_reviewed, 0);
+        assert!(unmark_reviewed(&state, "no-such.txt").is_err());
+    }
+
+    /// The commit does not have the lines of the working copy, so the text names both
+    /// and quotes the lines.
+    #[test]
+    fn markdown_says_where_the_lines_are_and_quotes_them() {
+        let (d, _db, state) = fixture();
+        let mut one = input("a.txt");
+        one.end_line = 2;
+        add_finding(&state, &one).unwrap();
+        let commit = head_commit(&state).unwrap();
+        assert_eq!(
+            markdown(&state, None).unwrap(),
+            format!(
+                "- **Major** (Security) `a.txt:2` in the working copy, on commit `{commit}`\n  ```text\n  TWO\n  ```\n  check this\n"
+            )
+        );
+
+        crate::testutil::git(d.path(), &["commit", "-qam", "second"]);
+        let two = RepoState {
+            db: state.db.clone(),
+            ..state.compare_revisions("HEAD~1", "HEAD").unwrap()
+        };
+        add_finding(&two, &one).unwrap();
+        let head = head_commit(&two).unwrap();
+        let md = markdown(&two, None).unwrap();
+        assert!(
+            md.contains(&format!("`a.txt:2` at `{head}`\n  ```text\n  TWO\n")),
+            "{md}"
+        );
     }
 
     /// #594: a reviewed file can grow. The sparse file takes no disk space.

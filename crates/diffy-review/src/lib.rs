@@ -135,6 +135,11 @@ impl ReviewSession {
         self.review.files.insert(path.to_owned(), content);
     }
 
+    /// The person takes the reviewed mark of a file back.
+    pub fn unmark_reviewed(&mut self, path: &str) {
+        self.review.files.remove(path);
+    }
+
     /// The files that were marked reviewed, with the content they had then.
     pub fn reviewed_files(&self) -> impl Iterator<Item = (&str, ContentId)> {
         self.review.files.iter().map(|(p, id)| (p.as_str(), *id))
@@ -203,6 +208,9 @@ pub fn lines_of(content: &[u8]) -> Vec<&[u8]> {
 
 /// The most bytes of anchor text that a finding keeps.
 pub const MAX_ANCHOR_TEXT_BYTES: usize = 64 * 1024;
+
+/// The most lines that the Markdown for an agent quotes of one finding.
+const MAX_QUOTED_LINES: usize = 20;
 
 /// The note of the reviewer. The original anchor never changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,8 +285,10 @@ impl ReviewSession {
 
     /// The findings as Markdown for an agent (Q28). `selected` picks findings
     /// by ID. With `None`, it takes each unresolved finding. Each finding
-    /// shows its file, its 1-based lines, severity, category and notes.
-    pub fn findings_markdown(&self, selected: Option<&[FindingId]>) -> String {
+    /// shows its file, its 1-based lines, the text of the lines, severity,
+    /// category and notes. In a `worktree` review the lines are of the working
+    /// copy, and the commit below it can have others.
+    pub fn findings_markdown(&self, selected: Option<&[FindingId]>, worktree: bool) -> String {
         let mut out = String::new();
         for f in self.review.findings.iter().filter(|f| match selected {
             Some(ids) => ids.contains(&f.id),
@@ -290,13 +300,31 @@ impl ReviewSession {
             } else {
                 format!("{a}-{b}")
             };
+            let revision = report::code(&f.anchor.revision);
+            let source = match (worktree, f.anchor.revision.is_empty()) {
+                (true, true) => "in the working copy".to_owned(),
+                (true, false) => format!("in the working copy, on commit {revision}"),
+                (false, _) => format!("at {revision}"),
+            };
             out.push_str(&format!(
-                "- **{:?}** ({:?}) {} at {}\n",
+                "- **{:?}** ({:?}) {} {source}\n",
                 f.severity,
                 f.category,
                 report::code(&format!("{}:{lines}", f.anchor.path)),
-                report::code(&f.anchor.revision)
             ));
+            if let Some(text) = &f.anchor.text {
+                let quoted: Vec<&str> = text.split('\n').take(MAX_QUOTED_LINES).collect();
+                let mut block = String::new();
+                report::fenced(&mut block, &quoted.join("\n"));
+                for line in block.lines() {
+                    out.push_str(&format!("  {line}\n"));
+                }
+                let more = text.split('\n').count() - quoted.len();
+                if more > 0 {
+                    let noun = if more == 1 { "line" } else { "lines" };
+                    out.push_str(&format!("  and {more} more {noun}\n"));
+                }
+            }
             for line in f.notes.lines() {
                 out.push_str(&format!("  {line}\n"));
             }
@@ -347,7 +375,7 @@ mod tests {
             ..anchor()
         };
         s.add_finding(anchor, Severity::Nit, Category::Style, "note".into());
-        let md = s.findings_markdown(None);
+        let md = s.findings_markdown(None, false);
         let first = md.lines().next().unwrap();
         assert!(
             first.contains("``a`b\u{FFFD}- [x](https://example.com)`.rs:4-5``"),
@@ -429,14 +457,57 @@ mod tests {
         );
         let b = s.add_finding(anchor(), Severity::Nit, Category::Style, "tidy".into());
         s.set_resolved(b, true);
-        let md = s.findings_markdown(None);
+        let md = s.findings_markdown(None, false);
         assert_eq!(
             md,
             "- **Major** (Security) `a.rs:4-5` at `aaa`\n  line one\n  line two\n"
         );
-        let md = s.findings_markdown(Some(&[b]));
+        let md = s.findings_markdown(Some(&[b]), false);
         assert!(md.contains("tidy") && !md.contains("line one"));
         let _ = a;
+    }
+
+    #[test]
+    fn markdown_quotes_the_first_lines_of_a_long_finding() {
+        let mut s = session();
+        let numbers: Vec<String> = (1..=MAX_QUOTED_LINES + 3).map(|n| n.to_string()).collect();
+        let long = Anchor {
+            revision: String::new(),
+            text: Some(numbers.join("\n")),
+            ..anchor()
+        };
+        s.add_finding(long, Severity::Nit, Category::Style, "tidy".into());
+        let md = s.findings_markdown(None, true);
+        // A repository without a commit has no revision to name.
+        assert!(
+            md.starts_with("- **Nit** (Style) `a.rs:4-5` in the working copy\n"),
+            "{md}"
+        );
+        assert!(
+            md.ends_with("\n  20\n  ```\n  and 3 more lines\n  tidy\n"),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn markdown_counts_one_more_line_as_one() {
+        let mut s = session();
+        let long = Anchor {
+            text: Some(vec!["x"; MAX_QUOTED_LINES + 1].join("\n")),
+            ..anchor()
+        };
+        s.add_finding(long, Severity::Nit, Category::Style, "tidy".into());
+        let md = s.findings_markdown(None, true);
+        assert!(md.contains("\n  and 1 more line\n"), "{md}");
+    }
+
+    #[test]
+    fn a_file_that_is_not_reviewed_any_more_needs_review() {
+        let mut s = session();
+        s.mark_reviewed("a.rs", id("v1"));
+        s.unmark_reviewed("a.rs");
+        assert!(s.needs_review("a.rs", id("v1")));
+        assert_eq!(s.reviewed_files().count(), 0);
     }
 
     #[test]

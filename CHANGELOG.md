@@ -8,6 +8,16 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Added
+
+- **Mark not reviewed** takes the reviewed mark of a file back, and **Next unreviewed** opens the next file to review.
+- The review has shortcuts: Alt+R marks the file, Alt+A adds a finding and Alt+N opens the next file to review.
+- A finding in **Findings** is a card with its severity, and its file and lines are a link to the code.
+
+### Changed
+
+- The copied findings quote their lines, and they say when the lines are of the working copy. Before, they named only the last commit, which can have other lines.
+
 ### Fixed
 
 - **Copy findings** and **Copy selected as Markdown** write to the clipboard on Linux. Before, Diffy said that the clipboard access failed and showed the Markdown to copy by hand.

@@ -994,11 +994,17 @@ article.finding-card > p {
   padding: 0;
   list-style: none;
 }
-#findings li {
-  overflow-wrap: anywhere;
+#findings .finding-head {
+  flex-wrap: wrap;
 }
-#findings label {
-  display: block;
+#findings .finding-place {
+  max-inline-size: 100%;
+  min-block-size: 1.5rem;
+  padding: 0;
+  color: var(--s-accent);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Half a screen: the list and a panel lie over the comparison. */

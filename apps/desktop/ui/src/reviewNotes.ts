@@ -1,7 +1,9 @@
 // The findings of a review at their lines (#652): which lines a new finding is for, and
 // the card that shows a finding below its last line.
 
+import { describeReviewFinding } from "./findingText";
 import type { Hunk } from "./hunks";
+import { visibleName } from "./visibleName";
 
 export interface LineRange {
   start: number;
@@ -135,6 +137,56 @@ export function rowBeside(row: number, hunks: readonly Hunk[]): number {
 }
 
 const capital = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
+
+/** What a row of the findings list can do. */
+interface FindingActions {
+  open: () => void;
+  toggle: () => void;
+  select: () => void;
+}
+
+/** A finding in the list of all findings: the same facts as its card, and its file. */
+export function findingRow(
+  f: CardFinding & { path: string; resolved: boolean },
+  checked: boolean,
+  actions: FindingActions,
+): HTMLLIElement {
+  const name = describeReviewFinding(f);
+  const row = document.createElement("li");
+  row.className = "finding-card";
+  row.dataset["severity"] = f.severity;
+  row.setAttribute("aria-label", name);
+  const head = document.createElement("div");
+  head.className = "finding-head";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.value = String(f.id);
+  checkbox.checked = checked;
+  checkbox.setAttribute("aria-label", `Select ${name}`);
+  checkbox.addEventListener("change", actions.select);
+  const severity = document.createElement("strong");
+  severity.textContent = capital(f.severity);
+  const facts = document.createElement("span");
+  facts.textContent = f.resolved ? `${capital(f.category)}, resolved` : capital(f.category);
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.textContent = f.resolved ? "Reopen" : "Resolve";
+  const lines = linesText({ start: f.start_line, end: f.end_line }).toLowerCase();
+  const at = `${visibleName(f.path.slice(f.path.lastIndexOf("/") + 1))}, ${lines}`;
+  toggle.setAttribute("aria-label", `${toggle.textContent} the finding at ${at}`);
+  toggle.addEventListener("click", actions.toggle);
+  head.append(checkbox, severity, facts, toggle);
+  const place = document.createElement("button");
+  place.type = "button";
+  place.className = "quiet finding-place";
+  place.textContent = at;
+  place.title = visibleName(f.path);
+  place.addEventListener("click", actions.open);
+  const notes = document.createElement("p");
+  notes.textContent = f.notes;
+  row.append(head, place, notes);
+  return row;
+}
 
 /** The card of a finding: its severity, its category, its notes and Resolve. */
 export function findingCard(f: CardFinding, resolve: () => void): HTMLElement {

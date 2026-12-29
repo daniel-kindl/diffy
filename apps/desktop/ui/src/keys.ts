@@ -35,6 +35,13 @@ export function fileStep(e: KeyInfo): 1 | -1 | undefined {
   return e.key === "PageUp" ? -1 : undefined;
 }
 
+/** The steps of a review: Alt+R marks the file, Alt+A adds a finding and Alt+N opens the
+ * next file that is not reviewed. AltGr types a character: it is Ctrl+Alt on Windows. */
+export function reviewStep(e: KeyInfo): "mark" | "add" | "next" | undefined {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return undefined;
+  return ({ r: "mark", a: "add", n: "next" } as const)[e.key.toLowerCase() as "r" | "a" | "n"];
+}
+
 /** Ctrl+, (Cmd+, on a Mac keyboard) opens the Settings (A-03), as in other
  * desktop apps. */
 export function opensSettings(e: KeyInfo): boolean {
