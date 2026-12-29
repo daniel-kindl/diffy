@@ -967,6 +967,7 @@ function openFile(path: string, restoredLine?: number): void {
       const focused = comparisonHasFocus() || covers === true;
       setFilesOpen(false);
       show(c);
+      clearMessageOfOtherFile(path);
       selectFile(path);
       if (focused) (c.notice ? noticeBox : view)?.focus();
     })
@@ -1925,6 +1926,18 @@ function say(message: string): void {
   if (reviewStatus) reviewStatus.textContent = message;
 }
 
+// The file that opened last. It stays while a file opens and `selectedPath` is not set.
+let shownPath: string | undefined;
+
+/** A message is about the file or the review as it was: it does not stay for the
+ * next file. A failed load of the findings stays, beside its Retry. */
+function clearMessageOfOtherFile(path: string): void {
+  if (path === shownPath) return;
+  shownPath = path;
+  if (!reviewStatus?.textContent?.startsWith(LOAD_ERROR)) say("");
+  if (manualCopy) manualCopy.hidden = true;
+}
+
 // The message is the last line of a panel that scrolls, so it can be below the
 // visible part. An error and the result of a copy or an export must be seen.
 function sayInView(message: string): void {
@@ -2055,9 +2068,11 @@ retryFindingsButton?.addEventListener("click", () => {
 
 markButton?.addEventListener("click", () => {
   if (!selectedPath || comparisonChangePending) return;
-  invoke("mark_file_reviewed", { path: selectedPath })
+  const path = selectedPath;
+  invoke("mark_file_reviewed", { path })
     .then(() => {
-      say("Marked as reviewed.");
+      // Another file can be open by now.
+      if (path === selectedPath) say("Marked as reviewed.");
       refreshListing();
     })
     .catch((e: unknown) => sayInView(String(e)));
@@ -2071,12 +2086,13 @@ findingForm?.addEventListener("submit", (event) => {
   if (comparisonChangePending || savingFinding) return;
   savingFinding = true;
   const sent = composing;
+  const path = selectedPath;
   const { start, end } = sent.lines;
   const value = (id: string): string =>
     (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement).value;
   invoke("add_review_finding", {
     input: {
-      path: selectedPath,
+      path,
       start_line: start,
       end_line: end,
       severity: value("f-severity"),
@@ -2087,7 +2103,7 @@ findingForm?.addEventListener("submit", (event) => {
     .then(() => {
       // Another file or another finding can be open by now: its text stays.
       if (composing === sent) closeFinding();
-      say("Finding added.");
+      if (path === selectedPath) say("Finding added.");
       refreshFindings();
     })
     .catch((e: unknown) => sayInView(String(e)))
