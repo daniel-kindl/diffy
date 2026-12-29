@@ -1385,12 +1385,17 @@ function readLineCounts(): void {
 
 /** Write the facts into the rows that are drawn. The rows stay, so the focus does too. */
 function updateRowFacts(): void {
+  // Only the drawn rows: a list can have tens of thousands.
+  const rows = new Map(
+    drawn?.rows
+      .slice(drawn.start, drawn.end)
+      .flatMap((r) => (r.kind === "file" ? [[r.item.path, r] as const] : [])),
+  );
   for (const item of Array.from(list?.children ?? [])) {
     const button = item.firstElementChild as HTMLElement | null;
-    const path = button?.dataset["path"];
-    const row = listRows.find((r) => r.kind === "file" && r.item.path === path);
+    const row = rows.get(button?.dataset["path"] ?? "");
     const box = button?.lastElementChild;
-    if (button && box && row?.kind === "file") {
+    if (button && box && row) {
       showFacts(button, box, row.item, row.name, row.folder);
     }
   }

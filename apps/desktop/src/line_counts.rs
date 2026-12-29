@@ -4,7 +4,7 @@
 use crate::ipc::{RepoState, Repository};
 use diffy_git::Repo;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -73,8 +73,14 @@ fn counts_in(state: &Repository, paths: &[String]) -> Result<Vec<LineCount>, Str
     let Some(copy) = crate::review::copy_open(state)? else {
         return Ok(Vec::new());
     };
+    // The list of the page can be older than the changed files.
+    let changed: HashSet<&str> = copy.files.iter().map(|f| f.path.as_str()).collect();
+    let paths: Vec<&String> = paths
+        .iter()
+        .filter(|path| changed.contains(path.as_str()))
+        .collect();
     // Before the read: a file that changes meanwhile is counted again.
-    let counted = stamps(&copy, paths.iter());
+    let counted = stamps(&copy, paths.iter().copied());
     let counts = paths.iter().filter_map(|path| count(&copy, path)).collect();
     let mut guard = state
         .0
@@ -160,6 +166,12 @@ mod tests {
         std::fs::write(d.path().join("a.txt"), "1\n2\n").unwrap();
         let state = repository(d.path());
         assert!(!differs(&state.0).unwrap(), "nothing is counted yet");
+        asked(&state, &["../a.txt"]);
+        let counted = |state: &Repository| {
+            let guard = state.0.lock().unwrap();
+            guard.as_ref().unwrap().counted.files.len()
+        };
+        assert_eq!(counted(&state), 0, "only a changed file is watched");
         asked(&state, &["a.txt"]);
         std::fs::write(d.path().join("b.txt"), "b\nb\n").unwrap();
         assert!(!differs(&state.0).unwrap());

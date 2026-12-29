@@ -795,6 +795,12 @@ article.finding-card > p {
   .bar .actions .menu-panel button {
     border-color: Canvas;
   }
+  .bar button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    border-color: Highlight;
+  }
   .stage {
     border: 1px solid CanvasText;
   }
