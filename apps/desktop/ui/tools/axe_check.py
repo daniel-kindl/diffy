@@ -242,8 +242,9 @@ def run_next():
 
 
 def run_all():
-    # A few pages at a time: one after the other, the run takes some minutes.
-    for _ in range(4):
+    # A few pages at a time: one after the other, the run takes some minutes. More than six
+    # are not faster on the four cores of the CI, and each page then gets ready later.
+    for _ in range(6):
         run_next()
 
 
