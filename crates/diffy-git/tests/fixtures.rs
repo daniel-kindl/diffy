@@ -1,10 +1,19 @@
 use diffy_git::{ChangeKind, GitError, Head, Repo};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 fn git(dir: &Path, args: &[&str]) -> String {
+    git_with_input(dir, args, Stdio::null())
+}
+
+fn git_with_input(dir: &Path, args: &[&str], input: Stdio) -> String {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
+        .stdin(input)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -859,23 +868,25 @@ fn a_change_with_too_many_pairs_is_not_searched_and_says_so() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
     git(p, &["init", "-q", "-b", "main"]);
-    for i in 0..1001 {
-        fs::write(p.join(format!("old{i}.txt")), format!("same\nlines\n{i}\n")).unwrap();
+    // 2002 files in a worktree take Git on Windows half a minute. As one stream they take
+    // a moment, and the search reads only the two commits.
+    let mut stream = String::new();
+    for (message, name, text) in [("c1", "old", "same"), ("c2", "new", "other")] {
+        stream += "commit refs/heads/main\ncommitter t <t@example.com> 0 +0000\n";
+        stream += &format!("data {}\n{message}\ndeleteall\n", message.len());
+        for i in 0..1001 {
+            let content = format!("{text}\nlines\n{i}\n");
+            stream += &format!("M 100644 inline {name}{i}.txt\n");
+            stream += &format!("data {}\n{content}", content.len());
+        }
     }
-    git(p, &["add", "."]);
-    git(p, &["commit", "-q", "-m", "c1"]);
-    for i in 0..1001 {
-        fs::remove_file(p.join(format!("old{i}.txt"))).unwrap();
-        fs::write(
-            p.join(format!("new{i}.txt")),
-            format!("other\nlines\n{i}\n"),
-        )
-        .unwrap();
-    }
-    git(p, &["add", "-A"]);
-    git(p, &["commit", "-q", "-m", "c2"]);
+    let input = p.join("stream");
+    fs::write(&input, stream).unwrap();
+    let input = fs::File::open(&input).unwrap();
+    git_with_input(p, &["fast-import", "--quiet"], input.into());
     let repo = Repo::discover(p).unwrap();
     let changes = repo.changes("HEAD~1", "HEAD").unwrap();
+    assert_eq!(changes.len(), 2002);
     let found = repo
         .find_renames("HEAD~1", "HEAD", &changes, &|| false)
         .unwrap()
