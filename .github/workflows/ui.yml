@@ -34,6 +34,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # WebKit, PyGObject and Xvfb for the accessibility check below. They install while the
+      # other steps run, and the step before the check waits for them.
+      - name: Start the installation of the packages for the axe check
+        if: ${{ runner.os == 'Linux' }}
+        working-directory: .
+        run: |
+          {
+            code=0
+            scripts/local/apt-install.sh python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb || code=$?
+            echo "$code" > "$RUNNER_TEMP/apt.code"
+          } > "$RUNNER_TEMP/apt.log" 2>&1 &
+
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -57,10 +69,13 @@ jobs:
       # stub backend, in the light and the dark theme and in each state of
       # tools/axe_check.py (the page and its dialogs). It runs
       # on Linux only: it needs WebKitGTK, PyGObject and a virtual display.
-      - name: Install WebKit, PyGObject and Xvfb for the axe check
+      - name: Wait for the packages of the axe check
         if: ${{ runner.os == 'Linux' }}
-        working-directory: .
-        run: scripts/local/apt-install.sh python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb
+        timeout-minutes: 10
+        run: |
+          until [ -s "$RUNNER_TEMP/apt.code" ]; do sleep 0.2; done
+          cat "$RUNNER_TEMP/apt.log"
+          exit "$(cat "$RUNNER_TEMP/apt.code")"
 
       - name: Check the accessibility with axe-core
         if: ${{ runner.os == 'Linux' }}
