@@ -55,7 +55,7 @@ The commands run from the repository root. The UI commands run in `apps/desktop/
 - The default branch is `main`. Pull requests merge with squash merge only. Each pull request comes from the owner's GitHub account, so the `main` ruleset requires 0 approvals.
 - The `main` ruleset `protect-main` requires these checks: `validate`, `coverage`, `rust (ubuntu-22.04)`, `rust (windows-latest)`, `ui (ubuntu-22.04)` and `ui (windows-latest)`. Do not rename these jobs.
 - The CI workflow `.github/workflows/validate.yml` runs the repository checks.
-- The CI workflow `.github/workflows/rust.yml` runs the Rust checks. `scripts/local/rust-scope.mjs` skips its steps in a pull request that changes only the page, the docs or the scripts that they do not run. A push to `main` runs all of them. Each job keeps its compiled dependencies in a cache, and a release build uses none.
+- The CI workflow `.github/workflows/rust.yml` runs the Rust checks. `scripts/local/rust-scope.mjs` skips its steps in a pull request that changes only the page, the docs or the scripts that they do not run. A push to `main` runs all of them. Each job keeps its compiled dependencies in a cache, and a release build uses none. A pull request saves a cache only when it found none; `main` saves the others. On Windows the toolchain, the cargo home and the temporary files are on the disk of the workspace, because the system disk is slow.
 - v0.1 is local only (map decision Q96). The GitHub and OneDev review code was removed (ADR 0007). The last commit that has it is `9f6e247`.
 - The CI workflow `.github/workflows/ui.yml` runs the UI checks.
 - The design record of the UI is `PRODUCT.md` and `DESIGN.md`.

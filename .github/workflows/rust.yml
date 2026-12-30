@@ -45,6 +45,21 @@ jobs:
         id: scope
         run: node scripts/local/rust-scope.mjs
 
+      # The system disk of the Windows runner is slow with many small files. The toolchain,
+      # the sources of the dependencies and the files of the tests go to the disk of the
+      # workspace.
+      - name: Use the fast disk on Windows
+        if: ${{ runner.os == 'Windows' && steps.scope.outputs.rust != 'false' }}
+        shell: bash
+        run: |
+          {
+            echo "CARGO_HOME=$RUNNER_TEMP/cargo"
+            echo "RUSTUP_HOME=$RUNNER_TEMP/rustup"
+            echo "RUSTUP_TOOLCHAIN=stable"
+            echo "TMP=$RUNNER_TEMP"
+            echo "TEMP=$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+
       # The Tauri shell links WebKitGTK. The Windows runner needs nothing.
       - name: Install the WebKitGTK development packages
         if: ${{ runner.os == 'Linux' && steps.scope.outputs.rust != 'false' }}
@@ -65,16 +80,16 @@ jobs:
       - name: Restore the dependencies
         id: cache
         if: ${{ steps.scope.outputs.rust != 'false' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
+            ${{ env.CARGO_HOME || '~/.cargo' }}/registry/index
+            ${{ env.CARGO_HOME || '~/.cargo' }}/registry/cache
             target
           # Cargo builds each dependency again after a change of RUSTFLAGS, the profile or the
           # linker, and a cache with the same key is never saved again: raise the number then.
-          key: rust-2-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-2-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-
+          key: rust-3-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-3-${{ runner.os }}-${{ steps.compiler.outputs.hash }}-
 
       - name: Check the format
         if: ${{ steps.scope.outputs.rust != 'false' }}
@@ -88,10 +103,23 @@ jobs:
         if: ${{ steps.scope.outputs.rust != 'false' }}
         run: cargo test --workspace --locked
 
-      # The crates of the workspace change with each commit, so they stay out of the cache.
-      - name: Keep only the dependencies in a new cache
-        if: ${{ steps.scope.outputs.rust != 'false' && steps.cache.outputs.cache-hit != 'true' }}
+      # A save takes time and room, and main saves the same after the merge. So a pull request
+      # saves only when it found no cache at all. The crates of the workspace change with each
+      # commit, so they stay out of the cache.
+      - name: Keep only the dependencies for a new cache
+        id: new-cache
+        if: ${{ steps.scope.outputs.rust != 'false' && steps.cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || steps.cache.outputs.cache-matched-key == '') }}
         run: cargo clean --workspace
+
+      - name: Save the dependencies
+        if: ${{ steps.new-cache.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CARGO_HOME || '~/.cargo' }}/registry/index
+            ${{ env.CARGO_HOME || '~/.cargo' }}/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # The line coverage gates of Q21. cargo-llvm-cov runs the tests once and then
   # reports: the domain crates need 90 percent of lines and 85 percent of branches,
@@ -135,7 +163,7 @@ jobs:
       - name: Restore the dependencies
         id: cache
         if: ${{ steps.scope.outputs.rust != 'false' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -178,7 +206,20 @@ jobs:
           echo "Branch coverage of the domain crates: $pct percent"
           [ "$(jq -n --argjson p "$pct" '$p >= 85')" = true ]
 
-      # The crates of the workspace change with each commit, so they stay out of the cache.
-      - name: Keep only the dependencies in a new cache
-        if: ${{ steps.scope.outputs.rust != 'false' && steps.cache.outputs.cache-hit != 'true' }}
+      # A save takes time and room, and main saves the same after the merge. So a pull request
+      # saves only when it found no cache at all. The crates of the workspace change with each
+      # commit, so they stay out of the cache.
+      - name: Keep only the dependencies for a new cache
+        id: new-cache
+        if: ${{ steps.scope.outputs.rust != 'false' && steps.cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || steps.cache.outputs.cache-matched-key == '') }}
         run: cargo +nightly-2026-11-30 llvm-cov clean --workspace
+
+      - name: Save the dependencies
+        if: ${{ steps.new-cache.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

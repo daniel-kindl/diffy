@@ -190,7 +190,7 @@ def check(theme, state, setup, done):
 } catch (e) { window.__axe = JSON.stringify({ error: String(e) }); } })();
 """
         view.run_javascript(code, None, None)
-        GLib.timeout_add(500, lambda: poll(0))
+        GLib.timeout_add(50, lambda: poll(0))
         return False
 
     def poll(tries):
@@ -200,8 +200,8 @@ def check(theme, state, setup, done):
                 value = v.run_javascript_finish(res).get_js_value().to_string()
             except Exception as e:  # the page failed to load, or the script failed
                 value = json.dumps({"error": f"could not read the result: {e}"})
-            if value in ("undefined", "null", "") and tries < 60:
-                GLib.timeout_add(500, lambda: poll(tries + 1))
+            if value in ("undefined", "null", "") and tries < 600:
+                GLib.timeout_add(50, lambda: poll(tries + 1))
                 return
             all_results[f"{theme}, {state}"] = (
                 json.loads(value) if value not in ("undefined", "null", "") else {"error": "axe did not finish"}
