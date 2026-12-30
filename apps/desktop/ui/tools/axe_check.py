@@ -20,6 +20,9 @@ image) is listed but does not fail the run.
 """
 import functools, gc, http.server, threading
 import gi, sys, json, os
+# axe reads the styles and not the pixels. Without a graphics card, as in the CI, the
+# accelerated compositing only costs time.
+os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"
 gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1')
 from gi.repository import Gtk, WebKit2, GLib
 from stub import make_stub
@@ -194,7 +197,7 @@ def check(theme, state, setup, done):
         return False
 
     def poll(tries):
-        # Read the result as soon as axe has set it, for 30 seconds at most.
+        # Read the result as soon as axe has set it, for about 30 seconds.
         def got(v, res):
             try:
                 value = v.run_javascript_finish(res).get_js_value().to_string()
