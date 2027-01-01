@@ -1015,8 +1015,9 @@ impl Repo {
     }
 
     /// The bytes of a worktree file as Git stores them: with its line endings and its
-    /// encoding. No filter driver runs.
-    pub fn stored_form(&self, path: &str, bytes: &[u8]) -> Result<Vec<u8>, GitError> {
+    /// encoding. No filter driver runs. A file of more than `limit` bytes in the index is
+    /// an error. It is not read.
+    pub fn stored_form(&self, path: &str, bytes: &[u8], limit: u64) -> Result<Vec<u8>, GitError> {
         use gix::filter::{Pipeline, plumbing};
         use std::io::Read;
         self.check_attribute_files(&[path.to_owned()])?;
@@ -1039,10 +1040,15 @@ impl Repo {
             .at_entry(path, Some(gix::index::entry::Mode::FILE))
             .map_err(err)?;
         // A file that is stored with CRLF keeps it, so Git looks at the index.
-        let indexed = index
-            .entry_by_path(path.into())
-            .and_then(|entry| self.inner.find_object(entry.id).ok())
-            .map(|object| object.data.clone());
+        let indexed = index.entry_by_path(path.into()).map(|entry| entry.id);
+        if let Some(id) = indexed
+            && self
+                .inner
+                .find_header(id)
+                .is_ok_and(|header| header.size() > limit)
+        {
+            return Err(GitError::TooLarge(too_large(path, limit)));
+        }
         let mut converted = Vec::new();
         pipeline
             .convert_to_git(
@@ -1052,9 +1058,10 @@ impl Repo {
                     platform.matching_attributes(attributes);
                 },
                 &mut |buffer| {
-                    Ok(indexed.as_ref().map(|data| {
+                    let object = indexed.and_then(|id| self.inner.find_object(id).ok());
+                    Ok(object.map(|object| {
                         buffer.clear();
-                        buffer.extend_from_slice(data);
+                        buffer.extend_from_slice(&object.data);
                     }))
                 },
             )

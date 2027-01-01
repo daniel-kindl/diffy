@@ -192,12 +192,14 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
   const known = [...versions.branches, ...versions.tags].some(is);
   const listed = versions.commits.some(({ id }) => id === query);
   if (query !== "" && !known && !listed) {
+    // A branch or a tag with the text in its name is what the person looks for.
+    const inName = [...versions.branches, ...versions.tags].some(({ name }) => fits(name));
     const row = {
       text: visibleName(query),
       detail: "",
       choice: revision(query),
       current: false,
-      exact: EXPRESSION.test(query) || SHORT_ID.test(query.toLowerCase()),
+      exact: EXPRESSION.test(query) || (!inName && SHORT_ID.test(query.toLowerCase())),
     };
     groups.push({ title: "Revision", rows: [row] });
   }

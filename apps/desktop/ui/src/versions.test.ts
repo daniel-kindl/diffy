@@ -118,6 +118,13 @@ describe("the list of versions", () => {
     // Git knows more commits than the list has.
     expect(chosen("1222a9")).toEqual({ kind: "revision", name: "1222a9" });
     expect(chosen("051b")).toEqual({ kind: "revision", name: other.id });
+    const branches = [head("feature/add4-x")];
+    const inName = groupsOf({ ...versions, branches }, OPEN, "add4", NOW).flatMap((g) => g.rows);
+    const reference = "refs/heads/feature/add4-x";
+    expect(inName[firstActive(inName, "add4")]?.choice).toEqual({
+      kind: "revision",
+      name: reference,
+    });
     // A word of a subject with the letters of an id is still a word.
     const named = { ...VERSIONS, commits: [{ id: A, subject: "Say 1222a9 in a subject" }] };
     const rows = groupsOf(named, OPEN, "1222a9", NOW).flatMap((group) => group.rows);

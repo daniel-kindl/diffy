@@ -1258,6 +1258,35 @@ fn the_versions_are_the_branches_the_tags_and_the_history() {
     );
 }
 
+#[test]
+fn the_stored_form_has_the_line_endings_of_git_and_runs_no_filter() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join("lf.txt"), "one\n").unwrap();
+    fs::write(p.join("crlf.txt"), "one\r\n").unwrap();
+    git(p, &["add", "."]);
+    let ran = p.join("ran").display().to_string();
+    git(p, &["config", "core.autocrlf", "true"]);
+    git(
+        p,
+        &["config", "filter.evil.clean", &format!("touch '{ran}'")],
+    );
+    git(p, &["config", "filter.evil.required", "true"]);
+    fs::write(p.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+    let repo = Repo::discover(p).unwrap();
+    let stored = |path: &str| repo.stored_form(path, b"two\r\n", 5);
+    assert_eq!(stored("lf.txt").unwrap(), b"two\n");
+    assert_eq!(stored("new.txt").unwrap(), b"two\n");
+    // A file that is stored with CRLF keeps it.
+    assert_eq!(stored("crlf.txt").unwrap(), b"two\r\n");
+    assert!(matches!(
+        repo.stored_form("crlf.txt", b"two\r\n", 4),
+        Err(diffy_git::GitError::TooLarge(_))
+    ));
+    assert!(!p.join("ran").exists());
+}
+
 /// The folder of Git files can be anywhere: with `--separate-git-dir`, and for a submodule.
 #[test]
 fn a_worktree_with_its_git_files_elsewhere_is_in_the_list() {

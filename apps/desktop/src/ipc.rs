@@ -1089,7 +1089,9 @@ fn status_since(repo: &Repo, base: &str, path: &str, was_there: bool) -> Option<
                 match (repo.read_file_up_to(base, path, limit), now) {
                     (Ok(Some(old)), Ok(Some(new))) => {
                         old == new
-                            || repo.stored_form(path, &new).is_ok_and(|new| old == new)
+                            || repo
+                                .stored_form(path, &new, limit)
+                                .is_ok_and(|new| old == new)
                             || (is_lfs(repo, path)
                                 && repo.lfs_worktree_unchanged(path, &old).unwrap_or(false))
                     }
