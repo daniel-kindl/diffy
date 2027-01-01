@@ -673,7 +673,8 @@ impl Repo {
         }
         let text = std::fs::read_link(&link).map_err(err)?;
         // Git has `/` in a link on every system.
-        let text = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(text));
+        let text =
+            gix::path::to_unix_separators_on_windows(gix::path::into_bstr(text).map_err(err)?);
         Ok(Some(text.into_owned().into()))
     }
 
