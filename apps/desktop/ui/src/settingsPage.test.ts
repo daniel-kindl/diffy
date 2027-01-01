@@ -48,7 +48,7 @@ class FixtureElement extends EventTarget {
   click() {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
   }
-  focus() {}
+  focus = vi.fn();
   setAttribute(name: string, value: string) {
     this.attributes[name] = value;
   }
@@ -102,6 +102,10 @@ const ABOUT_IDS = [
   "about-copy",
   "about-update-check",
   "about-update-status",
+  "news",
+  "news-open",
+  "news-versions",
+  "notice",
 ];
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const ABOUT = {
@@ -125,6 +129,8 @@ let keydown: ((e: KeyboardEvent) => void) | undefined;
 // change_settings refuses a change that has this key, as Rust refuses a
 // pattern that is not valid.
 let refused: string | undefined;
+// Whether this is the first start after an update.
+let updated = false;
 const refusal = "The pattern [ is not valid.";
 
 const SETTINGS = {
@@ -209,6 +215,7 @@ async function start(stored: Record<string, string>, kept: boolean) {
     },
     readyState: "complete",
     getElementById: (id: string) => elements.get(id),
+    querySelector: () => null,
     querySelectorAll: (query: string) =>
       query === 'input[name="settings-theme"]'
         ? radios
@@ -224,6 +231,7 @@ async function start(stored: Record<string, string>, kept: boolean) {
                   ? links
                   : [],
     createElement: () => new FixtureElement(),
+    createElementNS: () => new FixtureElement(),
     documentElement: root,
   });
   listen.mockResolvedValue(() => undefined);
@@ -251,6 +259,8 @@ async function start(stored: Record<string, string>, kept: boolean) {
         return [{ name: "strict" }];
       case "about":
         return ABOUT;
+      case "update_installed":
+        return updated;
       case "data_folder":
         return { mode: "portable", path: "/apps/diffy-data" };
       default:
@@ -264,6 +274,7 @@ async function start(stored: Record<string, string>, kept: boolean) {
 
 afterEach(() => {
   refused = undefined;
+  updated = false;
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -495,6 +506,25 @@ describe("settings dialog", () => {
     await vi.waitFor(() => expect(root.removeAttribute).toHaveBeenCalledWith("data-theme"));
     expect(radios.find((radio) => radio.checked)?.value).toBe("system");
     now.mockRestore();
+  });
+});
+
+describe("what's new", () => {
+  it("opens from the menu", async () => {
+    await start({}, true);
+    expect(element("news").open).toBe(false);
+    element("news-open").click();
+    await vi.waitFor(() => expect(element("news").open).toBe(true));
+    expect(element("news-versions").children.length).toBeGreaterThan(0);
+  });
+
+  it("opens by itself at the first start after an update", async () => {
+    updated = true;
+    await start({}, true);
+    await vi.waitFor(() => expect(element("news").open).toBe(true));
+    element("notice").focus.mockClear();
+    element("news").dispatchEvent(new Event("close"));
+    expect(element("notice").focus, "the focus goes to the page").toHaveBeenCalledOnce();
   });
 });
 

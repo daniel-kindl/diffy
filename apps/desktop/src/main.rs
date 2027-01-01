@@ -341,7 +341,7 @@ fn run_app(launch: cli::Launch) {
                 *open = start.session;
             }
             set_session_db(app.handle());
-            updates::note_failed_update(app.handle());
+            updates::note_last_update(app.handle());
             updates::clean_up(app.handle());
             if let Ok(mut repo) = app.state::<ipc::Repository>().0.lock() {
                 *repo = start.repository.map(|mut r| {
@@ -367,6 +367,7 @@ fn run_app(launch: cli::Launch) {
             updates::check_for_update,
             updates::install_update,
             updates::update_not_installed,
+            updates::update_installed,
             intraline::intraline_marks,
             live::live_status,
             live::set_live_paused,

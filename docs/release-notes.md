@@ -1,57 +1,6 @@
 # Release notes
 
-These are the notes for v1.2.0 and the releases before it. Each release has a Linux AppImage and a Windows installer.
-
-## New in v1.2.0
-
-- **Copy findings** writes to the clipboard on Linux (#684).
-- A reviewed file that changes loses its mark at once, also while another file is open (#683).
-- **Next unreviewed** opens the next file to review, and **Mark not reviewed** takes a mark back. Alt+R, Alt+A and Alt+N do the steps (#685).
-- The copied findings quote their lines (#685).
-- Long lines of text files wrap, and folded lines open 20 at a time (#686).
-- **Review** is in the bar. The file list shows the changed lines, the open findings and how many files are reviewed (#688).
-- The start screen lists your last five projects (#688).
-
-An installed v0.1.0 or later updates itself to v1.2.0. The database has no new migration after v0.1.0. The [changelog](../CHANGELOG.md) has the full list.
-
-## New in v1.1.0
-
-- The window shows a simple before and after: removed text is red on the left, added text is green on the right (#650, #669). One bar has the file name, the changes and one menu.
-- **Open project** on the start screen opens a Git repository and lists its changed files (#667).
-- Write a finding below its line: click **+** at the line (#652). No line number is typed.
-- An image shows its two versions side by side (#645).
-- **Settings**, **About Diffy** and **Sessions** are pages that fill the window (#651).
-- In the AppImage, the links and **Show** open the browser and the file manager (#665).
-- Diffy has a new logo (#659) and one license, Apache-2.0 (#670).
-
-An installed v0.1.0 or later updates itself to v1.1.0. The database has no new migration after v0.1.0. The [changelog](../CHANGELOG.md) has the full list.
-
-## New in v1.0.0
-
-Diffy 1.0 is a stable local workbench: it compares files, folders and repositories, keeps a review and exports it as a report, and updates itself.
-
-- On Windows, `git difftool` opens a new or a deleted file against an empty side (#620).
-- On Windows 11 24H2 and later, no console window opens next to the app (#624).
-- The keyboard focus, the names for a screen reader, contrast themes and small windows work better, above all on Windows (#621).
-- A file that differs only in the line endings of `core.autocrlf` is no longer listed as modified (#614).
-
-An installed v0.1.0 or later updates itself to v1.0.0. The database has no new migration after v0.1.0. The [changelog](../CHANGELOG.md) has the full list.
-
-## New in v0.2.1
-
-- Security: Diffy checks a repository before it opens it. In v0.2.0 and before, a crafted repository can stop Diffy or fill its memory, can show files of another folder as its own, and on Windows can make Windows send your credentials to a server. Update to get this fix.
-- A repository that has its files in another folder on purpose, such as a bare repository for dotfiles, no longer opens.
-- On Windows, the first window fits in the screen, the status bar stays in the window, and a path shows without `\\?\` (#609).
-
-An installed v0.1.0 or v0.2.0 updates itself to v0.2.1. The database has no new migration.
-
-## New in v0.2.0
-
-- Export a review as a Markdown file or as one self-contained HTML page (#536, #537).
-- Compare two folders, with or without Git (#539). You can open a file pair, save and restore the comparison in a session, and see changes to the files live (#540, #541).
-- Security: the list of the changed files no longer runs the Git filters that a submodule configures (#604). In v0.1.0 and before, a crafted repository can run a program on your computer when you open it in Diffy. Update to get this fix. Diffy does not show edits inside a submodule.
-
-An installed v0.1.0 updates itself to v0.2.0. The database has no new migration. v0.1.0 cannot open a session of two folders that v0.2.0 saved. The [changelog](../CHANGELOG.md) has the full list.
+The [changelog](../CHANGELOG.md) says what is new in each version, and so do **What's new** in the menu and the [releases](https://github.com/daniel-kindl/diffy/releases) on GitHub. Each release has a Linux AppImage and a Windows installer. An installed v0.1.0 or later updates itself.
 
 ## Known limitations
 

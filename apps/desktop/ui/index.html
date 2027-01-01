@@ -15,6 +15,9 @@
       </symbol>
       <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4zM9 2v3h3" /></symbol>
       <symbol id="i-finding" viewBox="0 0 16 16"><path d="M2 3h12v8H8l-3 3v-3H2z" /></symbol>
+      <symbol id="i-new" viewBox="0 0 16 16">
+        <path d="M8 2v12M2 8h12M4 4l8 8M12 4l-8 8" />
+      </symbol>
       <symbol id="i-next" viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4" /></symbol>
       <symbol id="i-reopen" viewBox="0 0 16 16">
         <path d="M5 2.5L2.5 5 5 7.5M2.5 5H9a4 4 0 0 1 0 8H5" />
@@ -39,6 +42,9 @@
       <symbol id="i-pause" viewBox="0 0 16 16"><path d="M6 3.5v9M10 3.5v9" /></symbol>
       <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3l7 5-7 5z" /></symbol>
       <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></symbol>
+      <symbol id="i-security" viewBox="0 0 16 16">
+        <path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z" />
+      </symbol>
       <symbol id="i-sessions" viewBox="0 0 16 16"><path d="M4 2h8v12l-4-3-4 3z" /></symbol>
       <symbol id="i-settings" viewBox="0 0 16 16">
         <path
@@ -139,6 +145,9 @@
           <hr />
           <button id="settings-open" type="button" aria-keyshortcuts="Control+Comma Meta+Comma">
             <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>Settings
+          </button>
+          <button id="news-open" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-new" /></svg>What's new
           </button>
           <button id="about-open" type="button">
             <svg class="icon" aria-hidden="true"><use href="#i-about" /></svg>About Diffy
@@ -478,6 +487,17 @@
             </li>
           </ul>
         </div>
+      </form>
+    </dialog>
+    <dialog id="news" class="page" aria-labelledby="news-title">
+      <form method="dialog">
+        <div class="page-bar">
+          <button type="submit" value="close" id="news-close" class="quiet" aria-label="Back">
+            <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
+          </button>
+          <h2 id="news-title">What's new</h2>
+        </div>
+        <div id="news-versions" class="page-column"></div>
       </form>
     </dialog>
     <dialog id="sessions-page" class="page" aria-labelledby="sessions-title">

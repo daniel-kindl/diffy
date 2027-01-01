@@ -24,10 +24,19 @@
 // writes nothing, when one file fails. The format of the manifest is the one
 // that tauri-plugin-updater 2.14.1 reads (`RemoteRelease` in src/updater.rs).
 
+//
+//   node scripts/local/release.mjs notes --version <v> --changelog CHANGELOG.md --base-url <URL> --out <file>
+//
+// writes the text of the GitHub release: what CHANGELOG.md says about the
+// version, and the two files to download. It exits with 1 when CHANGELOG.md
+// says nothing about the version.
+
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { KINDS, readChangelog } from "../../apps/desktop/ui/src/changelog.ts";
 
 const NUM = "(0|[1-9]\\d*)";
 const PRE_ID = "(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)";
@@ -191,6 +200,31 @@ export function buildManifest({ version, publicKey, notes, pubDate, assets }) {
   return { version, notes, pub_date: pubDate.toISOString(), platforms };
 }
 
+/** The text of the GitHub release of a version. */
+export function releaseNotes({ version, changelog, baseUrl }) {
+  const entry = readChangelog(changelog).find((v) => v.name === version);
+  if (!entry) throw new Error(`CHANGELOG.md has no heading "## [${version}] - <date>"`);
+  const blocks = KINDS.filter(([kind]) => entry.changes[kind]?.length).map(
+    ([kind, title]) => `### ${title}\n\n${entry.changes[kind].map((c) => `- ${c}`).join("\n")}`,
+  );
+  if (!entry.intro && blocks.length === 0) throw new Error(`CHANGELOG.md says nothing about ${version}`);
+  const file = (name) => `[${name}](${baseUrl.replace(/\/+$/, "")}/${name})`;
+  const docs = `${baseUrl.replace(/\/releases\/.*$/, "")}/blob/main`;
+  return `${[
+    ...(entry.intro ? [entry.intro] : []),
+    ...blocks,
+    `### Download
+
+| System | File |
+| --- | --- |
+| Linux | ${file(`Diffy_${version}_amd64.AppImage`)} |
+| Windows | ${file(`Diffy_${version}_x64-setup.exe`)} |
+
+The installer has no Authenticode signature, so Windows SmartScreen warns. An installed Diffy updates itself.`,
+    `[Full changelog](${docs}/CHANGELOG.md) · [Known limitations](${docs}/docs/release-notes.md#known-limitations)`,
+  ].join("\n\n")}\n`;
+}
+
 function options(args, names, flags = [], lists = []) {
   const out = Object.fromEntries(lists.map((l) => [l, []]));
   for (let i = 0; i < args.length; i++) {
@@ -203,7 +237,7 @@ function options(args, names, flags = [], lists = []) {
   return out;
 }
 
-const USAGE = "usage: release.mjs version --cargo F --tauri F --package F --package-lock F --tags F [--dry-run] | release.mjs manifest --version V --asset TARGET=F... (--config F | --pubkey-file F) --base-url U --notes T --out F";
+const USAGE = "usage: release.mjs version --cargo F --tauri F --package F --package-lock F --tags F [--dry-run] | release.mjs manifest --version V --asset TARGET=F... (--config F | --pubkey-file F) --base-url U --notes T --out F | release.mjs notes --version V --changelog F --base-url U --out F";
 
 function main([command, ...args]) {
   if (command === "version") {
@@ -243,6 +277,17 @@ function main([command, ...args]) {
     });
     const manifest = buildManifest({ version: o.version, publicKey, notes: o.notes, pubDate: new Date(), assets });
     writeFileSync(o.out, JSON.stringify(manifest, null, 2) + "\n");
+    return 0;
+  }
+  if (command === "notes") {
+    const o = options(args, ["version", "changelog", "base-url", "out"]);
+    if (!o.version || !o.changelog || !o["base-url"] || !o.out) throw new Error(USAGE);
+    const text = releaseNotes({
+      version: o.version,
+      changelog: readFileSync(o.changelog, "utf8"),
+      baseUrl: o["base-url"],
+    });
+    writeFileSync(o.out, text);
     return 0;
   }
   throw new Error(USAGE);

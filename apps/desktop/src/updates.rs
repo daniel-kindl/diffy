@@ -87,14 +87,27 @@ pub fn clear_pending(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(PENDING_FILE));
 }
 
-/// Read and forget the stored target version. It returns the target if the
-/// running version is older, so the update did not install (Q77).
-pub fn take_failed_update(dir: &Path, running: &semver::Version) -> Option<String> {
+/// What became of the update that the last run started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LastUpdate {
+    /// The running version is the target, or a newer one.
+    Installed,
+    /// The running version is older than this target (Q77).
+    Failed(String),
+}
+
+/// Read and forget the stored target version, and compare it with the running
+/// version.
+pub fn take_last_update(dir: &Path, running: &semver::Version) -> Option<LastUpdate> {
     let path = dir.join(PENDING_FILE);
     let stored = std::fs::read_to_string(&path).ok()?;
     clear_pending(dir);
     let target = semver::Version::parse(stored.trim()).ok()?;
-    (target > *running).then(|| target.to_string())
+    Some(if target > *running {
+        LastUpdate::Failed(target.to_string())
+    } else {
+        LastUpdate::Installed
+    })
 }
 
 /// The installers of earlier updates that `temp` still holds, each with its
@@ -171,28 +184,39 @@ pub enum CheckResult {
     Failed { message: String },
 }
 
-/// The update that the last check found, kept for the install, and the target
-/// of an install that did not complete at the last start (Q77).
+/// The update that the last check found, kept for the install, and what became
+/// of the update before this start.
 #[derive(Default)]
 pub struct Updates {
     found: Mutex<Option<tauri_plugin_updater::Update>>,
-    not_installed: Mutex<Option<String>>,
+    last: Mutex<Option<LastUpdate>>,
 }
 
 impl Updates {
-    /// At start: remember whether the last install did not complete (Q77).
-    fn note_failed(&self, dir: Option<&Path>, running: &semver::Version) {
-        let failed = dir.and_then(|d| take_failed_update(d, running));
-        if let Some(target) = &failed {
-            tracing::warn!(target_version = %target, "the last update did not install");
+    /// At start: remember what became of the last update.
+    fn note_last(&self, dir: Option<&Path>, running: &semver::Version) {
+        let last = dir.and_then(|d| take_last_update(d, running));
+        match &last {
+            Some(LastUpdate::Failed(target)) => {
+                tracing::warn!(target_version = %target, "the last update did not install");
+            }
+            Some(LastUpdate::Installed) => tracing::info!("the last update is installed"),
+            None => {}
         }
-        if let Ok(mut slot) = self.not_installed.lock() {
-            *slot = failed;
+        if let Ok(mut slot) = self.last.lock() {
+            *slot = last;
         }
     }
 
+    fn last(&self) -> Option<LastUpdate> {
+        self.last.lock().ok().and_then(|s| s.clone())
+    }
+
     fn not_installed(&self) -> Option<String> {
-        self.not_installed.lock().ok().and_then(|s| s.clone())
+        match self.last()? {
+            LastUpdate::Failed(target) => Some(target),
+            LastUpdate::Installed => None,
+        }
     }
 
     /// Check `url`, and keep a newer version for the install.
@@ -282,10 +306,10 @@ fn self_updating() -> bool {
     !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
 }
 
-/// At start: remember whether the last install did not complete (Q77).
-pub fn note_failed_update<R: Runtime>(app: &AppHandle<R>) {
+/// At start: remember what became of the last update (Q77).
+pub fn note_last_update<R: Runtime>(app: &AppHandle<R>) {
     app.state::<Updates>()
-        .note_failed(data_dir(app).as_deref(), &app.package_info().version);
+        .note_last(data_dir(app).as_deref(), &app.package_info().version);
 }
 
 /// The target version of an update that did not install at the last start, or
@@ -293,6 +317,12 @@ pub fn note_failed_update<R: Runtime>(app: &AppHandle<R>) {
 #[tauri::command]
 pub fn update_not_installed(updates: tauri::State<'_, Updates>) -> Option<String> {
     updates.not_installed()
+}
+
+/// Whether this is the first start after an update.
+#[tauri::command]
+pub fn update_installed(updates: tauri::State<'_, Updates>) -> bool {
+    updates.last() == Some(LastUpdate::Installed)
 }
 
 /// The channel of this running build, or why it does not check (A-04).
@@ -532,7 +562,7 @@ mod tests {
         })));
         assert_eq!(data_dir(app.handle()), Some(portable.clone()));
         store_pending(&portable, "99.0.0").unwrap();
-        note_failed_update(app.handle());
+        note_last_update(app.handle());
         assert_eq!(
             app.state::<Updates>().not_installed().as_deref(),
             Some("99.0.0")
@@ -665,28 +695,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         store_pending(dir.path(), "0.0.3").unwrap();
         assert_eq!(
-            take_failed_update(dir.path(), &v("0.0.2")),
-            Some("0.0.3".to_string())
+            take_last_update(dir.path(), &v("0.0.2")),
+            Some(LastUpdate::Failed("0.0.3".to_string()))
         );
-        assert_eq!(take_failed_update(dir.path(), &v("0.0.2")), None);
+        assert_eq!(take_last_update(dir.path(), &v("0.0.2")), None);
     }
 
     #[test]
-    fn an_update_that_installed_is_not_reported() {
+    fn an_update_that_installed_is_reported_once() {
         let dir = tempfile::tempdir().unwrap();
         store_pending(dir.path(), "0.0.3").unwrap();
-        assert_eq!(take_failed_update(dir.path(), &v("0.0.3")), None);
+        let installed = Some(LastUpdate::Installed);
+        assert_eq!(take_last_update(dir.path(), &v("0.0.3")), installed);
         assert!(!dir.path().join(PENDING_FILE).exists());
         store_pending(dir.path(), "0.0.3").unwrap();
-        assert_eq!(take_failed_update(dir.path(), &v("0.0.4")), None);
+        assert_eq!(take_last_update(dir.path(), &v("0.0.4")), installed);
+        assert_eq!(take_last_update(dir.path(), &v("0.0.4")), None);
     }
 
     #[test]
     fn no_stored_target_and_a_bad_file_report_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(take_failed_update(dir.path(), &v("0.0.2")), None);
+        assert_eq!(take_last_update(dir.path(), &v("0.0.2")), None);
         std::fs::write(dir.path().join(PENDING_FILE), "not a version").unwrap();
-        assert_eq!(take_failed_update(dir.path(), &v("0.0.2")), None);
+        assert_eq!(take_last_update(dir.path(), &v("0.0.2")), None);
         assert!(!dir.path().join(PENDING_FILE).exists());
     }
 
@@ -695,23 +727,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         store_pending(dir.path(), "0.0.3").unwrap();
         clear_pending(dir.path());
-        assert_eq!(take_failed_update(dir.path(), &v("0.0.2")), None);
+        assert_eq!(take_last_update(dir.path(), &v("0.0.2")), None);
         clear_pending(dir.path());
     }
 
     #[test]
-    fn the_state_keeps_the_update_that_did_not_install() {
+    fn the_state_keeps_what_became_of_the_update() {
         let dir = tempfile::tempdir().unwrap();
         let updates = Updates::default();
         assert_eq!(updates.not_installed(), None);
         store_pending(dir.path(), "0.0.3").unwrap();
-        updates.note_failed(Some(dir.path()), &v("0.0.2"));
+        updates.note_last(Some(dir.path()), &v("0.0.2"));
         assert_eq!(updates.not_installed(), Some("0.0.3".to_string()));
-        // The next start without a stored target clears it.
-        updates.note_failed(Some(dir.path()), &v("0.0.2"));
+        assert_eq!(
+            updates.last(),
+            Some(LastUpdate::Failed("0.0.3".to_string()))
+        );
+        store_pending(dir.path(), "0.0.3").unwrap();
+        updates.note_last(Some(dir.path()), &v("0.0.3"));
         assert_eq!(updates.not_installed(), None);
+        assert_eq!(updates.last(), Some(LastUpdate::Installed));
+        // The next start without a stored target clears it.
+        updates.note_last(Some(dir.path()), &v("0.0.2"));
+        assert_eq!(updates.last(), None);
         // With no data folder there is nothing to report.
-        updates.note_failed(None, &v("0.0.2"));
+        updates.note_last(None, &v("0.0.2"));
         assert_eq!(updates.not_installed(), None);
     }
 
@@ -871,7 +911,7 @@ mod tests {
     fn assert_unchanged(data: &Path, exe: &Path) {
         assert_eq!(std::fs::read(exe).unwrap(), INSTALLED);
         assert!(!data.join(PENDING_FILE).exists());
-        assert_eq!(take_failed_update(data, &v("0.0.0")), None);
+        assert_eq!(take_last_update(data, &v("0.0.0")), None);
     }
 
     #[test]
@@ -984,7 +1024,7 @@ mod tests {
             "99.0.0"
         );
         // The new version starts and finds its own version: nothing to report.
-        assert_eq!(take_failed_update(&data, &v("99.0.0")), None);
+        assert_eq!(take_last_update(&data, &v("99.0.0")), None);
     }
 
     #[test]

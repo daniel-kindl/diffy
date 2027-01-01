@@ -69,6 +69,8 @@ import {
   shortCommit,
   type AboutView,
 } from "./about";
+import changelog from "../../../../CHANGELOG.md?raw";
+import { drawWhatsNew } from "./whatsNew";
 import {
   SECTION_NAMES,
   dataFolderText,
@@ -3925,6 +3927,30 @@ function openAbout(): void {
 }
 
 document.getElementById("about-open")?.addEventListener("click", openAbout);
+
+// The page What's new.
+const newsDialog = document.getElementById("news") as HTMLDialogElement | null;
+const newsVersions = document.getElementById("news-versions");
+
+async function openNews(): Promise<void> {
+  const view = await invoke<unknown>("about").then(readAbout, () => undefined);
+  if (!newsDialog || !newsVersions || document.querySelector("dialog[open]")) return;
+  closeForDialog(document.getElementById("more-menu") as HTMLDetailsElement | null);
+  drawWhatsNew(newsVersions, changelog, view?.kind === "release");
+  newsDialog.showModal();
+}
+
+document.getElementById("news-open")?.addEventListener("click", () => void openNews());
+// The first start after an update says what it brought.
+invoke<unknown>("update_installed").then(
+  (installed) => {
+    if (installed !== true) return;
+    // No control opened the page, so the focus goes to what is behind it.
+    newsDialog?.addEventListener("close", focusContent, { once: true });
+    void openNews();
+  },
+  () => undefined,
+);
 document.getElementById("about-update-check")?.addEventListener("click", () => {
   void updateRun.check();
 });

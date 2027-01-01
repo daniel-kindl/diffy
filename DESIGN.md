@@ -40,7 +40,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - A repository has a flat list: the box for a reviewed file, the status mark, the name, then the folder in a muted color. At the end of a row are the open findings, and the added and the removed lines. The progress of the review is above the list. Two folders have a tree.
 - A review has no mode of its own. Its one filled button is at the end of the After side: it marks the file and opens the next one. All findings are in a tab beside the files. A finding is a card below its line, on the After side. The other side stays level.
 - Options is a panel beside the comparison. It has groups of rows, each with its name above it. A setting that is on or off is a switch. Encoding and Profile are folded and show their value.
-- Settings, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
+- Settings, What's new, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
 - The start screen has one list of projects with a search and **Open folder**, and below it a half for each side with **Swap sides** between them. A half takes a dropped file or folder. A side that is chosen shows its name. It has no filled button: the search has the focus.
 
 ## Rules
@@ -74,5 +74,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: the start screen finds the projects and has a search, and a half takes a dropped file or folder (#715). It replaces **Open project**.
 - 2027-01-01, approved: a review without a mode: a box for each file, one button for the next step, and **Findings** as a tab beside **Files** (#717). It replaces **Review** in the bar, the bar below the comparison and the panel of the findings.
 - 2027-01-01, approved: an icon for each action of the bar, the menu, the start screen and a finding.
+- 2027-01-01, approved: **What's new** as a page with the changes of each version, which opens by itself after an update.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

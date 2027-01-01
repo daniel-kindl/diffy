@@ -11,6 +11,7 @@ import {
   compareVersions,
   parseVersion,
   readPublicKey,
+  releaseNotes,
   releaseVersion,
   verifySignature,
 } from "./release.mjs";
@@ -430,4 +431,58 @@ test("after the last try, the step fails and names the artifact to upload by han
   assert.equal(uploads(r.calls).length, 3);
   assert.match(r.stdout, /::error::.*diffy-release-manifest/);
   assert.equal(r.calls.at(-1), "gh release upload channel-prerelease /T/latest.json --clobber", "no wait after the last try");
+});
+
+const CHANGELOG = `# Changelog
+
+## [Unreleased]
+
+## [1.3.0] - 2027-01-02
+
+The intro.
+
+### Changed
+
+- Faster
+
+### Added
+
+- **New** thing
+
+## [1.2.0] - 2026-12-29
+
+### Fixed
+
+- Old
+`;
+const DOWNLOADS = "https://github.com/daniel-kindl/diffy/releases/download/v1.3.0";
+
+test("the text of a release has its changes, the files and no other version", () => {
+  const notes = releaseNotes({ version: "1.3.0", changelog: CHANGELOG, baseUrl: DOWNLOADS });
+  assert.ok(notes.startsWith("The intro.\n\n### New\n\n- **New** thing\n\n### Better\n\n- Faster\n\n### Download\n"));
+  assert.ok(notes.includes(`[Diffy_1.3.0_amd64.AppImage](${DOWNLOADS}/Diffy_1.3.0_amd64.AppImage)`));
+  assert.ok(notes.includes(`[Diffy_1.3.0_x64-setup.exe](${DOWNLOADS}/Diffy_1.3.0_x64-setup.exe)`));
+  assert.ok(notes.includes("(https://github.com/daniel-kindl/diffy/blob/main/CHANGELOG.md)"));
+  assert.ok(!notes.includes("Old"));
+});
+
+test("a version with no text in the changelog has no release", () => {
+  const notes = (version, changelog) => () => releaseNotes({ version, changelog, baseUrl: DOWNLOADS });
+  assert.throws(notes("1.4.0", CHANGELOG), /no heading/);
+  assert.throws(notes("1.0.0", "## [1.0.0] - 2026-12-27\n"), /says nothing/);
+});
+
+test("the notes command writes the text of each released version", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-notes-"));
+  try {
+    const out = join(dir, "notes.md");
+    const run = (version) =>
+      spawnSync(process.execPath, [SCRIPT, "notes", "--version", version, "--changelog", join(HERE, "..", "..", "CHANGELOG.md"), "--base-url", DOWNLOADS, "--out", out], { encoding: "utf8" });
+    const done = run("1.2.0");
+    assert.equal(done.status, 0, done.stderr);
+    assert.match(readFileSync(out, "utf8"), /### New\n\n- /);
+    assert.equal(run("9.9.9").status, 1);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
