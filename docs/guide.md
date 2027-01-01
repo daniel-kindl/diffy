@@ -181,7 +181,7 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 
 Diffy checks for a newer version once at start, and again when you select **Check for updates** in **About Diffy**. The check at start says something only when there is a newer version. Diffy never installs an update without your OK: select **Install and restart** in the status bar. Diffy downloads the update and shows how much is there, checks its signature and the version that the signature names, and only then installs it. On Linux, only the AppImage updates itself. A v0.0.x build uses the pre-release channel, and a release uses the stable channel. If the download breaks off or the signature does not match, Diffy keeps the installed version and shows the error in the status bar. On Linux, an AppImage that does not install is also put back. On Windows, the installer runs after Diffy closes, so the installer shows its own error. If an update did not install, Diffy says so at the next start.
 
-At the first start after an update, Diffy opens **What's new**. It has the changes of the installed version, with the fixes in one row that opens, and the earlier versions below. You find it in the menu at any time. A build that is not a release also shows the changes that are not released yet.
+At the first start after it installed an update, Diffy opens **What's new**. It has the changes of the installed version, with the fixes in one row that opens, and the earlier versions below. You find it in the menu at any time. A build that is not a release also shows the changes that are not released yet.
 
 ## About
 

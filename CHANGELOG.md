@@ -22,7 +22,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 
 - Review without a mode: findings show at their lines, and one button marks a file and opens the next.
 - **Findings** is a tab beside the files.
-- Long lines wrap, so you never scroll sideways.
+- Long lines wrap by default, so you do not scroll sideways.
 - **Options** has groups and switches.
 - **Swap sides** is between the two sides, and it stays for the next file.
 - A check, a download and an install of an update show their progress.
@@ -113,7 +113,7 @@ The first version with the complete local workbench: compare files, folders and 
 - A file that differs only in the line endings of `core.autocrlf` is no longer listed.
 - On Windows, `git difftool` opens a new or a deleted file.
 - The keyboard focus goes back to **Options** after a dialog closes.
-- A screen reader on Windows hears the names of the lists and the editors.
+- A screen reader on Windows hears the names of the lists, and that the editors are read-only.
 - The contrast themes of Windows show the borders and the marks.
 - The panels scroll in a small window.
 

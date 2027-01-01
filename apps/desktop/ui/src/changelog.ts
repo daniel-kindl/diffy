@@ -39,7 +39,8 @@ export function readChangelog(text: string): Version[] {
     // What comes before the first version is for the writer.
     if (!version || line === "") continue;
     const kind = KINDS.find(([name]) => line === `### ${name}`)?.[0];
-    if (kind) changes = version.changes[kind] = [];
+    // A kind can come twice, for example after a merge.
+    if (kind) changes = version.changes[kind] ??= [];
     else if (changes && line.startsWith("- ")) changes.push(line.slice(2));
     else if (!changes && !line.startsWith("#")) version.intro = `${version.intro} ${line}`.trim();
     else throw new Error(`CHANGELOG.md, line ${String(index + 1)}: not a change or a heading`);

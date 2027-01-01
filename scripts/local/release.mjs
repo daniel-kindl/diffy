@@ -203,7 +203,7 @@ export function buildManifest({ version, publicKey, notes, pubDate, assets }) {
 /** The text of the GitHub release of a version. */
 export function releaseNotes({ version, changelog, baseUrl }) {
   const entry = readChangelog(changelog).find((v) => v.name === version);
-  if (!entry) throw new Error(`CHANGELOG.md has no heading "## [${version}] - <date>"`);
+  if (!entry?.date) throw new Error(`CHANGELOG.md has no heading "## [${version}] - <date>"`);
   const blocks = KINDS.filter(([kind]) => entry.changes[kind]?.length).map(
     ([kind, title]) => `### ${title}\n\n${entry.changes[kind].map((c) => `- ${c}`).join("\n")}`,
   );

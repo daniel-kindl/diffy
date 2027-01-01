@@ -469,6 +469,7 @@ test("the text of a release has its changes, the files and no other version", ()
 test("a version with no text in the changelog has no release", () => {
   const notes = (version, changelog) => () => releaseNotes({ version, changelog, baseUrl: DOWNLOADS });
   assert.throws(notes("1.4.0", CHANGELOG), /no heading/);
+  assert.throws(notes("1.0.0", "## [1.0.0]\n### Added\n- One\n"), /no heading/);
   assert.throws(notes("1.0.0", "## [1.0.0] - 2026-12-27\n"), /says nothing/);
 });
 

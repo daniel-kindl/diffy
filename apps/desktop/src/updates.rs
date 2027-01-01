@@ -1024,7 +1024,10 @@ mod tests {
             "99.0.0"
         );
         // The new version starts and finds its own version: nothing to report.
-        assert_eq!(take_last_update(&data, &v("99.0.0")), None);
+        assert_eq!(
+            take_last_update(&data, &v("99.0.0")),
+            Some(LastUpdate::Installed)
+        );
     }
 
     #[test]

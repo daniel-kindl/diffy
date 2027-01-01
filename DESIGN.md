@@ -46,7 +46,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 ## Rules
 
 - A screen has one filled button at most.
-- An icon is a line of 1.6 on a grid of 16, in the color of its text. It stands before the words of an action in the bar, the menu and the start screen. Alone it is only on a control that everybody knows, with a name and a tooltip.
+- An icon is a line of 1.6 on a grid of 16, in the color of its text. It stands before the words of an action in the bar, the menu, the filter, the start screen and the card of a finding. The three dots of the menu are thicker. Alone it is only on a control that everybody knows, with a name and a tooltip.
 - No text explains the screen. Labels, values and errors are enough.
 - An empty or a failed state is one short message in the center.
 - A status has a mark (`+`, `-`, `~`) and a color, never the color alone.
@@ -73,7 +73,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: Options in groups of rows, with **One column** as a switch in it and not in the menu (#712).
 - 2027-01-01, approved: the start screen finds the projects and has a search, and a half takes a dropped file or folder (#715). It replaces **Open project**.
 - 2027-01-01, approved: a review without a mode: a box for each file, one button for the next step, and **Findings** as a tab beside **Files** (#717). It replaces **Review** in the bar, the bar below the comparison and the panel of the findings.
-- 2027-01-01, approved: an icon for each action of the bar, the menu, the start screen and a finding.
-- 2027-01-01, approved: **What's new** as a page with the changes of each version, which opens by itself after an update.
+- 2027-01-01, approved: an icon for the actions of the bar, the menu, the filter, the start screen and the card of a finding (#719).
+- 2027-01-01, approved: **What's new** as a page with the changes of each version, which opens by itself after an update (#720).
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

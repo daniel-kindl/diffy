@@ -34,6 +34,11 @@ on two lines.
   ]);
 });
 
+it("keeps the changes of a kind that comes twice", () => {
+  const text = "## [1.0.0] - 2026-12-27\n### Added\n- A\n### Fixed\n- B\n### Added\n- C\n";
+  expect(readChangelog(text)[0]?.changes).toEqual({ Added: ["A", "C"], Fixed: ["B"] });
+});
+
 it("refuses a line that it would lose", () => {
   for (const line of ["### New", "#### Added", "### Added\n\nA text"])
     expect(() => readChangelog(`## [1.0.0] - 2026-12-27\n${line}\n`)).toThrow(/line \d+/);
