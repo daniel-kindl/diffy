@@ -327,7 +327,9 @@ function showEmpty(): void {
           : "Select a file";
   if (noticeBox) noticeBox.hidden = text === "";
   if (noticeText && noticeText.textContent !== text) noticeText.textContent = text;
-  if (focusNext && listing && nothingOpen !== undefined) {
+  // Without a list, the answer about the list is there first: then the start screen stays.
+  const settled = listing ? nothingOpen !== undefined : listing === null && !startBox?.hidden;
+  if (focusNext && settled) {
     focusNext = false;
     focusContent();
   }
@@ -764,7 +766,13 @@ function closeTab(id: number): void {
   changeComparison(() => invoke<TabsReply>("close_tab", { id }), tabChanged);
 }
 function newTab(): void {
-  changeComparison(() => invoke<TabsReply>("new_tab"), tabChanged);
+  changeComparison(
+    () => invoke<TabsReply>("new_tab"),
+    (reply) => {
+      focusNext = true;
+      tabChanged(reply);
+    },
+  );
 }
 tabNew?.addEventListener("click", () => {
   // The start screen shows already: a second empty tab would add nothing.

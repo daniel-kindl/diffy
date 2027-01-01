@@ -91,7 +91,9 @@ fn is_hidden(entry: &DirEntry) -> bool {
 /// nothing looks at them.
 fn mounts() -> HashSet<PathBuf> {
     if cfg!(target_os = "linux") {
-        mounts_of(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default())
+        // One name that is not UTF-8 does not hide the others.
+        let info = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
+        mounts_of(&String::from_utf8_lossy(&info))
     } else {
         HashSet::new()
     }

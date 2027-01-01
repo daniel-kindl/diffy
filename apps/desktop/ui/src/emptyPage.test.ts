@@ -184,7 +184,7 @@ async function start({
     if (command === "repository_files")
       if (typeof files === "function") return (files as () => unknown)();
       else return files && { files, total: files.length, hidden: 0, generated: 0, sides: SIDES };
-    if (command === "list_tabs")
+    if (command === "list_tabs" || command === "new_tab")
       return {
         tabs: Array.from({ length: tabs }, (_, i) => ({
           id: i,
@@ -289,6 +289,17 @@ describe("a window with no open file", () => {
     await vi.waitFor(() => expect(at("before-chosen").textContent).toBe(""));
     expect(invoke).toHaveBeenCalledWith("clear_waiting");
     expect(at("start-swap").disabled).toBe(true);
+  });
+
+  it("gives the focus to the search in a new tab", async () => {
+    let open: unknown = COMPARISON;
+    await start({ comparison: () => open });
+    await vi.waitFor(() => expect(shown("start")).toBe(false));
+    expect(at("project-search").focus).not.toHaveBeenCalled();
+    open = null;
+    at("tab-new").click();
+    await vi.waitFor(() => expect(at("project-search").focus).toHaveBeenCalledOnce());
+    expect(shown("start")).toBe(true);
   });
 
   it("does not open a second empty tab", async () => {
