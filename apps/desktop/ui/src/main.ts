@@ -399,8 +399,10 @@ function setFilesCollapsed(collapsed: boolean): void {
   if (!explorer) return;
   explorer.dataset["collapsed"] = String(collapsed);
   labelFilesToggle();
-  // The rows follow the size of the list, and it had none.
-  if (!collapsed && selectedPath) revealFile(selectedPath);
+  // The open file can have changed meanwhile. In a closed folder, or hidden by a filter, it
+  // has no row to go to.
+  const row = listRows.find((r) => r.kind === "file" && r.item.path === selectedPath);
+  if (!collapsed && selectedPath && row) revealFile(selectedPath);
 }
 
 function filesShown(): boolean {
@@ -2501,6 +2503,8 @@ document.getElementById("view-mode")?.addEventListener("click", () => {
 narrowWindow.addEventListener("change", () => {
   labelViewMode();
   labelFilesToggle();
+  // The list can go away with the focus: each width has its own state.
+  if (!filesShown() && explorer?.contains?.(document.activeElement)) filesToggle?.focus();
   if (last && drawnUnified !== isUnified()) redrawView();
 });
 filesToggle?.addEventListener("click", toggleFiles);

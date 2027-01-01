@@ -460,8 +460,11 @@ describe("the file list of a wide window", () => {
     at("files-toggle").click();
     expect(at("explorer").dataset["open"]).toBe("true");
     expect(state()[1]).toBe("true");
+    // The focus is in the list, which goes away.
+    at("explorer").contains = () => true;
     resize(false);
     expect(state()).toEqual([true, "false"]);
+    expect(at("files-toggle").focus).toHaveBeenCalledOnce();
   });
 });
 
