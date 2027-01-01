@@ -147,6 +147,32 @@ export function groupedRows<T>(
   return rows;
 }
 
+/**
+ * How many rows the list moved at the row `first` of the old list. When that row is gone,
+ * the next one that is still there counts, then the one before it. 0 when none is.
+ */
+export function rowsMoved(
+  before: readonly string[],
+  now: readonly string[],
+  first: number,
+): number {
+  const places = new Map(now.map((key, i) => [key, i]));
+  const moved = (key: string, i: number) => {
+    const at = places.get(key);
+    return at === undefined ? undefined : at - i;
+  };
+  for (let i = first; i < before.length; i++) {
+    const found = moved(before[i] ?? "", i);
+    // The rows that went away between the two do not count: this row takes their place.
+    if (found !== undefined) return found + (i - first);
+  }
+  for (let i = Math.min(first, before.length) - 1; i >= 0; i--) {
+    const found = moved(before[i] ?? "", i);
+    if (found !== undefined) return found;
+  }
+  return 0;
+}
+
 /** The rows that a pane with no known size draws: a first screen. */
 const FIRST_ROWS = 60;
 

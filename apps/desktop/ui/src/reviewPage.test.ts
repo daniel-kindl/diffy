@@ -838,6 +838,11 @@ describe("the review of a repository", () => {
 });
 
 describe("the bar and the list of a review", () => {
+  const pointerOver = (id: string) => {
+    for (const [type, run] of vi.mocked(document.addEventListener).mock.calls) {
+      if (type === "pointerover") (run as (e: unknown) => void)({ target: at(id) });
+    }
+  };
   const fileRows = () => at("files").children.filter((li) => li.children.length === 2);
   const button = (index: number) => fileRows()[index]?.firstElementChild;
   const box = (index: number) => fileRows()[index]?.lastElementChild;
@@ -863,6 +868,7 @@ describe("the bar and the list of a review", () => {
     tick(1);
     await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/b.rs"])));
     await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    pointerOver("left");
     expect(fileRows()).toHaveLength(1);
     const backend = invoke.getMockImplementation();
     invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
@@ -988,6 +994,23 @@ describe("the bar and the list of a review", () => {
     expect(active).toBe(at("files-toggle"));
   });
 
+  it("keeps a file that gets its mark at its ring in its place until the pointer leaves", async () => {
+    pointerOver("explorer");
+    const found = box(0);
+    if (!found) throw Error("no box");
+    found.checked = true;
+    found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    expect(headings()).toHaveLength(1);
+    expect(box(0)?.checked).toBe(true);
+    expect(button(0)?.dataset["path"]).toBe("src/a.rs");
+    pointerOver("explorer");
+    expect(headings()).toHaveLength(1);
+    pointerOver("left");
+    expect(headings()).toHaveLength(2);
+    expect(fileRows()).toHaveLength(1);
+  });
+
   it("gives the focus to the next file when the marked one goes away", async () => {
     at("files").querySelectorAll = () =>
       at("files").children.flatMap((li) => li.children) as FixtureElement[];
@@ -996,6 +1019,9 @@ describe("the bar and the list of a review", () => {
     if (!found) throw Error("no box");
     found.checked = true;
     found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    expect(active?.dataset["review"]).toBe("src/a.rs");
+    pointerOver("left");
     await vi.waitFor(() => expect(headings()).toHaveLength(2));
     expect(active?.dataset["review"]).toBe("src/b.rs");
   });

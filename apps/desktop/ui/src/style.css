@@ -565,6 +565,12 @@ dialog [role="status"]:empty {
 .version [role="listbox"] {
   overflow-y: auto;
 }
+.version [role="listbox"][aria-busy="true"]:empty::before {
+  display: block;
+  padding: var(--space-2);
+  color: var(--c-muted);
+  content: "Loading";
+}
 .version [role="group"] > p {
   margin: var(--space-2) var(--space-2) var(--space-1);
   font-size: var(--t-size-sm);
@@ -1024,6 +1030,25 @@ article.finding-card > p {
   padding: 0 0 var(--space-2) var(--space-2);
   background: var(--c-explorer-bg);
   color: var(--c-explorer-fg);
+}
+/* The scroll bar of WebKitGTK lies over the content, so it covered the rings of the reviewed
+   files. With a style it has its own place, also while there is nothing to scroll. */
+@media not (forced-colors: active) {
+  .explorer {
+    overflow-y: scroll;
+  }
+  .explorer::-webkit-scrollbar {
+    inline-size: 10px;
+  }
+  .explorer::-webkit-scrollbar-thumb {
+    min-height: 2rem;
+    background: var(--c-field-border) content-box;
+    border: 2px solid transparent;
+    border-radius: 5px;
+  }
+  .explorer::-webkit-scrollbar-thumb:hover {
+    background-color: var(--c-explorer-muted);
+  }
 }
 /* Files and Findings of a review. They stay above the rows that scroll. */
 .explorer-tabs:not([hidden]) {

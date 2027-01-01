@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildTree } from "./tree";
-import { groupedRows, REVIEWED, rowWindow, treeRows } from "./fileRows";
+import { groupedRows, REVIEWED, rowsMoved, rowWindow, treeRows } from "./fileRows";
 
 const tree = (xs: string[]) => buildTree(xs, (p) => p);
 const shape = (rows: ReturnType<typeof treeRows<string>>) =>
@@ -99,6 +99,29 @@ describe("groupedRows", () => {
     ]);
     expect(rows[1]).toMatchObject({ count: 2 });
     expect(rows[4]).toMatchObject({ count: 1 });
+  });
+});
+
+describe("rowsMoved", () => {
+  const before = ["a", "b", "c", "d"];
+
+  it("follows the first row in view when rows come or go above it", () => {
+    expect(rowsMoved(before, ["a", "x", "y", "b", "c", "d"], 2)).toBe(2);
+    expect(rowsMoved(before, ["b", "c", "d"], 2)).toBe(-1);
+  });
+
+  it("does not move for a change below the first row", () => {
+    expect(rowsMoved(before, ["a", "b", "d", "x"], 1)).toBe(0);
+  });
+
+  it("puts the next row in the place of a row that is gone", () => {
+    expect(rowsMoved(before, ["a", "c", "d"], 1)).toBe(0);
+  });
+
+  it("takes the row before when nothing below is left, and stays for a new list", () => {
+    expect(rowsMoved(before, ["x", "a"], 2)).toBe(1);
+    expect(rowsMoved(before, ["x"], 2)).toBe(0);
+    expect(rowsMoved([], ["x"], 3)).toBe(0);
   });
 });
 

@@ -59,6 +59,7 @@ import {
 import {
   groupedRows,
   REVIEWED,
+  rowsMoved,
   rowWindow,
   treeRows,
   type FileRow,
@@ -1441,19 +1442,63 @@ function renderListing(l: Listing): void {
   countsRound++;
   // Two folders are a tree. A repository has one heading for each folder.
   listTree = folders ? buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]) : undefined;
+  replaceRows();
+  updateReviewControls();
+}
+
+/** The same row in two lists: a heading, or a file below its heading. */
+const rowKey = (r: Row<FileEntry>): string =>
+  r.kind === "folder" ? r.path : `${r.group}\0${r.item.path}`;
+
+/** Make the rows again. The rows in view stay where they are, also when rows come or go
+ * above them. At the top, the list stays at the top. */
+function replaceRows(): void {
   const before = listRows;
   const focused = focusedEntry();
   listRows = makeRows();
+  if (list && explorer && rowHeight > 0 && explorer.scrollTop > 0) {
+    const listTop = list.getBoundingClientRect().top;
+    const viewTop = search?.getBoundingClientRect().bottom ?? 0;
+    const first = Math.max(0, Math.ceil((viewTop - listTop) / rowHeight));
+    const moved = rowsMoved(before.map(rowKey), listRows.map(rowKey), first) * rowHeight;
+    // The pane cannot scroll to rows that the list does not hold yet.
+    if (moved > 0) list.style.paddingBottom = `${String(listRows.length * rowHeight)}px`;
+    explorer.scrollTop += moved;
+  }
   drawRows(focused && entryAfterMark(focused, before));
-  updateReviewControls();
 }
+
+// A file that gets its mark at its ring keeps its place while the pointer or the focus is in
+// the list: a row must not go away below the pointer. By path, the mark of its place.
+const heldPlaces = new Map<string, boolean>();
+let pointerInList = false;
+
+function releasePlaces(): void {
+  if (heldPlaces.size === 0) return;
+  heldPlaces.clear();
+  replaceRows();
+}
+// WebKit sends no leave event to the list when a new draw replaced the row below the pointer,
+// so the page looks where the pointer goes.
+document.addEventListener("pointerover", (e) => {
+  pointerInList = explorer?.contains(e.target as Node | null) ?? false;
+  if (!pointerInList) releasePlaces();
+});
+document.addEventListener("pointerleave", () => {
+  pointerInList = false;
+  releasePlaces();
+});
+list?.addEventListener("focusout", () => {
+  // A new draw takes the focused row out of the page and then gives the focus back.
+  window.setTimeout(() => {
+    if (!pointerInList && focusedEntry() === undefined) releasePlaces();
+  }, 0);
+});
 
 /** The entry that gets the focus in the new rows. A file that the mark moved to or from the
  * reviewed files leaves its place, and a heading goes away with its last file. The entry
  * below then takes the focus. */
 function entryAfterMark(focused: FocusedEntry, before: readonly Row<FileEntry>[]): FocusedEntry {
-  const keyOf = (r: Row<FileEntry>) =>
-    r.kind === "folder" ? r.path : `${r.group}\0${r.item.path}`;
   const isFocused = (r: Row<FileEntry>) =>
     focused.attribute === "folder"
       ? r.kind === "folder" && r.path === focused.value
@@ -1461,10 +1506,10 @@ function entryAfterMark(focused: FocusedEntry, before: readonly Row<FileEntry>[]
   if (listTree) return focused;
   const from = before.findIndex(isFocused);
   const old = before[from];
-  const now = new Set(listRows.map(keyOf));
-  if (!old || now.has(keyOf(old))) return focused;
+  const now = new Set(listRows.map(rowKey));
+  if (!old || now.has(rowKey(old))) return focused;
   const near = [...before.slice(from + 1), ...before.slice(0, from).reverse()];
-  const next = near.find((r) => now.has(keyOf(r)));
+  const next = near.find((r) => now.has(rowKey(r)));
   if (!next) return focused;
   return next.kind === "folder"
     ? { attribute: "folder", value: next.path }
@@ -1485,7 +1530,7 @@ function makeRows(closed: ReadonlySet<string> = closedFolders): Row<FileEntry>[]
   return groupedRows(
     listFiles,
     (f) => f.path,
-    (f) => apart && reviewedPaths.has(f.path),
+    (f) => apart && (heldPlaces.get(f.path) ?? reviewedPaths.has(f.path)),
     closed,
   );
 }
@@ -1640,6 +1685,7 @@ function reviewedBox({ item: f, name, folder }: FileRow<FileEntry>): HTMLInputEl
   box.setAttribute("aria-label", `Reviewed: ${visibleName(`${name} ${folder}`.trim())}`);
   box.addEventListener("change", () => {
     const mark = box.checked;
+    if (!heldPlaces.has(f.path)) heldPlaces.set(f.path, !mark);
     void markFile(f.path, mark).then((done) => {
       if (!done) box.checked = !mark;
     });
