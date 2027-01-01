@@ -90,8 +90,8 @@ fn db_path(r: &RepoState) -> Result<&std::path::Path, String> {
 }
 
 fn head_commit(r: &RepoState) -> Result<String, String> {
-    if let Some(revisions) = &r.revisions {
-        return Ok(revisions.head.clone());
+    if let Some(head) = r.frozen_head() {
+        return Ok(head.to_owned());
     }
     let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     // An unborn branch has no commit: the revision is empty then.
@@ -124,13 +124,14 @@ fn review_id(root: &str, pair: &Pair) -> RepositoryId {
 
 fn repository_id(r: &RepoState) -> RepositoryId {
     let root = root_key(r);
-    // A comparison of two revisions has its own review, apart from the worktree's.
+    // Each comparison has its own review, apart from the one of the work that is not
+    // committed. A commit id is never the word `worktree`.
     match &r.revisions {
         Some(v) => review_id(
             &root,
             &Pair {
                 base: v.base.clone(),
-                head: v.head.clone(),
+                head: v.head.clone().unwrap_or_else(|| "worktree".to_owned()),
             },
         ),
         None => RepositoryId(root),
@@ -289,7 +290,7 @@ pub fn set_resolved(r: &RepoState, id: u64, resolved: bool) -> Result<(), String
 pub fn markdown(r: &RepoState, selected: Option<&[u64]>) -> Result<String, String> {
     let (_, session) = load(r)?;
     let ids: Option<Vec<FindingId>> = selected.map(|s| s.iter().map(|i| FindingId(*i)).collect());
-    Ok(session.findings_markdown(ids.as_deref(), r.revisions.is_none()))
+    Ok(session.findings_markdown(ids.as_deref(), r.frozen_head().is_none()))
 }
 
 fn with_repo<T>(
@@ -520,9 +521,14 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
 pub fn report_of(r: &RepoState, exported_at: String) -> Result<report::Report, String> {
     let j = judge(r)?;
     let compared = match &r.revisions {
-        Some(v) => report::Compared::Revisions {
-            base: v.base.clone(),
-            head: v.head.clone(),
+        Some(v) => match &v.head {
+            Some(head) => report::Compared::Revisions {
+                base: v.base.clone(),
+                head: head.clone(),
+            },
+            None => report::Compared::WorktreeSince {
+                base: v.base.clone(),
+            },
         },
         None => report::Compared::Worktree {
             head: head_commit(r)?,
@@ -693,6 +699,7 @@ pub(crate) fn copy_of(r: &RepoState) -> RepoState {
         files: r.files.clone(),
         db: r.db.clone(),
         revisions: r.revisions.clone(),
+        sides: r.sides.clone(),
         told: r.told.clone(),
         counted: r.counted.clone(),
     }
@@ -1334,7 +1341,7 @@ mod tests {
         let (_d, _db, mut state) = fixture();
         state.revisions = Some(crate::ipc::Revisions {
             base: "aaa".into(),
-            head: "bbb".into(),
+            head: Some("bbb".into()),
             renamed_from: Default::default(),
         });
         let report = report_of(&state, "T".into()).unwrap();

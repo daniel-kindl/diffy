@@ -5,7 +5,7 @@
 //! meanwhile are only counted as waiting. A resume reads the current state at
 //! once.
 
-use crate::ipc::{Open, RepoState, Repository, scan_files};
+use crate::ipc::{Open, RepoState, Repository, Scan, scan_files, scan_since};
 use diffy_git::watch::LiveWatcher;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -115,19 +115,29 @@ pub fn refresh_in(
     open: &Open,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<bool>, String> {
-    let root = {
+    let (root, key, base) = {
         let guard = repo
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?;
         match guard.as_ref() {
             // Two commits do not change with the worktree: nothing to read again.
-            Some(state) if state.revisions.is_some() => return Ok(Some(false)),
-            Some(state) => state.root.clone(),
+            Some(state) if state.frozen_head().is_some() => return Ok(Some(false)),
+            Some(state) => (
+                state.root.clone(),
+                state.review_key,
+                state.revisions.as_ref().map(|r| r.base.clone()),
+            ),
             None => return Ok(Some(false)),
         }
     };
     // Step 1: the scan reads Git with no lock held.
-    let files = scan_files(&root)?;
+    let scan = match &base {
+        Some(base) => scan_since(&root, base)?,
+        None => Scan {
+            files: scan_files(&root)?,
+            ..Scan::default()
+        },
+    };
     if cancelled() {
         return Ok(None);
     }
@@ -139,11 +149,14 @@ pub fn refresh_in(
         let Some(state) = guard.as_mut() else {
             return Ok(Some(false));
         };
-        // Another repository may have been opened since the scan.
-        if state.root != root || state.revisions.is_some() || cancelled() {
+        // Another repository or another version may have been opened since the scan.
+        if state.review_key != key || cancelled() {
             return Ok(None);
         }
-        let changed = state.replace_files(files);
+        let changed = state.replace_files(scan.files);
+        if let Some(revisions) = state.revisions.as_mut() {
+            revisions.renamed_from = scan.renamed_from;
+        }
         let path = open
             .0
             .lock()
@@ -250,7 +263,7 @@ pub fn watch_active<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     let repository = app.state::<Repository>();
     let root = repository.0.lock().ok().and_then(|g| {
         g.as_ref()
-            .filter(|r| r.revisions.is_none())
+            .filter(|r| r.frozen_head().is_none())
             .map(|r| r.root.clone())
     });
     match root {

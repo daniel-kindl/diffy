@@ -1,56 +1,170 @@
-//! Compare two revisions of the open repository, and go back to the worktree
-//! (R-01). The two commits are chosen by name; Rust resolves them to full ids,
-//! lists the changed files from the two trees and opens a file from the two
-//! commits. It reads Git only: nothing in the repository is written.
+//! Choose the two versions that an open repository compares: a commit with another
+//! commit (R-01), or a commit with a worktree. The commits are chosen by name; Rust
+//! resolves them to full ids and lists the changed files. It reads Git only: nothing
+//! in the repository is written.
 
 use crate::ipc::{Open, RepoState, Repository};
-use diffy_git::{Change, ChangeKind, Repo};
+use diffy_git::{Change, ChangeKind, Head, Repo};
 use diffy_review::explorer::Status;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::Manager;
 
-/// A state with only the folder and the database of the open repository, so the
-/// Git reads that build the new state run with no lock held.
-fn probe(repository: &Mutex<Option<RepoState>>) -> Result<RepoState, String> {
-    let guard = repository
-        .lock()
-        .map_err(|_| "the repository is locked".to_owned())?;
-    let r = guard.as_ref().ok_or("no repository is open")?;
-    Ok(RepoState {
+/// The commits that the list of versions has. An older one is chosen by its id.
+const LISTED_COMMITS: usize = 200;
+
+/// The id of a commit as the page shows it.
+pub(crate) fn short(id: &str) -> String {
+    id.chars().take(7).collect()
+}
+
+/// How the page names and orders the two versions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sides {
+    /// The newer version is on the left.
+    pub flipped: bool,
+    /// The names that the person chose. Empty when only the id is known.
+    pub base_name: String,
+    pub head_name: String,
+}
+
+/// One of the two versions. A commit without an id is the one of `HEAD`, also after the
+/// next commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Version {
+    Worktree(PathBuf),
+    Commit { name: String, id: Option<String> },
+}
+
+impl Version {
+    /// The name or the id that Git resolves.
+    fn revision(&self) -> &str {
+        match self {
+            Self::Commit { name, id } => id.as_deref().unwrap_or(name),
+            Self::Worktree(_) => "HEAD",
+        }
+    }
+
+    fn name(&self) -> String {
+        match self {
+            Self::Commit { name, .. } => name.clone(),
+            Self::Worktree(_) => String::new(),
+        }
+    }
+}
+
+/// The versions of the state, in the order of the page.
+fn versions_of(r: &RepoState) -> [Version; 2] {
+    let (base, head) = match &r.revisions {
+        None => (
+            Version::Commit {
+                name: "HEAD".to_owned(),
+                id: None,
+            },
+            Version::Worktree(r.root.clone()),
+        ),
+        Some(v) => (
+            Version::Commit {
+                name: r.sides.base_name.clone(),
+                id: Some(v.base.clone()),
+            },
+            match &v.head {
+                Some(id) => Version::Commit {
+                    name: r.sides.head_name.clone(),
+                    id: Some(id.clone()),
+                },
+                None => Version::Worktree(r.root.clone()),
+            },
+        ),
+    };
+    if r.sides.flipped {
+        [head, base]
+    } else {
+        [base, head]
+    }
+}
+
+/// The versions after the person chose one for a side. Only one side can be a worktree:
+/// when the other side is one, it gets the commit that this side had.
+fn chosen(mut sides: [Version; 2], side: usize, version: Version) -> [Version; 2] {
+    let other = 1 - side;
+    let replaced = std::mem::replace(&mut sides[side], version);
+    if matches!(sides, [Version::Worktree(_), Version::Worktree(_)]) {
+        sides[other] = match replaced {
+            // Another worktree takes the place of this one: its commit stays.
+            Version::Worktree(_) => return sides,
+            commit @ Version::Commit { .. } => commit,
+        };
+    }
+    sides
+}
+
+/// The state that compares the two versions. The worktree is always the newer one of
+/// the comparison, so a review and the marks of the list mean the same on both sides.
+fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
+    let flipped = matches!(sides[0], Version::Worktree(_));
+    let [left, right] = sides;
+    let (base, head) = if flipped {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    let mut state = match &head {
+        Version::Worktree(folder) => {
+            let of_folder = probe(r, folder);
+            if base.name() == "HEAD" {
+                of_folder.back_to_worktree()?
+            } else {
+                of_folder.compare_since(base.revision())?
+            }
+        }
+        Version::Commit { .. } => {
+            probe(r, &r.root).compare_revisions(base.revision(), head.revision())?
+        }
+    };
+    state.sides = Sides {
+        flipped,
+        base_name: base.name(),
+        head_name: head.name(),
+    };
+    Ok(state)
+}
+
+/// A state with only the folder and the database of a repository, so the Git reads
+/// that build the new state run with no lock held.
+fn probe(r: &RepoState, root: &Path) -> RepoState {
+    RepoState {
         review_key: r.review_key,
-        root: r.root.clone(),
+        root: root.to_owned(),
         files: Vec::new(),
         db: r.db.clone(),
         revisions: None,
+        sides: Sides::default(),
         told: crate::review::Told::default(),
         counted: crate::line_counts::Counted::default(),
-    })
+    }
 }
 
-/// Replace the repository state, and close the open comparison: it belongs to
-/// the state that was replaced. The lock order is the usual one, the repository
-/// and then the comparison. A state of another folder that was opened in the
-/// meantime is not overwritten.
-fn replace(
+/// Build the next state of the open repository with no lock held, and replace the old
+/// one with it. The open comparison is closed: it belongs to the state that was
+/// replaced. The lock order is the usual one, the repository and then the comparison. A
+/// state that was replaced or swapped in the meantime is not overwritten.
+fn replace_with(
     repository: &Mutex<Option<RepoState>>,
     open: &Open,
-    new: RepoState,
+    next: impl FnOnce(&RepoState) -> Result<RepoState, String>,
     before_replace: impl FnOnce(),
-) -> Result<(), String> {
-    replace_if(repository, open, new, |_| true, before_replace)
-}
-
-/// The same as `replace`, and the state that is open must also pass `still`, so
-/// a switch made from one comparison does not replace another one.
-pub(crate) fn replace_if(
-    repository: &Mutex<Option<RepoState>>,
-    open: &Open,
-    new: RepoState,
-    still: impl FnOnce(&RepoState) -> bool,
-    before_replace: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<SidesDto, String> {
+    let current = {
+        let guard = repository
+            .lock()
+            .map_err(|_| "the repository is locked".to_owned())?;
+        crate::review::copy_of(guard.as_ref().ok_or("no repository is open")?)
+    };
+    let new = next(&current)?;
+    let sides = SidesDto::of(&new);
     let mut repo_guard = repository
         .lock()
         .map_err(|_| "the repository is locked".to_owned())?;
@@ -59,7 +173,7 @@ pub(crate) fn replace_if(
         .lock()
         .map_err(|_| "the session is locked".to_owned())?;
     match repo_guard.as_ref() {
-        Some(current) if current.root == new.root && still(current) => {}
+        Some(now) if now.review_key == current.review_key && now.sides == current.sides => {}
         _ => return Err("the repository changed while the comparison opened".to_owned()),
     }
     // Only a switch that goes ahead makes the jobs of the open comparison stale.
@@ -67,30 +181,266 @@ pub(crate) fn replace_if(
     before_replace();
     *repo_guard = Some(new);
     *open_guard = None;
-    Ok(())
+    Ok(sides)
 }
 
+/// What the person chose for one side.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Choice {
+    /// A worktree of the repository. Without a folder, it is the one that is open.
+    WorkingCopy { folder: Option<String> },
+    /// A branch, a tag, a commit id or an expression such as `HEAD~2`.
+    Revision { name: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SideName {
+    Before,
+    After,
+}
+
+fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
+    match choice {
+        Choice::WorkingCopy { folder: None } => Ok(Version::Worktree(r.root.clone())),
+        Choice::WorkingCopy {
+            folder: Some(folder),
+        } => Repo::discover(&r.root)
+            .and_then(|repo| repo.worktrees())
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|w| w.folder)
+            // The page names a folder of the list and no other one.
+            .find(|f| f.display().to_string() == *folder)
+            .map(Version::Worktree)
+            .ok_or_else(|| {
+                format!(
+                    "{} is not a worktree of this repository",
+                    crate::shown::shown(folder)
+                )
+            }),
+        Choice::Revision { name } if name.trim().is_empty() => {
+            Err("name a branch, a tag or a commit".to_owned())
+        }
+        Choice::Revision { name } => Ok(Version::Commit {
+            name: name.trim().to_owned(),
+            id: None,
+        }),
+    }
+}
+
+pub fn choose_in(
+    repository: &Mutex<Option<RepoState>>,
+    open: &Open,
+    side: SideName,
+    choice: &Choice,
+    before_replace: impl FnOnce(),
+) -> Result<SidesDto, String> {
+    replace_with(
+        repository,
+        open,
+        |r| {
+            let side = usize::from(side == SideName::After);
+            state_of(r, chosen(versions_of(r), side, version_of(r, choice)?))
+        },
+        before_replace,
+    )
+}
+
+/// The worktree that is open against `HEAD`: the work that is not committed.
+pub fn worktree_in(
+    repository: &Mutex<Option<RepoState>>,
+    open: &Open,
+    before_replace: impl FnOnce(),
+) -> Result<SidesDto, String> {
+    replace_with(
+        repository,
+        open,
+        RepoState::back_to_worktree,
+        before_replace,
+    )
+}
+
+/// Swap the sides of the open repository, also of the files that open later. `false`
+/// without a repository.
+pub fn swap(app: &tauri::AppHandle) -> Result<bool, String> {
+    swap_in(&app.state::<Repository>().0, &app.state::<Open>())
+}
+
+fn swap_in(repository: &Mutex<Option<RepoState>>, open: &Open) -> Result<bool, String> {
+    let mut repo_guard = repository
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    let Some(state) = repo_guard.as_mut() else {
+        return Ok(false);
+    };
+    let mut open_guard = open
+        .0
+        .lock()
+        .map_err(|_| "the session is locked".to_owned())?;
+    state.sides.flipped = !state.sides.flipped;
+    if let Some(session) = open_guard.as_mut() {
+        session.swap();
+    }
+    Ok(true)
+}
+
+/// Two commits, as a person chooses them one after the other.
+#[cfg(test)]
 pub fn compare_in(
     repository: &Mutex<Option<RepoState>>,
     open: &Open,
     base: &str,
     head: &str,
     before_replace: impl FnOnce(),
-) -> Result<(), String> {
-    if base.trim().is_empty() || head.trim().is_empty() {
-        return Err("name two revisions: a branch, a tag or a commit".to_owned());
-    }
-    let new = probe(repository)?.compare_revisions(base, head)?;
-    replace(repository, open, new, before_replace)
+) -> Result<SidesDto, String> {
+    let commit = |name: &str| Choice::Revision { name: name.into() };
+    replace_with(
+        repository,
+        open,
+        |r| {
+            state_of(
+                r,
+                [version_of(r, &commit(base))?, version_of(r, &commit(head))?],
+            )
+        },
+        before_replace,
+    )
 }
 
-pub fn worktree_in(
-    repository: &Mutex<Option<RepoState>>,
-    open: &Open,
-    before_replace: impl FnOnce(),
-) -> Result<(), String> {
-    let new = probe(repository)?.back_to_worktree()?;
-    replace(repository, open, new, before_replace)
+/// One side, for the page.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SideDto {
+    /// `folder` has the name of a linked worktree.
+    WorkingCopy { folder: Option<String> },
+    /// The commit of `HEAD`, also after the next commit.
+    LastCommit,
+    /// `name` is empty when only the id is known.
+    Commit { name: String, id: String },
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct SidesDto {
+    pub before: SideDto,
+    pub after: SideDto,
+}
+
+impl SidesDto {
+    pub fn of(r: &RepoState) -> Self {
+        let [before, after] = versions_of(r).map(|version| match version {
+            // A linked worktree has a `.git` file in place of the folder.
+            Version::Worktree(root) => SideDto::WorkingCopy {
+                folder: root.join(".git").is_file().then(|| folder_name(&root)),
+            },
+            Version::Commit { id: None, .. } => SideDto::LastCommit,
+            Version::Commit { name, id: Some(id) } => SideDto::Commit {
+                name,
+                id: short(&id),
+            },
+        });
+        Self { before, after }
+    }
+}
+
+fn folder_name(folder: &Path) -> String {
+    folder.file_name().map_or_else(
+        || crate::shown::shown(&folder.display().to_string()),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// A branch or a tag that can be chosen.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct NamedDto {
+    pub name: String,
+    /// The time of its commit, in seconds since 1970.
+    pub time: i64,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct CommitDto {
+    pub id: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct WorktreeDto {
+    /// The folder as `Choice` takes it.
+    pub folder: String,
+    pub name: String,
+    /// The branch, or the id of the commit without one.
+    pub branch: String,
+    /// The one that is open.
+    pub open: bool,
+}
+
+/// What a side can be.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct VersionsDto {
+    pub worktrees: Vec<WorktreeDto>,
+    pub branches: Vec<NamedDto>,
+    pub commits: Vec<CommitDto>,
+    pub tags: Vec<NamedDto>,
+}
+
+fn list_in(root: &Path) -> Result<VersionsDto, String> {
+    let repo = Repo::discover(root).map_err(|e| e.to_string())?;
+    let versions = repo.versions(LISTED_COMMITS).map_err(|e| e.to_string())?;
+    // A repository whose worktrees cannot be read still has its branches.
+    let worktrees = repo.worktrees().unwrap_or_else(|e| {
+        tracing::warn!("the worktrees are not listed: {e}");
+        Vec::new()
+    });
+    let named = |list: Vec<diffy_git::versions::Named>| {
+        list.into_iter()
+            .map(|n| NamedDto {
+                name: n.name,
+                time: n.time,
+            })
+            .collect()
+    };
+    Ok(VersionsDto {
+        worktrees: worktrees
+            .into_iter()
+            .map(|w| WorktreeDto {
+                name: folder_name(&w.folder),
+                open: w.folder == root,
+                folder: w.folder.display().to_string(),
+                branch: match w.head {
+                    Head::Branch(name) | Head::Unborn(name) => name,
+                    Head::Detached(id) => short(&id),
+                },
+            })
+            .collect(),
+        branches: named(versions.branches),
+        commits: versions
+            .commits
+            .into_iter()
+            .map(|c| CommitDto {
+                id: c.id,
+                subject: c.subject,
+            })
+            .collect(),
+        tags: named(versions.tags),
+    })
+}
+
+/// The versions that a side of the open repository can have. `None` without one.
+#[tauri::command]
+pub async fn list_versions(app: tauri::AppHandle) -> Result<Option<VersionsDto>, String> {
+    crate::ipc::off_main_thread(app, |app| {
+        let root = app
+            .state::<Repository>()
+            .0
+            .lock()
+            .map_err(|_| "the repository is locked".to_owned())?
+            .as_ref()
+            .map(|r| r.root.clone());
+        root.map(|root| list_in(&root)).transpose()
+    })
+    .await
 }
 
 /// The running rename search (Q67). A search is current while its number is the
@@ -148,7 +498,7 @@ pub fn detect_in(
         let Some(state) = guard.as_ref() else {
             return Ok(none(false, true));
         };
-        let Some(revisions) = &state.revisions else {
+        let Some((revisions, head)) = state.revisions.as_ref().zip(state.frozen_head()) else {
             return Ok(none(false, true));
         };
         let changes: Vec<Change> = state
@@ -170,7 +520,7 @@ pub fn detect_in(
             state.root.clone(),
             state.review_key,
             revisions.base.clone(),
-            revisions.head.clone(),
+            head.to_owned(),
             changes,
         )
     };
@@ -252,14 +602,15 @@ pub(crate) async fn switch<T: Send + 'static>(
     result
 }
 
+/// Choose the version of one side.
 #[tauri::command]
-pub async fn compare_revisions(
+pub async fn choose_version(
     app: tauri::AppHandle,
-    base: String,
-    head: String,
-) -> Result<(), String> {
+    side: SideName,
+    choice: Choice,
+) -> Result<SidesDto, String> {
     switch(app, move |repository, open, stale, app| {
-        compare_in(repository, open, &base, &head, || {
+        choose_in(repository, open, side, &choice, || {
             *stale = true;
             crate::live::invalidate(app);
             // Only a switch that goes ahead stops the search of the comparison
@@ -271,7 +622,7 @@ pub async fn compare_revisions(
 }
 
 #[tauri::command]
-pub async fn compare_worktree(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn compare_worktree(app: tauri::AppHandle) -> Result<SidesDto, String> {
     switch(app, move |repository, open, stale, app| {
         worktree_in(repository, open, || {
             *stale = true;
@@ -552,5 +903,227 @@ mod tests {
         assert!(!state.apply_renames(&[("missing.txt".into(), "new.txt".into())]));
         assert!(!state.apply_renames(&[("old.txt".into(), "gone.txt".into())]));
         assert_eq!(state.files.len(), 3);
+    }
+
+    fn revision(name: &str) -> Choice {
+        Choice::Revision { name: name.into() }
+    }
+
+    const WORKING_COPY: Choice = Choice::WorkingCopy { folder: None };
+
+    fn commit(name: &str, id: &str) -> SideDto {
+        SideDto::Commit {
+            name: name.into(),
+            id: short(id),
+        }
+    }
+
+    const OPEN: SideDto = SideDto::WorkingCopy { folder: None };
+
+    /// Each kind of path: changed in a commit, in the worktree or in both, back to what
+    /// it was, renamed in a commit, and a staged rename.
+    #[test]
+    fn a_commit_against_the_worktree_lists_what_git_diff_lists() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let write = |name: &str, text: &str| fs::write(p.join(name), text).unwrap();
+        git(p, &["init", "-q", "-b", "main"]);
+        for name in [
+            "same",
+            "committed",
+            "both",
+            "back",
+            "gone",
+            "gone-back",
+            "moved",
+            "staged",
+            "moved-edit",
+        ] {
+            write(name, &format!("{name}\none\n"));
+        }
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "c1"]);
+        write("committed", "two\n");
+        write("both", "two\n");
+        write("back", "two\n");
+        write("new", "two\n");
+        write("new-gone", "two\n");
+        git(p, &["rm", "-q", "gone", "gone-back"]);
+        git(p, &["mv", "moved", "moved-to"]);
+        git(p, &["mv", "moved-edit", "moved-edit-to"]);
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "c2"]);
+        write("both", "three\n");
+        write("back", "back\none\n");
+        write("gone-back", "gone-back\none\n");
+        write("moved-edit-to", "an edit\n");
+        fs::remove_file(p.join("new-gone")).unwrap();
+        git(p, &["mv", "staged", "staged-to"]);
+        git(p, &["add", "gone-back"]);
+
+        let state = RepoState::open(p).unwrap().compare_since("HEAD~1").unwrap();
+        let got: Vec<String> = state
+            .files
+            .iter()
+            .map(|f| format!("{:.1}\t{}", format!("{:?}", f.status), f.path))
+            .filter(|line| !line.starts_with('R'))
+            .collect();
+        let oracle = git(p, &["diff", "--name-status", "--no-renames", "HEAD~1"]);
+        // The exact rename of a commit shows as one file.
+        let oracle: Vec<&str> = oracle
+            .lines()
+            .filter(|line| !["D\tmoved", "A\tmoved-to"].contains(line))
+            .collect();
+        assert_eq!(got, oracle);
+        let c = state.session_for("moved-to").unwrap().comparison().unwrap();
+        assert_eq!(
+            (c.base.as_str(), c.head.as_str()),
+            ("moved\none\n", "moved\none\n")
+        );
+        let c = state.session_for("both").unwrap().comparison().unwrap();
+        assert_eq!(
+            (c.base.as_str(), c.head.as_str()),
+            ("both\none\n", "three\n")
+        );
+        let c = state.session_for("gone").unwrap().comparison().unwrap();
+        assert_eq!((c.base.as_str(), c.head.as_str()), ("gone\none\n", ""));
+    }
+
+    #[test]
+    fn each_side_is_chosen_alone_and_the_names_stay() {
+        let (d, repository, open) = fixture();
+        let id = |name: &str| git(d.path(), &["rev-parse", name]);
+        let choose = |side, choice: &Choice| choose_in(&repository, &open, side, choice, || {});
+        git(d.path(), &["branch", "topic", "HEAD~2"]);
+        let sides = choose(SideName::Before, &revision("topic")).unwrap();
+        assert_eq!(sides.before, commit("topic", &id("topic")));
+        assert_eq!(sides.after, OPEN);
+        assert_eq!(paths(&repository).len(), 3, "the commits and the worktree");
+
+        let sides = choose(SideName::After, &revision(" HEAD~1 ")).unwrap();
+        assert_eq!(sides.before, commit("topic", &id("topic")));
+        assert_eq!(sides.after, commit("HEAD~1", &id("HEAD~1")));
+
+        // A refused name leaves the two versions as they are.
+        for bad in ["", "no-such-branch"] {
+            assert!(choose(SideName::After, &revision(bad)).is_err());
+        }
+        let guard = repository.lock().unwrap();
+        assert_eq!(SidesDto::of(guard.as_ref().unwrap()), sides);
+        drop(guard);
+
+        choose(SideName::After, &WORKING_COPY).unwrap();
+        let sides = choose(SideName::Before, &revision("HEAD")).unwrap();
+        assert_eq!(sides.before, SideDto::LastCommit);
+        let guard = repository.lock().unwrap();
+        // The review of the work that is not committed is the one from before.
+        assert!(guard.as_ref().unwrap().revisions.is_none());
+    }
+
+    #[test]
+    fn the_worktree_on_the_left_shows_the_newer_version_there() {
+        let (_d, repository, open) = fixture();
+        let sides = choose_in(&repository, &open, SideName::Before, &WORKING_COPY, || {}).unwrap();
+        assert_eq!((sides.before, sides.after), (OPEN, SideDto::LastCommit));
+        let guard = repository.lock().unwrap();
+        let c = guard.as_ref().unwrap().session_for("a.txt").unwrap();
+        let c = c.comparison().unwrap();
+        assert!(c.swapped);
+        assert_eq!(c.base, "worktree change\n");
+        drop(guard);
+        // The worktree moves back to the right, and the commit takes its place.
+        let sides = choose_in(&repository, &open, SideName::After, &WORKING_COPY, || {}).unwrap();
+        assert_eq!((sides.before, sides.after), (SideDto::LastCommit, OPEN));
+    }
+
+    #[test]
+    fn a_swap_stays_for_the_next_file_and_goes_with_two_new_commits() {
+        let (_d, repository, open) = fixture();
+        assert!(swap_in(&repository, &open).unwrap());
+        let swapped = |path: &str| {
+            let guard = repository.lock().unwrap();
+            let session = guard.as_ref().unwrap().session_for(path).unwrap();
+            session.comparison().unwrap().swapped
+        };
+        assert!(swapped("a.txt"));
+        // Two commits are compared in the order in which the person sees them.
+        choose_in(
+            &repository,
+            &open,
+            SideName::Before,
+            &revision("HEAD~2"),
+            || {},
+        )
+        .unwrap();
+        assert!(!swapped("a.txt"));
+        assert!(!swap_in(&Mutex::new(None), &open).unwrap());
+    }
+
+    #[test]
+    fn a_comparison_with_an_older_commit_follows_the_worktree_and_the_next_commit() {
+        let (d, repository, open) = fixture();
+        choose_in(
+            &repository,
+            &open,
+            SideName::Before,
+            &revision("HEAD~1"),
+            || {},
+        )
+        .unwrap();
+        let refresh = || crate::live::refresh_in(&repository, &open, &|| false).unwrap();
+        assert_eq!(refresh(), Some(false));
+        fs::write(d.path().join("live.txt"), "live\n").unwrap();
+        assert_eq!(refresh(), Some(true));
+        assert!(paths(&repository).contains(&("live.txt".into(), "Added".into())));
+        // A commit changes nothing between the older commit and the worktree.
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "c4"]);
+        refresh();
+        assert!(paths(&repository).contains(&("live.txt".into(), "Added".into())));
+    }
+
+    #[test]
+    fn another_worktree_is_found_and_keeps_the_chosen_commit() {
+        let (d, repository, open) = fixture();
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().join("topic-tree");
+        let text = other.display().to_string();
+        git(
+            d.path(),
+            &["worktree", "add", "-q", "-b", "topic", &text, "HEAD~1"],
+        );
+        fs::write(other.join("b.txt"), "changed there\n").unwrap();
+        let root = repository.lock().unwrap().as_ref().unwrap().root.clone();
+
+        let found = list_in(&root).unwrap().worktrees;
+        let facts: Vec<(&str, bool)> = found.iter().map(|w| (w.branch.as_str(), w.open)).collect();
+        assert_eq!(facts, [("main", true), ("topic", false)]);
+        let there = Choice::WorkingCopy {
+            folder: Some(found[1].folder.clone()),
+        };
+        let sides = choose_in(&repository, &open, SideName::After, &there, || {}).unwrap();
+        assert_eq!(sides.before, SideDto::LastCommit);
+        let name = Some("topic-tree".to_owned());
+        assert_eq!(sides.after, SideDto::WorkingCopy { folder: name });
+        assert_eq!(paths(&repository), [("b.txt".into(), "Modified".into())]);
+
+        // From there the other ones are still listed, and a folder that is not one is refused.
+        let root = repository.lock().unwrap().as_ref().unwrap().root.clone();
+        assert_eq!(list_in(&root).unwrap().worktrees.len(), 2);
+        let stranger = Choice::WorkingCopy {
+            folder: Some(folder.path().display().to_string()),
+        };
+        let refused = choose_in(&repository, &open, SideName::After, &stranger, || {});
+        assert!(refused.unwrap_err().contains("is not a worktree"));
+    }
+
+    #[test]
+    fn a_repository_without_a_commit_has_only_its_worktree_to_choose() {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        let root = d.path().canonicalize().unwrap();
+        let versions = list_in(&root).unwrap();
+        assert_eq!(versions.worktrees.len(), 1);
+        assert!(versions.branches.is_empty() && versions.commits.is_empty());
     }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeText, sourceText, folderText, titleText } from "./headings";
+import { besideVersion, changeText, sourceText, folderText, titleText } from "./headings";
 
 describe("titleText", () => {
   it.each([
@@ -50,6 +50,19 @@ describe("sourceText", () => {
   it("is empty for pasted text and for no side", () => {
     expect(sourceText({ ...side, label: "Pasted text (before)" })).toBe("");
     expect(sourceText(undefined)).toBe("");
+  });
+});
+
+describe("what stands beside the version of a side", () => {
+  const side = { label: "HEAD:src/a.ts", encoding: "UTF-8", first_error: null };
+  it("is the path only when the file had another name", () => {
+    expect(besideVersion(side, "src/a.ts")).toBe("");
+    expect(besideVersion(side, "src/b.ts")).toBe("src/a.ts");
+    expect(besideVersion(undefined)).toBe("");
+  });
+  it("is the encoding and the invalid bytes", () => {
+    const other = { ...side, encoding: "UTF-16LE", first_error: 7 };
+    expect(besideVersion(other, "src/a.ts")).toBe("UTF-16LE, invalid bytes from offset 7");
   });
 });
 

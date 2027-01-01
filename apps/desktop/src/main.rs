@@ -393,7 +393,8 @@ fn run_app(launch: cli::Launch) {
             ipc::repository_files,
             ipc::open_repository_file,
             line_counts::line_counts,
-            revisions::compare_revisions,
+            revisions::choose_version,
+            revisions::list_versions,
             revisions::compare_worktree,
             revisions::detect_renames,
             revisions::cancel_renames,
@@ -450,6 +451,7 @@ mod tests {
             files: Vec::new(),
             db: None,
             revisions: None,
+            sides: revisions::Sides::default(),
             told: review::Told::default(),
             counted: line_counts::Counted::default(),
         };

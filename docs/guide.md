@@ -7,7 +7,7 @@ The [README](../README.md) says what Diffy is and how to install it. This page e
 - [Review changes](#review-changes)
 - [Keyboard](#keyboard)
 - [Compare two folders](#compare-two-folders)
-- [Compare two revisions](#compare-two-revisions)
+- [Choose the versions](#choose-the-versions)
 - [View options](#view-options)
 - [Sessions](#sessions)
 - [Use with Git](#use-with-git)
@@ -34,9 +34,9 @@ Diffy does not change a file or a repository. It writes only its own data folder
 
 ## The window
 
-The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Review** in a repository, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. In a narrow window the comparison has one column, and the button **Files** opens the list.
+The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Review** in a repository, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. In a narrow window the comparison has one column, and the button **Files** opens the list.
 
-The menu has the other actions: a new comparison, **One column** or **Side by side**, **Swap sides**, **Options**, **Compare revisions**, **Sessions**, **Settings** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+The menu has the other actions: a new comparison, **One column** or **Side by side**, **Options**, **Sessions**, **Settings** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
 When Diffy cannot compare the input of a tab, the tab gives the reason. **Try again** reads the files again.
 
@@ -114,9 +114,26 @@ These rules apply to the whole comparison:
 - **Stop comparing** ends a long comparison. **Compare again** reads every file again, and the open file too.
 - Diffy watches both folders: the list and the open file refresh when files change, and **Pause live** and **Resume live** work as for a repository. A refresh reads a file again only when its size or its times changed. A comparison that you stopped does not refresh. When the refresh takes long, it comes less often.
 
-## Compare two revisions
+## Choose the versions
 
-Select **Compare revisions** in the menu, type the revision from before and the one from after, and select **Compare**. A name can be a branch, a tag, a commit id or an expression such as `HEAD~2`. Diffy resolves each name to a commit when the comparison opens, so a branch that moves later does not change what you see. There is no live status, because the two commits do not change. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. The search reads 256 MiB at most: it leaves out a file that does not fit, and says that it may have missed some. A search of more than 1,000,000 file pairs is skipped. **Show the worktree** in the same dialog returns to the changes of the folder. A comparison of two revisions has its own review. A saved session keeps its two commits as the baseline, and a restore opens them again. If a commit is gone, the worktree shows and a note says so.
+In a repository, **Before** and **After** are lists of versions. Click one, or press Enter on it, and choose:
+
+- **Review uncommitted work**: the last commit against the working copy, with the review open. A project opens with this comparison.
+- **Working copy**: the files in the folder now. When the repository has more than one worktree, each one is in the list with its branch, and Diffy finds them itself. Choosing another one shows the files of that folder.
+- **Last commit**.
+- A branch, a commit or a tag, the newest first.
+
+Type to search the names, the messages and the ids of the newest 200 commits. An older commit or an expression such as `HEAD~2` also works: type it and press Enter.
+
+Only one side can be a working copy. When you choose one for a side and the other side has it, the two change places. To compare the files of two worktrees with each other, [compare the two folders](#compare-two-folders).
+
+Diffy resolves a name to a commit when you choose it, and shows its id beside the name. A branch that moves later does not change what you see. **Last commit** beside the working copy has no id: it follows your next commit.
+
+**A commit and the working copy** show the commits since then together with the work that is not committed. The comparison is live. A file that was renamed without an edit shows as renamed. Each other rename shows as a deleted and an added file.
+
+**Two commits** have no live status, because they do not change. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. The search reads 256 MiB at most: it leaves out a file that does not fit, and says that it may have missed some. A search of more than 1,000,000 file pairs is skipped.
+
+Each pair of versions has its own review. A saved session keeps its versions, and a restore opens them again. If a commit is gone, the uncommitted work shows and a note says so.
 
 ## View options
 

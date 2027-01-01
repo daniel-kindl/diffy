@@ -157,10 +157,16 @@ fn view_of(session: &Session) -> ViewOptions {
     }
 }
 
+const WORKTREE: &str = "worktree";
+
 /// The baseline of a repository session: empty for the worktree (against `HEAD`),
-/// or the two commits of a comparison of two revisions, as `base..head` (full ids).
+/// or the two commits of a comparison of two revisions, as `base..head` (full ids). For
+/// the worktree against a commit, `head` is the word `worktree`: an older Diffy finds no
+/// such commit and says so.
 fn baseline_of(revisions: Option<&Revisions>) -> String {
-    revisions.map_or_else(String::new, |v| format!("{}..{}", v.base, v.head))
+    revisions.map_or_else(String::new, |v| {
+        format!("{}..{}", v.base, v.head.as_deref().unwrap_or(WORKTREE))
+    })
 }
 
 /// Add a thing to tell the person: it follows an earlier one instead of replacing it.
@@ -512,11 +518,16 @@ fn restore_any(
     // A baseline of two commits opens that comparison again. If a commit is gone,
     // the worktree shows and the note says so.
     if let Some((base, head)) = revisions_of(&r.session.baseline) {
-        match state.compare_revisions(base, head) {
+        let compared = if head == WORKTREE {
+            state.compare_since(base)
+        } else {
+            state.compare_revisions(base, head)
+        };
+        match compared {
             Ok(compared) => state = compared,
             Err(e) => {
                 note = Some(format!(
-                    "The two revisions of this session could not be opened ({e}): the worktree is shown"
+                    "The versions of this session could not be opened ({e}): the worktree is shown"
                 ));
             }
         }
@@ -546,7 +557,7 @@ fn restore_any(
     }
     // The canonical folder: the live refresh watches this one.
     let canonical = state.root.display().to_string();
-    let showing_revisions = state.revisions.is_some();
+    let showing_revisions = state.frozen_head().is_some();
     // The refresh of the repository that is open now must cancel before the
     // replacement, not after it.
     before_replace();
@@ -1108,6 +1119,33 @@ mod tests {
             .comparison()
             .unwrap();
         assert_eq!((c.base.as_str(), c.head.as_str()), ("one\n", "two\n"));
+    }
+
+    #[test]
+    fn a_comparison_of_a_commit_with_the_worktree_is_saved_and_restored() {
+        let (d, state) = repo_with_two_commits();
+        std::fs::write(d.path().join("a.txt"), "three\n").unwrap();
+        let compared = state.compare_since("HEAD~1").unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let id = save_repo_in(
+            &compared.root,
+            compared.revisions.as_ref(),
+            &compared.session_for("a.txt").unwrap(),
+            &db,
+            &input("since"),
+        )
+        .unwrap();
+        let open = Open::default();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&open, &repository, &db, id, || {}).unwrap();
+        assert!(r.restored && !r.revisions, "the worktree is live: {r:?}");
+        assert_eq!(r.note, None);
+        let guard = repository.lock().unwrap();
+        assert_eq!(guard.as_ref().unwrap().revisions, compared.revisions);
+        let c = open.0.lock().unwrap().as_ref().unwrap().comparison();
+        let c = c.unwrap();
+        assert_eq!((c.base.as_str(), c.head.as_str()), ("one\n", "three\n"));
     }
 
     #[test]

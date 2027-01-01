@@ -76,7 +76,9 @@ def fixtures():
     git("config", "user.email", "t@example.com")
     git("add", ".")
     git("commit", "-qm", "first")
-    git("commit", "-qm", "second", "--allow-empty")
+    write("repo/since.txt", "since\n")
+    git("add", ".")
+    git("commit", "-qm", "second")
     lines[29] = "another line\n"
     write("repo/changed.txt", "".join(lines))
     write("repo/new.txt", "new\n")
@@ -204,6 +206,17 @@ def menu(item):
     focus("Menu")
     key("space")
     click(item)
+
+
+def choose_version(side, words):
+    """Open the picker of a side with the keyboard, type and take the first version."""
+    focus(side, "push button")
+    key("space")
+    need(f"{side}: branch, tag or commit")
+    type_text(words)
+    time.sleep(0.3)
+    key("Return")
+    expect(gone(f"{side}: branch, tag or commit"), "the picker does not close")
 
 
 # The app.
@@ -411,18 +424,16 @@ def jobs():
     @check("two revisions have no live status")
     def _():
         expect(wait(lambda: says("Live")), "the status does not say that it is live")
-        menu("Compare revisions")
-        # The dialog gives the focus to its first field.
-        need("Show the worktree")
-        key("ctrl+a")
-        type_text("HEAD~1")
-        key("Tab")
-        type_text("HEAD")
-        key("Return")
-        expect(wait(lambda: says("Showing the changes from HEAD~1 to HEAD")), "the comparison does not open")
+        choose_version("Before", "HEAD~1")
+        need("Added, since.txt")
+        need("Added, new.txt")
+        expect(wait(lambda: says("Live")), "an older commit and the working copy are not live")
+        choose_version("After", "HEAD")
+        expect(gone("Added, new.txt"), "the working copy still shows")
         expect(wait(lambda: not says("Live")), "the status still says that it is live")
-        menu("Compare revisions")
-        click("Show the worktree")
+        choose_version("After", "uncommitted")
+        need("Added, new.txt")
+        need("Mark reviewed")
         expect(wait(lambda: says("Live")), "the status does not say that it is live again")
 
     @check("a second start opens two folders in a tab")

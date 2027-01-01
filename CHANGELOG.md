@@ -8,6 +8,21 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Added
+
+- **Before** and **After** of a repository are lists of versions with a search: the working copy, the last commit, branches, commits and tags.
+- **Review uncommitted work** shows the work that is not committed and opens its review.
+- A branch, a tag or a commit compares with the working copy. The comparison is live, has its own review and can be saved.
+- The worktrees of a repository are in the list, with their branches.
+
+### Changed
+
+- **Swap sides** is between the two sides, and it stays for the next file of a repository.
+
+### Removed
+
+- The dialog **Compare revisions**. The lists of versions replace it.
+
 ## [1.2.0] - 2026-12-29
 
 A review goes from file to file without detours, long changes are easier to read, and the window has the violet of the logo. The database has no new migration.

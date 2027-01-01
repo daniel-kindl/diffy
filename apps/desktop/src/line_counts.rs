@@ -38,7 +38,7 @@ fn stamp(root: &Path, path: &str) -> Stamp {
 
 /// The commit and the stamps of the files now. Two commits do not change.
 fn stamps<'a>(r: &RepoState, paths: impl Iterator<Item = &'a String>) -> Counted {
-    if r.revisions.is_some() {
+    if r.frozen_head().is_some() {
         return Counted::default();
     }
     let Ok(repo) = Repo::discover(&r.root) else {

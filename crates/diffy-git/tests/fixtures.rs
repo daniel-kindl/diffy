@@ -1187,3 +1187,67 @@ fn a_staged_rename_with_edits_is_one_rename_and_an_unstaged_one_is_not_like_git(
         "no rename without the index, as for Git"
     );
 }
+
+#[test]
+fn the_versions_are_the_branches_the_tags_and_the_history() {
+    let d = fixture();
+    let p = d.path();
+    git(p, &["branch", "topic/one", "HEAD~1"]);
+    git(p, &["tag", "light", "HEAD~1"]);
+    git(p, &["tag", "-a", "-m", "a tag", "annotated"]);
+    git(p, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        p,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    // A tag of a file leads to no commit.
+    git(p, &["tag", "blob", "HEAD:a.txt"]);
+    let versions = Repo::discover(p).unwrap().versions(1).unwrap();
+    let names = |list: &[diffy_git::versions::Named]| {
+        let mut names: Vec<String> = list.iter().map(|n| n.name.clone()).collect();
+        names.sort();
+        names
+    };
+    let branch = git(p, &["branch", "--show-current"]);
+    assert_eq!(
+        names(&versions.branches),
+        [branch.as_str(), "origin/main", "topic/one"]
+    );
+    assert_eq!(names(&versions.tags), ["annotated", "light"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    assert!(
+        versions
+            .tags
+            .iter()
+            .any(|t| t.name == "annotated" && t.id == head)
+    );
+    assert_eq!(versions.commits.len(), 1, "the limit holds");
+    assert_eq!(versions.commits[0].id, head);
+    assert_eq!(
+        versions.commits[0].subject,
+        git(p, &["log", "-1", "--format=%s"])
+    );
+}
+
+#[test]
+fn the_worktrees_are_the_ones_of_git_that_are_still_there() {
+    let d = fixture();
+    let others = tempfile::tempdir().unwrap();
+    for name in ["kept", "gone"] {
+        let folder = others.path().join(name).display().to_string();
+        git(d.path(), &["worktree", "add", "-q", "--detach", &folder]);
+    }
+    fs::remove_dir_all(others.path().join("gone")).unwrap();
+    let kept = others.path().join("kept").canonicalize().unwrap();
+    for folder in [d.path(), &kept] {
+        let found = Repo::discover(folder).unwrap().worktrees().unwrap();
+        let folders: Vec<_> = found.iter().map(|w| w.folder.clone()).collect();
+        assert_eq!(folders, [d.path().canonicalize().unwrap(), kept.clone()]);
+        assert!(matches!(found[0].head, Head::Branch(_)));
+        assert!(matches!(found[1].head, Head::Detached(_)));
+    }
+}

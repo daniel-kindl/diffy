@@ -9,6 +9,7 @@
 pub mod folder;
 mod guard;
 mod user_settings;
+pub mod versions;
 pub mod watch;
 
 use gix::bstr::{BStr, BString, ByteSlice};
@@ -424,6 +425,19 @@ impl Repo {
     /// a filter of the submodule would run. So gix gets no submodule at all. A
     /// submodule that the settings ignore is not listed, whatever is in its place.
     pub fn worktree_status(&self) -> Result<Vec<WorktreeEntry>, GitError> {
+        self.status_with(gix::status::tree_index::TrackRenames::AsConfigured)
+    }
+
+    /// The same, but a staged rename is a deleted and an added file. Each path that
+    /// differs is then in the list, so it can be joined with the changes of commits.
+    pub fn worktree_status_by_path(&self) -> Result<Vec<WorktreeEntry>, GitError> {
+        self.status_with(gix::status::tree_index::TrackRenames::Disabled)
+    }
+
+    fn status_with(
+        &self,
+        renames: gix::status::tree_index::TrackRenames,
+    ) -> Result<Vec<WorktreeEntry>, GitError> {
         use gix::index::entry::Mode;
         use gix::status::index_worktree::Item as Changed;
         use gix::status::plumbing::index_as_worktree::EntryStatus;
@@ -450,6 +464,7 @@ impl Repo {
             .status(gix::progress::Discard)
             .map_err(err)?
             .untracked_files(UntrackedFiles::Files)
+            .tree_index_track_renames(renames)
             .index_worktree_submodules(Submodule::Given {
                 ignore: Ignore::All,
                 check_dirty: false,

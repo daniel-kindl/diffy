@@ -66,11 +66,9 @@
           <button id="tab-new" type="button">New comparison</button>
           <button id="comparison-close" type="button" data-needs="input">Close comparison</button>
           <button id="view-mode" type="button" data-needs="comparison">One column</button>
-          <button id="swap" type="button" data-needs="comparison">Swap sides</button>
           <button id="options-open" type="button" data-needs="input">Options</button>
           <button id="live-toggle" type="button" hidden>Pause live</button>
           <hr />
-          <button id="revisions-open" type="button" hidden>Compare revisions</button>
           <button id="sessions-open" type="button">Sessions</button>
           <hr />
           <button id="settings-open" type="button" aria-keyshortcuts="Control+Comma Meta+Comma">
@@ -80,19 +78,6 @@
         </div>
       </details>
     </header>
-    <dialog id="revisions" aria-labelledby="revisions-title">
-      <form method="dialog" id="revisions-form">
-        <h2 id="revisions-title">Compare revisions</h2>
-        <label
-          >Before <input id="rev-base" type="text" placeholder="main, a tag or a commit"
-        /></label>
-        <label>After <input id="rev-head" type="text" placeholder="HEAD" /></label>
-        <button id="rev-compare" type="submit">Compare</button>
-        <button id="rev-worktree" type="button">Show the worktree</button>
-        <p id="rev-error" class="error" role="alert"></p>
-        <button id="rev-close" type="button">Cancel</button>
-      </form>
-    </dialog>
     <dialog id="profile-dialog" aria-labelledby="profile-title">
       <form method="dialog" id="profile-form">
         <h2 id="profile-title">Save the view settings as a profile</h2>
@@ -534,12 +519,67 @@
     </nav>
     <main class="stage">
       <div id="sides" class="sides" hidden>
-        <div>
-          <h2>Before</h2>
+        <div class="side">
+          <h2 id="before-heading">Before</h2>
+          <details id="before-version" class="menu version" hidden>
+            <summary aria-labelledby="before-heading before-version-text">
+              <span id="before-version-text"
+                ><span class="version-name"></span> <span class="version-detail"></span
+              ></span>
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" />
+              </svg>
+            </summary>
+            <div class="menu-panel">
+              <input
+                type="text"
+                role="combobox"
+                aria-label="Before: branch, tag or commit"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls="before-versions"
+                placeholder="Branch, tag or commit"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <p class="error" role="alert"></p>
+              <div id="before-versions" role="listbox" aria-label="Before: versions"></div>
+            </div>
+          </details>
           <p id="side-before"></p>
         </div>
-        <div>
-          <h2>After</h2>
+        <button id="swap" type="button" class="quiet" aria-label="Swap sides" title="Swap sides">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M5 3L2 6l3 3M2 6h9M11 7l3 3-3 3M14 10H5" />
+          </svg>
+        </button>
+        <div class="side">
+          <h2 id="after-heading">After</h2>
+          <details id="after-version" class="menu version" hidden>
+            <summary aria-labelledby="after-heading after-version-text">
+              <span id="after-version-text"
+                ><span class="version-name"></span> <span class="version-detail"></span
+              ></span>
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" />
+              </svg>
+            </summary>
+            <div class="menu-panel">
+              <input
+                type="text"
+                role="combobox"
+                aria-label="After: branch, tag or commit"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls="after-versions"
+                placeholder="Branch, tag or commit"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <p class="error" role="alert"></p>
+              <div id="after-versions" role="listbox" aria-label="After: versions"></div>
+            </div>
+          </details>
           <p id="side-after"></p>
         </div>
       </div>

@@ -101,6 +101,9 @@ await new Promise((r) => setTimeout(r, 500));
 document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
 await until(() => document.getElementById('notice-text').textContent === 'Select a file', 'no text asks for a file');"""
+# The list of versions of a side.
+PICK = """document.querySelector('#{0}-version summary').click();
+await until(() => document.querySelector('#{0}-versions [aria-selected="true"]'), 'no version shows');"""
 # The states that are checked: the page as it opens, the page with no file, each menu
 # and panel open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
@@ -122,7 +125,9 @@ STATES = [
     ("narrow, files open", CLICK.format("files-toggle")),
     ("narrow, options open", PANEL.format("options-open", "options-panel")),
     ("narrow, no file open", NO_FILE),
-    ("revisions dialog", CLICK.format("revisions-open")),
+    ("versions of Before", PICK.format("before")),
+    ("versions of After, no file open", NO_FILE + PICK.format("after")),
+    ("narrow, versions of After", PICK.format("after")),
     ("two folders", FOLDERS.format("done")),
     ("two folders, file open", OPEN_FILE.format("src/main.rs", "true")),
     ("two folders, notice", OPEN_FILE.format("src/locked.rs", "false")),

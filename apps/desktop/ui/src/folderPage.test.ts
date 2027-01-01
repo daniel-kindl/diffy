@@ -57,6 +57,9 @@ class FixtureElement extends EventTarget {
   append(...items: FixtureElement[]) {
     this.children.push(...items);
   }
+  querySelector(): null {
+    return null;
+  }
   querySelectorAll() {
     return this.children.flatMap((li) => li.children).filter((b) => "path" in b.dataset);
   }
@@ -82,7 +85,7 @@ const ids = [
   "swap",
   "whitespace-mode",
   "status-filter",
-  "revisions-open",
+  "before-version",
   "reviewed-filter",
   "reviewed-filter-label",
   "before-folder",
@@ -367,7 +370,7 @@ describe("a comparison of two folders", () => {
   it("shows its own controls and not those of a Git review", async () => {
     await start();
     await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
-    expect(element("revisions-open").hidden).toBe(true);
+    expect(element("before-version").hidden).toBe(true);
     expect(element("reviewed-filter-label").hidden).toBe(true);
     expect(element("folder-stop").hidden).toBe(true);
     expect(element("folder-again").hidden).toBe(false);
@@ -954,11 +957,17 @@ describe("a comparison of two folders", () => {
     listeners.get("diffy-changed")?.();
     await vi.waitFor(() => expect(element("explorer").hidden).toBe(true));
     // A repository brings its own controls back.
-    repository = { files: [], total: 0, hidden: 0, generated: 0 };
+    repository = {
+      files: [],
+      total: 0,
+      hidden: 0,
+      generated: 0,
+      sides: { before: { kind: "last_commit" }, after: { kind: "working_copy", folder: null } },
+    };
     listeners.get("diffy-changed")?.();
     await vi.waitFor(() => expect(element("explorer").hidden).toBe(false));
     expect(element("folder-tools").hidden).toBe(true);
-    expect(element("revisions-open").hidden).toBe(false);
+    expect(element("before-version").hidden).toBe(false);
   });
 
   it("does not filter a repository by a status that only folders have", async () => {

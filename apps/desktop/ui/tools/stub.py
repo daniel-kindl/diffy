@@ -48,7 +48,11 @@ def make_stub(theme=""):
     delete_profile: null,
     rename_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40, repository: false, selected_file: null, note: null },
-    repository_files: { files: [
+    list_versions: { worktrees: [{ folder: '/home/a/diffy', name: 'diffy', branch: 'main', open: true }, { folder: '/home/a/diffy-pickers', name: 'diffy-pickers', branch: 'feat/side-pickers', open: false }],
+      branches: [{ name: 'main', time: Date.now() / 1000 }, { name: 'feat/side-pickers', time: Date.now() / 1000 - 90000 }, { name: 'origin/main', time: Date.now() / 1000 - 90000 }],
+      commits: [{ id: '188a8507d66c28820b25659927dd440fbb08dd3c', subject: 'chore(deps): update toml_edit to v0.25.22 (#704)' }, { id: '83358a7000000000000000000000000000000000', subject: 'ci: make the required checks faster (#703)' }],
+      tags: [{ name: 'v1.2.0', time: Date.now() / 1000 - 260000 }] },
+    repository_files: { sides: { before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } }, files: [
       { path: "README.md", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/live.rs", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/tabs.rs", status: "added", generated: false, reviewed: false },
@@ -139,8 +143,14 @@ def make_stub(theme=""):
         }
         return { tabs: tabs.map((t) => ({ ...t })) };
       }
-      if (cmd === 'compare_revisions') return args.base === 'bad' ? Promise.reject('no-such-branch: not found') : null;
-      if (cmd === 'compare_worktree') return null;
+      if (cmd === 'choose_version' || cmd === 'compare_worktree' || (cmd === 'swap_sides' && !window.__folders)) {
+        const { sides } = data.repository_files;
+        if (cmd === 'swap_sides') data.repository_files.sides = { before: sides.after, after: sides.before };
+        else if (cmd === 'compare_worktree') data.repository_files.sides = { before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } };
+        else if (args.choice.name === 'bad') return Promise.reject('bad: not found');
+        else sides[args.side] = args.choice.kind === 'revision' ? { kind: 'commit', name: args.choice.name, id: '188a850' } : { kind: 'working_copy', folder: null };
+        if (cmd !== 'swap_sides') return data.repository_files.sides;
+      }
       if (cmd === 'detect_renames') return { renames: 1, complete: true, cancelled: false, not_applicable: false };
       if (cmd === 'cancel_renames') return null;
       if (cmd === 'select_ignore_blank_lines') {

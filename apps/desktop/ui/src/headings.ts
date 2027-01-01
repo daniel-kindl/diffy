@@ -65,14 +65,29 @@ function originText(label: string, other: string): string {
   return beside.revision === undefined ? visibleName(label) : "Working copy";
 }
 
+function encodingNotes(side: SideSource): string {
+  return [
+    ...(side.encoding === "UTF-8" ? [] : [side.encoding]),
+    ...(side.first_error === null ? [] : [`invalid bytes from offset ${String(side.first_error)}`]),
+  ].join(", ");
+}
+
 /** The source of a side. The encoding shows only when it is not the usual one. */
 export function sourceText(side: SideSource | undefined, other = ""): string {
   if (!side || side.label.startsWith(PASTED)) return "";
-  const notes = [
-    ...(side.encoding === "UTF-8" ? [] : [side.encoding]),
-    ...(side.first_error === null ? [] : [`invalid bytes from offset ${String(side.first_error)}`]),
-  ];
-  return `${originText(side.label, other)}${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`;
+  const notes = encodingNotes(side);
+  return `${originText(side.label, other)}${notes === "" ? "" : ` (${notes})`}`;
+}
+
+/** What stands beside the version of a side in a repository: the path, when the file had
+ * another name there, and the encoding. */
+export function besideVersion(side: SideSource | undefined, other = ""): string {
+  if (!side) return "";
+  const own = splitLabel(side.label, other).path;
+  const renamed = other !== "" && own !== splitLabel(other, side.label).path;
+  return [...(renamed ? [visibleName(own)] : []), encodingNotes(side)]
+    .filter((text) => text !== "")
+    .join(", ");
 }
 
 /** `at` is the index of the change at the caret, or null before the first one. */
