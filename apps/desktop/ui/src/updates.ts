@@ -30,8 +30,9 @@ export const DOWNLOADING: UpdateView = {
   canInstall: false,
   busy: { kind: "download", percent: null },
 };
+// The signature is checked after the download, so an install is not certain yet.
 const INSTALLING: UpdateView = {
-  text: "Installing the update. Diffy restarts.",
+  text: "Verifying and installing the update",
   canInstall: false,
   busy: { kind: "wait" },
 };

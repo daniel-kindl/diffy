@@ -96,7 +96,11 @@ describe("update view", () => {
       kind: "download",
       percent: null,
     });
-    expect(progressView({ attempt: 2, phase: "installing" }, 2)?.busy).toEqual({ kind: "wait" });
+    expect(progressView({ attempt: 2, phase: "installing" }, 2)).toEqual({
+      text: "Verifying and installing the update",
+      canInstall: false,
+      busy: { kind: "wait" },
+    });
     for (const other of [
       null,
       "downloading",

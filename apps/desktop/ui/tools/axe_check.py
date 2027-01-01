@@ -104,15 +104,47 @@ await until(() => document.getElementById('notice-text').textContent === 'Select
 # An update on the About page. The check waits, and the install goes on in the stub.
 CHECKING = PAGE.format("about-open", "about") + """window.__delay = { check_for_update: 60000 };
 document.getElementById('about-update-check').click();
-await until(() => !document.getElementById('about-update-spinner').hidden, 'no spinner shows');"""
-DOWNLOADING = """if (document.querySelector('.statusbar').getBoundingClientRect().height > 0)
+for (const id of ['update-spinner', 'about-update-spinner'])
+  await until(() => !document.getElementById(id).hidden, 'no spinner shows: ' + id);"""
+# An install from one of its two buttons: the focus moves on, and both places show the download.
+INSTALL = """const install = document.getElementById('{0}');
+install.hidden = false;
+install.focus();
+if (document.activeElement !== install) throw new Error('the install button takes no focus');
+install.click();
+if (!{1}) throw new Error('the install button takes the focus with it');
+const bars = ['update-progress', 'about-update-progress'].map((id) => document.getElementById(id));
+for (const bar of bars) if (bar.hidden || !bar.matches(':indeterminate')) throw new Error('no download shows: ' + bar.id);
+"""
+PERCENT = """window.__update({ phase: 'downloading', percent: 42 });
+for (const id of ['update-percent', 'about-update-percent'])
+  await until(() => document.getElementById(id).textContent === '42 %', 'no percent shows: ' + id);"""
+EMPTY_STATUS = """if (document.querySelector('.statusbar').getBoundingClientRect().height > 0)
   throw new Error('the empty status row takes space');
-""" + PAGE.format("about-open", "about") + """document.getElementById('about-update-install').hidden = false;
-document.getElementById('about-update-install').focus();
-document.getElementById('about-update-install').click();
-if (document.activeElement.id !== 'about-update-check') throw new Error('the install button takes the focus with it');
-window.__update({ phase: 'downloading', percent: 42 });
-await until(() => document.getElementById('about-update-percent').textContent === '42 %', 'no percent shows');"""
+"""
+DOWNLOADING = EMPTY_STATUS + PAGE.format("about-open", "about") + INSTALL.format(
+    "about-update-install", "(document.activeElement.id === 'about-update-check')") + PERCENT
+STATUS_DOWNLOADING = INSTALL.format("update-install", "document.activeElement.closest('.stage')") + PERCENT
+# The rules for reduced motion, used here without the setting of the system.
+STILL = PAGE.format("about-open", "about") + INSTALL.format(
+    "about-update-install", "(document.activeElement.id === 'about-update-check')") + """const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules])
+  .filter((rule) => rule instanceof CSSMediaRule && rule.conditionText.includes('prefers-reduced-motion: reduce'))
+  .flatMap((rule) => [...rule.cssRules].map((inner) => inner.cssText));
+document.head.append(Object.assign(document.createElement('style'), { textContent: rules.join('\\n') }));
+for (const bar of bars) if (getComputedStyle(bar).appearance !== 'none') throw new Error('the bar moves: ' + bar.id);
+for (const spinner of document.querySelectorAll('.spinner')) {
+  spinner.hidden = false;
+  if (getComputedStyle(spinner).animationName !== 'none') throw new Error('the spinner moves: ' + spinner.id);
+}"""
+CENTERED = PAGE.format("about-open", "about") + """const middle = (box) => box.left + box.width / 2;
+const links = [...document.querySelectorAll('.about-links button')].map((link) => link.getBoundingClientRect());
+const column = middle(document.querySelector('.about-links').parentElement.getBoundingClientRect());
+for (const top of new Set(links.map((box) => box.top))) {
+  const row = links.filter((box) => box.top === top);
+  const left = Math.min(...row.map((box) => box.left));
+  const right = Math.max(...row.map((box) => box.right));
+  if (Math.abs((left + right) / 2 - column) > 1) throw new Error('the links are not in the center');
+}"""
 # The states that are checked: the page as it opens, the page with no file, each menu
 # and panel open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
@@ -148,13 +180,15 @@ STATES = [
     ("input that fails", FAILS),
     ("paste page", PANEL.format("tab-new", "start") + PAGE.format("after-paste", "paste")),
     ("settings page", PAGE.format("settings-open", "settings")),
-    ("about page", PAGE.format("about-open", "about")),
+    ("about page", CENTERED),
     ("about page, checking", CHECKING),
     ("about page, downloading", DOWNLOADING),
+    ("about page, downloading, reduced motion", STILL),
+    ("status bar, downloading", STATUS_DOWNLOADING),
     ("sessions page", PAGE.format("sessions-open", "sessions-page")
         + "document.querySelector('#sessions button:last-child').click(); await new Promise((r) => setTimeout(r, 300));"),
     ("narrow, settings page", PAGE.format("settings-open", "settings")),
-    ("narrow, about page", PAGE.format("about-open", "about")),
+    ("narrow, about page", CENTERED),
     ("narrow, sessions page", PAGE.format("sessions-open", "sessions-page")),
 ]
 all_results = {}
