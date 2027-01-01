@@ -269,7 +269,23 @@
             <p class="about-name">Diffy</p>
             <p id="about-version" class="row-value"></p>
             <button type="button" id="about-update-check" class="primary">Check for updates</button>
-            <p id="about-update-status" role="status"></p>
+            <div class="update-state">
+              <span id="about-update-spinner" class="spinner" aria-hidden="true" hidden></span>
+              <p id="about-update-status" role="status"></p>
+              <progress
+                id="about-update-progress"
+                class="update-progress"
+                max="100"
+                aria-label="Download of the update"
+                hidden
+              ></progress>
+              <span
+                id="about-update-percent"
+                class="update-percent"
+                aria-hidden="true"
+                hidden
+              ></span>
+            </div>
             <button type="button" id="about-update-install" hidden>Install and restart</button>
           </div>
           <section aria-labelledby="about-build-title">
@@ -793,7 +809,18 @@
       <p id="session-status" class="session-status" role="status"></p>
       <p id="data-status" class="session-status" role="status" hidden></p>
       <p id="settings-status" class="session-status" role="status" hidden></p>
-      <p id="update-status" class="session-status" role="status"></p>
+      <div class="update-state">
+        <span id="update-spinner" class="spinner" aria-hidden="true" hidden></span>
+        <p id="update-status" class="session-status" role="status"></p>
+        <progress
+          id="update-progress"
+          class="update-progress"
+          max="100"
+          aria-label="Download of the update"
+          hidden
+        ></progress>
+        <span id="update-percent" class="update-percent" aria-hidden="true" hidden></span>
+      </div>
       <button id="update-install" type="button" hidden>Install and restart</button>
     </footer>
     <script type="module" src="/src/main.ts"></script>

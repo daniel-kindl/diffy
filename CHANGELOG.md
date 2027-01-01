@@ -18,12 +18,14 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 ### Changed
 
 - **Swap sides** is between the two sides, and it stays for the next file of a repository.
+- A check, a download and an install of an update show that they run, in the status bar and in **About Diffy**.
 
 ### Fixed
 
 - A symbolic link shows where it leads, as in Git, and not the file behind it.
 - A file in the place of a folder opens, and so do the files that were in the folder.
 - A submodule that is not checked out shows the commit that is staged.
+- The links of **About Diffy** are in the center.
 
 ### Removed
 

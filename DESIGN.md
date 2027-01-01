@@ -67,5 +67,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2026-12-29, approved: the recent projects on the start screen (#688).
 - 2026-12-29, approved: the violet of the logo as the accent, in place of blue (#688).
 - 2027-01-01, approved: the versions of a repository are chosen at **Before** and **After**, with **Swap sides** between them (#705). It replaces the dialog **Compare revisions**.
+- 2027-01-01, requested by the owner: a spinner for a wait and a bar for a download of an update, and the links of About in the center (#706).
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.
