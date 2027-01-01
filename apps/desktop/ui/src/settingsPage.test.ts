@@ -28,7 +28,7 @@ class FixtureElement extends EventTarget {
   attributes: Record<string, string> = {};
   children: FixtureElement[] = [];
   options: FixtureElement[] = [];
-  style: Record<string, string> = {};
+  style = Object.assign({} as Record<string, string>, { setProperty: vi.fn() });
   scrollTop = 0;
   clientHeight = 0;
   constructor(text = "", value = "") {

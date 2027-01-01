@@ -31,7 +31,7 @@ class FixtureElement extends EventTarget {
   clientHeight = 0;
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
-  style: Record<string, string> = {};
+  style = Object.assign({} as Record<string, string>, { setProperty: vi.fn() });
   children: FixtureElement[] = [];
   classList = { add: vi.fn(), toggle: vi.fn() };
   focus = vi.fn();
@@ -160,6 +160,7 @@ async function start({
     getElementById: (id: string) => elements.get(id) ?? null,
     querySelectorAll: (text: string) => (text === "[data-needs]" ? needs : []),
     createElement: () => new FixtureElement(),
+    createElementNS: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
   });
   listen.mockResolvedValue(() => undefined);
@@ -374,7 +375,7 @@ describe("a window with no open file", () => {
 
   it("asks for no file while the file of a list loads", async () => {
     await start({ files: FILES, comparison: () => new Promise(() => undefined) });
-    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
     expect(at("notice-text").textContent).toBe("");
   });
 
@@ -448,7 +449,7 @@ describe("a window with no open file", () => {
   it("drops the files of the input before when the new list fails", async () => {
     let answer: () => unknown = () => ({ files: FILES, total: 2, hidden: 0, generated: 0 });
     await start({ files: () => answer(), comparison: NOTHING_SELECTED });
-    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
     answer = () => Promise.reject(new Error("no list"));
     (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
     await vi.waitFor(() => expect(at("files").children).toHaveLength(0));
@@ -513,16 +514,20 @@ describe("the window around a comparison", () => {
     expect(["previous-change", "next-change"].filter(shown)).toEqual([]);
   });
 
-  it("lists the changed files of a repository flat, with the folder after the name", async () => {
+  it("lists the changed files of a repository under a heading for each folder", async () => {
     await start({ files: FILES });
-    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
     const buttons = at("files").children.map((li) => li.firstElementChild);
     expect(buttons.map((b) => b?.attributes["aria-label"])).toEqual([
-      "Modified, a.rs src/ui, reviewed",
       "Added, README.md",
+      "src/ui, 1 file",
+      "Modified, a.rs src/ui, reviewed",
     ]);
-    expect(buttons[0]?.children.map((c) => c.textContent)).toEqual(["", "a.rs", " src/ui", ""]);
-    expect(buttons.map((b) => b?.children[0]?.dataset["mark"])).toEqual(["~", "+"]);
+    const words = (b?: FixtureElement | null) => b?.children.map((c) => c.textContent);
+    expect(words(buttons[1])).toEqual(["", "src", "/ui", ""]);
+    expect(buttons[1]?.children.at(-1)?.dataset["fact"]).toBe("1");
+    expect(words(buttons[2])).toEqual(["", "a.rs", ""]);
+    expect(buttons[2]?.children[0]?.dataset["mark"]).toBe("~");
   });
 
   it("shows the tabs only when there are more than one", async () => {
@@ -539,7 +544,7 @@ describe("the file list of a wide window", () => {
 
   it("closes and opens with its button, and stays closed for the next file", async () => {
     await start({ comparison: COMPARISON, files: FILES });
-    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
     expect(shown("files-toggle")).toBe(true);
     expect(state()).toEqual([false, "true"]);
     at("files-toggle").click();
@@ -600,9 +605,9 @@ describe("a narrow window", () => {
 
   it("opens the list over the comparison, and closes it when a file opens", async () => {
     await start({ files: FILES, narrow: true });
-    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
     expect(at("explorer").dataset["open"]).toBe("true");
-    at("files").children[0]?.firstElementChild?.click();
+    at("files").children[2]?.firstElementChild?.click();
     await vi.waitFor(() => expect(at("explorer").dataset["open"]).toBe("false"));
     at("files-toggle").click();
     expect(at("explorer").dataset["open"]).toBe("true");

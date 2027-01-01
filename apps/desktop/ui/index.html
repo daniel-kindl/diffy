@@ -42,6 +42,10 @@
       <symbol id="i-pause" viewBox="0 0 16 16"><path d="M6 3.5v9M10 3.5v9" /></symbol>
       <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3l7 5-7 5z" /></symbol>
       <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></symbol>
+      <symbol id="i-right" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" /></symbol>
+      <symbol id="i-search" viewBox="0 0 16 16">
+        <path d="M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.3 10.3L14 14" />
+      </symbol>
       <symbol id="i-security" viewBox="0 0 16 16">
         <path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z" />
       </symbol>
@@ -586,125 +590,137 @@
         </div>
       </form>
     </dialog>
-    <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
-      <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Review" hidden>
-        <button
-          id="files-tab"
-          type="button"
-          class="quiet"
-          role="tab"
-          aria-selected="true"
-          aria-controls="files-view"
-        >
-          <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>
-          Files</button
-        ><button
-          id="findings-tab"
-          type="button"
-          class="quiet"
-          role="tab"
-          aria-selected="false"
-          aria-controls="findings-view"
-          tabindex="-1"
-        >
-          <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>
-          Findings <span id="findings-count" class="finding-count" hidden></span>
-        </button>
-      </div>
-      <div id="files-view" role="tabpanel" aria-labelledby="files-tab">
-        <div class="find">
-          <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
-          <details id="filters" class="menu">
-            <summary>
-              <svg class="icon" aria-hidden="true"><use href="#i-filter" /></svg>Filter
-            </summary>
-            <div class="menu-panel" role="group" aria-label="Filters">
-              <label
-                >Status
-                <select id="status-filter">
-                  <option value="">All</option>
-                  <option value="added">Added</option>
-                  <option value="modified">Modified</option>
-                  <option value="deleted">Deleted</option>
-                  <option value="renamed">Renamed</option>
-                </select></label
-              >
-              <label id="reviewed-filter-label"
-                >Reviewed
-                <select id="reviewed-filter">
-                  <option value="">All</option>
-                  <option value="yes">Reviewed</option>
-                  <option value="no">Not reviewed</option>
-                </select></label
-              >
-              <label class="check"
-                ><input id="generated" type="checkbox" /> Show generated files</label
-              >
-              <label class="stack"
-                >Generated file patterns
-                <textarea
-                  id="globs"
-                  rows="3"
-                  spellcheck="false"
-                  placeholder="dist/**"
-                  aria-describedby="globs-status"
-                ></textarea>
-              </label>
-            </div>
-          </details>
-        </div>
-        <p id="globs-status" class="error" role="status"></p>
-        <section id="folder-tools" aria-label="Folder comparison" hidden>
-          <label class="check"
-            ><input id="folder-gitignore" type="checkbox" /> Use .gitignore rules</label
+    <nav class="list-pane" aria-label="Changed files">
+      <div id="explorer" class="explorer" hidden>
+        <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Review" hidden>
+          <button
+            id="files-tab"
+            type="button"
+            class="quiet"
+            role="tab"
+            aria-selected="true"
+            aria-controls="files-view"
           >
-          <button id="folder-stop" type="button" hidden>Stop comparing</button>
-          <button id="folder-again" type="button">Compare again</button>
-          <p id="folder-progress"></p>
-          <p id="folder-status" role="status"></p>
-        </section>
-        <div id="progress" class="review-progress" hidden>
-          <p id="progress-text"></p>
-          <progress id="progress-bar" max="1" value="0" aria-labelledby="progress-text"></progress>
+            Files
+            <span id="progress" class="tab-progress" hidden
+              ><span id="progress-text"></span><span data-quiet="true"> reviewed</span></span
+            ></button
+          ><button
+            id="findings-tab"
+            type="button"
+            class="quiet"
+            role="tab"
+            aria-selected="false"
+            aria-controls="findings-view"
+            tabindex="-1"
+          >
+            Findings <span id="findings-count" class="finding-count" hidden></span>
+          </button>
         </div>
-        <p id="counts" role="status"></p>
-        <ul id="files" tabindex="-1" aria-label="Files"></ul>
+        <div id="files-view" role="tabpanel" aria-labelledby="files-tab">
+          <div class="find">
+            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+            <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
+            <details id="filters" class="menu">
+              <summary aria-label="Filter" title="Filter">
+                <svg class="icon" aria-hidden="true"><use href="#i-filter" /></svg>
+              </summary>
+              <div class="menu-panel" role="group" aria-label="Filters">
+                <label
+                  >Status
+                  <select id="status-filter">
+                    <option value="">All</option>
+                    <option value="added">Added</option>
+                    <option value="modified">Modified</option>
+                    <option value="deleted">Deleted</option>
+                    <option value="renamed">Renamed</option>
+                  </select></label
+                >
+                <label id="reviewed-filter-label"
+                  >Reviewed
+                  <select id="reviewed-filter">
+                    <option value="">All</option>
+                    <option value="yes">Reviewed</option>
+                    <option value="no">Not reviewed</option>
+                  </select></label
+                >
+                <label class="check"
+                  ><input id="generated" type="checkbox" /> Show generated files</label
+                >
+                <label class="stack"
+                  >Generated file patterns
+                  <textarea
+                    id="globs"
+                    rows="3"
+                    spellcheck="false"
+                    placeholder="dist/**"
+                    aria-describedby="globs-status"
+                  ></textarea>
+                </label>
+              </div>
+            </details>
+          </div>
+          <p id="globs-status" class="error" role="status"></p>
+          <section id="folder-tools" aria-label="Folder comparison" hidden>
+            <label class="check"
+              ><input id="folder-gitignore" type="checkbox" /> Use .gitignore rules</label
+            >
+            <button id="folder-stop" type="button" hidden>Stop comparing</button>
+            <button id="folder-again" type="button">Compare again</button>
+            <p id="folder-progress"></p>
+            <p id="folder-status" role="status"></p>
+          </section>
+          <p id="counts" role="status"></p>
+          <ul id="files" tabindex="-1" aria-label="Files"></ul>
+        </div>
+        <div
+          id="findings-view"
+          class="findings-view"
+          role="tabpanel"
+          aria-labelledby="findings-tab"
+          hidden
+        >
+          <p id="findings-outdated" class="findings-note" role="status"></p>
+          <p id="findings-empty" class="findings-note" hidden>No findings</p>
+          <div id="findings"></div>
+          <details id="findings-resolved" hidden>
+            <summary>
+              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg
+              ><span id="resolved-count"></span>
+            </summary>
+            <div id="resolved"></div>
+          </details>
+          <div id="manual-copy" hidden>
+            <label for="manual-copy-text">Markdown to copy</label>
+            <textarea id="manual-copy-text" rows="8" readonly></textarea>
+          </div>
+          <div class="findings-foot">
+            <details id="export-menu" class="menu actions">
+              <summary>
+                <svg class="icon" aria-hidden="true"><use href="#i-export" /></svg>
+                Export
+                <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+              </summary>
+              <div class="menu-panel" role="group" aria-label="Export">
+                <button id="export-review" type="button" disabled>Markdown</button>
+                <button id="export-review-html" type="button" disabled>HTML</button>
+              </div>
+            </details>
+          </div>
+        </div>
       </div>
       <div
-        id="findings-view"
-        class="findings-view"
-        role="tabpanel"
-        aria-labelledby="findings-tab"
-        hidden
-      >
-        <p id="findings-outdated" class="findings-note" role="status"></p>
-        <p id="findings-empty" class="findings-note" hidden>No findings</p>
-        <div id="findings"></div>
-        <details id="findings-resolved" hidden>
-          <summary>
-            <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg
-            ><span id="resolved-count"></span>
-          </summary>
-          <div id="resolved"></div>
-        </details>
-        <div id="manual-copy" hidden>
-          <label for="manual-copy-text">Markdown to copy</label>
-          <textarea id="manual-copy-text" rows="8" readonly></textarea>
-        </div>
-        <div class="findings-foot">
-          <details id="export-menu" class="menu actions">
-            <summary>
-              <svg class="icon" aria-hidden="true"><use href="#i-export" /></svg>
-              Export
-              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-            </summary>
-            <div class="menu-panel" role="group" aria-label="Export">
-              <button id="export-review" type="button" disabled>Markdown</button>
-              <button id="export-review-html" type="button" disabled>HTML</button>
-            </div>
-          </details>
-        </div>
-      </div>
+        id="explorer-edge"
+        class="explorer-edge"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        aria-label="Width of the file list"
+        aria-controls="explorer"
+        aria-valuemin="220"
+        aria-valuemax="900"
+        aria-valuenow="288"
+      ></div>
     </nav>
     <main class="stage">
       <div id="sides" class="sides" hidden>

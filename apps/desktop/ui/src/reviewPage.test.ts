@@ -33,7 +33,7 @@ class FixtureElement extends EventTarget {
   clientHeight = 0;
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
-  style: Record<string, string> = {};
+  style = Object.assign({} as Record<string, string>, { setProperty: vi.fn() });
   children: FixtureElement[] = [];
   classList = { add: vi.fn(), toggle: vi.fn() };
   focus = vi.fn(() => {
@@ -84,7 +84,9 @@ const IDS = `status left right app unified sides side-before side-after file-tit
   findings-tab files-view findings-view findings-count findings-empty findings-resolved
   resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel
   mark-reviewed mark-reviewed-text mark-reviewed-icon findings manual-copy manual-copy-text
-  copy-findings file-folder progress progress-text progress-bar sessions selected`.split(/\s+/);
+  copy-findings file-folder progress progress-text search reviewed-filter explorer-edge sessions selected`.split(
+  /\s+/,
+);
 let elements: Map<string, FixtureElement>;
 let active: FixtureElement | undefined;
 /** The answer to each question about the window, such as whether it is narrow. */
@@ -828,8 +830,9 @@ describe("the review of a repository", () => {
 });
 
 describe("the bar and the list of a review", () => {
-  const button = (index: number) => at("files").children[index]?.firstElementChild;
-  const box = (index: number) => at("files").children[index]?.lastElementChild;
+  const fileRows = () => at("files").children.filter((li) => li.children.length === 2);
+  const button = (index: number) => fileRows()[index]?.firstElementChild;
+  const box = (index: number) => fileRows()[index]?.lastElementChild;
   const facts = (index: number) =>
     button(index)
       ?.children.at(-1)
@@ -851,8 +854,8 @@ describe("the bar and the list of a review", () => {
     expect(box(1)?.attributes["aria-label"]).toBe("Reviewed: b.rs src");
     tick(1);
     await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/b.rs"])));
-    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
-    expect(box(1)?.checked).toBe(true);
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    expect(fileRows()).toHaveLength(1);
     const backend = invoke.getMockImplementation();
     invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
       if (command === "mark_file_reviewed") throw Error("locked");
@@ -910,9 +913,66 @@ describe("the bar and the list of a review", () => {
 
   it("says how many files are reviewed", async () => {
     expect(at("progress").hidden).toBe(false);
-    expect(at("progress-text").textContent).toBe("0 of 2 reviewed");
+    expect(at("progress-text").textContent).toBe("0 of 2");
     press("r");
-    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
-    expect(at("progress-bar").value).toBe(1);
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    expect(at("files-tab").style.setProperty).toHaveBeenLastCalledWith("--progress", "50%");
+  });
+
+  const headings = () =>
+    at("files")
+      .children.map((li) => li.firstElementChild)
+      .filter((b) => b?.dataset["folder"] !== undefined);
+
+  it("folds the reviewed files away, and opens them with their heading", async () => {
+    press("r");
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+    expect(headings()[1]?.attributes).toMatchObject({
+      "aria-label": "Reviewed, 1 file",
+      "aria-expanded": "false",
+    });
+    expect(fileRows()).toHaveLength(1);
+    headings()[1]?.click();
+    expect(button(1)?.attributes["aria-label"]).toContain("a.rs src");
+    expect(button(1)?.children.map((c) => c.textContent)).toEqual(["", "a.rs", " src", ""]);
+    expect(box(1)?.checked).toBe(true);
+  });
+
+  it("finds a reviewed file in its folder", async () => {
+    press("r");
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+    at("search").value = "rs";
+    live();
+    await vi.waitFor(() => expect(headings()).toHaveLength(1));
+    expect(fileRows()).toHaveLength(2);
+    at("search").value = "";
+    at("reviewed-filter").value = "yes";
+    live();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(headings()).toHaveLength(1);
+  });
+
+  it("gives the focus to the next file when the marked one goes away", async () => {
+    at("files").querySelectorAll = () =>
+      at("files").children.flatMap((li) => li.children) as FixtureElement[];
+    box(0)?.focus();
+    const found = box(0);
+    if (!found) throw Error("no box");
+    found.checked = true;
+    found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+    expect(active?.dataset["review"]).toBe("src/b.rs");
+  });
+
+  it("keeps a new width of the list", async () => {
+    const key = Object.assign(new Event("keydown", { cancelable: true }), { key: "ArrowRight" });
+    at("explorer-edge").dispatchEvent(key);
+    expect(at("explorer-edge").attributes["aria-valuenow"]).toBe("304");
+    rest();
+    await vi.waitFor(() =>
+      expect(called("change_settings")).toEqual([
+        ["change_settings", { change: { list_width: 304 } }],
+      ]),
+    );
   });
 });

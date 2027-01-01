@@ -1,6 +1,6 @@
 // Check the file list of a repository with very many changed files (#469), a
 // developer tool. It runs the built page with the stub backend in headless
-// Chromium (cdp.mjs) and a flat list of 24,000 files from 240 folders. The
+// Chromium (cdp.mjs) and a list of 24,000 files from 240 folders. The
 // page must draw only the rows near the visible part of the explorer, keep the
 // full height of the list, show the right rows after a scroll, draw a refresh of
 // the list without a long task, and keep the keyboard and the focus working.
@@ -13,8 +13,12 @@
 import { sleep, startPage } from "./cdp.mjs";
 
 const FILES = 24000;
-// One row for each file.
-const ROWS = FILES;
+const IN_FOLDER = 100;
+// One row for each file and one heading for each folder, in the order of the names.
+const FOLDERS = Array.from({ length: FILES / IN_FOLDER }, (_, i) => i).sort((a, b) =>
+  `d${a}` < `d${b}` ? -1 : 1,
+);
+const ROWS = FILES + FOLDERS.length;
 
 let failed = false;
 function expect(ok, text) {
@@ -23,7 +27,11 @@ function expect(ok, text) {
 }
 
 /** The text of a row, as the page shows it, at a row index of the full list. */
-const expectedRow = (index) => `f${index}.txt`;
+const expectedRow = (index) => {
+  const folder = FOLDERS[Math.floor(index / (IN_FOLDER + 1))];
+  const at = index % (IN_FOLDER + 1);
+  return at === 0 ? `/d${folder}` : `f${folder * IN_FOLDER + at - 1}.txt`;
+};
 
 const page = await startPage({
   before: `window.__manyFiles = ${FILES}; window.__long = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push(Math.round(e.duration)); }).observe({ type: 'longtask', buffered: true });`,
@@ -82,7 +90,7 @@ const seen = await json(`(() => {
   const el = document.elementFromPoint(r.left + 40, r.top + pane.clientHeight / 2);
   const index = Math.floor((pane.scrollTop + pane.clientHeight / 2 - ${size.listTop}) / ${size.row});
   const button = el && el.closest('li') && el.closest('li').querySelector('button');
-  const text = button ? button.querySelector('.file-name').textContent : null;
+  const text = button ? button.querySelector('.file-name, .folder-name').textContent : null;
   return { index, text };
 })()`);
 expect(

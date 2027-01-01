@@ -26,7 +26,7 @@ class FixtureElement extends EventTarget {
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
   children: FixtureElement[] = [];
-  style: Record<string, string> = {};
+  style = Object.assign({} as Record<string, string>, { setProperty: vi.fn() });
   classList = { add: vi.fn(), toggle: vi.fn() };
   scrollTop = 0;
   clientHeight = 0;

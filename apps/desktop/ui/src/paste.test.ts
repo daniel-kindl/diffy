@@ -27,7 +27,7 @@ class FixtureElement extends EventTarget {
   children: FixtureElement[] = [];
   // The file list measures its pane and its rows (#469). The fixture has no
   // layout, so the list draws its first rows.
-  style: Record<string, string> = {};
+  style = Object.assign({} as Record<string, string>, { setProperty: vi.fn() });
   scrollTop = 0;
   clientHeight = 0;
   getBoundingClientRect() {
@@ -136,6 +136,7 @@ beforeEach(async () => {
           ? element("files").children.map((row) => row.firstElementChild)
           : [],
     createElement: () => new FixtureElement(),
+    createElementNS: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn() },
   });
   listen.mockResolvedValue(() => undefined);

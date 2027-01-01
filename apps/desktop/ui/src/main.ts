@@ -56,7 +56,17 @@ import {
   statusName,
   type FolderInfo,
 } from "./folders";
-import { flatRows, rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
+import {
+  groupedRows,
+  REVIEWED,
+  rowWindow,
+  treeRows,
+  type FileRow,
+  type FolderRow,
+  type Row,
+} from "./fileRows";
+import { icon } from "./icon";
+import { clampWidth, widthForKey } from "./listWidth";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
 import { fileStep, opensSettings, reviewStep, togglesFiles } from "./keys";
@@ -412,6 +422,53 @@ function setFilesCollapsed(collapsed: boolean): void {
   const row = listRows.find((r) => r.kind === "file" && r.item.path === selectedPath);
   if (!collapsed && selectedPath && row) revealFile(selectedPath);
 }
+
+// The line at the edge of the list changes its width. The width is a setting.
+const listEdge = document.getElementById("explorer-edge");
+let listWidth = DEFAULT_SETTINGS.list_width;
+let listWidthTimer: number | undefined;
+
+function setListWidth(width: number): void {
+  listWidth = clampWidth(width);
+  explorer?.style.setProperty("--list-width", `${String(listWidth)}px`);
+  listEdge?.setAttribute("aria-valuenow", String(listWidth));
+}
+
+function saveListWidth(): void {
+  window.clearTimeout(listWidthTimer);
+  if (listWidth !== currentSettings.list_width) void saveSetting({ list_width: listWidth });
+}
+
+listEdge?.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || !explorer) return;
+  listEdge.setPointerCapture(e.pointerId);
+  // The window can be too narrow for the whole width: go on from the one that shows.
+  const from = explorer.getBoundingClientRect().width - e.clientX;
+  const move = (at: PointerEvent) => setListWidth(from + at.clientX);
+  listEdge.addEventListener("pointermove", move);
+  listEdge.addEventListener(
+    "lostpointercapture",
+    () => {
+      listEdge.removeEventListener("pointermove", move);
+      saveListWidth();
+    },
+    { once: true },
+  );
+});
+listEdge?.addEventListener("dblclick", () => {
+  setListWidth(DEFAULT_SETTINGS.list_width);
+  saveListWidth();
+});
+listEdge?.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const width = widthForKey(e.key, listWidth);
+  if (width === undefined) return;
+  e.preventDefault();
+  setListWidth(width);
+  // A key that stays down writes the file once.
+  window.clearTimeout(listWidthTimer);
+  listWidthTimer = window.setTimeout(saveListWidth, 400);
+});
 
 function filesShown(): boolean {
   if (narrowWindow.matches) return explorer?.dataset["open"] === "true";
@@ -1267,7 +1324,6 @@ const counts = document.getElementById("counts");
 
 const progressBox = document.getElementById("progress");
 const progressLabel = document.getElementById("progress-text");
-const progressBar = document.getElementById("progress-bar") as HTMLProgressElement | null;
 
 const folderTools = document.getElementById("folder-tools");
 const folderGitignore = document.getElementById("folder-gitignore") as HTMLInputElement | null;
@@ -1385,21 +1441,42 @@ function renderListing(l: Listing): void {
   reviewedPaths = new Set(l.reviewed);
   if (progressBox) progressBox.hidden = folders !== null || l.total === 0;
   if (progressLabel) {
-    progressLabel.textContent = `${String(reviewedPaths.size)} of ${String(l.total)} reviewed`;
+    progressLabel.textContent = `${String(reviewedPaths.size)} of ${String(l.total)}`;
   }
-  if (progressBar) {
-    progressBar.max = Math.max(l.total, 1);
-    progressBar.value = reviewedPaths.size;
-  }
+  // The line below the tab is the progress bar.
+  filesTab?.style.setProperty(
+    "--progress",
+    `${String((100 * reviewedPaths.size) / Math.max(l.total, 1))}%`,
+  );
   // The files can have other lines now. The numbers stay until the new ones are there.
   countsWanted = new Set();
   countsRound++;
-  // Two folders are a tree. The changed files of a repository are few: a flat list.
+  // Two folders are a tree. A repository has one heading for each folder.
   listTree = folders ? buildTree(l.files, (f) => f.path, [...emptyFolders.keys()]) : undefined;
+  const before = listRows;
   const focused = focusedEntry();
   listRows = makeRows();
-  drawRows(focused);
+  drawRows(focused && entryAfterMark(focused, before));
   updateReviewControls();
+}
+
+/** The entry that gets the focus in the new rows. A file that the mark moved to or from the
+ * reviewed files leaves its place, and the entry below it takes the focus. */
+function entryAfterMark(focused: FocusedEntry, before: readonly Row<FileEntry>[]): FocusedEntry {
+  const keyOf = (r: Row<FileEntry>) =>
+    r.kind === "folder" ? r.path : `${r.group}\0${r.item.path}`;
+  const isFocused = (r: Row<FileEntry>) => r.kind === "file" && r.item.path === focused.value;
+  if (focused.attribute === "folder" || listTree) return focused;
+  const from = before.findIndex(isFocused);
+  const old = before[from];
+  const now = new Set(listRows.map(keyOf));
+  if (!old || now.has(keyOf(old))) return focused;
+  const near = [...before.slice(from + 1), ...before.slice(0, from).reverse()];
+  const next = near.find((r) => now.has(keyOf(r)));
+  if (!next) return focused;
+  return next.kind === "folder"
+    ? { attribute: "folder", value: next.path }
+    : { attribute: focused.attribute, value: next.item.path };
 }
 
 // The listed files as a tree, and as the rows that are open (#469). The page
@@ -1410,7 +1487,15 @@ let listFiles: FileEntry[] = [];
 let reviewedPaths = new Set<string>();
 let listTree: TreeFolder<FileEntry> | undefined;
 function makeRows(closed: ReadonlySet<string> = closedFolders): Row<FileEntry>[] {
-  return listTree ? treeRows(listTree, closed) : flatRows(listFiles, (f) => f.path);
+  if (listTree) return treeRows(listTree, closed);
+  // A search or the filter of the reviewed files must show what it finds, not a closed heading.
+  const apart = !search?.value && parseReviewed(reviewedFilter?.value ?? "") !== true;
+  return groupedRows(
+    listFiles,
+    (f) => f.path,
+    (f) => apart && reviewedPaths.has(f.path),
+    closed,
+  );
 }
 let listRows: Row<FileEntry>[] = [];
 // The height of one row in pixels, measured on a drawn row. 0 until then.
@@ -1421,7 +1506,7 @@ const OVERSCAN = 20;
 const INDENT_PX = 14;
 
 /** The content of a file row: the status and the name. */
-function fileText(f: FileEntry, name: string, folder: string): HTMLElement[] {
+function fileText({ item: f, name, folder, showsFolder }: FileRow<FileEntry>): HTMLElement[] {
   // The accessible name (fileRowName) holds the visible text (WCAG 2.5.3). The style
   // draws the status mark for the eye, so the mark is no part of that text.
   // The title has the full path, because the row can cut it.
@@ -1432,7 +1517,7 @@ function fileText(f: FileEntry, name: string, folder: string): HTMLElement[] {
   const text = document.createElement("span");
   text.className = "file-name";
   text.textContent = visibleName(name);
-  if (folder === "") return [mark, text];
+  if (!showsFolder) return [mark, text];
   const place = document.createElement("span");
   place.className = "file-folder";
   // The space keeps the two words apart for a screen reader. The row does not draw it.
@@ -1533,12 +1618,13 @@ function showFacts(
   );
 }
 
-function fileButton(f: FileEntry, name: string, folder: string): HTMLButtonElement {
+function fileButton(row: FileRow<FileEntry>): HTMLButtonElement {
+  const { item: f, name, folder } = row;
   const button = document.createElement("button");
   button.type = "button";
   const facts = document.createElement("span");
   facts.className = "row-facts";
-  button.append(...fileText(f, name, folder), facts);
+  button.append(...fileText(row), facts);
   showFacts(button, facts, f, name, folder);
   button.dataset["path"] = f.path;
   if (f.reviewed) button.classList.add("reviewed");
@@ -1553,7 +1639,7 @@ function fileButton(f: FileEntry, name: string, folder: string): HTMLButtonEleme
 }
 
 /** The mark of a reviewed file, at the end of its row. */
-function reviewedBox(f: FileEntry, name: string, folder: string): HTMLInputElement {
+function reviewedBox({ item: f, name, folder }: FileRow<FileEntry>): HTMLInputElement {
   const box = document.createElement("input");
   box.type = "checkbox";
   box.checked = reviewedPaths.has(f.path);
@@ -1575,20 +1661,36 @@ function folderButton(row: FolderRow): HTMLButtonElement {
   button.className = "folder";
   button.dataset["folder"] = row.path;
   button.setAttribute("aria-expanded", String(row.open));
-  const mark = document.createElement("span");
-  mark.setAttribute("aria-hidden", "true");
-  mark.textContent = row.open ? "▾ " : "▸ ";
-  const text = document.createElement("span");
   const files = `${String(row.count)} ${row.count === 1 ? "file" : "files"}`;
-  const empty = emptyFolders.get(row.path);
-  const detail =
-    empty === undefined
-      ? countsText(folderCounts.get(row.path)).replace(/^(?=.)/, ": ")
-      : `, ${statusName(empty).toLowerCase()}`;
-  text.textContent = `${visibleName(row.name)}/ (${files}${detail})`;
-  // The counts can be longer than the row.
-  if (folders) button.title = `${visibleName(row.path)}/ (${files}${detail})`;
-  button.append(mark, text);
+  const text = document.createElement("span");
+  if (folders) {
+    const empty = emptyFolders.get(row.path);
+    const detail =
+      empty === undefined
+        ? countsText(folderCounts.get(row.path)).replace(/^(?=.)/, ": ")
+        : `, ${statusName(empty).toLowerCase()}`;
+    text.className = "folder-name";
+    text.textContent = `${visibleName(row.name)}/ (${files}${detail})`;
+    // The counts can be longer than the row.
+    button.title = `${visibleName(row.path)}/ (${files}${detail})`;
+    button.append(icon(row.open ? "down" : "right"), text);
+  } else {
+    // The last folder tells the headings apart, so a narrow row cuts the folders before it.
+    const name = visibleName(row.name);
+    const cut = Math.max(name.lastIndexOf("/"), 0);
+    text.className = "folder-parents";
+    text.textContent = name.slice(0, cut);
+    const last = document.createElement("span");
+    last.className = "folder-name";
+    last.textContent = name.slice(cut);
+    const count = document.createElement("span");
+    count.className = "folder-count";
+    // The style draws the number. The name of the button says it in words.
+    count.dataset["fact"] = String(row.count);
+    button.title = name;
+    button.setAttribute("aria-label", `${name}, ${files}`);
+    button.append(icon(row.open ? "down" : "right"), text, last, count);
+  }
   button.addEventListener("click", () => {
     // Open at first: a reviewer should not have to hunt for the changes. A
     // folder that the person closed stays closed after a refresh.
@@ -1607,12 +1709,13 @@ function rowItem(row: Row<FileEntry>): HTMLLIElement {
   li.setAttribute("aria-level", String(row.level));
   li.setAttribute("aria-posinset", String(row.posinset));
   li.setAttribute("aria-setsize", String(row.setsize));
-  li.style.paddingLeft = `${String((row.level - 1) * INDENT_PX)}px`;
+  // The files below a heading start where it does.
+  if (folders) li.style.paddingLeft = `${String((row.level - 1) * INDENT_PX)}px`;
   if (row.kind === "folder") li.append(folderButton(row));
   else {
     // The button of the file is always the first one. Two folders have no review.
-    li.append(fileButton(row.item, row.name, row.folder));
-    if (!folders) li.append(reviewedBox(row.item, row.name, row.folder));
+    li.append(fileButton(row));
+    if (!folders) li.append(reviewedBox(row));
   }
   return li;
 }
@@ -1698,6 +1801,8 @@ function revealFile(path: string): void {
   }
   let opened = false;
   for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
+    // A tree needs each folder above the file, and a heading is the folder of the file.
+    if (!listTree && path.includes("/", at + 1)) continue;
     opened = closedFolders.delete(path.slice(0, at)) || opened;
   }
   const focused = focusedEntry() ? ({ attribute: "path", value: path } as const) : undefined;
@@ -1721,9 +1826,19 @@ function revealFile(path: string): void {
   restoreFocus(list, focused);
 }
 
-/** The files that the filters show, in the order of the list, also in closed folders. */
+/** The files that the filters show, in the order of the list, also in closed folders. A
+ * reviewed file counts at its place in its folder, so a mark does not move the next step. */
 function listedFiles(): FileEntry[] {
-  return makeRows(new Set<string>()).flatMap((r) => (r.kind === "file" ? [r.item] : []));
+  const open = new Set<string>();
+  const rows = listTree
+    ? treeRows(listTree, open)
+    : groupedRows(
+        listFiles,
+        (f) => f.path,
+        () => false,
+        open,
+      );
+  return rows.flatMap((r) => (r.kind === "file" ? [r.item] : []));
 }
 
 /** Open the next or the previous file with a difference, in the order of the
@@ -1827,8 +1942,8 @@ list?.addEventListener("focusin", (e) => {
   row?.scrollIntoView?.({ block: "nearest" });
 });
 
-// The folders that the person closed, by full path.
-const closedFolders = new Set<string>();
+// The folders that the person closed, by full path. The reviewed files are closed at first.
+const closedFolders = new Set<string>([REVIEWED]);
 
 /** An entry of the list that can have the focus: a file, its mark or a folder. */
 interface FocusedEntry {
@@ -3665,6 +3780,7 @@ function applySettings(s: Settings, globs: boolean): void {
     globsInput.value = s.generated_globs.join("\n");
     refreshListing(false);
   }
+  setListWidth(s.list_width);
   setWrap(s.wrap);
   setViewMode(s.view === "unified", true, false);
   setContextLines(s.context_lines);
