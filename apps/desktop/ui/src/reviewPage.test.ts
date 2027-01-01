@@ -175,6 +175,11 @@ const everyNode = (node: FixtureElement): FixtureElement[] => [
 ];
 const submit = () => at("finding-form").dispatchEvent(new Event("submit", { cancelable: true }));
 
+/** Rust has another input. */
+const changeInput = () => {
+  for (const [event, run] of listen.mock.calls) if (event === "diffy-changed") run();
+};
+
 async function openFile(index: number) {
   const path = FILES[index]?.path ?? "";
   const rows = (node: FixtureElement): FixtureElement[] => [node, ...node.children.flatMap(rows)];
@@ -531,7 +536,6 @@ describe("the review of a repository", () => {
   });
 
   it("keeps the focus in the group of the resolved findings", async () => {
-    at("findings-resolved").open = true;
     const backend = invoke.getMockImplementation();
     invoke.mockImplementation(async (command: string, input?: { id?: number }) => {
       if (command !== "resolve_finding") return backend?.(command, input) as unknown;
@@ -540,6 +544,14 @@ describe("the review of a repository", () => {
     });
     const toggle = (list: string, id: number) =>
       everyNode(at(list)).find((n) => n.dataset["row"] === `${String(id)} toggle`);
+    // The group opens after the list is drawn.
+    at("findings-resolved").open = true;
+    toggle("resolved", 3)?.focus();
+    toggle("resolved", 3)?.click();
+    await vi.waitFor(() => expect(at("findings-resolved").hidden).toBe(true));
+    expect(active).toBe(at("findings-tab"));
+    toggle("findings", 3)?.click();
+    await vi.waitFor(() => expect(at("resolved-count").textContent).toBe("1 resolved"));
     toggle("findings", 1)?.focus();
     toggle("findings", 1)?.click();
     await vi.waitFor(() => expect(at("resolved-count").textContent).toBe("2 resolved"));
@@ -554,20 +566,69 @@ describe("the review of a repository", () => {
   });
 
   it("says that there are no findings only when they are loaded", async () => {
-    findings = [];
     const backend = invoke.getMockImplementation();
     let locked = true;
     invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
       if (command === "review_findings" && locked) throw Error("locked");
       return backend?.(command, input) as unknown;
     });
-    vi.resetModules();
-    await import("./main");
+    findings = [];
+    changeInput();
     await vi.waitFor(() => expect(at("review-status").textContent).toContain("locked"));
     expect(at("findings-empty").hidden).toBe(true);
     locked = false;
     at("retry-findings").click();
     await vi.waitFor(() => expect(at("findings-empty").hidden).toBe(false));
+  });
+
+  it("opens no next file when the findings did not load", async () => {
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "review_findings") throw Error("locked");
+      return backend?.(command, input) as unknown;
+    });
+    changeInput();
+    await vi.waitFor(() => expect(at("review-status").textContent).toContain("locked"));
+    await openFile(0);
+    const opened = called("open_repository_file").length;
+    expect(at("mark-reviewed-text").textContent).toBe("Reviewed");
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(reviewed.has("src/a.rs")).toBe(true));
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(true));
+    expect(called("open_repository_file")).toHaveLength(opened);
+  });
+
+  it("names the list a tab panel only while it has tabs", async () => {
+    expect(at("files-view").attributes["role"]).toBe("tabpanel");
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) =>
+      command === "review_findings" ? null : (backend?.(command, input) as unknown),
+    );
+    changeInput();
+    await vi.waitFor(() => expect(at("explorer-tabs").hidden).toBe(true));
+    expect(at("files-view").attributes["role"]).toBe("group");
+  });
+
+  it("closes the list with Escape, but not from an open menu in it", () => {
+    vi.stubGlobal("Element", FixtureElement);
+    query.matches = true;
+    at("files-toggle").click();
+    if (at("explorer").dataset["open"] !== "true") at("files-toggle").click();
+    /** Press Escape in an open `details`. */
+    const escape = (menu: boolean) => {
+      const closest = (selector: string) =>
+        selector === "details[open]" || (menu && selector === "details.menu[open]");
+      const event = Object.assign(new Event("keydown"), { key: "Escape" });
+      Object.defineProperty(event, "target", {
+        value: Object.assign(new FixtureElement(), { closest }),
+      });
+      at("explorer").dispatchEvent(event);
+    };
+    escape(true);
+    expect(at("explorer").dataset["open"]).toBe("true");
+    escape(false);
+    expect(at("explorer").dataset["open"]).toBe("false");
+    expect(active).toBe(at("files-toggle"));
   });
 
   it("gives the focus to the open tab when the list opens", () => {
