@@ -1177,6 +1177,7 @@ mod tests {
     fn a_branch_without_a_commit_is_compared_with_another_one() {
         let (d, _, open) = fixture();
         let p = d.path();
+        git(p, &["restore", "a.txt"]);
         git(p, &["switch", "-q", "--orphan", "fresh"]);
         fs::write(p.join("b.txt"), "new\n").unwrap();
         fs::write(p.join("a.txt"), "other\n").unwrap();
