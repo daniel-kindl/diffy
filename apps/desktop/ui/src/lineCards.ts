@@ -22,11 +22,13 @@ interface Place {
 const ORDINAL = 1;
 let cardIds = 0;
 
-/** Show the cards in `editor`, with blank space of the same height in `other`. */
+/** Show the cards in `editor`, with blank space of the same height in `other`. `spaceAfter`
+ * is the height of the blank space between a row and its card. */
 export function placeCards(
   editor: Editor,
   other: Editor | undefined,
   places: readonly Place[],
+  spaceAfter: (row: number) => number = () => 0,
 ): () => void {
   const cards = places.map((place) => placeCard(editor, other, place));
   // A card far from the visible lines is still in the Tab order, and the form of a new
@@ -38,9 +40,10 @@ export function placeCards(
     const end = editor.getDomNode();
     for (let e = card.box.parentElement; e && e !== end; e = e.parentElement) e.scrollTop = 0;
     const above = cards.slice(0, at).filter((c, i) => places[i]?.row === places[at]?.row);
+    const row = places[at]?.row ?? 1;
     const top =
-      editor.getTopForLineNumber(places[at]?.row ?? 1) +
-      editor.getOption(monaco.editor.EditorOption.lineHeight) +
+      editor.getBottomForLineNumber(row) +
+      spaceAfter(row) +
       above.reduce((sum, c) => sum + c.box.offsetHeight, 0);
     const lowest = top + card.box.offsetHeight - editor.getLayoutInfo().height;
     editor.setScrollTop(Math.min(top, Math.max(editor.getScrollTop(), lowest)));

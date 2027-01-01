@@ -581,7 +581,7 @@ theme = "dark"
 mode = "unified"
 context_lines = 0
 intraline = "character"
-wrap = "always"
+wrap = "never"
 generated_globs = ["dist/**", "*.min.js"]
 
 [app]
@@ -597,7 +597,7 @@ log_level = "debug"
                 view: "unified".into(),
                 context_lines: 0,
                 intraline: "character".into(),
-                wrap: "always".into(),
+                wrap: "never".into(),
                 generated_globs: vec!["dist/**".into(), "*.min.js".into()],
                 check_updates: false,
                 log_level: "debug".into(),

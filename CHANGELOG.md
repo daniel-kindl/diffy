@@ -29,6 +29,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - A file opens before the first commit of a repository.
 - A deleted file shows as deleted when an ignored file is in its place.
 - The links of **About Diffy** are in the center.
+- The card of a finding at a wrapped line comes fully into view when it gets the focus.
 
 ### Removed
 
