@@ -24,6 +24,7 @@ class FixtureElement extends EventTarget {
   hidden = false;
   disabled = false;
   textContent = "";
+  checked = false;
   title = "";
   scrollTop = 0;
   clientHeight = 0;
@@ -202,6 +203,11 @@ afterEach(() => {
 });
 
 const shown = (id: string) => !at(id).hidden;
+/** Press the switch **One column** in Options. */
+function switchView(oneColumn: boolean): void {
+  at("view-mode").checked = oneColumn;
+  at("view-mode").dispatchEvent(new Event("change"));
+}
 
 describe("a window with no open file", () => {
   it("offers the start screen when the tab has no input", async () => {
@@ -309,7 +315,7 @@ describe("a window with no open file", () => {
     let refuse: (reason: Error) => void = () => undefined;
     answer = () => new Promise((_, reject) => (refuse = reject));
     (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
-    at("view-mode").click();
+    switchView(true);
     refuse(new Error("too large"));
     await vi.waitFor(() => expect(shown("failed")).toBe(true));
     expect(shown("sides")).toBe(false);
@@ -473,14 +479,15 @@ describe("a narrow window", () => {
     const { resize } = await start({ comparison: COMPARISON, narrow: true });
     expect(editor.showUnified).toHaveBeenCalled();
     expect(at("sides").dataset["row"]).toBe("true");
-    expect(at("view-mode").textContent).toBe("Side by side");
+    // The switch in Options says what shows.
+    expect(at("view-mode").checked).toBe(true);
 
     resize(false);
     expect(at("sides").dataset["row"]).toBe("false");
     resize(true);
     expect(at("sides").dataset["row"]).toBe("true");
 
-    at("view-mode").click();
+    switchView(false);
     expect(at("sides").dataset["row"]).toBe("false");
     resize(false);
     resize(true);
@@ -507,12 +514,12 @@ describe("a narrow window", () => {
 
   it("draws the view that the menu names after the view was chosen", async () => {
     const { resize } = await start({ comparison: COMPARISON });
-    at("view-mode").click();
-    at("view-mode").click();
+    switchView(true);
+    switchView(false);
     editor.showUnified.mockClear();
     resize(true);
     expect(editor.showUnified).not.toHaveBeenCalled();
-    expect(at("view-mode").textContent).toBe("One column");
+    expect(at("view-mode").checked).toBe(false);
   });
 
   it("closes the list when the focus goes to the comparison", async () => {

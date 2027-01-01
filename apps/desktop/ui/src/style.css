@@ -1181,15 +1181,105 @@ article.finding-card > p {
 .panel select {
   max-inline-size: 100%;
 }
-.panel label > select {
-  inline-size: 9rem;
+/* The groups of Options: each has its name above its rows. */
+#options-panel,
+#options-panel section {
+  grid-template-columns: minmax(0, 1fr);
 }
-.panel > select,
-.panel label.stack > select {
-  inline-size: 100%;
+#options-panel h3 {
+  margin: 0;
+  padding-inline-start: var(--space-1);
+  font-size: var(--t-size-sm);
+  color: var(--c-muted);
 }
-.panel input[type="number"] {
-  inline-size: 5rem;
+#options-panel .row {
+  min-height: 2.75rem;
+  padding: var(--space-1) var(--space-3);
+}
+#options-panel .row.stack {
+  padding-block: var(--space-2) var(--space-3);
+}
+#options-panel .row:not(.stack) {
+  flex-wrap: nowrap;
+}
+#options-panel .row > select {
+  flex: 0 1 9rem;
+  min-width: 0;
+}
+#options-panel .row > select[data-side] {
+  flex-basis: 12rem;
+}
+#options-panel .segmented label {
+  flex: 1 1 auto;
+}
+#options-panel .segmented span {
+  flex: 1;
+  justify-content: center;
+  padding-inline: var(--space-2);
+}
+#options-panel details + details,
+#options-panel summary + .row {
+  border-top: 1px solid var(--s-separator);
+}
+#options-panel summary {
+  flex-wrap: nowrap;
+  list-style: none;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  user-select: none;
+}
+#options-panel summary::-webkit-details-marker {
+  display: none;
+}
+#options-panel summary:hover {
+  background: var(--c-chrome-hover);
+}
+#options-panel summary .row-name {
+  flex: 1 0 auto;
+}
+#options-panel summary .row-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#options-panel summary .icon {
+  flex: none;
+}
+#options-panel details[open] > summary .icon {
+  rotate: 180deg;
+}
+/* On or off, at once. The knob has another place and another color. */
+.panel input[role="switch"] {
+  position: relative;
+  appearance: none;
+  inline-size: 2.25rem;
+  block-size: 1.25rem;
+  margin: 0;
+  background: var(--c-field-bg);
+  border: 1px solid var(--c-field-border);
+  border-radius: 1rem;
+  cursor: pointer;
+}
+.panel input[role="switch"]::before {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 3px;
+  inline-size: 0.75rem;
+  background: var(--c-muted);
+  border-radius: 50%;
+  content: "";
+}
+.panel input[role="switch"]:checked {
+  background: var(--s-accent);
+  border-color: var(--s-accent);
+}
+.panel input[role="switch"]:checked::before {
+  inset-inline: auto 3px;
+  background: var(--s-on-accent);
+}
+.panel input[role="switch"]:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 .panel textarea {
   display: block;
@@ -1259,7 +1349,10 @@ article.finding-card > p {
   }
   .panel {
     justify-self: end;
-    padding: var(--space-2) var(--space-3) var(--space-3);
+    padding: 0 var(--space-3) var(--space-3);
+  }
+  .panel-head {
+    padding-block: var(--space-2);
   }
 }
 
@@ -1449,7 +1542,7 @@ dialog button[data-armed="true"]:not(:disabled) {
   background: var(--c-page-bg);
   border-radius: var(--radius-md);
 }
-dialog .segmented label {
+.segmented label {
   position: relative;
   margin: 0;
 }
@@ -1596,11 +1689,30 @@ dialog .segmented label {
 }
 
 @media (forced-colors: active) {
+  .panel input[role="switch"],
+  .panel input[role="switch"]::before {
+    forced-color-adjust: none;
+    background: Canvas;
+    border-color: CanvasText;
+  }
+  .panel input[role="switch"]::before {
+    background: CanvasText;
+  }
+  .panel input[role="switch"]:checked {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .panel input[role="switch"]:checked::before {
+    background: HighlightText;
+  }
+  .panel input[role="switch"]:disabled {
+    border-color: GrayText;
+  }
   .rows,
   .half {
     border: 1px solid CanvasText;
   }
-  dialog .segmented input:checked + span {
+  .segmented input:checked + span {
     forced-color-adjust: none;
     color: HighlightText;
     background: Highlight;

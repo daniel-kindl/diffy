@@ -39,7 +39,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - The file list shows for a repository and for two folders. Its button closes and opens it. The tabs show only with more than one comparison. The status line shows only when it has something to say.
 - A repository has a flat list: the status mark, the name, then the folder in a muted color. At the end of a row are the open findings, the added and the removed lines, and a check for a reviewed file. The progress of the review is above the list. Two folders have a tree.
 - A review has a bar below the comparison with its actions. A finding is a card below its line, on the After side. The other side stays level.
-- Options and the list of all findings are panels beside the comparison.
+- Options and the list of all findings are panels beside the comparison. Options has groups of rows, each with its name above it. A setting that is on or off is a switch. Encoding and Profile are folded and show their value.
 - Settings, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
 - The start screen has **Open project** at the top, its one filled button, then the recent projects, and a half for each side. A side that is chosen shows its name.
 
@@ -69,5 +69,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: the versions of a repository are chosen at **Before** and **After**, with **Swap sides** between them (#705). It replaces the dialog **Compare revisions**.
 - 2027-01-01, requested by the owner: a spinner for a wait and a bar for a download of an update, and the links of About in the center (#706).
 - 2027-01-01, requested by the owner: a button in the bar closes and opens the file list in a window of every width (#710).
+- 2027-01-01, approved: Options in groups of rows, with **One column** as a switch in it and not in the menu (#712).
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.
