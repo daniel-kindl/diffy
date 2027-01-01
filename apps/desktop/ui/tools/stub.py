@@ -113,7 +113,7 @@ def make_stub(theme=""):
         // window.__mixedNames: every 7th name is in Arabic script, which has taller lines.
         const name = (i) => (window.__mixedNames && i % 7 === 0 ? 'ملف-' : 'f') + i + '.txt';
         const files = Array.from({ length: window.__manyFiles }, (_, i) => ({ path: 'junk/d' + Math.floor(i / 100) + '/' + name(i), status: 'added', reviewed: false, generated: false }));
-        return { files, total: files.length, hidden: 0, generated: 0 };
+        return { sides: data.repository_files.sides, files, total: files.length, hidden: 0, generated: 0 };
       }
       if (cmd === 'set_live_paused') return { status: args.paused ? 'paused' : 'live', paused: args.paused, waiting: args.paused, error: null };
       if (cmd === 'apply_profile') {
@@ -206,7 +206,7 @@ def make_stub(theme=""):
           (!i.status || f.status === i.status) &&
           (i.reviewed === null || i.reviewed === undefined || f.reviewed === i.reviewed) &&
           (i.show_generated || !f.generated));
-        return { files: shown, total: all.length, hidden: all.length - shown.length, generated: 0,
+        return { sides: data.repository_files.sides, files: shown, total: all.length, hidden: all.length - shown.length, generated: 0,
           reviewed: all.filter((f) => f.reviewed).map((f) => f.path) };
       }
       if (cmd === 'open_repository_file') {

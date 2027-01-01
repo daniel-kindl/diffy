@@ -126,7 +126,7 @@ fn err(e: impl std::fmt::Display) -> GitError {
 }
 
 /// Where HEAD points.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Head {
     Branch(String),
     Detached(String),

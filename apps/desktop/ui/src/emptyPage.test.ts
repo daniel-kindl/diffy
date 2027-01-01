@@ -248,11 +248,11 @@ describe("a window with no open file", () => {
     expect(needs.map((n) => n.hidden)).toEqual([true, false]);
   });
 
-  it("does not name a file or a side beside a list", async () => {
+  it("does not name a file beside a list", async () => {
     await start({ files: FILES });
     await vi.waitFor(() => expect(shown("notice")).toBe(true));
     expect(at("file-title").textContent).toBe("Diffy");
-    expect(shown("sides")).toBe(false);
+    expect(["side-before", "side-after"].map((id) => at(id).textContent)).toEqual(["", ""]);
   });
 
   it("offers no start screen while a comparison loads", async () => {

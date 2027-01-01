@@ -1153,7 +1153,7 @@ mod tests {
         let (_d, state) = repo_with_two_commits();
         let missing = crate::ipc::Revisions {
             base: "0".repeat(40),
-            head: "1".repeat(40),
+            head: Some("1".repeat(40)),
             renamed_from: std::collections::HashMap::new(),
         };
         let db_dir = tempfile::tempdir().unwrap();

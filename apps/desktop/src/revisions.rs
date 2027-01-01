@@ -764,16 +764,19 @@ mod tests {
     #[test]
     fn a_refused_switch_does_not_run_the_work_before_the_replacement() {
         let (_d, repository, open) = fixture();
-        let new = {
-            let guard = repository.lock().unwrap();
-            guard
-                .as_ref()
-                .unwrap()
-                .compare_revisions("HEAD~1", "HEAD")
-                .unwrap()
-        };
         let mut ran = false;
-        assert!(replace_if(&repository, &open, new, |_| false, || ran = true).is_err());
+        let refused = replace_with(
+            &repository,
+            &open,
+            |now| {
+                let new = now.compare_revisions("HEAD~1", "HEAD").unwrap();
+                // The person swaps the sides while the new state is built.
+                repository.lock().unwrap().as_mut().unwrap().sides.flipped = true;
+                Ok(new)
+            },
+            || ran = true,
+        );
+        assert!(refused.is_err());
         assert!(
             !ran,
             "the rename search of the open comparison is not cancelled"
