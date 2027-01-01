@@ -39,7 +39,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - The file list shows for a repository and for two folders. Its button closes and opens it. The tabs show only with more than one comparison. The status line shows only when it has something to say.
 - A repository has a heading for each folder with its full path and its count. Below it are the files, with no indent: the status mark and the name. At the end of a row are the open findings, the added and the removed lines, and a ring that fills when the file is reviewed. The reviewed files are at the end under **Reviewed**, closed at first. The progress of the review is in the **Files** tab and its line. The filter is an icon in the search. Two folders have a tree.
 - A review has no mode of its own. Its one filled button is at the end of the After side: it marks the file and opens the next one. All findings are in a tab beside the files. A finding is a card below its line, on the After side. The other side stays level.
-- Options is a panel beside the comparison. It has groups of rows, each with its name above it. A setting that is on or off is a switch. Encoding and Profile are folded and show their value.
+- **Settings** is the one place for the options. Its parts are at the side: Comparison, Files and App. Each part has rows, and **Reset** in the bar is for the part that shows. A setting that is on or off is a switch. The encoding of a side is at its heading, muted, and shows only for a text that has one.
 - Settings, What's new, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
 - The start screen has one list of projects with a search and **Open folder**, and below it a half for each side with **Swap sides** between them. A half takes a dropped file or folder. A side that is chosen shows its name. It has no filled button: the search has the focus.
 
@@ -77,5 +77,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: **What's new** as a page with the changes of each version, which opens by itself after an update (#720).
 - 2027-01-01, approved: a ring at the end of the row for a reviewed file. It replaces the box before the name.
 - 2027-01-01, approved: the file list with a heading for each folder, the reviewed files folded at the end, the progress in the **Files** tab, the filter in the search and an edge to drag. It replaces the flat list.
-- 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
+- 2027-01-01, approved: one Settings page with its parts at the side. It replaces **Options** and the sections of **Settings** (#731).
+- 2026-12-28, rejected: the denser
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

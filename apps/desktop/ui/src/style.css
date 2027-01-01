@@ -432,7 +432,9 @@ dialog [role="status"]:empty {
 /* The encoding that Diffy found. It looks like text until it is used. */
 .sides .encoding {
   flex: none;
+  appearance: none;
   inline-size: 7rem;
+  text-align: end;
   text-overflow: ellipsis;
   color: var(--c-muted);
   background: none;
@@ -1576,6 +1578,7 @@ dialog.page button {
 .page-parts {
   display: grid;
   grid-template-columns: 9rem minmax(0, 1fr);
+  align-content: start;
   gap: var(--space-4);
   box-sizing: border-box;
   inline-size: 100%;

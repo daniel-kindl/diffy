@@ -1337,7 +1337,9 @@ function offerFolderStatuses(offer: boolean): boolean {
 
 /** Show the controls of two folders, or those of a repository. */
 function renderFolders(info: (Listing & FolderInfo) | null): void {
+  const changed = folders !== null || info !== null;
   folders = info;
+  if (changed) showLineOptions();
   if (folderTools) folderTools.hidden = info === null;
   if (reviewedLabel) reviewedLabel.hidden = info !== null;
   listPane?.setAttribute("aria-label", info ? "Compared files" : "Changed files");
@@ -1357,7 +1359,6 @@ function renderFolders(info: (Listing & FolderInfo) | null): void {
   // Only a new text is written, so a screen reader is not told the same again.
   const text = resultText(info);
   if (folderStatus && folderStatus.textContent !== text) folderStatus.textContent = text;
-  showLineOptions();
 }
 
 function folderCommand(command: string, args?: Record<string, unknown>): void {

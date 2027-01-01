@@ -78,8 +78,6 @@ Object.defineProperty(window, '__TAURI_INTERNALS__', {
 });`,
 });
 await code.load(1280, 420);
-const press = (id) => code.evaluate(`document.getElementById('${id}').click()`);
-await code.evaluate(`document.querySelector('#files button[data-path="src/main.rs"]').click()`);
 await sleep(1000);
 const card = await code
   .evaluate(

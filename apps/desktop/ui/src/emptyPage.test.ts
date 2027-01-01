@@ -74,11 +74,12 @@ class FixtureElement extends EventTarget {
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder project-search project-list project-status start-swap
   before-half after-half before-chosen after-chosen before-clear after-clear before-file after-file
-  tab-new open-project failed failed-reason try-again before-version swap view-mode counts more-open review sessions`.split(
+  tab-new open-project failed failed-reason try-again before-version swap counts more-open review sessions`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
 let needs: FixtureElement[];
+let layouts: FixtureElement[];
 const at = (id: string): FixtureElement => {
   const found = elements.get(id);
   if (!found) throw Error(`missing test element ${id}`);
@@ -143,6 +144,9 @@ async function start({
   needs = ["comparison", "input"].map((need) =>
     Object.assign(new FixtureElement(), { dataset: { needs: need } }),
   );
+  layouts = ["side_by_side", "unified"].map((value) =>
+    Object.assign(new FixtureElement(), { value }),
+  );
   const query = Object.assign(new EventTarget(), { matches: false });
   const narrowQuery = Object.assign(new EventTarget(), { matches: narrow });
   vi.stubGlobal("window", {
@@ -158,7 +162,8 @@ async function start({
     addEventListener: vi.fn(),
     querySelector: () => null,
     getElementById: (id: string) => elements.get(id) ?? null,
-    querySelectorAll: (text: string) => (text === "[data-needs]" ? needs : []),
+    querySelectorAll: (text: string) =>
+      text === "[data-needs]" ? needs : text === 'input[name="view-mode"]' ? layouts : [],
     createElement: () => new FixtureElement(),
     createElementNS: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
@@ -233,11 +238,11 @@ afterEach(() => {
 });
 
 const shown = (id: string) => !at(id).hidden;
-/** Press the switch **One column** in Options. */
+/** Choose the layout in Settings. */
 function switchView(oneColumn: boolean): void {
-  at("view-mode").checked = oneColumn;
-  at("view-mode").dispatchEvent(new Event("change"));
+  layouts[oneColumn ? 1 : 0]?.dispatchEvent(new Event("change"));
 }
+const oneColumnShown = () => layouts[1]?.checked;
 
 describe("a window with no open file", () => {
   it("offers the start screen when the tab has no input", async () => {
@@ -589,7 +594,7 @@ describe("a narrow window", () => {
     expect(editor.showUnified).toHaveBeenCalled();
     expect(at("sides").dataset["row"]).toBe("true");
     // The switch in Options says what shows.
-    expect(at("view-mode").checked).toBe(true);
+    expect(oneColumnShown()).toBe(true);
 
     resize(false);
     expect(at("sides").dataset["row"]).toBe("false");
@@ -628,7 +633,7 @@ describe("a narrow window", () => {
     editor.showUnified.mockClear();
     resize(true);
     expect(editor.showUnified).not.toHaveBeenCalled();
-    expect(at("view-mode").checked).toBe(false);
+    expect(oneColumnShown()).toBe(false);
   });
 
   it("closes the list when the focus goes to the comparison", async () => {
