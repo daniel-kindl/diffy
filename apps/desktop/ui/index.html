@@ -6,6 +6,20 @@
     <title>Diffy</title>
   </head>
   <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 16 16"><path d="M6 6h7v8H6zM10 6V2H3v8h3" /></symbol>
+      <symbol id="i-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></symbol>
+      <symbol id="i-export" viewBox="0 0 16 16">
+        <path d="M8 10V2M5 5l3-3 3 3M3 9v5h10V9" />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4zM9 2v3h3" /></symbol>
+      <symbol id="i-finding" viewBox="0 0 16 16"><path d="M2 3h12v8H8l-3 3v-3H2z" /></symbol>
+      <symbol id="i-next" viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4" /></symbol>
+      <symbol id="i-reopen" viewBox="0 0 16 16">
+        <path d="M5 2.5L2.5 5 5 7.5M2.5 5H9a4 4 0 0 1 0 8H5" />
+      </symbol>
+    </svg>
     <header class="bar">
       <div id="tabs" class="tabs" hidden>
         <div id="tablist" role="tablist" aria-label="Open comparisons"></div>
@@ -58,8 +72,16 @@
           <path d="M8 3v10M4 9l4 4 4-4" />
         </svg>
       </button>
-      <button id="review-open" type="button" class="quiet" aria-pressed="false" hidden>
-        Review
+      <button
+        id="copy-findings"
+        type="button"
+        class="quiet"
+        aria-label="Copy findings"
+        title="Copy findings"
+        hidden
+      >
+        <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
+        <span class="button-label">Copy findings</span>
       </button>
       <details id="more-menu" class="menu actions">
         <summary id="more-open" aria-label="Menu" title="Menu">
@@ -70,6 +92,16 @@
         <div class="menu-panel" role="group" aria-label="Menu">
           <button id="tab-new" type="button">New comparison</button>
           <button id="comparison-close" type="button" data-needs="input">Close comparison</button>
+          <button
+            id="finding-new"
+            type="button"
+            title="Add finding (Alt+A)"
+            aria-keyshortcuts="Alt+A"
+            hidden
+            disabled
+          >
+            Add finding
+          </button>
           <button id="options-open" type="button" data-needs="input">Options</button>
           <button id="live-toggle" type="button" hidden>Pause live</button>
           <hr />
@@ -481,61 +513,122 @@
       </form>
     </dialog>
     <nav id="explorer" class="explorer" aria-label="Changed files" hidden>
-      <div class="find">
-        <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
-        <details id="filters" class="menu">
-          <summary>Filter</summary>
-          <div class="menu-panel" role="group" aria-label="Filters">
-            <label
-              >Status
-              <select id="status-filter">
-                <option value="">All</option>
-                <option value="added">Added</option>
-                <option value="modified">Modified</option>
-                <option value="deleted">Deleted</option>
-                <option value="renamed">Renamed</option>
-              </select></label
-            >
-            <label id="reviewed-filter-label"
-              >Reviewed
-              <select id="reviewed-filter">
-                <option value="">All</option>
-                <option value="yes">Reviewed</option>
-                <option value="no">Not reviewed</option>
-              </select></label
-            >
-            <label class="check"
-              ><input id="generated" type="checkbox" /> Show generated files</label
-            >
-            <label class="stack"
-              >Generated file patterns
-              <textarea
-                id="globs"
-                rows="3"
-                spellcheck="false"
-                placeholder="dist/**"
-                aria-describedby="globs-status"
-              ></textarea>
-            </label>
-          </div>
-        </details>
-      </div>
-      <p id="globs-status" class="error" role="status"></p>
-      <section id="folder-tools" aria-label="Folder comparison" hidden>
-        <label class="check"
-          ><input id="folder-gitignore" type="checkbox" /> Use .gitignore rules</label
+      <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Review" hidden>
+        <button
+          id="files-tab"
+          type="button"
+          class="quiet"
+          role="tab"
+          aria-selected="true"
+          aria-controls="files-view"
         >
-        <button id="folder-stop" type="button" hidden>Stop comparing</button>
-        <button id="folder-again" type="button">Compare again</button>
-        <p id="folder-progress"></p>
-        <p id="folder-status" role="status"></p>
-      </section>
-      <div id="progress" class="review-progress" hidden>
-        <p id="progress-text"></p>
-        <progress id="progress-bar" max="1" value="0" aria-labelledby="progress-text"></progress>
+          <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>
+          Files</button
+        ><button
+          id="findings-tab"
+          type="button"
+          class="quiet"
+          role="tab"
+          aria-selected="false"
+          aria-controls="findings-view"
+          tabindex="-1"
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>
+          Findings <span id="findings-count" class="finding-count" hidden></span>
+        </button>
       </div>
-      <p id="counts" role="status"></p>
-      <ul id="files" tabindex="-1" aria-label="Files"></ul>
+      <div id="files-view" role="tabpanel" aria-labelledby="files-tab">
+        <div class="find">
+          <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
+          <details id="filters" class="menu">
+            <summary>Filter</summary>
+            <div class="menu-panel" role="group" aria-label="Filters">
+              <label
+                >Status
+                <select id="status-filter">
+                  <option value="">All</option>
+                  <option value="added">Added</option>
+                  <option value="modified">Modified</option>
+                  <option value="deleted">Deleted</option>
+                  <option value="renamed">Renamed</option>
+                </select></label
+              >
+              <label id="reviewed-filter-label"
+                >Reviewed
+                <select id="reviewed-filter">
+                  <option value="">All</option>
+                  <option value="yes">Reviewed</option>
+                  <option value="no">Not reviewed</option>
+                </select></label
+              >
+              <label class="check"
+                ><input id="generated" type="checkbox" /> Show generated files</label
+              >
+              <label class="stack"
+                >Generated file patterns
+                <textarea
+                  id="globs"
+                  rows="3"
+                  spellcheck="false"
+                  placeholder="dist/**"
+                  aria-describedby="globs-status"
+                ></textarea>
+              </label>
+            </div>
+          </details>
+        </div>
+        <p id="globs-status" class="error" role="status"></p>
+        <section id="folder-tools" aria-label="Folder comparison" hidden>
+          <label class="check"
+            ><input id="folder-gitignore" type="checkbox" /> Use .gitignore rules</label
+          >
+          <button id="folder-stop" type="button" hidden>Stop comparing</button>
+          <button id="folder-again" type="button">Compare again</button>
+          <p id="folder-progress"></p>
+          <p id="folder-status" role="status"></p>
+        </section>
+        <div id="progress" class="review-progress" hidden>
+          <p id="progress-text"></p>
+          <progress id="progress-bar" max="1" value="0" aria-labelledby="progress-text"></progress>
+        </div>
+        <p id="counts" role="status"></p>
+        <ul id="files" tabindex="-1" aria-label="Files"></ul>
+      </div>
+      <div
+        id="findings-view"
+        class="findings-view"
+        role="tabpanel"
+        aria-labelledby="findings-tab"
+        hidden
+      >
+        <p id="findings-outdated" class="findings-note" role="status"></p>
+        <p id="findings-empty" class="findings-note">No findings</p>
+        <div id="findings"></div>
+        <details id="findings-resolved" hidden>
+          <summary>
+            <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg
+            ><span id="resolved-count"></span>
+          </summary>
+          <div id="resolved"></div>
+        </details>
+        <div id="manual-copy" hidden>
+          <label for="manual-copy-text">Markdown to copy</label>
+          <textarea id="manual-copy-text" rows="8" readonly></textarea>
+        </div>
+        <div class="findings-foot">
+          <details id="export-menu" class="menu actions">
+            <summary>
+              <svg class="icon" aria-hidden="true"><use href="#i-export" /></svg>
+              Export
+              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+            </summary>
+            <div class="menu-panel" role="group" aria-label="Export">
+              <button id="export-review" type="button" disabled>Markdown</button>
+              <button id="export-review-html" type="button" disabled>HTML</button>
+            </div>
+          </details>
+        </div>
+      </div>
     </nav>
     <main class="stage">
       <div id="sides" class="sides" hidden>
@@ -601,6 +694,19 @@
             </div>
           </details>
           <p id="side-after"></p>
+          <button
+            id="mark-reviewed"
+            type="button"
+            class="primary"
+            aria-keyshortcuts="Alt+R"
+            hidden
+            disabled
+          >
+            <svg class="icon" aria-hidden="true">
+              <use id="mark-reviewed-icon" href="#i-check" />
+            </svg>
+            <span id="mark-reviewed-text" class="button-label"></span>
+          </button>
         </div>
       </div>
       <div id="unified" class="unified" hidden role="region" aria-label="Unified comparison"></div>
@@ -687,7 +793,7 @@
           </div>
         </section>
       </div>
-      <section id="review" class="review" aria-label="Review" hidden>
+      <section id="review" class="review" aria-label="Findings of this file" hidden>
         <div id="review-cards"></div>
         <form id="finding-form" class="finding-card" aria-labelledby="finding-lines" hidden>
           <div class="finding-head">
@@ -714,48 +820,6 @@
             <button id="f-add" type="submit" disabled>Save finding</button>
           </div>
         </form>
-        <div id="manual-copy" hidden>
-          <label for="manual-copy-text">Markdown to copy</label>
-          <textarea id="manual-copy-text" rows="8" readonly></textarea>
-        </div>
-        <div class="review-bar">
-          <button id="review-close" type="button" class="quiet">Close review</button>
-          <p id="selected" class="sr-only" role="status">Select a file.</p>
-          <p id="review-status" role="status"></p>
-          <button id="retry-findings" type="button" hidden>Retry loading findings</button>
-          <button id="findings-open" type="button" class="quiet">Findings</button>
-          <button id="copy-findings" type="button" class="quiet" disabled>Copy findings</button>
-          <button
-            id="finding-new"
-            type="button"
-            class="quiet"
-            title="Add finding (Alt+A)"
-            aria-keyshortcuts="Alt+A"
-            disabled
-          >
-            Add finding
-          </button>
-          <button
-            id="next-unreviewed"
-            type="button"
-            class="quiet"
-            title="Next file that is not reviewed (Alt+N)"
-            aria-keyshortcuts="Alt+N"
-            disabled
-          >
-            Next unreviewed
-          </button>
-          <button
-            id="mark-reviewed"
-            type="button"
-            class="primary"
-            title="Mark reviewed or not (Alt+R)"
-            aria-keyshortcuts="Alt+R"
-            disabled
-          >
-            Mark reviewed
-          </button>
-        </div>
       </section>
       <div id="failed" class="failed" role="region" aria-labelledby="failed-title" hidden>
         <h2 id="failed-title">Could not read the comparison</h2>
@@ -876,26 +940,11 @@
         </div>
       </section>
     </aside>
-    <aside id="review-panel" class="panel" aria-labelledby="review-title" hidden>
-      <div class="panel-head">
-        <h2 id="review-title">Findings</h2>
-        <button type="button" class="quiet" data-close aria-label="Close findings">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
-        </button>
-      </div>
-      <section id="overview" aria-label="Review overview of all changed files" hidden>
-        <progress id="overview-progress" max="100" value="0" aria-label="Files reviewed"></progress>
-        <p id="overview-text" role="status"></p>
-      </section>
-      <ul id="findings" aria-label="Findings"></ul>
-      <button id="copy-selected-findings" type="button" disabled>Copy selected as Markdown</button>
-      <button id="export-review" type="button" disabled>Export as Markdown</button>
-      <button id="export-review-html" type="button" disabled>Export as HTML</button>
-    </aside>
     <footer class="statusbar">
       <p id="status" class="status" role="status"></p>
+      <p id="selected" class="sr-only" role="status">Select a file.</p>
+      <p id="review-status" class="session-status" role="status"></p>
+      <button id="retry-findings" type="button" hidden>Retry</button>
       <p id="rev-status" class="session-status" role="status"></p>
       <button id="rev-cancel" type="button" hidden>Stop looking for renames</button>
       <p id="caret-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>

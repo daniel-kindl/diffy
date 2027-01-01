@@ -20,6 +20,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ### Changed
 
+- The review of a repository is always there, without **Review** in the bar. One button marks a file as reviewed and opens the next, each file has a box for its mark, and **Findings** is a tab beside the files.
 - Long lines wrap in every file by default, and not only in text files. **Wrap long lines** changes it, and a value that you chose stays.
 - **Options** has groups, with a switch for each setting that is on or off. **One column** is in **Options** and not in the menu.
 - **Swap sides** is between the two sides, and it stays for the next file of a repository.
@@ -38,6 +39,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 ### Removed
 
 - The dialog **Compare revisions**. The lists of versions replace it.
+- **Copy selected as Markdown** for single findings. **Copy findings** copies all that are not resolved.
 
 ## [1.2.0] - 2026-12-29
 

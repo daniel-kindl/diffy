@@ -33,7 +33,7 @@ class FixtureElement extends EventTarget {
   attributes: Record<string, string> = {};
   style: Record<string, string> = {};
   children: FixtureElement[] = [];
-  classList = { add: vi.fn() };
+  classList = { add: vi.fn(), toggle: vi.fn() };
   focus = vi.fn();
   contains(other: unknown): boolean {
     return other === this;
@@ -43,6 +43,9 @@ class FixtureElement extends EventTarget {
   }
   get firstElementChild(): FixtureElement | null {
     return this.children[0] ?? null;
+  }
+  get lastElementChild(): FixtureElement | null {
+    return this.children.at(-1) ?? null;
   }
   getBoundingClientRect() {
     return { top: 0, height: 0 };
@@ -71,7 +74,7 @@ class FixtureElement extends EventTarget {
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder project-search project-list project-status start-swap
   before-half after-half before-chosen after-chosen before-clear after-clear before-file after-file
-  tab-new open-project failed failed-reason try-again before-version swap view-mode counts more-open review review-open sessions`.split(
+  tab-new open-project failed failed-reason try-again before-version swap view-mode counts more-open review sessions`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
@@ -513,7 +516,7 @@ describe("the window around a comparison", () => {
   it("lists the changed files of a repository flat, with the folder after the name", async () => {
     await start({ files: FILES });
     await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
-    const buttons = at("files").children.map((li) => li.children[0]);
+    const buttons = at("files").children.map((li) => li.lastElementChild);
     expect(buttons.map((b) => b?.attributes["aria-label"])).toEqual([
       "Modified, a.rs src/ui, reviewed",
       "Added, README.md",
@@ -599,7 +602,7 @@ describe("a narrow window", () => {
     await start({ files: FILES, narrow: true });
     await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
     expect(at("explorer").dataset["open"]).toBe("true");
-    at("files").children[0]?.children[0]?.click();
+    at("files").children[0]?.lastElementChild?.click();
     await vi.waitFor(() => expect(at("explorer").dataset["open"]).toBe("false"));
     at("files-toggle").click();
     expect(at("explorer").dataset["open"]).toBe("true");

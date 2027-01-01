@@ -27,6 +27,7 @@ class FixtureElement extends EventTarget {
   attributes: Record<string, string> = {};
   children: FixtureElement[] = [];
   style: Record<string, string> = {};
+  classList = { add: vi.fn(), toggle: vi.fn() };
   scrollTop = 0;
   clientHeight = 0;
   constructor(text = "", value = "") {
@@ -39,6 +40,9 @@ class FixtureElement extends EventTarget {
   }
   get firstElementChild(): FixtureElement | null {
     return this.children[0] ?? null;
+  }
+  get lastElementChild(): FixtureElement | null {
+    return this.children.at(-1) ?? null;
   }
   getBoundingClientRect() {
     return { top: 0, height: 0 };
@@ -183,6 +187,7 @@ async function start(more: readonly string[] = []) {
     querySelector: () => null,
     getElementById: (id: string) => elements.get(id) ?? null,
     querySelectorAll: () => [],
+    createElementNS: () => new FixtureElement(),
     createElement: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
   });
@@ -797,7 +802,7 @@ describe("a comparison of two folders", () => {
     const row = fileRow("src/a.rs");
     // The page finds the rows by this selector to turn them off.
     (document as unknown as { querySelectorAll: unknown }).querySelectorAll = (s: string) =>
-      s === "#files button[data-path]" ? [row] : [];
+      s.startsWith("#files") ? [row] : [];
     const seen: boolean[] = [];
     Object.defineProperty(row, "disabled", { get: () => false, set: (v: boolean) => seen.push(v) });
     await opensFrom(() => press("PageDown"), "src/a.rs");
@@ -995,8 +1000,8 @@ describe("a comparison of two folders", () => {
   });
 });
 
-// The side panel scrolls, and its last line has the message of an action (#627).
-describe("the message of the review panel", () => {
+// An error and the result of an export must be seen. Another result is for a screen reader.
+describe("the message of a review", () => {
   const more = ["review", "review-status", "export-review", "mark-reviewed", "retry-findings"];
   const at = (id: string) => {
     const found = elements.get(id);
@@ -1009,20 +1014,18 @@ describe("the message of the review panel", () => {
     exportReview = result;
     await start(more);
     await vi.waitFor(() => expect(at("export-review").disabled).toBe(false));
-    await vi.waitFor(() => expect(at("review").hidden).toBe(false));
-    at("review-status").scrollIntoView.mockClear();
     at("export-review").click();
     await vi.waitFor(() => expect(at("review-status").textContent).toBe(message));
   }
 
-  it("scrolls into view when Diffy refuses to save a report", async () => {
+  it("shows when Diffy refuses to save a report", async () => {
     await exports(() => Promise.reject(Error("in the repository")), "Error: in the repository");
-    expect(at("review-status").scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(at("review-status").dataset["quiet"]).toBe("false");
   });
 
-  it("scrolls into view when a report is saved", async () => {
+  it("shows when a report is saved", async () => {
     await exports(async () => "saved", "The review is exported.");
-    expect(at("review-status").scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(at("review-status").dataset["quiet"]).toBe("false");
   });
 
   async function marks(result: () => Promise<unknown>, message: string): Promise<void> {
@@ -1039,24 +1042,27 @@ describe("the message of the review panel", () => {
     await vi.waitFor(() => expect(at("review-status").textContent).toBe(message));
   }
 
-  it("scrolls into view when an action fails", async () => {
+  it("shows when an action fails", async () => {
     await marks(() => Promise.reject(Error("no database")), "Error: no database");
-    expect(at("review-status").scrollIntoView).toHaveBeenCalled();
+    expect(at("review-status").dataset["quiet"]).toBe("false");
   });
 
-  it("does not scroll away from the button of an action that worked", async () => {
+  it("does not show when the page shows the result", async () => {
     await marks(async () => null, "Marked as reviewed.");
-    expect(at("review-status").scrollIntoView).not.toHaveBeenCalled();
+    expect(at("review-status").dataset["quiet"]).toBe("true");
   });
 
-  it("scrolls into view when a retry fails, but not when the first load fails", async () => {
+  it("shows when the findings do not load, also after a retry", async () => {
     findings = Error("no database");
     await start(more);
     await vi.waitFor(() => expect(at("review-status").textContent).toContain("no database"));
-    expect(at("review-status").scrollIntoView).not.toHaveBeenCalled();
+    expect(at("review-status").dataset["quiet"]).toBe("false");
     await vi.waitFor(() => expect(at("retry-findings").hidden).toBe(false));
     at("retry-findings").click();
-    await vi.waitFor(() => expect(at("review-status").scrollIntoView).toHaveBeenCalled());
+    findings = { review_key: 1, findings: [] };
+    await vi.waitFor(() => expect(at("retry-findings").hidden).toBe(false));
+    at("retry-findings").click();
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe(""));
   });
 });
 

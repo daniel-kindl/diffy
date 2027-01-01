@@ -26,7 +26,6 @@ import {
 import type { Hunk } from "./hunks";
 import { showImages, type Picture } from "./images";
 import { copyFindingMarkdown, writeClipboard } from "./findingCopy";
-import { selectedIdsForRefresh } from "./findingSelection";
 import { renameText, type RenameOutcome } from "./revisionText";
 import { setUpOptionList } from "./optionList";
 import { projectGroups, projectStatus, type Project } from "./projects";
@@ -34,11 +33,11 @@ import { setUpVersionPicker } from "./versionPicker";
 import { isFrozen, type Choice, type Sides, type Versions } from "./versions";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
-import { overviewText, type Overview } from "./overview";
+import { outdatedText, type Overview } from "./overview";
 import type { UpdateView } from "./updates";
 import { UpdateRun } from "./updateRun";
 import { dataFolderProblem } from "./dataFolder";
-import { findingCard, findingRow, linesText, movedLines, type LineRange } from "./reviewNotes";
+import { findingCard, findingGroups, linesText, movedLines, type LineRange } from "./reviewNotes";
 import { splitLines } from "./unified";
 import type { LineCard } from "./lineCards";
 import { liveButtonText, liveText, type Live } from "./liveText";
@@ -88,7 +87,7 @@ import {
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { besideVersion, changeText, folderText, sourceText, titleText } from "./headings";
 import { closeForDialog, setUpMenus } from "./menus";
-import { closePanels, focusLeaves, setUpPanels } from "./panels";
+import { closePanel, focusLeaves, setUpPanel } from "./panels";
 import { isHarmless } from "./pageErrors";
 import { describeRestore, sessionName, storedName, type Restore } from "./sessionText";
 import { visibleName } from "./visibleName";
@@ -158,7 +157,7 @@ const ignoreBlank = document.getElementById("ignore-blank") as HTMLInputElement 
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 setUpMenus();
-setUpPanels({
+setUpPanel({
   narrow: () => narrowWindow.matches,
   opened: () => {
     if (narrowWindow.matches) setFilesOpen(false);
@@ -396,7 +395,7 @@ function showLoaded(c: Comparison | null): void {
 /** A narrow window shows the file list over the comparison, and only when asked. */
 function setFilesOpen(open: boolean): void {
   // The list and a panel lie at the same place there, so one closes the other.
-  if (open && narrowWindow.matches) closePanels();
+  if (open && narrowWindow.matches) closePanel();
   if (explorer) explorer.dataset["open"] = String(open);
   labelFilesToggle();
 }
@@ -844,7 +843,6 @@ function chooseVersion(side: "before" | "after", choice: Choice): void {
       sides = next;
       inputChanged();
       if (isFrozen(next)) startRenameSearch();
-      if (uncommitted) setReviewing(true);
     },
     (e) => picker?.refuse(String(e)),
   );
@@ -949,8 +947,10 @@ function updateComparisonControls(): void {
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateSessionButtons();
   updateReviewControls();
-  for (const button of document.querySelectorAll<HTMLButtonElement>("#files button[data-path]")) {
-    button.disabled = fileRowsOff();
+  for (const control of document.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
+    "#files :is([data-path], [data-review])",
+  )) {
+    control.disabled = fileRowsOff();
   }
   for (const select of encodingSelectors) {
     const side = last?.sides[select.dataset["side"] === "left" ? 0 : 1];
@@ -1490,7 +1490,7 @@ function updateRowFacts(): void {
       .flatMap((r) => (r.kind === "file" ? [[r.item.path, r] as const] : [])),
   );
   for (const item of Array.from(list?.children ?? [])) {
-    const button = item.firstElementChild as HTMLElement | null;
+    const button = item.lastElementChild as HTMLElement | null;
     const row = rows.get(button?.dataset["path"] ?? "");
     const box = button?.lastElementChild;
     if (button && box && row) {
@@ -1550,6 +1550,23 @@ function fileButton(f: FileEntry, name: string, folder: string): HTMLButtonEleme
   return button;
 }
 
+/** The mark of a reviewed file, before its name. */
+function reviewedBox(f: FileEntry, name: string): HTMLInputElement {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = reviewedPaths.has(f.path);
+  box.disabled = fileRowsOff();
+  box.dataset["review"] = f.path;
+  box.setAttribute("aria-label", `Reviewed: ${visibleName(name)}`);
+  box.addEventListener("change", () => {
+    const mark = box.checked;
+    void markFile(f.path, mark).then((done) => {
+      if (!done) box.checked = !mark;
+    });
+  });
+  return box;
+}
+
 function folderButton(row: FolderRow): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
@@ -1589,7 +1606,12 @@ function rowItem(row: Row<FileEntry>): HTMLLIElement {
   li.setAttribute("aria-posinset", String(row.posinset));
   li.setAttribute("aria-setsize", String(row.setsize));
   li.style.paddingLeft = `${String((row.level - 1) * INDENT_PX)}px`;
-  li.append(row.kind === "folder" ? folderButton(row) : fileButton(row.item, row.name, row.folder));
+  if (row.kind === "folder") li.append(folderButton(row));
+  else {
+    // Two folders have no review. The button of the file is always the last one.
+    if (!folders) li.append(reviewedBox(row.item, row.name));
+    li.append(fileButton(row.item, row.name, row.folder));
+  }
   return li;
 }
 
@@ -1656,6 +1678,8 @@ function drawRows(focused = focusedEntry(), follow = true): void {
       ? r.kind === "folder" && r.path === focused.value
       : r.kind === "file" && r.item.path === focused.value,
   );
+  // A filter can take a file out of the list once it is reviewed.
+  if (index < 0 && focused.attribute === "review") list.focus({ preventScroll: true });
   if (index < 0 || rowHeight <= 0) return;
   explorer.scrollTop = listTop + index * rowHeight - explorer.clientHeight / 2;
   drawRows(undefined, false);
@@ -1666,6 +1690,10 @@ function drawRows(focused = focusedEntry(), follow = true): void {
  * has the focus, this row takes it. */
 function revealFile(path: string): void {
   if (!list || !explorer) return;
+  if (findingsShown) {
+    revealLater = path;
+    return;
+  }
   let opened = false;
   for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
     opened = closedFolders.delete(path.slice(0, at)) || opened;
@@ -1741,6 +1769,49 @@ if (explorer && typeof ResizeObserver !== "undefined") {
   for (const child of Array.from(explorer.children)) observer.observe(child);
 }
 
+// A repository has two views on the left: its files and the findings of its review. They
+// share the pane that scrolls, so each keeps its place.
+const filesView = document.getElementById("files-view");
+const findingsView = document.getElementById("findings-view");
+const filesTab = document.getElementById("files-tab");
+const findingsTab = document.getElementById("findings-tab");
+const explorerTabs = document.getElementById("explorer-tabs");
+let findingsShown = false;
+let otherScroll = 0;
+// The file to bring into view once the files show again.
+let revealLater: string | undefined;
+
+function showFindingsTab(findings: boolean): void {
+  if (!explorer || findings === findingsShown) return;
+  const scroll = explorer.scrollTop;
+  findingsShown = findings;
+  if (filesView) filesView.hidden = findings;
+  if (findingsView) findingsView.hidden = !findings;
+  for (const [tab, on] of [
+    [filesTab, !findings],
+    [findingsTab, findings],
+  ] as const) {
+    tab?.setAttribute("aria-selected", String(on));
+    if (tab) tab.tabIndex = on ? 0 : -1;
+  }
+  explorer.scrollTop = otherScroll;
+  otherScroll = scroll;
+  if (findings) return;
+  drawRows(undefined, false);
+  if (revealLater !== undefined) revealFile(revealLater);
+  revealLater = undefined;
+}
+filesTab?.addEventListener("click", () => showFindingsTab(false));
+findingsTab?.addEventListener("click", () => showFindingsTab(true));
+// With two tabs, each of these keys goes to one of them (the tablist pattern of ARIA).
+explorerTabs?.addEventListener("keydown", (e) => {
+  const other = e.key === "ArrowLeft" || e.key === "ArrowRight";
+  if (!other && e.key !== "Home" && e.key !== "End") return;
+  e.preventDefault();
+  showFindingsTab(other ? !findingsShown : e.key === "End");
+  (findingsShown ? findingsTab : filesTab)?.focus();
+});
+
 // A row that gets the focus by the keyboard comes into view, so the next rows are drawn.
 list?.addEventListener("focusin", (e) => {
   if (restoringFocus) return;
@@ -1751,25 +1822,29 @@ list?.addEventListener("focusin", (e) => {
 // The folders that the person closed, by full path.
 const closedFolders = new Set<string>();
 
-/** The path of the file button or the folder that has the focus, if one has. */
-function focusedEntry(): { attribute: "path" | "folder"; value: string } | undefined {
-  const active = document.activeElement as HTMLElement | null | undefined;
-  const path = active?.dataset?.["path"];
-  if (path !== undefined) return { attribute: "path", value: path };
-  const folder = active?.dataset?.["folder"];
-  return folder === undefined ? undefined : { attribute: "folder", value: folder };
+/** An entry of the list that can have the focus: a file, its mark or a folder. */
+interface FocusedEntry {
+  attribute: "path" | "review" | "folder";
+  value: string;
+}
+
+/** The entry that has the focus, if one has. */
+function focusedEntry(): FocusedEntry | undefined {
+  const data = (document.activeElement as HTMLElement | null | undefined)?.dataset;
+  for (const attribute of ["path", "review", "folder"] as const) {
+    const value = data?.[attribute];
+    if (value !== undefined) return { attribute, value };
+  }
+  return undefined;
 }
 
 /**
  * A refresh builds the list again: put the focus back on the same entry. It
  * returns false when the entry is not drawn.
  */
-function restoreFocus(
-  list: HTMLElement,
-  entry: { attribute: "path" | "folder"; value: string } | undefined,
-): boolean {
+function restoreFocus(list: HTMLElement, entry: FocusedEntry | undefined): boolean {
   if (!entry) return true;
-  const all = list.querySelectorAll?.<HTMLElement>("[data-path],[data-folder]") ?? [];
+  const all = list.querySelectorAll?.<HTMLElement>("[data-path],[data-review],[data-folder]") ?? [];
   for (const el of Array.from(all)) {
     if (el.dataset[entry.attribute] === entry.value) {
       // The same entry again, not a move of the person: no scroll to it.
@@ -1785,27 +1860,20 @@ function restoreFocus(
 const statusFilter = document.getElementById("status-filter") as HTMLSelectElement | null;
 const reviewedFilter = document.getElementById("reviewed-filter") as HTMLSelectElement | null;
 
-// The overview of the review: the progress and the findings that still count.
-const overviewBox = document.getElementById("overview");
-const overviewProgress = document.getElementById("overview-progress") as HTMLProgressElement | null;
-const overviewLine = document.getElementById("overview-text");
+// The findings that no longer fit their file.
+const outdatedLine = document.getElementById("findings-outdated");
 let overviewRequest = 0;
 
 function refreshOverview(): void {
   const request = ++overviewRequest;
   invoke<Overview | null>("review_overview")
+    // Without a review database there is nothing to count yet.
+    .catch(() => null)
     .then((o) => {
       if (request !== overviewRequest) return;
-      if (overviewBox) overviewBox.hidden = o === null;
-      if (!o) return;
-      if (overviewProgress) overviewProgress.value = o.progress_percent;
       // Only a new text is written, so a screen reader is not told the same again.
-      const text = overviewText(o);
-      if (overviewLine && overviewLine.textContent !== text) overviewLine.textContent = text;
-    })
-    .catch(() => {
-      // Without a review database the overview is left out: nothing to count yet.
-      if (request === overviewRequest && overviewBox) overviewBox.hidden = true;
+      const text = o ? outdatedText(o) : "";
+      if (outdatedLine && outdatedLine.textContent !== text) outdatedLine.textContent = text;
     });
 }
 
@@ -1955,7 +2023,7 @@ function inputChanged(): void {
   reviewKey = null;
   composing = undefined;
   renderFindings([]);
-  updateSelectedCopy();
+  updateExport();
   if (retryFindingsButton) retryFindingsButton.hidden = true;
   if (manualCopy) manualCopy.hidden = true;
   say("");
@@ -1991,22 +2059,20 @@ interface ReviewFindings {
   findings: Finding[];
 }
 
-interface FindingSelection {
-  review_key: number;
-  ids: number[] | null;
-}
-
 const review = document.getElementById("review");
-const reviewOpen = document.getElementById("review-open");
-/** Only a repository has a review: without one, the bar does not offer it. */
+// Only a repository has a review. Each finding shows below its line (#652).
+let reviewable = false;
 function offerReview(offer: boolean): void {
-  if (reviewOpen) reviewOpen.hidden = !offer;
-  if (!offer) setReviewing(false);
+  reviewable = offer;
+  if (!offer) {
+    composing = undefined;
+    showFindingsTab(false);
+  }
+  if (explorerTabs) explorerTabs.hidden = !offer;
   updateReviewControls();
+  showReview();
 }
 
-// The review shows its bar below the comparison, and each finding below its line (#652).
-let reviewing = false;
 let shownFindings: Finding[] = [];
 // The finding that the person writes: its file and its lines. It waits while another
 // file is open.
@@ -2033,24 +2099,8 @@ function followLines(): void {
   if (text === composing.text) return;
   const moved = movedLines(splitLines(composing.text), splitLines(text), composing.lines);
   composing = { ...composing, text, lines: moved ?? composing.lines, lost: !moved };
-  if (!moved) say("The selected lines changed. Select them again.");
+  if (!moved) say("The selected lines changed. Select them again.", true);
   updateReviewControls();
-}
-
-function setReviewing(on: boolean): void {
-  if (reviewing === on) return;
-  reviewing = on;
-  reviewOpen?.setAttribute("aria-pressed", String(on));
-  if (review) review.hidden = !on;
-  if (!on) {
-    const inside = review?.contains?.(document.activeElement) === true;
-    composing = undefined;
-    const panel = document.getElementById("review-panel");
-    if (panel && !panel.hidden) closePanels();
-    if (inside) (reviewOpen?.hidden ? moreOpen : reviewOpen)?.focus();
-  }
-  updateReviewControls();
-  showReview();
 }
 
 /** Show the findings of the open file at their lines, and the form of a new one. */
@@ -2060,7 +2110,7 @@ function showReview(): void {
   const focused = keptFocus ?? reviewFocus();
   keptFocus = undefined;
   const cards: LineCard[] = [];
-  if (reviewing && last) {
+  if (reviewable && last) {
     for (const f of shownFindings) {
       if (f.path !== selectedPath || f.resolved) continue;
       cards.push({ line: f.end_line, node: findingCard(f, () => resolveFinding(f)) });
@@ -2074,10 +2124,11 @@ function showReview(): void {
     }
     cards.push({ line: composing.lines.end, node: findingForm });
   }
-  // A binary file or an image has no lines: the cards are above the bar.
+  // A binary file or an image has no lines: the cards are below it.
   reviewCards.replaceChildren(...(view ? [] : cards.map((c) => c.node)));
+  if (review) review.hidden = view !== undefined || cards.length === 0;
   const marks = { side: reviewSide(), cards, addAt: writeFinding };
-  view?.setReview(reviewing && canReview() ? marks : undefined);
+  view?.setReview(canReview() ? marks : undefined);
   // Without its card the form waits in the page, with its text.
   if (!writes()) review?.insertBefore(findingForm, reviewCards);
   if (typeof focused === "string") {
@@ -2115,7 +2166,7 @@ function closeFinding(keepText = false): void {
   showReview();
   updateReviewControls();
   if (view) view.focus();
-  else newFinding?.focus();
+  else focusContent();
 }
 
 function resolveFinding(f: Finding): void {
@@ -2131,15 +2182,6 @@ function resolveFinding(f: Finding): void {
     .catch((e: unknown) => sayFailure(f.path, e));
 }
 
-reviewOpen?.addEventListener("click", () => {
-  if (reviewing) {
-    setReviewing(false);
-    return;
-  }
-  setReviewing(true);
-  (markButton?.disabled ? document.getElementById("review-close") : markButton)?.focus();
-});
-document.getElementById("review-close")?.addEventListener("click", () => setReviewing(false));
 newFinding?.addEventListener("click", () => {
   if (writes() && !composing?.lost) findingNotes?.focus();
   else writeFinding(view?.selectedLines(reviewSide()) ?? { start: 1, end: 1 });
@@ -2153,13 +2195,16 @@ findingForm?.addEventListener("keydown", (e) => {
 });
 const selected = document.getElementById("selected");
 const markButton = document.getElementById("mark-reviewed") as HTMLButtonElement | null;
-const nextUnreviewed = document.getElementById("next-unreviewed") as HTMLButtonElement | null;
+const markText = document.getElementById("mark-reviewed-text");
+const markIcon = document.getElementById("mark-reviewed-icon");
 const addButton = document.getElementById("f-add") as HTMLButtonElement | null;
 const findingsList = document.getElementById("findings");
-const copySelectedButton = document.getElementById(
-  "copy-selected-findings",
-) as HTMLButtonElement | null;
-const copyAllButton = document.getElementById("copy-findings") as HTMLButtonElement | null;
+const findingsCount = document.getElementById("findings-count");
+const noFindings = document.getElementById("findings-empty");
+const resolvedBox = document.getElementById("findings-resolved") as HTMLDetailsElement | null;
+const resolvedCount = document.getElementById("resolved-count");
+const resolvedList = document.getElementById("resolved");
+const copyButton = document.getElementById("copy-findings") as HTMLButtonElement | null;
 const exportReviewButton = document.getElementById("export-review") as HTMLButtonElement | null;
 const exportHtmlButton = document.getElementById("export-review-html") as HTMLButtonElement | null;
 const retryFindingsButton = document.getElementById("retry-findings") as HTMLButtonElement | null;
@@ -2176,9 +2221,13 @@ let exportBusy = false;
 // belongs to the file that opens next, so that nobody misses it.
 let messagePath: string | undefined;
 
-function say(message: string): void {
+/** Say the result of an action. The page shows most of them at their place, so the message
+ * is for a screen reader only, unless `shown`. */
+function say(message: string, shown = false): void {
   messagePath = selectedPath;
-  if (reviewStatus) reviewStatus.textContent = message;
+  if (!reviewStatus) return;
+  reviewStatus.textContent = message;
+  reviewStatus.dataset["quiet"] = String(!shown);
 }
 
 /** A message is about the file or the review as it was: it does not stay for the
@@ -2194,16 +2243,10 @@ function clearMessageOfOtherFile(path: string): void {
   if (manualCopy) manualCopy.hidden = true;
 }
 
-// The message is the last line of a panel that scrolls, so it can be below the
-// visible part. An error and the result of a copy or an export must be seen.
-function sayInView(message: string): void {
-  say(message);
-  reviewStatus?.scrollIntoView({ block: "nearest" });
-}
 /** An action on a file failed. Another file can be open by now: then the message names its
  * own file, because an error must not get lost. */
 function sayFailure(path: string, error: unknown): void {
-  sayInView(path === selectedPath ? String(error) : `${visibleName(path)}: ${String(error)}`);
+  say(path === selectedPath ? String(error) : `${visibleName(path)}: ${String(error)}`, true);
 }
 
 function selectFile(path: string | undefined): void {
@@ -2219,76 +2262,86 @@ function selectFile(path: string | undefined): void {
 
 /** Two folders have no review. */
 function canReview(): boolean {
-  return selectedPath !== undefined && folders === null;
+  return reviewable && selectedPath !== undefined && folders === null;
 }
 
 function updateReviewControls(): void {
   const disabled = !canReview() || comparisonChangePending;
-  for (const button of [markButton, addButton, newFinding]) if (button) button.disabled = disabled;
+  for (const button of [addButton, newFinding]) if (button) button.disabled = disabled;
   if (addButton && composing?.lost) addButton.disabled = true;
-  const reviewed = selectedPath !== undefined && reviewedPaths.has(selectedPath);
+  if (newFinding) newFinding.hidden = !reviewable;
+  if (!markButton) return;
+  const marks = canReview() && !reviewedPaths.has(selectedPath ?? "");
   // The next file can open also while none is open, for example at the start.
   const next = reviewKey !== null && folders === null && nextToReview() !== undefined;
-  if (markButton) markButton.textContent = reviewed ? "Mark not reviewed" : "Mark reviewed";
-  if (nextUnreviewed) nextUnreviewed.disabled = comparisonChangePending || !next;
+  const label = !marks && next ? "Next file" : next ? "Reviewed, next file" : "Reviewed";
+  if (markText) markText.textContent = label;
+  markIcon?.setAttribute("href", !marks && next ? "#i-next" : "#i-check");
+  markButton.setAttribute("aria-label", label);
+  markButton.title = `${label} (${marks ? "Alt+R" : "Alt+N"})`;
+  markButton.hidden = !reviewable || folders !== null;
+  markButton.disabled = comparisonChangePending || (!marks && !next);
   // One filled button at a time, for the next step: Save finding, while the form is open.
-  markButton?.classList?.toggle("primary", !writes() && !reviewed);
-  nextUnreviewed?.classList?.toggle("primary", !writes() && reviewed && next);
+  markButton.classList.toggle("primary", !writes());
 }
 
-function selectedFindingIds(): number[] {
-  const checked = findingsList?.querySelectorAll<HTMLInputElement>(
-    'input[type="checkbox"]:checked',
-  );
-  return Array.from(checked ?? [], (input) => Number(input.value));
+function updateExport(): void {
+  for (const button of [exportReviewButton, exportHtmlButton])
+    if (button) button.disabled = reviewKey === null || exportBusy;
 }
 
-function updateSelectedCopy(): void {
-  if (copySelectedButton) {
-    copySelectedButton.disabled = reviewKey === null || selectedFindingIds().length === 0;
-  }
-  if (copyAllButton) copyAllButton.disabled = reviewKey === null;
-  if (exportReviewButton) exportReviewButton.disabled = reviewKey === null || exportBusy;
-  if (exportHtmlButton) exportHtmlButton.disabled = reviewKey === null || exportBusy;
-}
+// The buttons of the findings that show, to keep the focus when the list is made new.
+let findingButtons: HTMLButtonElement[] = [];
 
-function renderFindings(findings: Finding[], preserveSelection = false): void {
+function renderFindings(findings: Finding[]): void {
   shownFindings = findings;
   updateRowFacts();
   showReview();
-  if (!findingsList) return;
-  const selectedIds = new Set(
-    preserveSelection
-      ? selectedIdsForRefresh(
-          findings.map((finding) => finding.id),
-          selectedFindingIds(),
-        )
-      : [],
+  updateExport();
+  const actions = { open: showFinding, toggle: resolveFinding };
+  const open = findingGroups(
+    findings.filter((f) => !f.resolved),
+    actions,
   );
-  findingsList.replaceChildren(
-    ...findings.map((f) =>
-      findingRow(f, selectedIds.has(f.id), {
-        open: () => showFinding(f),
-        toggle: () => resolveFinding(f),
-        select: updateSelectedCopy,
-      }),
-    ),
+  const resolved = findingGroups(
+    findings.filter((f) => f.resolved),
+    actions,
   );
-  updateSelectedCopy();
+  const count = open.buttons.length / 2;
+  if (copyButton) copyButton.hidden = count === 0;
+  if (findingsCount) {
+    findingsCount.textContent = String(count);
+    findingsCount.hidden = count === 0;
+  }
+  if (noFindings) noFindings.hidden = findings.length > 0;
+  if (resolvedBox) resolvedBox.hidden = resolved.buttons.length === 0;
+  if (resolvedCount) resolvedCount.textContent = `${String(resolved.buttons.length / 2)} resolved`;
+  const focused = document.activeElement as HTMLButtonElement | null;
+  const at = focused ? findingButtons.indexOf(focused) : -1;
+  findingsList?.replaceChildren(...open.groups);
+  resolvedList?.replaceChildren(...resolved.groups);
+  findingButtons = [...open.buttons, ...(resolvedBox?.open ? resolved.buttons : [])];
+  if (at < 0) return;
+  // The same button again, or the one that took its place.
+  const same = findingButtons.find((b) => b.dataset["row"] === focused?.dataset["row"]);
+  (same ?? findingButtons[Math.min(at, findingButtons.length - 1)] ?? findingsTab)?.focus();
 }
 
 /** Go to the lines of a finding, in the open file or in its own one. */
 function showFinding(f: Finding): void {
   // In a narrow window the list lies over the comparison.
-  if (narrowWindow.matches) closePanels();
-  if (f.path !== selectedPath) openFile(f.path, undefined, () => goToFinding(f));
-  else goToFinding(f);
+  if (f.path !== selectedPath) {
+    openFile(f.path, undefined, () => goToFinding(f));
+    return;
+  }
+  setFilesOpen(false);
+  goToFinding(f);
 }
 
 function goToFinding(f: Finding): void {
   const result = view?.goToLine(reviewSide() === "base" ? "left" : "right", f.start_line);
   // An image has no lines, and a file can be shorter than when the finding was made.
-  if (result === "outside") sayInView("The file does not have these lines any more.");
+  if (result === "outside") say("The file does not have these lines any more.", true);
   if (result !== "ok") focusContent();
 }
 
@@ -2297,27 +2350,33 @@ let findingsRequest = 0;
 /** The start of the message that a failed load of the findings shows. */
 const LOAD_ERROR = "Could not load review findings:";
 
-/** Read the findings again. Only a retry of the person scrolls to an error. */
-function refreshFindings(retry = false): void {
+/** Two files or two texts took the place of a repository: its review goes away. */
+function endReview(): void {
+  findingsRequest++;
+  reviewContext++;
+  reviewKey = null;
+  renderFindings([]);
+  offerReview(false);
+  if (retryFindingsButton) retryFindingsButton.hidden = true;
+  say("");
+}
+
+/** Read the findings again. */
+function refreshFindings(): void {
   // A finding was added or resolved: the counts move.
   refreshOverview();
   const request = ++findingsRequest;
-  const previousReviewKey = reviewKey;
   invoke<ReviewFindings | null>("review_findings")
     .then((result) => {
       if (request !== findingsRequest) return;
       if (result === null) {
-        reviewKey = null;
-        offerReview(false);
-        renderFindings([]);
-        if (retryFindingsButton) retryFindingsButton.hidden = true;
-        say("");
+        endReview();
         return;
       }
       const { review_key, findings } = result;
       reviewKey = review_key;
       offerReview(true);
-      renderFindings(findings, previousReviewKey === review_key);
+      renderFindings(findings);
       if (retryFindingsButton) retryFindingsButton.hidden = true;
       if (manualCopy) manualCopy.hidden = true;
       if (manualCopyText) manualCopyText.value = "";
@@ -2329,36 +2388,53 @@ function refreshFindings(retry = false): void {
       if (request !== findingsRequest) return;
       offerReview(true);
       if (retryFindingsButton) retryFindingsButton.hidden = false;
-      (retry ? sayInView : say)(`${LOAD_ERROR} ${String(e)}. Retry to try again.`);
+      say(`${LOAD_ERROR} ${String(e)}`, true);
     });
 }
 
 retryFindingsButton?.addEventListener("click", () => {
   if (retryFindingsButton) retryFindingsButton.hidden = true;
-  refreshFindings(true);
+  refreshFindings();
 });
 
-let markingFile = false;
+// The files whose mark is on its way to Rust.
+const marking = new Set<string>();
+/** Mark a file as reviewed or not. It gives false when the mark did not change. */
+async function markFile(path: string, mark: boolean): Promise<boolean> {
+  if (marking.has(path)) return false;
+  marking.add(path);
+  try {
+    await invoke(mark ? "mark_file_reviewed" : "unmark_file_reviewed", { path });
+    if (mark) reviewedPaths.add(path);
+    else reviewedPaths.delete(path);
+    updateReviewControls();
+    // Another file can be open by now.
+    if (path === selectedPath) say(mark ? "Marked as reviewed." : "Marked as not reviewed.");
+    refreshListing();
+    return true;
+  } catch (e) {
+    sayFailure(path, e);
+    return false;
+  } finally {
+    marking.delete(path);
+  }
+}
+
+// The one button of a review: it marks the open file and goes on to the next one.
 markButton?.addEventListener("click", (e) => {
-  if (!selectedPath || comparisonChangePending || markingFile) return;
-  // The second click of a double click would take the mark back.
-  if (e.detail > 1) return;
+  // The second click of a double click would mark the next file too.
+  if (comparisonChangePending || e.detail > 1) return;
   const path = selectedPath;
-  const mark = !reviewedPaths.has(path);
-  markingFile = true;
-  invoke(mark ? "mark_file_reviewed" : "unmark_file_reviewed", { path })
-    .then(() => {
-      if (mark) reviewedPaths.add(path);
-      else reviewedPaths.delete(path);
-      updateReviewControls();
-      // Another file can be open by now.
-      if (path === selectedPath) say(mark ? "Marked as reviewed." : "Marked as not reviewed.");
-      refreshListing();
-    })
-    .catch((e: unknown) => sayFailure(path, e))
-    .finally(() => {
-      markingFile = false;
-    });
+  if (path === undefined || reviewedPaths.has(path)) {
+    openNext();
+    return;
+  }
+  void markFile(path, true).then((done) => {
+    if (!done || path !== selectedPath) return;
+    if (nextToReview()) openNext();
+    // The button goes off with the last file.
+    else if (document.activeElement === markButton) focusContent();
+  });
 });
 
 /** The next listed file to review after the open one, and from the start of the list after
@@ -2372,14 +2448,14 @@ function nextToReview(): FileEntry | undefined {
   );
 }
 
-nextUnreviewed?.addEventListener("click", () => {
+function openNext(): void {
   const next = nextToReview();
   if (!next || fileRowsOff()) return;
   // The button goes off while the file opens, and the next step is to read the file.
   focusNext = true;
   openFile(next.path);
   revealFile(next.path);
-});
+}
 
 document.addEventListener(
   "keydown",
@@ -2390,11 +2466,14 @@ document.addEventListener(
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat) return;
-    setReviewing(true);
-    if (step === "mark") markButton?.click();
-    else if (step === "add") newFinding?.click();
-    else if (nextToReview()) nextUnreviewed?.click();
-    else say("The list has no other file to review.");
+    if (step === "add") newFinding?.click();
+    else if (comparisonChangePending) return;
+    else if (step === "next") {
+      if (nextToReview()) openNext();
+      else say("The list has no other file to review.", true);
+    } else if (selectedPath !== undefined) {
+      void markFile(selectedPath, !reviewedPaths.has(selectedPath));
+    }
   },
   true,
 );
@@ -2433,16 +2512,15 @@ findingForm?.addEventListener("submit", (event) => {
     });
 });
 
-function copyFindings(ids: number[] | null): void {
+function copyFindings(): void {
   if (reviewKey === null) return;
   const context = reviewContext;
   const key = reviewKey;
   const isCurrent = () => context === reviewContext && key === reviewKey;
-  const selection: FindingSelection = { review_key: key, ids };
   copyFindingMarkdown(
-    () => invoke<string>("findings_markdown", { selection }),
+    () => invoke<string>("findings_markdown", { selection: { review_key: key, ids: null } }),
     writeClipboard,
-    ids === null ? "No unresolved findings." : "No selected findings.",
+    "No unresolved findings.",
     isCurrent,
   )
     .then((result) => {
@@ -2450,26 +2528,24 @@ function copyFindings(ids: number[] | null): void {
       if (result.kind === "manual") {
         if (manualCopy) manualCopy.hidden = false;
         if (manualCopyText) manualCopyText.value = result.markdown;
-        sayInView("Clipboard access failed. Copy the Markdown above.");
+        say("Clipboard access failed. Copy the text in Findings.", true);
+        showFindingsTab(true);
+        setFilesOpen(true);
+        setFilesCollapsed(false);
+        manualCopyText?.focus();
+        manualCopyText?.select();
       } else {
         if (manualCopy) manualCopy.hidden = true;
         if (manualCopyText) manualCopyText.value = "";
-        sayInView(result.message);
+        say(result.message, true);
       }
     })
     .catch((e: unknown) => {
-      if (isCurrent()) sayInView(String(e));
+      if (isCurrent()) say(String(e), true);
     });
 }
 
-copySelectedButton?.addEventListener("click", () => {
-  const ids = selectedFindingIds();
-  if (reviewKey !== null && ids.length > 0) copyFindings(ids);
-});
-
-copyAllButton?.addEventListener("click", () => {
-  copyFindings(null);
-});
+copyButton?.addEventListener("click", copyFindings);
 
 // Export the review as one Markdown file (E-01) or one HTML page (E-02). Rust
 // makes the report and opens the save dialog: the page sends no path (Q87). A
@@ -2480,17 +2556,17 @@ function exportReview(format: "markdown" | "html"): void {
   const key = reviewKey;
   const isCurrent = () => context === reviewContext && key === reviewKey;
   exportBusy = true;
-  updateSelectedCopy();
+  updateExport();
   invoke<"saved" | "cancelled">("export_review", { reviewKey: key, format })
     .then((result) => {
-      if (isCurrent() && result === "saved") sayInView("The review is exported.");
+      if (isCurrent() && result === "saved") say("The review is exported.", true);
     })
     .catch((e: unknown) => {
-      if (isCurrent()) sayInView(String(e));
+      if (isCurrent()) say(String(e), true);
     })
     .finally(() => {
       exportBusy = false;
-      updateSelectedCopy();
+      updateExport();
     });
 }
 
@@ -2844,7 +2920,8 @@ function openSession({ id }: SavedEntry): void {
         pendingScrollLine = r.scroll_line;
         awaitingInput = true;
         refreshComparison();
-        // The files replace two folders, as pasted text does.
+        // The files replace two folders or a repository, as pasted text does.
+        endReview();
         refreshListing(false);
       }
     },
@@ -3172,6 +3249,7 @@ document.getElementById("paste-form")?.addEventListener("submit", (event) => {
       showIfPresent(c);
       // The texts replace two folders: their list goes away, also when it is
       // still on its way, and the options are those of the texts again.
+      endReview();
       refreshListing(false);
       pasteDialog.close();
     },

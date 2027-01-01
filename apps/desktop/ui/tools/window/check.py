@@ -329,14 +329,13 @@ def jobs():
     @check("a finding and a reviewed file are kept")
     def _():
         need("Modified, changed.txt, 1 added, 1 removed")
-        click("Review", "toggle button")
         need("0 of")
-        click("Mark reviewed")
+        key("alt+r")
         need("Modified, changed.txt, reviewed")
         # The next change is line 30. The selection has it and line 31.
         key("F3")
         key("shift+Down", "shift+Down")
-        click("Add finding")
+        menu("Add finding")
         # The form below the line has the focus.
         need("Notes")
         time.sleep(0.3)
@@ -345,22 +344,21 @@ def jobs():
         need("Finding, lines 30–31")
         expect(wait(lambda: says("check this")), "the card does not show the notes")
 
-    @check("the keyboard takes a mark back and goes to the next file")
+    @check("a mark goes away, and one button marks the file and opens the next")
     def _():
         key("alt+r")
         expect(gone("Modified, changed.txt, reviewed"), "the mark stays")
-        key("alt+r")
+        click("Reviewed, next file")
         need("Modified, changed.txt, reviewed")
-        key("alt+n")
         expect(wait(lambda: not says("another line")), "no other file opens")
 
     @check("a finding in the list leads to its lines")
     def _():
-        click("Findings", "push button")
-        click("changed.txt, lines 30–31")
+        click("Findings", "page tab")
+        click("Major lines 30–31")
         expect(wait(lambda: says("another line")), "the file of the finding does not open")
         need("Finding, lines 30–31")
-        click("Close findings")
+        click("Files", "page tab")
 
     @check("the findings reach the clipboard")
     def _():
@@ -389,14 +387,16 @@ def jobs():
 
     @check("a report is saved")
     def _():
-        click("Findings", "push button")
-        need("major correctness")
-        click("Export as Markdown")
+        click("Findings", "page tab")
+        focus("Export")
+        key("space")
+        click("Markdown")
         time.sleep(1.5)  # The dialog of GTK is another window: it has no signal here.
         key("ctrl+a")
         type_text(path("report.md"))
         key("Return")
         expect(wait(lambda: "check this" in read(path("report.md"))), "no report has the finding")
+        click("Files", "page tab")
 
     @check("a session is saved")
     def _():
@@ -433,11 +433,9 @@ def jobs():
         expect(gone("Added, new.txt"), "the working copy still shows")
         need("Added, since.txt")
         expect(wait(lambda: not says("Live")), "the status still says that it is live")
-        click("Close review")
-        expect(gone("Mark reviewed"), "the review does not close")
         choose_version("After", "uncommitted")
         need("Added, new.txt")
-        need("Mark reviewed")
+        need("Findings 1", "page tab")
         expect(wait(lambda: says("Live")), "the status does not say that it is live again")
 
     @check("a second start opens two folders in a tab")
@@ -493,7 +491,6 @@ def jobs():
         menu("Sessions")
         click("Open changed.txt")
         need("Modified, changed.txt, reviewed")
-        click("Review", "toggle button")
         need("Finding, lines 30–31")
 
     stop(app)

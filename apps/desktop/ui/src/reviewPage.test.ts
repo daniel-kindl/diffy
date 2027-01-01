@@ -22,6 +22,8 @@ vi.mock("./editor", () => editor);
 
 class FixtureElement extends EventTarget {
   value = "";
+  checked = false;
+  open = false;
   hidden = false;
   disabled = false;
   textContent = "";
@@ -38,6 +40,7 @@ class FixtureElement extends EventTarget {
     active = this;
   });
   scrollIntoView = vi.fn();
+  select = vi.fn();
   insertBefore = vi.fn();
   contains(other: unknown): boolean {
     return other === this;
@@ -77,8 +80,10 @@ class FixtureElement extends EventTarget {
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
   tab-new failed failed-reason try-again view-mode counts more-open review
-  review-open review-close review-cards review-status finding-form finding-lines finding-new
-  f-notes f-severity f-category f-add f-cancel mark-reviewed next-unreviewed findings
+  review-cards review-status finding-form finding-lines finding-new explorer-tabs files-tab
+  findings-tab files-view findings-view findings-count findings-empty findings-resolved
+  resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel
+  mark-reviewed mark-reviewed-text mark-reviewed-icon findings manual-copy manual-copy-text
   copy-findings file-folder progress progress-text progress-bar sessions selected`.split(/\s+/);
 let elements: Map<string, FixtureElement>;
 let active: FixtureElement | undefined;
@@ -192,7 +197,7 @@ beforeEach(async () => {
   counts = [{ path: "src/a.rs", added: 12, removed: 3 }];
   active = undefined;
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
-  for (const id of ["start", "failed", "notice", "explorer", "sides", "review"])
+  for (const id of ["start", "failed", "notice", "explorer", "sides", "review", "findings-view"])
     at(id).hidden = true;
   const query = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal("window", {
@@ -210,6 +215,7 @@ beforeEach(async () => {
     getElementById: (id: string) => elements.get(id) ?? null,
     querySelectorAll: () => [],
     createElement: () => new FixtureElement(),
+    createElementNS: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn(), setAttribute: vi.fn() },
     get activeElement() {
       return active ?? null;
@@ -245,7 +251,7 @@ beforeEach(async () => {
   });
   await import("./main");
   await vi.waitFor(() => expect(at("status").dataset["quiet"]).toBeDefined());
-  await vi.waitFor(() => expect(at("review-open").hidden).toBe(false));
+  await vi.waitFor(() => expect(at("explorer-tabs").hidden).toBe(false));
   await openFile(0);
 });
 
@@ -255,21 +261,14 @@ afterEach(() => {
 });
 
 describe("the review of a repository", () => {
-  it("shows the unresolved findings of the open file only while it is open", async () => {
+  it("shows the unresolved findings of the open file at their lines", async () => {
+    await vi.waitFor(() => expect(lines()).toEqual([3]));
     expect(at("review").hidden).toBe(true);
-    expect(marks).toBeUndefined();
-    at("review-open").click();
-    expect(at("review").hidden).toBe(false);
-    expect(lines()).toEqual([3]);
     await openFile(1);
     await vi.waitFor(() => expect(lines()).toEqual([9]));
-    at("review-close").click();
-    expect(at("review").hidden).toBe(true);
-    expect(marks).toBeUndefined();
   });
 
   it("adds a finding at the selected lines, with no typed number", async () => {
-    at("review-open").click();
     at("finding-new").click();
     expect(at("finding-lines").textContent).toBe("Lines 4–6");
     expect(at("finding-form").hidden).toBe(false);
@@ -294,14 +293,12 @@ describe("the review of a repository", () => {
   });
 
   it("adds a finding at the line of the plus button", () => {
-    at("review-open").click();
     marks?.addAt({ start: 12, end: 12 });
     expect(at("finding-lines").textContent).toBe("Line 12");
     expect(active).toBe(at("f-notes"));
   });
 
   it("keeps the text of the form when the file changes on the disk", async () => {
-    at("review-open").click();
     at("finding-new").click();
     at("f-notes").value = "half a thought";
     const before = editor.showComparison.mock.calls.length;
@@ -312,7 +309,6 @@ describe("the review of a repository", () => {
   });
 
   it("moves the form with its lines when the file changes on the disk", async () => {
-    at("review-open").click();
     at("finding-new").click();
     open = comparisonOf("src/a.rs", `new\n${open.head}`);
     live();
@@ -321,7 +317,6 @@ describe("the review of a repository", () => {
   });
 
   it("does not save a finding at lines that are gone", async () => {
-    at("review-open").click();
     at("finding-new").click();
     at("f-notes").value = "half a thought";
     open = comparisonOf("src/a.rs", "all\nnew\n");
@@ -340,14 +335,12 @@ describe("the review of a repository", () => {
   it("is about the new version also after a swap", async () => {
     open = { ...open, swapped: true };
     live();
-    at("review-open").click();
     await vi.waitFor(() => expect(marks?.side).toBe("base"));
     at("finding-new").click();
     expect(view.selectedLines).toHaveBeenLastCalledWith("base");
   });
 
   it("adds one finding for a double click", async () => {
-    at("review-open").click();
     at("finding-new").click();
     submit();
     submit();
@@ -356,7 +349,6 @@ describe("the review of a repository", () => {
   });
 
   it("shows the form only with its own file", async () => {
-    at("review-open").click();
     at("finding-new").click();
     at("f-notes").value = "half a thought";
     await openFile(1);
@@ -369,14 +361,14 @@ describe("the review of a repository", () => {
   });
 
   it("clears the message about a file when another file opens", async () => {
-    at("mark-reviewed").click();
+    press("r");
     await vi.waitFor(() => expect(at("review-status").textContent).toBe("Marked as reviewed."));
     await openFile(1);
     expect(at("review-status").textContent).toBe("");
   });
 
   it("keeps the message about a file when the file changes on the disk", async () => {
-    at("mark-reviewed").click();
+    press("r");
     await vi.waitFor(() => expect(at("review-status").textContent).toBe("Marked as reviewed."));
     const before = editor.showComparison.mock.calls.length;
     open = comparisonOf("src/a.rs", `new\n${open.head}`);
@@ -395,7 +387,7 @@ describe("the review of a repository", () => {
         });
       return backend?.(command, input) as unknown;
     });
-    at("mark-reviewed").click();
+    press("r");
     await openFile(1);
     const lists = called("repository_files").length;
     marked();
@@ -403,34 +395,48 @@ describe("the review of a repository", () => {
     expect(at("review-status").textContent).toBe("");
   });
 
-  it("takes the mark of a reviewed file back", async () => {
+  const label = () => at("mark-reviewed-text").textContent;
+  const opened = () => called("open_repository_file").at(-1)?.[1] as { path: string };
+  const settled = () => vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
+
+  it("marks the open file and goes on to the next one, until the last", async () => {
+    expect(label()).toBe("Reviewed, next file");
     at("mark-reviewed").click();
-    await vi.waitFor(() => expect(at("mark-reviewed").textContent).toBe("Mark not reviewed"));
+    await vi.waitFor(() => expect(opened().path).toBe("src/b.rs"));
     expect(reviewed).toEqual(new Set(["src/a.rs"]));
+    await settled();
+    expect(label()).toBe("Reviewed");
+    at("mark-reviewed").focus();
     at("mark-reviewed").click();
-    await vi.waitFor(() => expect(at("mark-reviewed").textContent).toBe("Mark reviewed"));
-    expect(reviewed.size).toBe(0);
-    expect(at("review-status").textContent).toBe("Marked as not reviewed.");
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(true));
+    expect(reviewed.size).toBe(2);
+    expect(opened().path).toBe("src/b.rs");
+    await vi.waitFor(() => expect(view.focus).toHaveBeenCalled());
   });
 
-  it("marks a file once for a double click", async () => {
+  it("stays at the file when the mark fails", async () => {
+    const answer = defer("mark_file_reviewed");
     at("mark-reviewed").click();
-    await vi.waitFor(() => expect(at("mark-reviewed").textContent).toBe("Mark not reviewed"));
-    at("mark-reviewed").dispatchEvent(Object.assign(new Event("click"), { detail: 2 }));
+    answer.reject(new Error("locked"));
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Error: locked"));
+    expect(at("review-status").dataset["quiet"]).toBe("false");
+    expect(opened().path).toBe("src/a.rs");
+  });
+
+  it("goes on from a file that is reviewed already, and keeps its mark", async () => {
+    press("r");
+    await vi.waitFor(() => expect(label()).toBe("Next file"));
+    at("mark-reviewed").click();
+    await vi.waitFor(() => expect(opened().path).toBe("src/b.rs"));
     expect(called("unmark_file_reviewed")).toEqual([]);
   });
 
-  it("opens the next file that is not reviewed, and goes on at the start of the list", async () => {
-    const opened = () => called("open_repository_file").at(-1)?.[1] as { path: string };
-    at("next-unreviewed").click();
+  it("marks one file for a double click", async () => {
+    at("mark-reviewed").click();
     await vi.waitFor(() => expect(opened().path).toBe("src/b.rs"));
-    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(false));
-    at("next-unreviewed").click();
-    await vi.waitFor(() => expect(opened().path).toBe("src/a.rs"));
-    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
-    reviewed.add("src/b.rs");
-    live();
-    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
+    await settled();
+    at("mark-reviewed").dispatchEvent(Object.assign(new Event("click"), { detail: 2 }));
+    expect(called("mark_file_reviewed")).toHaveLength(1);
   });
 
   it("opens the next file also while no file is open", async () => {
@@ -440,9 +446,9 @@ describe("the review of a repository", () => {
       return backend?.(command, input) as unknown;
     });
     press("n");
-    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
-    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(false));
-    expect(at("mark-reviewed").disabled).toBe(true);
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(true));
+    await settled();
+    expect(label()).toBe("Next file");
     press("n");
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenLastCalledWith("open_repository_file", { path: "src/a.rs" }),
@@ -450,47 +456,88 @@ describe("the review of a repository", () => {
   });
 
   it("does not go back to a file that is reviewed before the list says so", async () => {
-    reviewed.add("src/b.rs");
-    live();
-    await vi.waitFor(() => expect(at("next-unreviewed").disabled).toBe(true));
     defer("repository_files");
-    at("mark-reviewed").click();
-    await vi.waitFor(() => expect(at("mark-reviewed").textContent).toBe("Mark not reviewed"));
+    press("r");
+    await vi.waitFor(() => expect(label()).toBe("Next file"));
     await openFile(1);
-    expect(at("next-unreviewed").disabled).toBe(true);
+    expect(label()).toBe("Reviewed");
   });
 
   it("does the steps of a review with the keyboard", async () => {
     press("r");
-    expect(at("review").hidden).toBe(false);
-    await vi.waitFor(() => expect(at("mark-reviewed").textContent).toBe("Mark not reviewed"));
+    await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/a.rs"])));
     press("r", { repeat: true });
     press("r", { ctrlKey: true });
     expect(called("unmark_file_reviewed")).toEqual([]);
     press("a");
     expect(at("finding-form").hidden).toBe(false);
+    await vi.waitFor(() => expect(label()).toBe("Next file"));
+    press("r");
+    await vi.waitFor(() => expect(reviewed.size).toBe(0));
+    expect(at("review-status").textContent).toBe("Marked as not reviewed.");
     press("n");
-    await vi.waitFor(() =>
-      expect(invoke).toHaveBeenLastCalledWith("open_repository_file", { path: "src/b.rs" }),
-    );
+    await vi.waitFor(() => expect(opened().path).toBe("src/b.rs"));
   });
 
   it("goes from the list of findings to the lines", async () => {
-    at("review-open").click();
-    const place = (path: string) => {
-      const found = everyNode(at("findings")).find(
-        (n) => n.className.includes("finding-place") && n.title === path,
-      );
-      if (!found) throw Error(`no finding of ${path}`);
-      return found;
-    };
-    expect(texts(place("src/b.rs"))).toContain("b.rs, lines 8–9");
-    place("src/a.rs").click();
+    const row = (id: number) =>
+      everyNode(at("findings")).find((n) => n.dataset["row"] === `${String(id)} open`);
+    expect(at("findings").children.map((g) => g.attributes["aria-label"])).toEqual([
+      "src/a.rs",
+      "src/b.rs",
+    ]);
+    row(1)?.click();
     expect(view.goToLine).toHaveBeenLastCalledWith("right", 2);
     expect(called("open_repository_file")).toHaveLength(1);
-    place("src/b.rs").click();
+    row(2)?.click();
     await vi.waitFor(() => expect(view.goToLine).toHaveBeenLastCalledWith("right", 8));
     expect(open.sides[1]?.label).toBe("src/b.rs");
+  });
+
+  it("counts the open findings, and keeps the resolved ones apart", async () => {
+    expect(at("findings-count").textContent).toBe("2");
+    expect(at("resolved-count").textContent).toBe("1 resolved");
+    expect(at("copy-findings").hidden).toBe(false);
+    const toggle = (id: number) =>
+      everyNode(at("findings")).find((n) => n.dataset["row"] === `${String(id)} toggle`);
+    toggle(1)?.focus();
+    toggle(1)?.click();
+    await vi.waitFor(() => expect(at("findings-count").textContent).toBe("1"));
+    expect(at("resolved-count").textContent).toBe("2 resolved");
+    expect(active, "the focus goes to the next finding").toBe(toggle(2));
+    toggle(2)?.click();
+    await vi.waitFor(() => expect(at("findings-count").hidden).toBe(true));
+    expect(at("copy-findings").hidden).toBe(true);
+    expect(active).toBe(at("findings-tab"));
+  });
+
+  it("changes between the files and the findings, and each keeps its place", () => {
+    const key = (name: string) =>
+      at("explorer-tabs").dispatchEvent(
+        Object.assign(new Event("keydown", { cancelable: true }), { key: name }),
+      );
+    at("explorer").scrollTop = 300;
+    at("findings-tab").click();
+    expect([at("files-view").hidden, at("findings-view").hidden]).toEqual([true, false]);
+    expect(at("findings-tab").attributes["aria-selected"]).toBe("true");
+    expect(at("explorer").scrollTop).toBe(0);
+    key("ArrowRight");
+    expect([at("files-view").hidden, at("findings-view").hidden]).toEqual([false, true]);
+    expect(active).toBe(at("files-tab"));
+    expect(at("explorer").scrollTop).toBe(300);
+  });
+
+  it("shows the findings to copy by hand when the clipboard fails", async () => {
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) =>
+      command === "findings_markdown" ? "- note" : (backend?.(command, input) as unknown),
+    );
+    vi.stubGlobal("navigator", {});
+    at("copy-findings").click();
+    await vi.waitFor(() => expect(at("manual-copy-text").value).toBe("- note"));
+    expect(at("manual-copy").hidden).toBe(false);
+    expect(at("findings-view").hidden).toBe(false);
+    expect(at("review-status").dataset["quiet"]).toBe("false");
   });
 
   /** The answer to a command waits until the test gives it. */
@@ -512,7 +559,6 @@ describe("the review of a repository", () => {
   };
 
   it("does not say on another file that a finding of the file before is resolved", async () => {
-    at("review-open").click();
     const answer = defer("resolve_finding");
     resolveButton()?.click();
     expect(called("resolve_finding")).toHaveLength(1);
@@ -524,7 +570,7 @@ describe("the review of a repository", () => {
   });
 
   it.each([
-    ["mark_file_reviewed", () => at("mark-reviewed").click()],
+    ["mark_file_reviewed", () => press("r")],
     ["resolve_finding", () => resolveButton()?.click()],
     [
       "add_review_finding",
@@ -535,7 +581,6 @@ describe("the review of a repository", () => {
       },
     ],
   ])("names the file before when its %s fails on another file", async (command, act) => {
-    at("review-open").click();
     const answer = defer(command);
     act();
     expect(called(command)).toHaveLength(1);
@@ -546,7 +591,7 @@ describe("the review of a repository", () => {
 
   it("keeps the failure of the file before while the next file still opens", async () => {
     const marked = defer("mark_file_reviewed");
-    at("mark-reviewed").click();
+    press("r");
     const backend = invoke.getMockImplementation();
     let opened = (): void => undefined;
     invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
@@ -600,7 +645,7 @@ describe("the review of a repository", () => {
     openButton()?.click();
     await vi.waitFor(() => expect(at("selected").textContent).toBe("Selected: src/b.rs"));
     await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
-    at("mark-reviewed").click();
+    press("r");
     await vi.waitFor(() => expect(at("review-status").textContent).toBe("Marked as reviewed."));
     expect(called("mark_file_reviewed").at(-1)?.[1]).toMatchObject({ path: "src/b.rs" });
     await openFile(0);
@@ -608,7 +653,6 @@ describe("the review of a repository", () => {
   });
 
   it("does not drop the text of a newer finding when an older one is saved", async () => {
-    at("review-open").click();
     at("finding-new").click();
     at("f-notes").value = "first";
     submit();
@@ -620,12 +664,10 @@ describe("the review of a repository", () => {
   });
 
   it("keeps the text after Escape and drops it after Cancel", () => {
-    at("review-open").click();
     at("finding-new").click();
     at("f-notes").value = "text";
     at("finding-form").dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
     expect(at("finding-form").hidden).toBe(true);
-    expect(at("review").hidden).toBe(false);
     expect(at("f-notes").value).toBe("text");
     at("finding-new").click();
     at("f-cancel").click();
@@ -633,7 +675,6 @@ describe("the review of a repository", () => {
   });
 
   it("takes the card away when the finding is resolved", async () => {
-    at("review-open").click();
     const card = marks?.cards[0]?.node as unknown as FixtureElement;
     card.children[0]?.children[2]?.click();
     expect(invoke).toHaveBeenCalledWith("resolve_finding", { id: 1, resolved: true });
@@ -642,7 +683,8 @@ describe("the review of a repository", () => {
 });
 
 describe("the bar and the list of a review", () => {
-  const button = (index: number) => at("files").children[index]?.firstElementChild;
+  const button = (index: number) => at("files").children[index]?.lastElementChild;
+  const box = (index: number) => at("files").children[index]?.firstElementChild;
   const facts = (index: number) =>
     button(index)
       ?.children.at(-1)
@@ -653,14 +695,27 @@ describe("the bar and the list of a review", () => {
     (run as () => void)();
   };
 
-  it("opens and closes the review with its button", () => {
-    expect(at("review-open").getAttribute("aria-pressed")).not.toBe("true");
-    at("review-open").click();
-    expect(at("review-open").getAttribute("aria-pressed")).toBe("true");
-    expect(at("review").hidden).toBe(false);
-    at("review-open").click();
-    expect(at("review-open").getAttribute("aria-pressed")).toBe("false");
-    expect(at("review").hidden).toBe(true);
+  it("marks a file with its box, and takes the mark away again when that fails", async () => {
+    const tick = (index: number) => {
+      const found = box(index);
+      if (!found) throw Error("no box");
+      found.checked = !found.checked;
+      found.dispatchEvent(new Event("change"));
+      return found;
+    };
+    expect(box(1)?.attributes["aria-label"]).toBe("Reviewed: b.rs");
+    tick(1);
+    await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/b.rs"])));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
+    expect(box(1)?.checked).toBe(true);
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "mark_file_reviewed") throw Error("locked");
+      return backend?.(command, input) as unknown;
+    });
+    const failed = tick(0);
+    await vi.waitFor(() => expect(failed.checked).toBe(false));
+    expect(at("review-status").textContent).toBe("Error: locked");
   });
 
   it("names the folder beside the file", () => {
@@ -711,8 +766,7 @@ describe("the bar and the list of a review", () => {
   it("says how many files are reviewed", async () => {
     expect(at("progress").hidden).toBe(false);
     expect(at("progress-text").textContent).toBe("0 of 2 reviewed");
-    at("review-open").click();
-    at("mark-reviewed").click();
+    press("r");
     await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
     expect(at("progress-bar").value).toBe(1);
   });
