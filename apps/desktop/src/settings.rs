@@ -610,6 +610,17 @@ log_level = "debug"
     }
 
     #[test]
+    fn a_wrap_that_the_person_chose_stays() {
+        for wrap in WRAPS {
+            let (_dir, store) = load(&format!("[view]\nwrap = \"{wrap}\"\n"));
+            assert_eq!(store.settings().wrap, *wrap);
+            assert!(store.warnings().is_empty(), "{:?}", store.warnings());
+        }
+        // The older default is still a choice.
+        assert!(WRAPS.contains(&"text"));
+    }
+
+    #[test]
     fn a_value_that_is_not_valid_uses_its_default_and_is_named() {
         let (dir, store) = load(
             "[appearance]\ntheme = \"blue\"\n[view]\ncontext_lines = 99\nintraline = \"off\"\ngenerated_globs = [1]\n[app]\ncheck_updates = \"yes\"\n",
