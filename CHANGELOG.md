@@ -34,7 +34,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - A submodule that is not checked out shows the staged commit.
 - A file opens before the first commit of a repository.
 - A deleted file shows as deleted when an ignored file is in its place.
-- The links of **About Diffy** are in the center, and **Show** is at the end of each row.
+- The links of **About Diffy** are in the center, and **Show** is at the end of each row, also in **Settings**.
 - A finding at a wrapped line comes fully into view.
 
 ### Removed
