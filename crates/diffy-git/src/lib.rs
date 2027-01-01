@@ -843,7 +843,6 @@ impl Repo {
     /// Is the file at `path` of another kind than in `rev`: executable, plain or a link?
     /// Without such modes in the file system, the index has them.
     pub fn mode_changed_since(&self, rev: &str, path: &str) -> Result<bool, GitError> {
-        use gix::object::tree::EntryKind;
         let tree = self.tree(rev)?;
         let Some(old) = tree.lookup_entry_by_path(path).map_err(err)? else {
             return Ok(false);
@@ -858,6 +857,7 @@ impl Repo {
         if let Some(root) = self.workdir()
             && let Ok(meta) = std::fs::symlink_metadata(root.join(path))
         {
+            use gix::object::tree::EntryKind;
             use std::os::unix::fs::PermissionsExt;
             let options = self.inner.filesystem_options().map_err(err)?;
             let now = if meta.is_symlink() {
