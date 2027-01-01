@@ -5,7 +5,7 @@
 use diffy_comparison::canonical::canonical_hunks;
 use diffy_comparison::profile::{Profile, Whitespace};
 use diffy_comparison::text::{Detected, decode, legacy_encoding};
-use diffy_comparison::{Snapshot, Source};
+use diffy_comparison::{ContentId, Snapshot, Source};
 use diffy_git::{Repo, WorktreeKind};
 use diffy_review::explorer::{self, ChangedFile, Filter, GeneratedRules, Status};
 use encoding_rs::Encoding;
@@ -533,6 +533,11 @@ impl Session {
 
     /// The legacy encoding chosen for each side, as the label that
     /// `set_encoding` takes. An empty string is the automatic decoding.
+    /// The newer version is on the left.
+    pub fn is_swapped(&self) -> bool {
+        self.swapped
+    }
+
     pub fn encoding_labels(&self) -> (String, String) {
         let label = |e: Option<&'static Encoding>| {
             e.map_or_else(String::new, |e| e.name().to_ascii_lowercase())
@@ -880,7 +885,7 @@ pub async fn select_ignore_blank_lines(
 
 #[tauri::command]
 pub async fn swap_sides(app: tauri::AppHandle) -> Result<Option<Comparison>, String> {
-    let swapped = crate::folders::swap(&app)?;
+    let swapped = crate::folders::swap(&app)? || crate::revisions::swap(&app)?;
     change_open(app, move |s| {
         if !swapped {
             s.swap();
@@ -901,23 +906,231 @@ pub struct RepoState {
     pub files: Vec<ChangedFile>,
     /// The database of the review state. `None` until the app sets it.
     pub db: Option<std::path::PathBuf>,
-    /// `Some` when the repository shows two revisions and not the worktree.
+    /// `Some` when the repository does not show the worktree against `HEAD`.
     pub revisions: Option<Revisions>,
+    /// How the page names and orders the two sides.
+    pub sides: crate::revisions::Sides,
     /// What the page shows of the review, for the live refresh.
     pub told: crate::review::Told,
     /// What the line counts of the page are from, for the live refresh.
     pub counted: crate::line_counts::Counted,
 }
 
-/// Two commits of the repository that are compared (R-01). The ids are the full
-/// ids that the names had when the comparison opened, so a branch that moves
-/// later does not change what is shown.
+/// A commit of the repository that is compared with another commit (R-01) or with the
+/// worktree. The ids are the full ids that the names had when the comparison opened,
+/// so a branch that moves later does not change what is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Revisions {
     pub base: String,
-    pub head: String,
+    /// `None` for the worktree.
+    pub head: Option<String>,
     /// The old path of each renamed file, by its new path.
     pub renamed_from: std::collections::HashMap<String, String>,
+}
+
+/// The changed files of a repository and the old path of each renamed one.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Scan {
+    pub files: Vec<ChangedFile>,
+    pub renamed_from: std::collections::HashMap<String, String>,
+}
+
+fn generated_attributes(
+    repo: &Repo,
+    paths: &[String],
+) -> std::collections::HashMap<String, Option<bool>> {
+    repo.linguist_generated(paths).unwrap_or_else(|e| {
+        tracing::warn!("the attributes are not used: {e}");
+        std::collections::HashMap::new()
+    })
+}
+
+/// The changed files between two commits, with exact renames only (Q67). Without `head`,
+/// the branch has no commit yet.
+fn scan_commits(repo: &Repo, base: &str, head: Option<&str>) -> Result<Scan, String> {
+    let changes = match head {
+        Some(head) => repo.changes(base, head),
+        None => repo.changes_to_unborn(base),
+    }
+    .map_err(|e| e.to_string())?;
+    let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
+    let attributes = generated_attributes(repo, &paths);
+    let mut scan = Scan::default();
+    for c in changes {
+        let status = match c.kind {
+            diffy_git::ChangeKind::Added => Status::Added,
+            diffy_git::ChangeKind::Deleted => Status::Deleted,
+            diffy_git::ChangeKind::Modified => Status::Modified,
+            diffy_git::ChangeKind::Renamed { from } => {
+                scan.renamed_from.insert(c.path.clone(), from);
+                Status::Renamed
+            }
+        };
+        scan.files.push(ChangedFile {
+            generated_attribute: attributes.get(&c.path).copied().flatten(),
+            path: c.path,
+            status,
+            reviewed: false,
+        });
+    }
+    Ok(scan)
+}
+
+/// The changed files between the commit `base` and the worktree: the changes of the
+/// commits since `base`, joined with the changes that are not committed. Only a path
+/// that changed in two of the three steps (the commits, the index and the worktree) is
+/// read, because the changes can cancel each other out. A rename is found only when it is exact and
+/// neither of its two files changed after the commit.
+pub(crate) fn scan_since(root: &std::path::Path, base: &str) -> Result<Scan, String> {
+    let repo = Repo::discover(root).map_err(|e| e.to_string())?;
+    let entries = repo.worktree_status_by_path().map_err(|e| e.to_string())?;
+    // Changed in the index and again in the worktree, and whether `HEAD` has the file.
+    let mut twice: std::collections::BTreeMap<String, bool> = entries
+        .iter()
+        .filter(|e| e.staged.is_some() && (e.unstaged.is_some() || e.untracked))
+        .map(|e| (e.path.clone(), e.staged != Some(WorktreeKind::Added)))
+        .collect();
+    // Not in the index and not listed as untracked: an ignored file can be there.
+    let gone: std::collections::BTreeSet<String> = entries
+        .iter()
+        .filter(|e| e.staged == Some(WorktreeKind::Deleted) && !e.untracked)
+        .map(|e| e.path.clone())
+        .collect();
+    let uncommitted = worktree_files(&repo, entries);
+    let head = repo.head_commit().map_err(|e| e.to_string())?;
+    let Scan {
+        files,
+        mut renamed_from,
+    } = scan_commits(&repo, base, head.as_deref())?;
+    let mut all: std::collections::BTreeMap<String, ChangedFile> = uncommitted
+        .into_iter()
+        .map(|f| (f.path.clone(), f))
+        .collect();
+    let mut committed = Vec::new();
+    for file in files {
+        let from = match renamed_from.get(&file.path) {
+            Some(from) if all.contains_key(from) || all.contains_key(&file.path) => from.clone(),
+            _ => {
+                committed.push(file);
+                continue;
+            }
+        };
+        renamed_from.remove(&file.path);
+        // The attribute of the old path is not known: the built-in list decides.
+        committed.push(ChangedFile {
+            path: from,
+            status: Status::Deleted,
+            generated_attribute: None,
+            reviewed: false,
+        });
+        committed.push(ChangedFile {
+            status: Status::Added,
+            ..file
+        });
+    }
+    for file in committed {
+        if !all.contains_key(&file.path) {
+            all.insert(file.path.clone(), file);
+            continue;
+        }
+        twice.remove(&file.path);
+        let was_there = file.status != Status::Added;
+        let status = if gone.contains(&file.path) {
+            was_there.then_some(Status::Deleted)
+        } else {
+            status_since(&repo, base, &file.path, was_there)
+        };
+        match status {
+            Some(status) => {
+                all.insert(file.path.clone(), ChangedFile { status, ..file });
+            }
+            None => {
+                all.remove(&file.path);
+            }
+        }
+    }
+    // No commit since `base` changed these, so `base` has what `HEAD` has.
+    for (path, was_there) in twice {
+        match status_since(&repo, base, &path, was_there) {
+            Some(status) => {
+                if let Some(file) = all.get_mut(&path) {
+                    file.status = status;
+                }
+            }
+            None => {
+                all.remove(&path);
+            }
+        }
+    }
+    Ok(Scan {
+        files: all.into_values().collect(),
+        renamed_from,
+    })
+}
+
+/// What happened since `base` to a file that changed more than once. `None` when it is as
+/// it was. What cannot be read counts as changed.
+fn status_since(repo: &Repo, base: &str, path: &str, was_there: bool) -> Option<Status> {
+    let limit = MAX_SIDE_BYTES as u64;
+    let module = (
+        repo.submodule_commit(base, path).ok().flatten(),
+        repo.submodule_commit_now(path).ok().flatten(),
+    );
+    let now = repo.read_worktree_file_up_to(path, limit);
+    let is_there = module.1.is_some() || !matches!(now, Ok(None));
+    match (was_there, is_there) {
+        (false, false) => None,
+        (false, true) => Some(Status::Added),
+        (true, false) => Some(Status::Deleted),
+        (true, true) => {
+            let same = if module.0.is_some() || module.1.is_some() {
+                module.0 == module.1
+            } else {
+                match (repo.read_file_up_to(base, path, limit), now) {
+                    (Ok(Some(old)), Ok(Some(new))) => {
+                        old == new
+                            || repo
+                                .stored_form(path, &new, limit)
+                                .is_ok_and(|new| old == new)
+                            || (is_lfs(repo, path)
+                                && repo.lfs_worktree_unchanged(path, &old).unwrap_or(false))
+                    }
+                    (Ok(Some(old)), Err(diffy_git::GitError::TooLarge(_))) => {
+                        is_lfs(repo, path)
+                            && repo.lfs_worktree_unchanged(path, &old).unwrap_or(false)
+                    }
+                    _ => false,
+                }
+            };
+            // The same content can have another mode, such as an executable file.
+            let same = same
+                && (module.0.is_some() || !repo.mode_changed_since(base, path).unwrap_or(true));
+            (!same).then_some(Status::Modified)
+        }
+    }
+}
+
+/// What `git diff` shows for a submodule.
+fn submodule_line(id: &str) -> Vec<u8> {
+    format!("Subproject commit {id}\n").into_bytes()
+}
+
+/// The content of a file, or the commit of a submodule, in a commit. Empty without one.
+fn commit_side(repo: &Repo, rev: Option<&str>, path: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let Some(rev) = rev else {
+        return Ok(Vec::new());
+    };
+    if let Some(id) = repo.submodule_commit(rev, path).ok().flatten() {
+        return Ok(submodule_line(&id));
+    }
+    repo.read_file_up_to(rev, path, limit)
+        .map(Option::unwrap_or_default)
+        .map_err(|e| e.to_string())
+}
+
+fn is_lfs(repo: &Repo, path: &str) -> bool {
+    repo.filter_attribute(&[path.to_owned()])
+        .is_ok_and(|f| f.get(path).and_then(|f| f.as_deref()) == Some("lfs"))
 }
 
 /// The changed files of the worktree of `root`, with the attribute that marks a
@@ -926,21 +1139,22 @@ pub struct Revisions {
 pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, String> {
     let repo = Repo::discover(root).map_err(|e| e.to_string())?;
     let entries = repo.worktree_status().map_err(|e| e.to_string())?;
+    Ok(worktree_files(&repo, entries))
+}
+
+fn worktree_files(repo: &Repo, entries: Vec<diffy_git::WorktreeEntry>) -> Vec<ChangedFile> {
     let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
-    let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
-        tracing::warn!("the attributes are not used: {e}");
-        std::collections::HashMap::new()
-    });
+    let attributes = generated_attributes(repo, &paths);
     let filters = repo.filter_attribute(&paths).unwrap_or_else(|e| {
         tracing::warn!("the filter attributes are not used: {e}");
         std::collections::HashMap::new()
     });
-    Ok(entries
+    entries
         .into_iter()
         // A file that Git stores with LFS is unchanged when the pointer of the
         // worktree file equals the stored pointer (Q63). Git reports it as
         // modified, because the worktree holds the content and not the pointer.
-        .filter(|e| !lfs_file_is_unchanged(&repo, &filters, e))
+        .filter(|e| !lfs_file_is_unchanged(repo, &filters, e))
         .map(|e| {
             let kind = e.unstaged.or(e.staged);
             ChangedFile {
@@ -959,7 +1173,7 @@ pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, Str
                 reviewed: false,
             }
         })
-        .collect())
+        .collect()
 }
 
 /// Is this changed entry an LFS file whose content did not change (Q63)? Only a
@@ -987,8 +1201,9 @@ fn lfs_file_is_unchanged(
 }
 
 /// The limitation of a file that a filter driver changes when Git reads it: the
-/// content diff is not shown (Q63). `None` for a file without a filter.
-fn filter_limitation(repo: &Repo, path: &str) -> Option<String> {
+/// content diff is not shown (Q63). `None` for a file without a filter. `base` is the
+/// revision on the other side, if there is one.
+fn filter_limitation(repo: &Repo, base: Option<&str>, path: &str) -> Option<String> {
     let filters = match repo.filter_attribute(&[path.to_owned()]) {
         Ok(filters) => filters,
         Err(e) => {
@@ -999,9 +1214,12 @@ fn filter_limitation(repo: &Repo, path: &str) -> Option<String> {
     let name = filters.get(path)?.as_deref()?;
     if name == "lfs" {
         // A file that was committed before LFS tracking has a real blob in
-        // HEAD, so a content diff is still possible. An error means that it is
+        // `base`, so a content diff is still possible. An error means that it is
         // larger than a pointer or cannot be read: the open then says why.
-        match repo.read_file_up_to("HEAD", path, diffy_git::MAX_LFS_POINTER_BYTES) {
+        let stored = base.map_or(Ok(None), |base| {
+            repo.read_file_up_to(base, path, diffy_git::MAX_LFS_POINTER_BYTES)
+        });
+        match stored {
             Ok(None) => {}
             Ok(Some(stored)) if diffy_git::is_lfs_pointer(&stored) => {}
             _ => return None,
@@ -1029,6 +1247,7 @@ impl RepoState {
             files,
             db: None,
             revisions: None,
+            sides: crate::revisions::Sides::default(),
             told: crate::review::Told::default(),
             counted: crate::line_counts::Counted::default(),
         })
@@ -1045,47 +1264,37 @@ impl RepoState {
         let head = repo
             .resolve_commit(head.trim())
             .map_err(|e| format!("{head}: {e}"))?;
-        let changes = repo.changes(&base, &head).map_err(|e| e.to_string())?;
-        let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
-        let attributes = repo.linguist_generated(&paths).unwrap_or_else(|e| {
-            tracing::warn!("the attributes are not used: {e}");
-            std::collections::HashMap::new()
-        });
-        let mut renamed_from = std::collections::HashMap::new();
-        let files = changes
-            .into_iter()
-            .map(|c| {
-                let status = match &c.kind {
-                    diffy_git::ChangeKind::Added => Status::Added,
-                    diffy_git::ChangeKind::Deleted => Status::Deleted,
-                    diffy_git::ChangeKind::Modified => Status::Modified,
-                    diffy_git::ChangeKind::Renamed { from } => {
-                        renamed_from.insert(c.path.clone(), from.clone());
-                        Status::Renamed
-                    }
-                };
-                ChangedFile {
-                    generated_attribute: attributes.get(&c.path).copied().flatten(),
-                    path: c.path,
-                    status,
-                    reviewed: false,
-                }
-            })
-            .collect();
+        let scan = scan_commits(&repo, &base, Some(&head))?;
+        Ok(self.with_revisions(base, Some(head), scan))
+    }
+
+    /// The comparison of a commit with the worktree: the changes of the commits since
+    /// then and the ones that are not committed.
+    pub fn compare_since(&self, base: &str) -> Result<Self, String> {
+        let base = Repo::discover(&self.root)
+            .map_err(|e| e.to_string())?
+            .resolve_commit(base.trim())
+            .map_err(|e| format!("{base}: {e}"))?;
+        let scan = scan_since(&self.root, &base)?;
+        Ok(self.with_revisions(base, None, scan))
+    }
+
+    fn with_revisions(&self, base: String, head: Option<String>, scan: Scan) -> Self {
         static NEXT_REVIEW_KEY: AtomicU64 = AtomicU64::new(1 << 32);
-        Ok(Self {
+        Self {
             review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
             root: self.root.clone(),
-            files,
+            files: scan.files,
             db: self.db.clone(),
             revisions: Some(Revisions {
                 base,
                 head,
-                renamed_from,
+                renamed_from: scan.renamed_from,
             }),
+            sides: crate::revisions::Sides::default(),
             told: crate::review::Told::default(),
             counted: crate::line_counts::Counted::default(),
-        })
+        }
     }
 
     /// Apply the renames that the similarity search found (Q67): the added file
@@ -1124,21 +1333,88 @@ impl RepoState {
         Ok(state)
     }
 
+    /// The newer one of two commits that are compared. `None` when the worktree shows:
+    /// two commits never change, and the worktree does.
+    pub fn frozen_head(&self) -> Option<&str> {
+        self.revisions.as_ref()?.head.as_deref()
+    }
+
     /// The bytes of a changed file on the head side: the file in the worktree, or
     /// the file in the head commit when two revisions are compared. A file that
-    /// does not exist there has no bytes. `None` when the file is too large to open:
-    /// it is not read.
+    /// does not exist there has no bytes, and a submodule has the line with its commit.
+    /// `None` when the file is too large to open: it is not read.
     pub fn current_bytes(&self, repo: &Repo, path: &str) -> Result<Option<Vec<u8>>, String> {
         let limit = MAX_SIDE_BYTES as u64;
-        let read = match &self.revisions {
-            Some(r) => repo.read_file_up_to(&r.head, path, limit),
-            None => repo.read_worktree_file_up_to(path, limit),
-        };
-        match read {
+        if let Some(id) = self.current_submodule(repo, path) {
+            return Ok(Some(submodule_line(&id)));
+        }
+        match self.read_current(repo, path, limit) {
             Ok(bytes) => Ok(Some(bytes.unwrap_or_default())),
             Err(diffy_git::GitError::TooLarge(_)) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// Git can list a path as deleted that is in the worktree: an ignored file took the
+    /// place of the one that Git stored. Its content is not a part of the comparison.
+    fn is_deleted(&self, path: &str) -> bool {
+        self.files
+            .iter()
+            .any(|f| f.path == path && f.status == Status::Deleted)
+    }
+
+    /// The file on the head side, or `None` when it does not exist there.
+    fn read_current(
+        &self,
+        repo: &Repo,
+        path: &str,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, diffy_git::GitError> {
+        if self.is_deleted(path) {
+            return Ok(None);
+        }
+        match self.frozen_head() {
+            Some(head) => repo.read_file_up_to(head, path, limit),
+            None => repo.read_worktree_file_up_to(path, limit),
+        }
+    }
+
+    fn current_submodule(&self, repo: &Repo, path: &str) -> Option<String> {
+        if self.is_deleted(path) {
+            return None;
+        }
+        match self.frozen_head() {
+            Some(head) => repo.submodule_commit(head, path),
+            None => repo.submodule_commit_now(path),
+        }
+        .ok()
+        .flatten()
+    }
+
+    /// What a review mark is for: the `current_bytes` of a file and what it is. A missing
+    /// file and a file with text have the identity that the saved marks have.
+    pub fn identity(&self, repo: &Repo, path: &str, bytes: Vec<u8>) -> ContentId {
+        const KINDS: [&[u8]; 4] = [b"submodule\0", b"link\0", b"empty\0", b"file\0"];
+        let [submodule, link, empty, file] = KINDS;
+        let kind = if self.is_deleted(path) {
+            b""
+        } else if self.current_submodule(repo, path).is_some() {
+            submodule
+        } else if repo.is_link(self.frozen_head(), path).unwrap_or(false) {
+            link
+        } else if bytes.is_empty() {
+            if matches!(self.read_current(repo, path, 0), Ok(None)) {
+                b""
+            } else {
+                empty
+            }
+        } else if KINDS.iter().any(|kind| bytes.starts_with(kind)) {
+            // No file can look like another kind.
+            file
+        } else {
+            b""
+        };
+        Snapshot::new(Source::File(path.to_owned()), [kind, &bytes].concat()).id()
     }
 
     /// Read the changed files again. The review key and the database stay, so
@@ -1157,88 +1433,112 @@ impl RepoState {
         changed
     }
 
-    /// The comparison of `HEAD` against the worktree for one changed file.
+    /// The comparison of one changed file, in the order of the two sides.
     pub fn session_for(&self, path: &str) -> Result<Session, String> {
-        self.session_up_to(path, MAX_SIDE_BYTES as u64)
+        self.listed(path)?;
+        self.reread_session(path)
     }
 
-    /// The same with another limit: a side that is larger is an error.
-    pub(crate) fn session_up_to(&self, path: &str, limit: u64) -> Result<Session, String> {
-        if !self.files.iter().any(|f| f.path == path) {
-            return Err(format!("{path} is not a changed file"));
+    fn listed(&self, path: &str) -> Result<(), String> {
+        if self.files.iter().any(|f| f.path == path) {
+            Ok(())
+        } else {
+            Err(format!("{path} is not a changed file"))
         }
+    }
+
+    /// The same with another limit: a side that is larger is an error. The older
+    /// version is always on the left.
+    pub(crate) fn session_up_to(&self, path: &str, limit: u64) -> Result<Session, String> {
+        self.listed(path)?;
+        self.read_session(path, limit)
+    }
+
+    /// The same for the open file after a refresh, also when it has no change any more.
+    pub(crate) fn reread_session(&self, path: &str) -> Result<Session, String> {
+        let mut session = self.read_session(path, MAX_SIDE_BYTES as u64)?;
+        if self.sides.flipped {
+            session.swap();
+        }
+        Ok(session)
+    }
+
+    fn read_session(&self, path: &str, limit: u64) -> Result<Session, String> {
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
-        if let Some(r) = &self.revisions {
-            // Two revisions: both sides come from the commits, and a renamed
-            // file has its old path on the base side.
-            let from = r.renamed_from.get(path).map_or(path, String::as_str);
-            let short = |id: &str| id.chars().take(7).collect::<String>();
-            let base = repo
-                .read_file_up_to(&r.base, from, limit)
-                .map_err(|e| e.to_string())?
-                .unwrap_or_default();
-            let head = repo
-                .read_file_up_to(&r.head, path, limit)
-                .map_err(|e| e.to_string())?
-                .unwrap_or_default();
+        // A renamed file has its old path on the base side.
+        let from = self
+            .revisions
+            .as_ref()
+            .and_then(|r| r.renamed_from.get(path))
+            .map_or(path, String::as_str);
+        let short = crate::revisions::short;
+        if let Some(r) = &self.revisions
+            && let Some(newer) = &r.head
+        {
+            // Two revisions: both sides come from the commits.
+            let base = commit_side(&repo, Some(&r.base), from, limit)?;
+            let head = commit_side(&repo, Some(newer), path, limit)?;
             return Ok(Session::new(
                 Snapshot::new(
                     diffy_comparison::Source::GitObject(format!("{}:{from}", short(&r.base))),
                     base,
                 ),
                 Snapshot::new(
-                    diffy_comparison::Source::GitObject(format!("{}:{path}", short(&r.head))),
+                    diffy_comparison::Source::GitObject(format!("{}:{path}", short(newer))),
                     head,
                 ),
+            )
+            .with_repo_path(path));
+        }
+        let (base_rev, base_name) = match &self.revisions {
+            Some(r) => (Some(r.base.as_str()), short(&r.base)),
+            None => {
+                // Before the first commit, every file is new.
+                let head = repo.head_commit().map_err(|e| e.to_string())?;
+                (head.map(|_| "HEAD"), "HEAD".to_owned())
+            }
+        };
+        let base_label = diffy_comparison::Source::GitObject(format!("{base_name}:{from}"));
+        if self.revisions.is_some() && self.listed(path).is_err() {
+            // The file is as it was, or on no side. In the worktree can be an ignored
+            // file that Git does not compare.
+            let base = commit_side(&repo, base_rev, from, limit)?;
+            return Ok(Session::new(
+                Snapshot::new(base_label, base.clone()),
+                Snapshot::new(diffy_comparison::Source::File(path.to_owned()), base),
             )
             .with_repo_path(path));
         }
         // A submodule is compared by its commit, as `git diff` shows it. A side
         // that is not a submodule keeps its own content: a submodule that was
         // replaced by a file, or a file by a submodule, shows both as they are.
-        let old = repo.submodule_commit("HEAD", path).ok().flatten();
-        let new = repo.submodule_worktree_commit(path).ok().flatten();
+        let old = base_rev.and_then(|rev| repo.submodule_commit(rev, from).ok().flatten());
+        let new = self.current_submodule(&repo, path);
         if old.is_some() || new.is_some() {
-            let line = |id: &str| format!("Subproject commit {id}\n").into_bytes();
-            let base = match &old {
-                Some(id) => line(id),
-                None => repo
-                    .read_file_up_to("HEAD", path, limit)
-                    .map_err(|e| e.to_string())?
-                    .unwrap_or_default(),
-            };
+            let base = commit_side(&repo, base_rev, from, limit)?;
             let head = match &new {
-                Some(id) => line(id),
-                None => repo
-                    .read_worktree_file_up_to(path, limit)
+                Some(id) => submodule_line(id),
+                None => self
+                    .read_current(&repo, path, limit)
                     .map_err(|e| e.to_string())?
                     .unwrap_or_default(),
             };
             return Ok(Session::new(
-                Snapshot::new(
-                    diffy_comparison::Source::GitObject(format!("HEAD:{path}")),
-                    base,
-                ),
+                Snapshot::new(base_label, base),
                 Snapshot::new(diffy_comparison::Source::File(path.to_owned()), head),
             )
             .with_repo_path(path));
         }
-        if let Some(limitation) = filter_limitation(&repo, path) {
+        if let Some(limitation) = filter_limitation(&repo, base_rev, path) {
             return Err(limitation);
         }
-        let base = repo
-            .read_file_up_to("HEAD", path, limit)
-            .map_err(|e| e.to_string())?
-            .unwrap_or_default();
-        let head = repo
-            .read_worktree_file_up_to(path, limit)
+        let base = commit_side(&repo, base_rev, from, limit)?;
+        let head = self
+            .read_current(&repo, path, limit)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
         Ok(Session::new(
-            Snapshot::new(
-                diffy_comparison::Source::GitObject(format!("HEAD:{path}")),
-                base,
-            ),
+            Snapshot::new(base_label, base),
             Snapshot::new(diffy_comparison::Source::File(path.to_owned()), head),
         )
         .with_repo_path(path))
@@ -1379,6 +1679,386 @@ mod repo_path_tests {
         assert!(c.head.starts_with("Subproject commit "), "{}", c.head);
         assert_ne!(c.base, c.head);
         assert_eq!(c.hunks.len(), 1);
+
+        // The move is committed: each comparison with the commit before it has it.
+        git(&outer, &["commit", "-q", "-am", "s2"]);
+        let clean = RepoState::open(&outer).unwrap();
+        assert!(clean.files.is_empty());
+        let compared = [
+            clean.compare_since("HEAD~1").unwrap(),
+            clean.compare_revisions("HEAD~1", "HEAD").unwrap(),
+        ];
+        let shown = |state: &RepoState| {
+            let files: Vec<_> = state.files.iter().map(|f| (&*f.path, f.status)).collect();
+            assert_eq!(files, [("sub", super::Status::Modified)]);
+            let c = state.session_for("sub").unwrap().comparison().unwrap();
+            (c.base, c.head)
+        };
+        for state in &compared {
+            assert_eq!(shown(state), (c.base.clone(), c.head.clone()));
+        }
+        // A reviewed submodule needs a review again when it has another commit. Two
+        // commits do not change.
+        let marked = compared.map(|mut state| {
+            state.db = Some(temp.path().join("review.db"));
+            crate::review::mark_reviewed(&state, "sub").unwrap();
+            state
+        });
+        let reviewed = |state: &RepoState| crate::review::reviewed_paths(state).unwrap().len();
+        assert_eq!(marked.each_ref().map(reviewed), [1, 1]);
+        std::fs::write(outer.join("sub/f"), "c\n").unwrap();
+        git(&outer.join("sub"), &["commit", "-q", "-am", "i3"]);
+        assert_eq!(marked.each_ref().map(reviewed), [0, 1]);
+        git(&outer.join("sub"), &["checkout", "-q", "HEAD~1"]);
+        assert_eq!(marked.each_ref().map(reviewed), [1, 1]);
+
+        // A clone without its submodules has an empty folder in its place.
+        std::fs::remove_dir_all(outer.join("sub")).unwrap();
+        std::fs::create_dir(outer.join("sub")).unwrap();
+        assert_eq!(
+            shown(&clean.compare_since("HEAD~1").unwrap()),
+            (c.base.clone(), c.head)
+        );
+        // There, the index says which commit it has.
+        let stage = |id: &str| {
+            let entry = format!("160000,{id},sub");
+            git(&outer, &["update-index", "--cacheinfo", &entry]);
+            clean.compare_since("HEAD~1").unwrap()
+        };
+        let other = "1".repeat(40);
+        let line = format!("Subproject commit {other}\n");
+        assert_eq!(shown(&stage(&other)), (c.base.clone(), line.clone()));
+        let mut uncommitted = RepoState::open(&outer).unwrap();
+        assert_eq!(shown(&uncommitted).1, line);
+        uncommitted.db = Some(temp.path().join("uncommitted.db"));
+        crate::review::mark_reviewed(&uncommitted, "sub").unwrap();
+        assert_eq!(reviewed(&uncommitted), 1);
+        stage(&"2".repeat(40));
+        assert_eq!(reviewed(&uncommitted), 0);
+        let first = git(&outer, &["rev-parse", "HEAD~1:sub"]);
+        assert!(stage(&first).files.is_empty());
+
+        // A submodule with another name and the same commit has no changed line.
+        git(&outer, &["reset", "-q", "--hard"]);
+        let entry = git(&outer, &["rev-parse", "HEAD:sub"]);
+        git(&outer, &["rm", "-q", "--cached", "sub"]);
+        let moved = format!("160000,{entry},moved");
+        git(&outer, &["update-index", "--add", "--cacheinfo", &moved]);
+        git(&outer, &["commit", "-q", "-m", "s3"]);
+        std::fs::remove_dir(outer.join("sub")).unwrap();
+        std::fs::create_dir(outer.join("moved")).unwrap();
+        for state in [
+            clean.compare_since("HEAD~1").unwrap(),
+            clean.compare_revisions("HEAD~1", "HEAD").unwrap(),
+        ] {
+            let files: Vec<_> = state.files.iter().map(|f| (&*f.path, f.status)).collect();
+            assert_eq!(files, [("moved", super::Status::Renamed)]);
+            let c = state.session_for("moved").unwrap().comparison().unwrap();
+            assert_eq!(c.base, format!("Subproject commit {entry}\n"));
+            assert_eq!(c.base, c.head);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_change_of_the_mode_alone_is_a_change_since_a_commit() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        std::fs::write(p.join("run"), "one\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "c1"]);
+        std::fs::write(p.join("run"), "two\n").unwrap();
+        let mode = |bits| {
+            std::fs::set_permissions(p.join("run"), std::fs::Permissions::from_mode(bits)).unwrap();
+        };
+        mode(0o755);
+        git(p, &["commit", "-q", "-am", "c2"]);
+        std::fs::write(p.join("run"), "one\n").unwrap();
+        let count = || {
+            let state = RepoState::open(p).unwrap();
+            state.compare_since("HEAD~1").unwrap().files.len()
+        };
+        assert_eq!(count(), 1);
+        mode(0o644);
+        assert_eq!(count(), 0);
+    }
+
+    /// Git stores the text of a link and never what is behind it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_compared_by_its_text() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret"), "secret\n").unwrap();
+        let p = d.path();
+        let link = |to: &std::path::Path| {
+            let _ = std::fs::remove_file(p.join("link"));
+            symlink(to, p.join("link")).unwrap();
+        };
+        git(p, &["init", "-q", "-b", "main"]);
+        std::fs::write(p.join("a"), "content of a\n").unwrap();
+        link("a".as_ref());
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "c1"]);
+        link("b".as_ref());
+        git(p, &["commit", "-q", "-am", "c2"]);
+
+        // The link is as it was in the first commit, so only `HEAD` is different.
+        link("a".as_ref());
+        let now = RepoState::open(p).unwrap();
+        let sides = |state: &RepoState| {
+            let c = state.session_for("link").unwrap().comparison().unwrap();
+            (c.base, c.head)
+        };
+        assert_eq!(sides(&now), ("b".to_owned(), "a".to_owned()));
+        assert!(now.compare_since("HEAD~1").unwrap().files.is_empty());
+
+        // A link out of the worktree shows where it leads, and nothing of that file.
+        let secret = outside.path().join("secret");
+        link(&secret);
+        let text = secret.to_str().unwrap().to_owned();
+        let since = now.compare_since("HEAD~1").unwrap();
+        assert_eq!(sides(&since), ("a".to_owned(), text.clone()));
+        assert_eq!(sides(&now).1, text);
+
+        // A file with the text of a link is not the link that was reviewed, and the other
+        // way round, in the worktree and between commits.
+        let mut now = now;
+        now.db = Some(outside.path().join("review.db"));
+        let reviewed =
+            |state: &RepoState| !crate::review::reviewed_paths(state).unwrap().is_empty();
+        let report = |state: &RepoState| crate::review::overview_of(state).unwrap().files_reviewed;
+        let plain = || {
+            std::fs::remove_file(p.join("link")).unwrap();
+            std::fs::write(p.join("link"), "target").unwrap();
+        };
+        plain();
+        crate::review::mark_reviewed(&now, "link").unwrap();
+        assert_eq!((reviewed(&now), report(&now)), (true, 1));
+        link("target".as_ref());
+        assert_eq!((reviewed(&now), report(&now)), (false, 0));
+        crate::review::mark_reviewed(&now, "link").unwrap();
+        assert_eq!((reviewed(&now), report(&now)), (true, 1));
+        plain();
+        assert!(!reviewed(&now));
+        // Also not a file that has the identity of the link as its text.
+        std::fs::write(p.join("link"), "link\0target").unwrap();
+        assert!(!reviewed(&now));
+    }
+
+    /// Git does not list an ignored file, so the file that it stored is deleted.
+    #[test]
+    fn an_ignored_file_in_the_place_of_a_deleted_one_is_not_shown() {
+        let d = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        crate::testutil::init_with_a_txt(d.path(), "stored\n", "first");
+        let file = d.path().join("a.txt");
+        let check = |mut state: RepoState| {
+            state.db = Some(db.path().join("review.db"));
+            let a = state.files.iter().find(|f| f.path == "a.txt").unwrap();
+            assert_eq!(a.status, super::Status::Deleted);
+            let c = state.session_for("a.txt").unwrap().comparison().unwrap();
+            assert_eq!((&*c.base, &*c.head), ("stored\n", ""));
+            crate::review::mark_reviewed(&state, "a.txt").unwrap();
+            std::fs::write(&file, "another secret\n").unwrap();
+            assert!(
+                crate::review::reviewed_paths(&state)
+                    .unwrap()
+                    .contains("a.txt")
+            );
+            assert_eq!(
+                crate::review::overview_of(&state).unwrap().files_reviewed,
+                1
+            );
+        };
+        std::fs::write(d.path().join(".gitignore"), "a.txt\n").unwrap();
+        git(d.path(), &["rm", "-q", "--cached", "a.txt"]);
+        std::fs::write(&file, "secret\n").unwrap();
+        check(RepoState::open(d.path()).unwrap());
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "second"]);
+        let now = RepoState::open(d.path()).unwrap();
+        check(now.compare_since("HEAD~1").unwrap());
+
+        // The same when a commit changed the file first and the index deletes it.
+        git(d.path(), &["reset", "-q", "--hard", "HEAD~1"]);
+        std::fs::write(&file, "changed\n").unwrap();
+        git(d.path(), &["commit", "-q", "-am", "changed"]);
+        std::fs::write(d.path().join(".gitignore"), "a.txt\n").unwrap();
+        git(d.path(), &["rm", "-q", "--cached", "a.txt"]);
+        let now = RepoState::open(d.path()).unwrap();
+        check(now.compare_since("HEAD~1").unwrap());
+    }
+
+    #[test]
+    fn another_line_ending_alone_is_no_change_since_a_commit() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        git(p, &["config", "core.autocrlf", "true"]);
+        let commit = |text: &str, message: &str| {
+            std::fs::write(p.join("a.txt"), text).unwrap();
+            git(p, &["add", "."]);
+            git(p, &["commit", "-q", "-m", message]);
+        };
+        commit("one\n", "first");
+        commit("two\n", "second");
+        let since = |text: &str| {
+            std::fs::write(p.join("a.txt"), text).unwrap();
+            let state = RepoState::open(p).unwrap();
+            state.compare_since("HEAD~1").unwrap().files.len()
+        };
+        assert_eq!(since("one\r\n"), 0);
+        assert_eq!(since("one\n"), 0);
+        assert_eq!(since("one\r\nmore\r\n"), 1);
+        // Without the setting, the line ending is content.
+        git(p, &["config", "core.autocrlf", "false"]);
+        assert_eq!(since("one\r\n"), 1);
+    }
+
+    #[test]
+    fn a_file_outside_a_sparse_checkout_has_the_content_of_the_index() {
+        let d = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        for folder in ["in", "out"] {
+            std::fs::create_dir(p.join(folder)).unwrap();
+            std::fs::write(p.join(folder).join("a.txt"), "one\n").unwrap();
+        }
+        symlink("one", p.join("out/link")).unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "first"]);
+        std::fs::write(p.join("out/a.txt"), "two\n").unwrap();
+        std::fs::remove_file(p.join("out/link")).unwrap();
+        symlink("two", p.join("out/link")).unwrap();
+        git(p, &["commit", "-q", "-am", "second"]);
+        git(p, &["sparse-checkout", "set", "in"]);
+        assert!(!p.join("out").exists());
+
+        let now = RepoState::open(p).unwrap();
+        assert!(now.files.is_empty());
+        let mut since = now.compare_since("HEAD~1").unwrap();
+        since.db = Some(db.path().join("review.db"));
+        let sides = |path: &str| {
+            let c = since.session_for(path).unwrap().comparison().unwrap();
+            (c.base, c.head)
+        };
+        assert_eq!(since.files.len(), 2);
+        assert_eq!(sides("out/a.txt"), ("one\n".to_owned(), "two\n".to_owned()));
+        assert_eq!(sides("out/link"), ("one".to_owned(), "two".to_owned()));
+        // The mark stays when the files come back.
+        for path in ["out/a.txt", "out/link"] {
+            crate::review::mark_reviewed(&since, path).unwrap();
+        }
+        git(p, &["sparse-checkout", "disable"]);
+        assert!(p.join("out/a.txt").exists());
+        assert_eq!(crate::review::reviewed_paths(&since).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_file_opens_before_the_first_commit() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        std::fs::write(p.join("a.txt"), "new\n").unwrap();
+        std::fs::write(p.join("staged.txt"), "staged\n").unwrap();
+        std::fs::write(p.join("large.bin"), "large\n").unwrap();
+        std::fs::write(p.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        git(p, &["add", "staged.txt"]);
+        let state = RepoState::open(p).unwrap();
+        for (path, text) in [("a.txt", "new\n"), ("staged.txt", "staged\n")] {
+            let c = state.session_for(path).unwrap().comparison().unwrap();
+            assert_eq!((&*c.base, &*c.head), ("", text));
+        }
+        let limitation = state.session_for("large.bin").err().unwrap();
+        assert!(limitation.contains("Git LFS"), "{limitation}");
+    }
+
+    #[test]
+    fn a_deleted_file_is_not_the_empty_file_that_was_reviewed() {
+        let d = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        crate::testutil::init_with_a_txt(d.path(), "one\n", "first");
+        let file = d.path().join("a.txt");
+        let now = || {
+            let mut state = RepoState::open(d.path()).unwrap();
+            state.db = Some(db.path().join("review.db"));
+            state
+        };
+        let reviewed = |state: &RepoState| {
+            let listed = crate::review::reviewed_paths(state).unwrap().len();
+            let reported = crate::review::overview_of(state).unwrap().files_reviewed;
+            assert_eq!(listed, reported);
+            listed
+        };
+        std::fs::write(&file, "").unwrap();
+        crate::review::mark_reviewed(&now(), "a.txt").unwrap();
+        assert_eq!(reviewed(&now()), 1);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(reviewed(&now()), 0);
+        crate::review::mark_reviewed(&now(), "a.txt").unwrap();
+        assert_eq!(reviewed(&now()), 1);
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(reviewed(&now()), 0);
+    }
+
+    #[test]
+    fn a_folder_and_a_file_can_replace_each_other() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let item = p.join("item");
+        let commit = |message: &str| {
+            git(p, &["add", "-A"]);
+            git(p, &["commit", "-q", "--allow-empty", "-m", message]);
+        };
+        let folder = || {
+            let _ = std::fs::remove_file(&item);
+            std::fs::create_dir(&item).unwrap();
+            std::fs::write(item.join("file.txt"), "inside\n").unwrap();
+        };
+        let file = || {
+            std::fs::remove_dir_all(&item).unwrap();
+            std::fs::write(&item, "one\ntwo\nthree\n").unwrap();
+        };
+        let check = |state: &RepoState, added: (&str, &str), deleted: (&str, &str)| {
+            let status = |path: &str| state.files.iter().find(|f| f.path == path).unwrap().status;
+            let sides = |path: &str| {
+                let c = state.session_for(path).unwrap().comparison().unwrap();
+                assert!(c.notice.is_none());
+                (c.base, c.head)
+            };
+            assert_eq!(state.files.len(), 2);
+            assert_eq!(status(added.0), super::Status::Added);
+            assert_eq!(status(deleted.0), super::Status::Deleted);
+            assert_eq!(sides(added.0), (String::new(), added.1.to_owned()));
+            assert_eq!(sides(deleted.0), (deleted.1.to_owned(), String::new()));
+        };
+        let (flat, nested) = (("item", "one\ntwo\nthree\n"), ("item/file.txt", "inside\n"));
+        git(p, &["init", "-q", "-b", "main"]);
+        folder();
+        commit("folder");
+        file();
+        check(&RepoState::open(p).unwrap(), flat, nested);
+        commit("file");
+        let state = RepoState::open(p).unwrap();
+        check(&state.compare_since("HEAD~1").unwrap(), flat, nested);
+        check(
+            &state.compare_revisions("HEAD~1", "HEAD").unwrap(),
+            flat,
+            nested,
+        );
+        folder();
+        check(&RepoState::open(p).unwrap(), nested, flat);
+        commit("folder again");
+        check(&state.compare_since("HEAD~1").unwrap(), nested, flat);
+        check(
+            &state.compare_revisions("HEAD~1", "HEAD").unwrap(),
+            nested,
+            flat,
+        );
     }
 
     #[test]
@@ -1628,6 +2308,8 @@ pub struct FileDto {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct ListingDto {
+    /// The two versions that a repository compares. Two folders have none.
+    pub sides: Option<crate::revisions::SidesDto>,
     pub files: Vec<FileDto>,
     pub total: usize,
     pub hidden: usize,
@@ -1740,6 +2422,7 @@ pub fn list_files(
         .collect();
     let l = explorer::list(&files, &rules, &filter);
     Ok(ListingDto {
+        sides: None,
         files: l
             .visible
             .iter()
@@ -1764,6 +2447,18 @@ pub fn list_files(
 #[derive(Default)]
 pub struct Repository(pub Mutex<Option<RepoState>>);
 
+/// The two versions that the open repository compares.
+#[tauri::command]
+pub fn repository_sides(
+    state: tauri::State<'_, Repository>,
+) -> Result<Option<crate::revisions::SidesDto>, String> {
+    let guard = state
+        .0
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    Ok(guard.as_ref().map(crate::revisions::SidesDto::of))
+}
+
 #[tauri::command]
 pub fn repository_files(
     state: tauri::State<'_, Repository>,
@@ -1778,7 +2473,8 @@ pub fn repository_files(
         .map(|r| {
             // A review state that cannot load shows every file as not reviewed.
             let reviewed = crate::review::reviewed_paths(r).unwrap_or_default();
-            let listing = list_files(&r.files, &reviewed, &input)?;
+            let mut listing = list_files(&r.files, &reviewed, &input)?;
+            listing.sides = Some(crate::revisions::SidesDto::of(r));
             r.told.reviewed = Some(reviewed);
             // The page asks for the counts of its rows again.
             r.counted = crate::line_counts::Counted::default();

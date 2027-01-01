@@ -441,13 +441,38 @@ fn reads_a_worktree_file_and_refuses_paths_that_leave_the_worktree() {
 
 #[cfg(unix)]
 #[test]
-fn a_symbolic_link_out_of_the_worktree_is_refused() {
+fn a_symbolic_link_out_of_the_worktree_is_not_followed() {
     let d = fixture();
     let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("secret"), "s").unwrap();
-    std::os::unix::fs::symlink(outside.path().join("secret"), d.path().join("link")).unwrap();
+    let secret = outside.path().join("secret");
+    fs::write(&secret, "s").unwrap();
+    std::os::unix::fs::symlink(&secret, d.path().join("link")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), d.path().join("folder")).unwrap();
+    std::os::unix::fs::symlink(&secret, outside.path().join("second")).unwrap();
     let repo = Repo::discover(d.path()).unwrap();
-    assert!(repo.read_worktree_file("link").is_err());
+    // The text of the link, and nothing of the file.
+    assert_eq!(
+        repo.read_worktree_file("link").unwrap().unwrap(),
+        secret.to_str().unwrap().as_bytes()
+    );
+    let length = secret.to_str().unwrap().len() as u64;
+    assert!(repo.read_worktree_file_up_to("link", length).is_ok());
+    assert!(matches!(
+        repo.read_worktree_file_up_to("link", length - 1),
+        Err(diffy_git::GitError::TooLarge(_))
+    ));
+    assert!(repo.is_link(None, "link").unwrap());
+    assert!(!repo.is_link(None, "a.txt").unwrap());
+    // A link to itself cannot be followed: to try is an error.
+    std::os::unix::fs::symlink("loop", d.path().join("loop")).unwrap();
+    for path in ["loop", "loop/sub", "folder/secret"] {
+        assert_eq!(repo.submodule_worktree_commit(path).unwrap(), None);
+        assert_eq!(repo.submodule_commit_now(path).unwrap(), None);
+    }
+    for behind in ["folder/secret", "folder/second"] {
+        assert!(!repo.is_link(None, behind).unwrap());
+        assert_eq!(repo.read_worktree_file(behind).unwrap(), None);
+    }
 }
 
 #[test]
@@ -1186,4 +1211,136 @@ fn a_staged_rename_with_edits_is_one_rename_and_an_unstaged_one_is_not_like_git(
         ["new.txt", "old.txt"],
         "no rename without the index, as for Git"
     );
+}
+
+#[test]
+fn the_versions_are_the_branches_the_tags_and_the_history() {
+    let d = fixture();
+    let p = d.path();
+    git(p, &["branch", "topic/one", "HEAD~1"]);
+    git(p, &["tag", "light", "HEAD~1"]);
+    git(p, &["tag", "-a", "-m", "a tag", "annotated"]);
+    git(p, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        p,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    // A tag of a file leads to no commit.
+    git(p, &["tag", "blob", "HEAD:a.txt"]);
+    let versions = Repo::discover(p).unwrap().versions(1).unwrap();
+    let names = |list: &[diffy_git::versions::Named]| {
+        let mut names: Vec<String> = list.iter().map(|n| n.name.clone()).collect();
+        names.sort();
+        names
+    };
+    let branch = git(p, &["branch", "--show-current"]);
+    assert_eq!(
+        names(&versions.branches),
+        [branch.as_str(), "origin/main", "topic/one"]
+    );
+    assert_eq!(names(&versions.tags), ["annotated", "light"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    assert!(
+        versions
+            .tags
+            .iter()
+            .any(|t| t.name == "annotated" && t.id == head)
+    );
+    assert_eq!(versions.commits.len(), 1, "the limit holds");
+    assert_eq!(versions.commits[0].id, head);
+    assert_eq!(
+        versions.commits[0].subject,
+        git(p, &["log", "-1", "--format=%s"])
+    );
+}
+
+#[test]
+fn the_stored_form_has_the_line_endings_of_git_and_runs_no_filter() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join("lf.txt"), "one\n").unwrap();
+    fs::write(p.join("crlf.txt"), "one\r\n").unwrap();
+    git(p, &["add", "."]);
+    let ran = p.join("ran").display().to_string();
+    git(p, &["config", "core.autocrlf", "true"]);
+    git(
+        p,
+        &["config", "filter.evil.clean", &format!("touch '{ran}'")],
+    );
+    git(p, &["config", "filter.evil.required", "true"]);
+    fs::write(p.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+    let repo = Repo::discover(p).unwrap();
+    let stored = |path: &str| repo.stored_form(path, b"two\r\n", 5);
+    assert_eq!(stored("lf.txt").unwrap(), b"two\n");
+    assert_eq!(stored("new.txt").unwrap(), b"two\n");
+    // A file that is stored with CRLF keeps it.
+    assert_eq!(stored("crlf.txt").unwrap(), b"two\r\n");
+    assert!(matches!(
+        repo.stored_form("crlf.txt", b"two\r\n", 4),
+        Err(diffy_git::GitError::TooLarge(_))
+    ));
+    // A fixed line ending does not depend on the file in the index.
+    fs::write(p.join(".gitattributes"), "*.txt text eol=lf\n").unwrap();
+    let fixed = repo.stored_form("crlf.txt", b"two\r\n", 4);
+    assert_eq!(fixed.unwrap(), b"two\n");
+    assert!(!p.join("ran").exists());
+}
+
+/// The folder of Git files can be anywhere: with `--separate-git-dir`, and for a submodule.
+#[test]
+fn a_worktree_with_its_git_files_elsewhere_is_in_the_list() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let (main, linked) = (root.join("main"), root.join("linked"));
+    let store = root.join("store");
+    fs::create_dir(&main).unwrap();
+    let store = store.to_str().unwrap();
+    git(
+        &main,
+        &["init", "-q", "-b", "main", "--separate-git-dir", store],
+    );
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&main, &["worktree", "add", "-q", "../linked"]);
+    let folders = |folder: &Path| -> Vec<std::path::PathBuf> {
+        let found = Repo::discover(folder).unwrap().worktrees().unwrap();
+        found.into_iter().map(|w| w.folder).collect()
+    };
+    assert_eq!(folders(&main), [main.clone(), linked.clone()]);
+    // Nothing in the repository names the folder of the main one.
+    assert_eq!(folders(&linked), [linked]);
+
+    let outer = root.join("outer");
+    fs::create_dir(&outer).unwrap();
+    git(&outer, &["init", "-q", "-b", "main"]);
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    // Git takes no path of the form `\\?\D:\main`, which `canonicalize` gives on Windows.
+    git(&outer, &[&add[..], &["../main", "sub"]].concat());
+    let (sub, second) = (outer.join("sub"), root.join("second"));
+    git(&sub, &["worktree", "add", "-q", "../../second"]);
+    assert_eq!(folders(&sub), [sub.clone(), second.clone()]);
+    assert_eq!(folders(&second), [sub, second]);
+}
+
+#[test]
+fn the_worktrees_are_the_ones_of_git_that_are_still_there() {
+    let d = fixture();
+    let others = tempfile::tempdir().unwrap();
+    for name in ["kept", "gone"] {
+        let folder = others.path().join(name).display().to_string();
+        git(d.path(), &["worktree", "add", "-q", "--detach", &folder]);
+    }
+    fs::remove_dir_all(others.path().join("gone")).unwrap();
+    let kept = others.path().join("kept").canonicalize().unwrap();
+    for folder in [d.path(), &kept] {
+        let found = Repo::discover(folder).unwrap().worktrees().unwrap();
+        let folders: Vec<_> = found.iter().map(|w| w.folder.clone()).collect();
+        assert_eq!(folders, [d.path().canonicalize().unwrap(), kept.clone()]);
+        assert!(matches!(found[0].head, Head::Branch(_)));
+        assert!(matches!(found[1].head, Head::Detached(_)));
+    }
 }

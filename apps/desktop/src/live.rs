@@ -5,7 +5,7 @@
 //! meanwhile are only counted as waiting. A resume reads the current state at
 //! once.
 
-use crate::ipc::{Open, RepoState, Repository, scan_files};
+use crate::ipc::{Open, RepoState, Repository, Scan, scan_files, scan_since};
 use diffy_git::watch::LiveWatcher;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -99,9 +99,27 @@ pub struct Live {
     generation: AtomicU64,
 }
 
+/// What a refresh found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Refreshed {
+    /// Something that the page shows changed.
+    pub changed: bool,
+    /// Why the open file cannot be read now. Its last comparison stays on the screen.
+    pub unread: Option<String>,
+}
+
+#[cfg(test)]
+pub fn refresh_in(
+    repo: &Mutex<Option<RepoState>>,
+    open: &Open,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<bool>, String> {
+    Ok(refresh_repository(repo, open, cancelled)?.map(|found| found.changed))
+}
+
 /// Read the changed files again, and the open file if it shows a changed file
-/// of the repository. It returns whether something that the page shows changed,
-/// or `None` when the refresh was cancelled.
+/// of the repository. It returns what it found, or `None` when the refresh was
+/// cancelled.
 ///
 /// The refresh is a job of four steps: the scan of the worktree (no lock), the
 /// replacement of the file list and the rebuild of the open file (under the
@@ -110,48 +128,70 @@ pub struct Live {
 /// before each step that changes shared state, so a refresh of an older
 /// repository never writes into the state of a newer one. A single call (the Git
 /// status) is not interrupted: the cancel is acknowledged at the next step.
-pub fn refresh_in(
+pub fn refresh_repository(
     repo: &Mutex<Option<RepoState>>,
     open: &Open,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Option<bool>, String> {
-    let root = {
+) -> Result<Option<Refreshed>, String> {
+    let (root, key, base) = {
         let guard = repo
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?;
         match guard.as_ref() {
             // Two commits do not change with the worktree: nothing to read again.
-            Some(state) if state.revisions.is_some() => return Ok(Some(false)),
-            Some(state) => state.root.clone(),
-            None => return Ok(Some(false)),
+            Some(state) if state.frozen_head().is_some() => return Ok(Some(Refreshed::default())),
+            Some(state) => (
+                state.root.clone(),
+                state.review_key,
+                state.revisions.as_ref().map(|r| r.base.clone()),
+            ),
+            None => return Ok(Some(Refreshed::default())),
         }
     };
     // Step 1: the scan reads Git with no lock held.
-    let files = scan_files(&root)?;
+    let scan = match &base {
+        Some(base) => scan_since(&root, base)?,
+        None => Scan {
+            files: scan_files(&root)?,
+            ..Scan::default()
+        },
+    };
     if cancelled() {
         return Ok(None);
     }
     // Step 2: the file list and the open file, in the usual lock order.
-    let (mut changed, rebuilt) = {
+    let (mut changed, rebuilt, unread) = {
         let mut guard = repo
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?;
         let Some(state) = guard.as_mut() else {
-            return Ok(Some(false));
+            return Ok(Some(Refreshed::default()));
         };
-        // Another repository may have been opened since the scan.
-        if state.root != root || state.revisions.is_some() || cancelled() {
+        // Another repository or another version may have been opened since the scan.
+        if state.review_key != key || cancelled() {
             return Ok(None);
         }
-        let changed = state.replace_files(files);
+        let changed = state.replace_files(scan.files);
+        if let Some(revisions) = state.revisions.as_mut() {
+            revisions.renamed_from = scan.renamed_from;
+        }
         let path = open
             .0
             .lock()
             .map_err(|_| "the session is locked".to_owned())?
             .as_ref()
             .and_then(|s| s.repo_path().map(str::to_owned));
-        let rebuilt = path.and_then(|p| state.session_for(&p).ok());
-        (changed, rebuilt)
+        // A file can get back the content of an older commit: it then shows no
+        // change. Against `HEAD` the last change stays on the screen.
+        let read = path
+            .filter(|p| state.revisions.is_some() || state.files.iter().any(|f| f.path == *p))
+            .map(|p| state.reread_session(&p));
+        let (rebuilt, unread) = match read {
+            Some(Ok(session)) => (Some(session), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+        (changed, rebuilt, unread)
     };
     // Step 3: the open comparison.
     if cancelled() {
@@ -186,7 +226,7 @@ pub fn refresh_in(
             return Ok(None);
         }
     }
-    Ok(Some(changed))
+    Ok(Some(Refreshed { changed, unread }))
 }
 
 fn emit_status<R: tauri::Runtime>(app: &tauri::AppHandle<R>, dto: &LiveDto) {
@@ -204,22 +244,28 @@ fn refresh_and_tell<R: tauri::Runtime>(app: &tauri::AppHandle<R>, generation: u6
     let superseded = || live.generation.load(Ordering::SeqCst) != generation;
     let open = app.state::<Open>();
     let result = match active_folder(app) {
-        Some(folder) => folder.refresh(&open, &superseded),
-        None => refresh_in(&app.state::<Repository>().0, &open, &superseded),
+        Some(folder) => folder.refresh(&open, &superseded).map(|found| {
+            found.map(|changed| Refreshed {
+                changed,
+                unread: None,
+            })
+        }),
+        None => refresh_repository(&app.state::<Repository>().0, &open, &superseded),
     };
     // A cancelled refresh, or one of an older repository, says nothing.
     if superseded() || matches!(result, Ok(None)) {
         return;
     }
-    let result = result.map(|changed| changed.unwrap_or(false));
-    let changed = matches!(result, Ok(true));
+    let found = result.map(Option::unwrap_or_default);
+    let changed = found.as_ref().is_ok_and(|found| found.changed);
+    let result = found.and_then(|found| found.unread.map_or(Ok(()), Err));
     if let Ok(mut guard) = live.state.lock()
         && let Some(state) = guard.as_mut()
     {
         // A calm refresh that went well and has nothing to clear stays silent.
         let quiet = !announce && result.is_ok() && state.dto().error.is_none();
         if !quiet {
-            state.on_refreshed(result.map(|_| ()));
+            state.on_refreshed(result);
             emit_status(app, &state.dto());
         }
     }
@@ -250,7 +296,7 @@ pub fn watch_active<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     let repository = app.state::<Repository>();
     let root = repository.0.lock().ok().and_then(|g| {
         g.as_ref()
-            .filter(|r| r.revisions.is_none())
+            .filter(|r| r.frozen_head().is_none())
             .map(|r| r.root.clone())
     });
     match root {
@@ -748,6 +794,71 @@ mod tests {
             "two\n",
             "the comparison on screen is not replaced by a missing file"
         );
+    }
+
+    #[test]
+    fn an_open_file_that_cannot_be_read_is_an_error_until_it_can() {
+        let d = repo_with_a_change();
+        git(d.path(), &["commit", "-q", "-am", "second"]);
+        let file = d.path().join("a.txt");
+        std::fs::write(&file, "three\n").unwrap();
+        let now = RepoState::open(d.path()).unwrap();
+        let since = now.compare_since("HEAD~1").unwrap();
+        for state in [now, since] {
+            let session = state.session_for("a.txt").unwrap();
+            let repo = Mutex::new(Some(state));
+            let open = Open(Mutex::new(Some(session)));
+            let refresh = || {
+                refresh_repository(&repo, &open, &|| false)
+                    .unwrap()
+                    .unwrap()
+            };
+            let head = || {
+                let guard = open.0.lock().unwrap();
+                guard.as_ref().unwrap().comparison().unwrap().head
+            };
+            let large = std::fs::File::create(&file).unwrap();
+            large
+                .set_len(crate::ipc::MAX_SIDE_BYTES as u64 + 1)
+                .unwrap();
+            let error = refresh().unread.unwrap();
+            assert!(error.contains("a.txt is larger than"), "{error}");
+            assert_eq!(head(), "three\n");
+
+            std::fs::write(&file, "four\n").unwrap();
+            let found = refresh();
+            assert_eq!((found.changed, found.unread), (true, None));
+            assert_eq!(head(), "four\n");
+            std::fs::write(&file, "three\n").unwrap();
+        }
+    }
+
+    /// Git does not list an ignored file, so a file that the older commit does not have
+    /// either is on no side.
+    #[test]
+    fn an_ignored_file_does_not_replace_the_open_file() {
+        let d = repo_with_a_change();
+        let p = d.path();
+        std::fs::write(p.join("new.txt"), "added\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "second"]);
+        let now = RepoState::open(p).unwrap();
+        let state = now.compare_since("HEAD~1").unwrap();
+        let session = state.session_for("new.txt").unwrap();
+        let repo = Mutex::new(Some(state));
+        let open = Open(Mutex::new(Some(session)));
+        let sides = || {
+            let c = open.0.lock().unwrap().as_ref().unwrap().comparison();
+            let c = c.unwrap();
+            (c.base, c.head)
+        };
+        assert_eq!(sides(), (String::new(), "added\n".to_owned()));
+
+        std::fs::write(p.join(".gitignore"), "new.txt\n").unwrap();
+        git(p, &["rm", "-q", "--cached", "new.txt"]);
+        std::fs::write(p.join("new.txt"), "secret\n").unwrap();
+        assert!(refresh(&repo, &open));
+        assert_eq!(sides(), (String::new(), String::new()));
     }
 
     #[test]

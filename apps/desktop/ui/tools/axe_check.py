@@ -101,6 +101,51 @@ await new Promise((r) => setTimeout(r, 500));
 document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
 await until(() => document.getElementById('notice-text').textContent === 'Select a file', 'no text asks for a file');"""
+# The list of versions of a side.
+PICK = """document.querySelector('#{0}-version summary').click();
+await until(() => document.querySelector('#{0}-versions [aria-selected="true"]'), 'no version shows');
+{{
+  // The stage cuts off what is outside it.
+  const panel = document.querySelector('#{0}-version .menu-panel').getBoundingClientRect();
+  const stage = document.querySelector('.stage').getBoundingClientRect();
+  if (panel.left < stage.left || panel.right > stage.right || panel.bottom > stage.bottom)
+    throw new Error('the list of versions is cut off');
+}}"""
+# A pattern that is not valid keeps the list. The versions follow the comparison.
+BAD_PATTERN = """const globs = document.getElementById('globs');
+globs.value = '[';
+globs.dispatchEvent(new Event('input'));
+await until(() => document.getElementById('globs-status').textContent, 'the pattern is not refused');
+const named = (side, name) => () => document.getElementById(side + '-version-text').textContent.includes(name)
+  && !document.getElementById(side + '-version').hidden;
+const calls = (cmd) => window.__calls.filter(([name]) => name === cmd).length;
+await until(named('before', 'Last commit'), 'Before is not the last commit');
+document.getElementById('swap').click();
+await until(named('before', 'Working copy'), 'the swap does not show at Before');
+await until(named('after', 'Last commit'), 'the swap does not show at After');
+const lists = calls('repository_files');
+""" + PICK.format("before") + """
+document.querySelector('#before-versions [role=option]').click();
+await until(() => calls('compare_worktree') === 1 && calls('repository_files') > lists, 'no version is chosen');
+await new Promise((r) => setTimeout(r, 300));
+await until(named('before', 'Last commit'), 'the versions are gone');"""
+# A long list of versions above a visible status row: its last row can be reached.
+LONG_PICK = """const { invoke } = window.__TAURI_INTERNALS__;
+const named = (kind) => Array.from({ length: 30 }, (_, i) => ({ name: 'b' + i, reference: 'refs/' + kind + '/b' + i, time: 0 }));
+window.__TAURI_INTERNALS__.invoke = (cmd, args) => cmd === 'list_versions'
+  ? Promise.resolve({ worktrees: [], branches: named('heads'), commits: [], tags: named('tags') }) : invoke(cmd, args);
+document.getElementById('session-status').textContent = 'Saved: a';
+if (document.querySelector('.statusbar').getBoundingClientRect().height === 0) throw new Error('no status row shows');
+""" + PICK.format("before") + """
+const field = document.querySelector('#before-version input');
+field.value = 'b';
+field.dispatchEvent(new Event('input'));
+const list = document.getElementById('before-versions');
+if (list.scrollHeight <= list.clientHeight) throw new Error('the list is not long enough for this check');
+list.scrollTop = list.scrollHeight;
+const end = (part) => part.getBoundingClientRect().bottom;
+if (end([...list.querySelectorAll('[role=option]')].at(-1)) > end(document.querySelector('.stage')))
+  throw new Error('the last version is cut off');"""
 # An update on the About page. The check waits, and the install goes on in the stub.
 SPINS = """
 for (const id of ['update-spinner', 'about-update-spinner']) {
@@ -180,7 +225,14 @@ STATES = [
     ("narrow, files open", CLICK.format("files-toggle")),
     ("narrow, options open", PANEL.format("options-open", "options-panel")),
     ("narrow, no file open", NO_FILE),
-    ("revisions dialog", CLICK.format("revisions-open")),
+    ("versions of Before", PICK.format("before")),
+    ("versions of After, no file open", NO_FILE + PICK.format("after")),
+    ("narrow, versions of After", PICK.format("after")),
+    ("long list of versions", LONG_PICK),
+    ("versions, pattern that is not valid", BAD_PATTERN),
+    ("medium, versions of After", PICK.format("after")),
+    ("smallest, versions of Before", PICK.format("before")),
+    ("smallest, versions of After", PICK.format("after")),
     ("two folders", FOLDERS.format("done")),
     ("two folders, file open", OPEN_FILE.format("src/main.rs", "true")),
     ("two folders, notice", OPEN_FILE.format("src/locked.rs", "false")),
@@ -212,7 +264,7 @@ exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails
 
 def check(theme, state, setup, done):
     win = Gtk.OffscreenWindow()
-    win.set_default_size(700 if state.startswith("narrow") else 1280, 720)
+    win.set_default_size({"narrow": 700, "medium": 1024, "smallest": 480}.get(state.split(",")[0], 1280), 720)
     ucm = WebKit2.UserContentManager()
     ucm.add_script(WebKit2.UserScript(make_stub(theme), WebKit2.UserContentInjectedFrames.ALL_FRAMES, WebKit2.UserScriptInjectionTime.START, None, None))
     view = WebKit2.WebView.new_with_user_content_manager(ucm)

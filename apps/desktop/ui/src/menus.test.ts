@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { closeForDialog, panelHeight } from "./menus";
+import { closeForDialog, panelHeight, panelShift } from "./menus";
 
 function menu(open: boolean) {
   const order: string[] = [];
@@ -22,6 +22,15 @@ describe("closeForDialog", () => {
     closeForDialog(null);
     expect(order).toEqual([]);
   });
+});
+
+it.each([
+  ["fits", 300, 600, 0],
+  ["goes over the end", 700, 1084, -92],
+  ["goes over the start", 180, 400, 28],
+  ["is wider than the place", 100, 1100, 108],
+])("a panel that %s", (_, left, right, shift) => {
+  expect(panelShift(left, right, 208, 992)).toBe(shift);
 });
 
 describe("panelHeight", () => {

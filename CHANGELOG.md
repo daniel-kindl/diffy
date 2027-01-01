@@ -8,13 +8,30 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Added
+
+- **Before** and **After** of a repository are lists of versions with a search: the working copy, the last commit, branches, commits and tags.
+- **Review uncommitted work** shows the work that is not committed and opens its review.
+- A branch, a tag or a commit compares with the working copy. The comparison is live, has its own review and can be saved.
+- The worktrees of a repository are in the list, with their branches.
+
 ### Changed
 
+- **Swap sides** is between the two sides, and it stays for the next file of a repository.
 - A check, a download and an install of an update show that they run, in the status bar and in **About Diffy**.
 
 ### Fixed
 
+- A symbolic link shows where it leads, as in Git, and not the file behind it.
+- A file in the place of a folder opens, and so do the files that were in the folder.
+- A submodule that is not checked out shows the commit that is staged.
+- A file opens before the first commit of a repository.
+- A deleted file shows as deleted when an ignored file is in its place.
 - The links of **About Diffy** are in the center.
+
+### Removed
+
+- The dialog **Compare revisions**. The lists of versions replace it.
 
 ## [1.2.0] - 2026-12-29
 

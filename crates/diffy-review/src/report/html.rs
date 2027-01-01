@@ -129,6 +129,9 @@ pub fn html(report: &Report) -> String {
             code(base),
             code(head)
         ),
+        Compared::WorktreeSince { base } => {
+            format!("the worktree against commit {}", code(base))
+        }
     };
     out.push_str(&format!("<dt>Compared</dt><dd>{compared}</dd>\n"));
     out.push_str(&format!(
@@ -423,6 +426,8 @@ mod tests {
         assert!(
             page.contains("commit <code>aaa</code> (base) against commit <code>bbb</code> (head)")
         );
+        r.compared = Compared::WorktreeSince { base: "aaa".into() };
+        assert!(html(&r).contains("the worktree against commit <code>aaa</code>"));
     }
 
     #[test]

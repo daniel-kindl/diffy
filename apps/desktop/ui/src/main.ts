@@ -28,6 +28,8 @@ import { showImages, type Picture } from "./images";
 import { copyFindingMarkdown, writeClipboard } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { renameText, type RenameOutcome } from "./revisionText";
+import { setUpVersionPicker } from "./versionPicker";
+import { isFrozen, type Choice, type Sides, type Versions } from "./versions";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import { overviewText, type Overview } from "./overview";
@@ -82,7 +84,7 @@ import {
   type Settings,
 } from "./settings";
 import { describeGoTo, parseLine, sideName } from "./goTo";
-import { changeText, folderText, sourceText, titleText } from "./headings";
+import { besideVersion, changeText, folderText, sourceText, titleText } from "./headings";
 import { closeForDialog, setUpMenus } from "./menus";
 import { closePanels, focusLeaves, setUpPanels } from "./panels";
 import { isHarmless } from "./pageErrors";
@@ -286,14 +288,13 @@ function updateSurroundings(): void {
     item.hidden = !(item.dataset["needs"] === "comparison" ? open : hasInput);
   }
   if (sidesBox) {
-    sidesBox.hidden = !open;
+    sidesBox.hidden = !open && sides === null;
     sidesBox.dataset["row"] = String(isUnified());
   }
   if (!view) {
     for (const part of [changeCount, previousChange, nextChange]) if (part) part.hidden = true;
   }
-  const revisionsOpen = document.getElementById("revisions-open");
-  if (revisionsOpen) revisionsOpen.hidden = !listing || folders !== null;
+  showSides();
   if (filesToggle) filesToggle.hidden = explorer?.hidden ?? true;
   if (failedBox) failedBox.hidden = open || nothingOpen !== "failed";
   if (!open) showEmpty();
@@ -422,21 +423,7 @@ function show(c: Comparison): void {
     fileFolder.textContent = folderText(labels);
     fileFolder.title = fileFolder.textContent;
   }
-  for (const [part, side, other] of [
-    [sideBefore, c.sides[0], c.sides[1]],
-    [sideAfter, c.sides[1], c.sides[0]],
-  ] as const) {
-    if (!part) continue;
-    // An image or a binary file shows no text, so its bytes are not wrong.
-    const shown =
-      side && typeof c.notice === "string"
-        ? { ...side, encoding: "UTF-8", first_error: null }
-        : side;
-    part.textContent = sourceText(shown, other?.label);
-    part.title = visibleName(side?.label ?? "");
-    // A warning about invalid bytes is never cut off.
-    part.dataset["warning"] = String((shown?.first_error ?? null) !== null);
-  }
+  showSides();
   // The title of the active tab follows what it shows.
   refreshTabs();
   // Remember where the user was, so a refresh keeps the place (L-04): the
@@ -767,33 +754,71 @@ function fail(e: unknown, what = "the comparison"): void {
   setStatus(`Diffy could not load ${what}: ${String(e)}`);
 }
 
-// Compare two revisions of the repository (R-01). Rust resolves the names to
-// commits and lists the changed files; the page only sends the two names.
-const revForm = document.getElementById("revisions-form") as HTMLFormElement | null;
-const revBase = document.getElementById("rev-base") as HTMLInputElement | null;
-const revHead = document.getElementById("rev-head") as HTMLInputElement | null;
-const revCompare = document.getElementById("rev-compare") as HTMLButtonElement | null;
-const revWorktree = document.getElementById("rev-worktree") as HTMLButtonElement | null;
+// The two versions that the open repository compares, or null without a repository. Rust
+// resolves a name to a commit and lists the changed files; the page sends what was chosen.
+let sides: Sides | null = null;
 const revStatus = document.getElementById("rev-status");
 const revCancel = document.getElementById("rev-cancel") as HTMLButtonElement | null;
-const revDialog = document.getElementById("revisions") as HTMLDialogElement | null;
-const revError = document.getElementById("rev-error");
-document.getElementById("revisions-open")?.addEventListener("click", () => {
-  if (!revDialog || revDialog.open) return;
-  if (revError) revError.textContent = "";
-  revDialog.showModal();
-  revBase?.focus();
-});
-document.getElementById("rev-close")?.addEventListener("click", () => revDialog?.close());
 function sayRevisions(text: string): void {
   if (revStatus) revStatus.textContent = text;
 }
 
-/** An error of the revisions form shows in the form, beside what to correct. */
-function sayRevisionError(text: string): void {
-  // The person can close the dialog before the answer comes.
-  if (!revDialog?.open) sayRevisions(text);
-  else if (revError) revError.textContent = text;
+const pickers = (["before", "after"] as const).map((side) => {
+  const menu = document.getElementById(`${side}-version`) as HTMLDetailsElement | null;
+  const picker =
+    menu &&
+    setUpVersionPicker(menu, {
+      load: () => invoke<Versions | null>("list_versions"),
+      choose: (choice) => chooseVersion(side, choice),
+    });
+  return { side, menu, picker };
+});
+
+function chooseVersion(side: "before" | "after", choice: Choice): void {
+  const picker = pickers.find((p) => p.side === side)?.picker;
+  const uncommitted = choice.kind === "uncommitted";
+  changeComparison(
+    () =>
+      uncommitted
+        ? invoke<Sides>("compare_worktree")
+        : invoke<Sides>("choose_version", { side, choice }),
+    (next) => {
+      picker?.close();
+      stopRenameSearch();
+      sayRevisions("");
+      sides = next;
+      inputChanged();
+      if (isFrozen(next)) startRenameSearch();
+      if (uncommitted) setReviewing(true);
+    },
+    (e) => picker?.refuse(String(e)),
+  );
+}
+
+/** The pickers of a repository, and what else there is to say about a side. */
+function showSides(): void {
+  for (const { side, menu, picker } of pickers) {
+    if (menu) menu.hidden = sides === null;
+    if (sides) picker?.show(sides[side]);
+    else picker?.close();
+  }
+  for (const [part, index] of [
+    [sideBefore, 0],
+    [sideAfter, 1],
+  ] as const) {
+    if (!part) continue;
+    const side = last?.sides[index];
+    const other = last?.sides[1 - index];
+    // An image or a binary file shows no text, so its bytes are not wrong.
+    const shown =
+      side && typeof last?.notice === "string"
+        ? { ...side, encoding: "UTF-8", first_error: null }
+        : side;
+    part.textContent = (sides ? besideVersion : sourceText)(shown, other?.label);
+    part.title = visibleName(side?.label ?? "");
+    // A warning about invalid bytes is never cut off.
+    part.dataset["warning"] = String((shown?.first_error ?? null) !== null);
+  }
 }
 
 // The similarity rename search (Q67) runs in the background after the list shows.
@@ -809,29 +834,29 @@ function stopRenameSearch(): void {
   renameToken++;
   if (revCancel) revCancel.hidden = true;
 }
-function startRenameSearch(summary: string): void {
+function startRenameSearch(): void {
   const token = ++renameToken;
   if (revCancel) revCancel.hidden = false;
-  sayRevisions(`${summary} Looking for renamed files...`);
+  sayRevisions("Looking for renamed files...");
   invoke<RenameOutcome>("detect_renames")
     .then((o) => {
       if (token !== renameToken) return;
       if (revCancel) revCancel.hidden = true;
-      sayRename(token, `${summary} ${renameText(o)}`.trim());
+      sayRename(token, renameText(o));
       if (o.renames > 0 && !o.cancelled) {
         refreshListing();
         // The old path of a rename left the list and the new path changed its
         // kind: the open file may be one of them, so it is chosen again.
         if (selectedPath !== undefined) {
           selectFile(undefined);
-          sayRename(token, `${summary} ${renameText(o)} The list changed: choose the file again.`);
+          sayRename(token, `${renameText(o)} The list changed: choose the file again.`);
         }
       }
     })
     .catch((e: unknown) => {
       if (token !== renameToken) return;
       if (revCancel) revCancel.hidden = true;
-      sayRename(token, `${summary} The search for renames failed: ${String(e)}`);
+      sayRename(token, `The search for renames failed: ${String(e)}`);
     });
 }
 
@@ -863,8 +888,6 @@ function updateComparisonControls(): void {
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
   if (ignoreBlank) ignoreBlank.disabled = comparisonChangePending;
-  if (revCompare) revCompare.disabled = comparisonChangePending;
-  if (revWorktree) revWorktree.disabled = comparisonChangePending;
   updateProfileButtons();
   if (saveSessionButton) saveSessionButton.disabled = comparisonChangePending;
   updateSessionButtons();
@@ -1140,7 +1163,14 @@ ignoreBlank?.addEventListener("change", () => {
   );
 });
 swap?.addEventListener("click", () => {
-  changeComparison(() => invoke<Comparison | null>("swap_sides"), showIfPresent);
+  changeComparison(
+    () => invoke<Comparison | null>("swap_sides"),
+    (c) => {
+      showIfPresent(c);
+      // The list says which version is on which side now, also with no open file.
+      if (sides) refreshListing(false);
+    },
+  );
 });
 
 refreshComparison();
@@ -1159,6 +1189,8 @@ interface Listing {
   generated: number;
   /** Only a repository has reviewed files. */
   reviewed?: string[];
+  /** The two versions of a repository. */
+  sides?: Sides | null;
 }
 
 const explorer = document.getElementById("explorer");
@@ -1750,6 +1782,7 @@ function refreshListing(overview = true): void {
         return;
       }
       listing = l;
+      sides = l?.sides ?? null;
       if (l) renderListing(l);
       // The active tab has no list: the one of another tab must not stay.
       else if (explorer) explorer.hidden = true;
@@ -1779,6 +1812,15 @@ function refreshListing(overview = true): void {
         if (counts) counts.textContent = "";
         updateSurroundings();
       }
+      // The versions have no pattern: they are right also without a list.
+      invoke<Sides | null>("repository_sides")
+        .catch(() => null)
+        .then((now) => {
+          if (request !== listingRequest) return;
+          sides = now;
+          updateSurroundings();
+        })
+        .catch(fail);
     });
 }
 
@@ -1856,39 +1898,11 @@ function inputChanged(): void {
   refreshFindings();
 }
 
-revForm?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const base = revBase?.value ?? "";
-  const head = revHead?.value ?? "";
-  changeComparison(
-    () => invoke<null>("compare_revisions", { base, head }),
-    () => {
-      revDialog?.close();
-      const summary = `Showing the changes from ${base.trim()} to ${head.trim()}.`;
-      inputChanged();
-      startRenameSearch(summary);
-    },
-    (e) => sayRevisionError(`The revisions were not compared: ${String(e)}`),
-  );
-});
 revCancel?.addEventListener("click", () => {
   stopRenameSearch();
   invoke("cancel_renames").catch(fail);
   sayRevisions("The search for renames was stopped.");
 });
-revWorktree?.addEventListener("click", () => {
-  changeComparison(
-    () => invoke<null>("compare_worktree"),
-    () => {
-      revDialog?.close();
-      stopRenameSearch();
-      sayRevisions("Showing the worktree.");
-      inputChanged();
-    },
-    (e) => sayRevisionError(`The worktree was not opened: ${String(e)}`),
-  );
-});
-
 // A second `diffy` forwards its input to this window. Rust reads it into a
 // snapshot first, so the event only says "look again".
 listen("diffy-changed", inputChanged).catch(fail);
@@ -2742,8 +2756,8 @@ function openSession({ id }: SavedEntry): void {
         inputChanged();
         pendingScrollLine = r.scroll_line;
         // Two restored revisions look for renamed files again, as a new comparison
-        // does. The status of the revision form is not about this restore.
-        if (r.revisions) startRenameSearch("Showing the revisions of the session.");
+        // does. An earlier status is not about this restore.
+        if (r.revisions) startRenameSearch();
         else sayRevisions("");
       } else if (r.folders) {
         // The filters are part of the session, so the list is made with them.

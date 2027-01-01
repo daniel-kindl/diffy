@@ -23,6 +23,8 @@ pub enum Compared {
     Worktree { head: String },
     /// One commit against another.
     Revisions { base: String, head: String },
+    /// The worktree against a commit that is not the one of `HEAD`.
+    WorktreeSince { base: String },
 }
 
 /// The review state of one changed file.
@@ -79,6 +81,12 @@ pub fn markdown(report: &Report) -> String {
                 "- Compared: commit {} (base) against commit {} (head)\n",
                 code(base),
                 code(head)
+            ));
+        }
+        Compared::WorktreeSince { base } => {
+            out.push_str(&format!(
+                "- Compared: the worktree against commit {}\n",
+                code(base)
             ));
         }
     }
@@ -475,6 +483,8 @@ mod tests {
         assert!(
             markdown(&r).contains("- Compared: commit `aaa` (base) against commit `bbb` (head)\n")
         );
+        r.compared = Compared::WorktreeSince { base: "aaa".into() };
+        assert!(markdown(&r).contains("- Compared: the worktree against commit `aaa`\n"));
     }
 
     #[test]

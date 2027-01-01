@@ -6,7 +6,7 @@ export interface RenameOutcome {
   not_applicable: boolean;
 }
 
-/** The sentence about the search that follows "Showing the changes from X to Y.". */
+/** The sentence about the search. */
 export function renameText(o: RenameOutcome): string {
   if (o.not_applicable) return "";
   if (o.cancelled) return "The search for renames stopped.";

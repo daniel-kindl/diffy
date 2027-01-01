@@ -70,8 +70,10 @@ fn title_of(
         return match &r.revisions {
             Some(v) => format!(
                 "{folder}: {}..{}",
-                v.base.chars().take(7).collect::<String>(),
-                v.head.chars().take(7).collect::<String>()
+                crate::revisions::short(&v.base),
+                v.head
+                    .as_deref()
+                    .map_or_else(|| "working copy".to_owned(), crate::revisions::short)
             ),
             None => folder,
         };
@@ -104,7 +106,12 @@ fn key_of(
 ) -> Option<String> {
     if let Some(r) = repository {
         return Some(match &r.revisions {
-            Some(v) => format!("repo:{}@{}..{}", r.root.display(), v.base, v.head),
+            Some(v) => format!(
+                "repo:{}@{}..{}",
+                r.root.display(),
+                v.base,
+                v.head.as_deref().unwrap_or("worktree")
+            ),
             None => format!("repo:{}", r.root.display()),
         });
     }

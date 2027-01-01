@@ -318,14 +318,16 @@ fn a_repository_that_leads_to_the_network_is_refused() {
         let _ = fs::remove_file(repo.join(".git/info/exclude"));
         link(&repo.join(".git/info/exclude"));
     });
-    // A read of one file does not follow the link either.
+    // A link has its text, and a read of it does not follow it.
     let repo = d.path().join("one");
     repository(&repo);
+    let opened = Repo::discover(&repo).unwrap();
     link(&repo.join("notes.txt"));
-    let e = Repo::discover(&repo)
-        .unwrap()
-        .read_worktree_file("notes.txt")
-        .unwrap_err();
+    let text = opened.read_worktree_file("notes.txt").unwrap();
+    assert_eq!(text.unwrap(), share.as_bytes());
+    // A file behind a linked folder is on the network.
+    std::os::windows::fs::symlink_dir(r"\\server.invalid\share\x", repo.join("folder")).unwrap();
+    let e = opened.read_worktree_file("folder/notes.txt").unwrap_err();
     assert!(e.to_string().contains("leads to a network path"), "{e}");
 }
 

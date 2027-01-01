@@ -60,7 +60,7 @@ textarea {
 
 /* Controls: one vocabulary for the whole window. A control is at least
    --control-height high (24 px or more, WCAG 2.5.8). */
-:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog)
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
   :is(
     button,
     select,
@@ -85,7 +85,8 @@ textarea {
   border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
 }
-:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog) button {
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
+  button {
   color: var(--c-button-fg);
   background: var(--c-button-bg);
   border-color: var(--c-button-border);
@@ -94,7 +95,7 @@ textarea {
   white-space: nowrap;
   transition: background-color var(--duration-fast) ease-out;
 }
-:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog)
+:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
   button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
@@ -111,19 +112,20 @@ textarea {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
 }
 /* A quiet button has no box until the pointer is on it. */
-:is(.bar, .explorer, .panel, .review, .line-card, dialog) :is(button.quiet, summary) {
+:is(.bar, .explorer, .panel, .review, .line-card, .sides, dialog) :is(button.quiet, summary) {
   color: var(--c-button-fg);
   background: transparent;
   border-color: transparent;
 }
-:is(.bar, .explorer, .panel, .review, .line-card, dialog) button.quiet:has(> .icon) {
+:is(.bar, .explorer, .panel, .review, .line-card, .sides, dialog) button.quiet:has(> .icon) {
   min-inline-size: 2rem;
   padding: 0 var(--space-2);
 }
-:is(.bar, .explorer, .panel, .review, .line-card, dialog) button.quiet:hover:not(:disabled) {
+:is(.bar, .explorer, .panel, .review, .line-card, .sides, dialog)
+  button.quiet:hover:not(:disabled) {
   background: var(--c-chrome-hover);
 }
-:is(.bar, .explorer, .panel, .start, .review, .line-card, dialog)
+:is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
   :is(button, select, input, textarea):disabled,
 dialog button[aria-disabled="true"] {
   cursor: default;
@@ -329,7 +331,8 @@ dialog button[aria-disabled="true"] {
   gap: var(--space-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, dialog) button {
+  :is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
+    button {
     transition: none;
   }
 }
@@ -398,13 +401,27 @@ dialog [role="status"]:empty {
      window gets shorter, and push the status bar out of the window (#609). */
   grid-template-rows: minmax(0, 1fr);
 }
-.sides > div {
+.sides {
+  /* Above the comparison, so an open picker covers it. */
+  position: relative;
+  z-index: 6;
+  border-block-end: 1px solid var(--s-separator);
+}
+.sides > .side {
   display: flex;
   gap: var(--space-2);
-  align-items: baseline;
+  align-items: center;
   min-width: 0;
-  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
-  border-block-end: 1px solid var(--s-separator);
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-6);
+}
+/* On the line between the two sides. */
+#swap {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  translate: -50% -50%;
+  background: var(--s-surface);
 }
 .sides h2 {
   margin: 0;
@@ -430,15 +447,100 @@ dialog [role="status"]:empty {
   padding: var(--space-3) var(--space-4) var(--space-2);
   gap: 0 var(--space-2);
 }
-.sides[data-row="true"] > div {
+.sides[data-row="true"] > .side {
   padding: 0;
   border: 0;
 }
-.sides[data-row="true"] > div + div::before {
-  content: "→" / "";
+.sides[data-row="true"] > #swap {
+  position: static;
+  translate: none;
+}
+/* The picker of a version: a button with the name, and the list below it. */
+.version {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.version summary {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  box-sizing: border-box;
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  list-style: none;
+  border: 1px solid var(--c-field-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  user-select: none;
+}
+.version summary::-webkit-details-marker {
+  display: none;
+}
+.version summary:hover,
+.version[open] > summary {
+  background: var(--s-selection);
+}
+.version summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version summary > .icon {
+  flex: none;
+}
+.version-name {
+  font-weight: var(--t-weight-strong);
+}
+.version-detail {
   color: var(--c-muted);
 }
-.sides > div + div,
+.version .menu-panel {
+  inset-inline: 0 auto;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: var(--space-1);
+  width: 24rem;
+  max-width: calc(100vw - 4 * var(--space-3));
+  overflow: hidden;
+  padding: var(--space-2);
+}
+.version [role="listbox"] {
+  overflow-y: auto;
+}
+.version [role="group"] > p {
+  margin: var(--space-2) var(--space-2) var(--space-1);
+  font-size: var(--t-size-sm);
+  color: var(--c-muted);
+}
+.version-option {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.version-option > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-option > span + span {
+  flex: none;
+  max-inline-size: 50%;
+  color: var(--c-muted);
+}
+.version-option[data-current="true"] > span:first-child {
+  font-weight: var(--t-weight-strong);
+}
+.version-option:hover {
+  background: var(--c-chrome-hover);
+}
+.version-option[aria-selected="true"] {
+  background: var(--s-selection);
+}
+.sides > .side ~ .side,
 .app > section + section {
   border-inline-start: 1px solid var(--s-separator);
 }
@@ -797,6 +899,14 @@ article.finding-card > p {
   .bar .actions .menu-panel button {
     border-color: Canvas;
   }
+  .version-option[aria-selected="true"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
+  .version-option[aria-selected="true"] > span {
+    color: HighlightText;
+  }
   .bar button[aria-pressed="true"],
   .bar button[aria-pressed="true"]:hover:not(:disabled) {
     forced-color-adjust: none;
@@ -810,7 +920,7 @@ article.finding-card > p {
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
-  :is(.bar, .explorer, .panel, .start, .review, .line-card, dialog)
+  :is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
     :is(button, select, input, textarea):disabled,
   dialog button[aria-disabled="true"] {
     color: GrayText;

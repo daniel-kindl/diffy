@@ -26,17 +26,30 @@ const MIN_PANEL_HEIGHT = 96;
 /** The space between the panel and the edge of the window. */
 const PANEL_MARGIN = 8;
 
-/** The height that a panel can have below `top`, in a window of `windowHeight` pixels. */
-export function panelHeight(top: number, windowHeight: number): number {
-  return Math.max(MIN_PANEL_HEIGHT, Math.floor(windowHeight - top - PANEL_MARGIN));
+/** The height that a panel can have below `top`, when `bottom` cuts it off. */
+export function panelHeight(top: number, bottom: number): number {
+  return Math.max(MIN_PANEL_HEIGHT, Math.floor(bottom - top - PANEL_MARGIN));
 }
 
-/** Keep the panel of an open disclosure inside the window. It scrolls when it is longer. */
+/** How far a panel moves so that it is between `start` and `end`. Its start comes first. */
+export function panelShift(left: number, right: number, start: number, end: number): number {
+  return Math.max(start - left, Math.min(0, end - right));
+}
+
+/** Keep the panel of an open disclosure inside the window and the part that cuts it off. It
+ * scrolls when it is longer. */
 function fitPanel(menu: HTMLDetailsElement): void {
   const panel = menu.querySelector<HTMLElement>(".menu-panel");
   if (!menu.open || !panel) return;
-  const height = panelHeight(panel.getBoundingClientRect().top, window.innerHeight);
+  const stage = menu.closest(".stage")?.getBoundingClientRect();
+  const bottom = Math.min(window.innerHeight, stage?.bottom ?? window.innerHeight);
+  const height = panelHeight(panel.getBoundingClientRect().top, bottom);
   panel.style.maxHeight = `${String(height)}px`;
+  panel.style.translate = "";
+  const box = panel.getBoundingClientRect();
+  const start = (stage?.left ?? 0) + PANEL_MARGIN;
+  const end = (stage?.right ?? window.innerWidth) - PANEL_MARGIN;
+  panel.style.translate = `${String(panelShift(box.left, box.right, start, end))}px`;
 }
 
 /** Make the disclosures of the page behave as one group. */

@@ -36,6 +36,9 @@ class FixtureElement extends EventTarget {
   contains(other: unknown): boolean {
     return other === this;
   }
+  querySelector(): null {
+    return null;
+  }
   get firstElementChild(): FixtureElement | null {
     return this.children[0] ?? null;
   }
@@ -61,7 +64,7 @@ class FixtureElement extends EventTarget {
 
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder recent recent-list
-  tab-new open-project failed failed-reason try-again revisions-open view-mode counts more-open review review-open`.split(
+  tab-new open-project failed failed-reason try-again before-version swap view-mode counts more-open review review-open`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
@@ -76,6 +79,10 @@ const FILES = [
   { path: "src/ui/a.rs", status: "modified", generated: false, reviewed: true },
   { path: "README.md", status: "added", generated: false, reviewed: false },
 ];
+const SIDES = {
+  before: { kind: "last_commit" },
+  after: { kind: "working_copy", folder: null },
+};
 const side = (label: string) => ({
   label,
   encoding: "UTF-8",
@@ -165,7 +172,7 @@ async function start({
     if (command === "open_recent_project") return { state: "opened" };
     if (command === "repository_files")
       if (typeof files === "function") return (files as () => unknown)();
-      else return files && { files, total: files.length, hidden: 0, generated: 0 };
+      else return files && { files, total: files.length, hidden: 0, generated: 0, sides: SIDES };
     if (command === "list_tabs")
       return {
         tabs: Array.from({ length: tabs }, (_, i) => ({
@@ -202,7 +209,7 @@ describe("a window with no open file", () => {
     await vi.waitFor(() => expect(shown("start")).toBe(true));
     expect(["notice", "sides", "change-count", "next-change"].filter(shown)).toEqual([]);
     expect(needs.map((n) => n.hidden)).toEqual([true, true]);
-    expect(shown("revisions-open")).toBe(false);
+    expect(shown("before-version")).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith("compare_text", expect.anything());
   });
 
@@ -236,15 +243,16 @@ describe("a window with no open file", () => {
     await vi.waitFor(() => expect(at("notice-text").textContent).toBe("Select a file"));
     expect(shown("notice")).toBe(true);
     expect(shown("start")).toBe(false);
-    expect(shown("revisions-open")).toBe(true);
+    // The versions can be chosen before a file is open.
+    expect(["sides", "before-version"].filter(shown)).toEqual(["sides", "before-version"]);
     expect(needs.map((n) => n.hidden)).toEqual([true, false]);
   });
 
-  it("does not name a file or a side beside a list", async () => {
+  it("does not name a file beside a list", async () => {
     await start({ files: FILES });
     await vi.waitFor(() => expect(shown("notice")).toBe(true));
     expect(at("file-title").textContent).toBe("Diffy");
-    expect(shown("sides")).toBe(false);
+    expect(["side-before", "side-after"].map((id) => at(id).textContent)).toEqual(["", ""]);
   });
 
   it("offers no start screen while a comparison loads", async () => {
@@ -340,6 +348,16 @@ describe("a window with no open file", () => {
   it("says that a repository has no changes", async () => {
     await start({ files: [] });
     await vi.waitFor(() => expect(at("notice-text").textContent).toBe("No changes"));
+    expect(["sides", "before-version"].filter(shown)).toEqual(["sides", "before-version"]);
+  });
+
+  it("reads the two versions again after a swap, also with no open file", async () => {
+    await start({ files: FILES });
+    await vi.waitFor(() => expect(shown("sides")).toBe(true));
+    const reads = () => invoke.mock.calls.filter(([c]) => c === "repository_files").length;
+    const before = reads();
+    at("swap").click();
+    await vi.waitFor(() => expect(reads()).toBe(before + 1));
   });
 });
 

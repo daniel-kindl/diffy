@@ -9,6 +9,7 @@
 pub mod folder;
 mod guard;
 mod user_settings;
+pub mod versions;
 pub mod watch;
 
 use gix::bstr::{BStr, BString, ByteSlice};
@@ -125,7 +126,7 @@ fn err(e: impl std::fmt::Display) -> GitError {
 }
 
 /// Where HEAD points.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Head {
     Branch(String),
     Detached(String),
@@ -251,7 +252,16 @@ impl Repo {
 
     /// The changed files between two revisions, with exact renames only.
     pub fn changes(&self, base: &str, head: &str) -> Result<Vec<Change>, GitError> {
-        let (a, b) = (self.tree(base)?, self.tree(head)?);
+        Self::changes_of_trees(&self.tree(base)?, &self.tree(head)?)
+    }
+
+    /// The changed files between a revision and a branch with no commit: each one is
+    /// deleted.
+    pub fn changes_to_unborn(&self, base: &str) -> Result<Vec<Change>, GitError> {
+        Self::changes_of_trees(&self.tree(base)?, &self.inner.empty_tree())
+    }
+
+    fn changes_of_trees(a: &gix::Tree<'_>, b: &gix::Tree<'_>) -> Result<Vec<Change>, GitError> {
         let mut platform = a.changes().map_err(err)?;
         platform.options(|o| {
             o.track_rewrites(Some(gix::diff::Rewrites {
@@ -263,8 +273,9 @@ impl Repo {
         });
         let mut out = Vec::new();
         platform
-            .for_each_to_obtain_tree(&b, |change| -> gix::Result<_> {
-                let entry = |m: gix::object::tree::EntryMode| m.is_blob() || m.is_link();
+            .for_each_to_obtain_tree(b, |change| -> gix::Result<_> {
+                // A commit is the entry of a submodule.
+                let entry = |m: gix::object::tree::EntryMode| !m.is_tree();
                 match change {
                     TreeChange::Addition {
                         location,
@@ -348,6 +359,10 @@ impl Repo {
             if cancelled() {
                 return Ok(None);
             }
+            // A submodule has no content here, so it is never like a file.
+            if self.submodule_commit(rev, path)?.is_some() {
+                return Ok(Some(LineSignature::default()));
+            }
             let bytes = match self.read_file_up_to(rev, path, budget) {
                 Ok(bytes) => bytes.unwrap_or_default(),
                 Err(GitError::TooLarge(_)) => {
@@ -424,6 +439,19 @@ impl Repo {
     /// a filter of the submodule would run. So gix gets no submodule at all. A
     /// submodule that the settings ignore is not listed, whatever is in its place.
     pub fn worktree_status(&self) -> Result<Vec<WorktreeEntry>, GitError> {
+        self.status_with(gix::status::tree_index::TrackRenames::AsConfigured)
+    }
+
+    /// The same, but a staged rename is a deleted and an added file. Each path that
+    /// differs is then in the list, so it can be joined with the changes of commits.
+    pub fn worktree_status_by_path(&self) -> Result<Vec<WorktreeEntry>, GitError> {
+        self.status_with(gix::status::tree_index::TrackRenames::Disabled)
+    }
+
+    fn status_with(
+        &self,
+        renames: gix::status::tree_index::TrackRenames,
+    ) -> Result<Vec<WorktreeEntry>, GitError> {
         use gix::index::entry::Mode;
         use gix::status::index_worktree::Item as Changed;
         use gix::status::plumbing::index_as_worktree::EntryStatus;
@@ -450,6 +478,7 @@ impl Repo {
             .status(gix::progress::Discard)
             .map_err(err)?
             .untracked_files(UntrackedFiles::Files)
+            .tree_index_track_renames(renames)
             .index_worktree_submodules(Submodule::Given {
                 ignore: Ignore::All,
                 check_dirty: false,
@@ -582,9 +611,9 @@ impl Repo {
     }
 
     /// The raw bytes of a worktree file, or `None` when it does not exist. The
-    /// path must be relative and stay inside the worktree: a `..` component,
-    /// an absolute path, or a symbolic link that leaves the worktree is an
-    /// error. A file is read as it is, with no filter.
+    /// path must be relative and stay inside the worktree: a `..` component or
+    /// an absolute path is an error. A file is read as it is, with no filter. A
+    /// symbolic link has its text, as in Git: what is behind it is not read.
     pub fn read_worktree_file(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
         self.read_worktree_file_up_to(rel, u64::MAX)
     }
@@ -595,6 +624,17 @@ impl Repo {
         rel: &str,
         limit: u64,
     ) -> Result<Option<Vec<u8>>, GitError> {
+        if let Some(text) = self.link_text(rel)? {
+            if text.len() as u64 > limit {
+                return Err(GitError::TooLarge(too_large(rel, limit)));
+            }
+            return Ok(Some(text));
+        }
+        // Git does not look behind a linked folder. On Windows this is also a junction,
+        // which Git can follow.
+        if cfg!(unix) && self.has_link(Path::new(rel)) {
+            return Ok(None);
+        }
         match self.worktree_file_path(rel)? {
             // The errors name `rel`: the real path has a `\\?\` prefix on Windows.
             Some(real) => {
@@ -607,8 +647,81 @@ impl Repo {
                         _ => err(e),
                     })
             }
-            None => Ok(None),
+            None => {
+                let Some((id, _)) = self.not_checked_out(rel)? else {
+                    return Ok(None);
+                };
+                if self.inner.find_header(id).map_err(err)?.size() > limit {
+                    return Err(GitError::TooLarge(too_large(rel, limit)));
+                }
+                let object = self.inner.find_object(id).map_err(err)?;
+                Ok(Some(object.data.clone()))
+            }
         }
+    }
+
+    /// The object and the mode in the index of a file that a sparse checkout leaves out.
+    /// For Git it is unchanged, and not deleted.
+    fn not_checked_out(
+        &self,
+        path: &str,
+    ) -> Result<Option<(gix::ObjectId, gix::index::entry::Mode)>, GitError> {
+        use gix::index::entry::{Flags, Mode, Stage};
+        // An index can have any path. Nothing looks at one out of the worktree.
+        inside(Path::new(path))?;
+        let index = self.inner.index_or_empty().map_err(err)?;
+        let Some(entry) = index
+            .entry_by_path_and_stage(path.into(), Stage::Unconflicted)
+            .filter(|entry| entry.flags.contains(Flags::SKIP_WORKTREE))
+            .filter(|entry| entry.mode != Mode::COMMIT)
+        else {
+            return Ok(None);
+        };
+        let there = self.has_link(Path::new(path)) || self.worktree_real_path(path)?.is_some();
+        Ok((!there).then_some((entry.id, entry.mode)))
+    }
+
+    /// Is the path a symbolic link, in the commit `rev` or else in the worktree?
+    pub fn is_link(&self, rev: Option<&str>, path: &str) -> Result<bool, GitError> {
+        let Some(rev) = rev else {
+            let left_out = self.not_checked_out(path)?;
+            return Ok(self.link_text(path)?.is_some()
+                || left_out.is_some_and(|(_, mode)| mode == gix::index::entry::Mode::SYMLINK));
+        };
+        let entry = self.tree(rev)?.lookup_entry_by_path(path).map_err(err)?;
+        Ok(entry.is_some_and(|entry| entry.mode().is_link()))
+    }
+
+    /// The text of the symbolic link at `rel`, or `None` when it is no link or is behind
+    /// one.
+    fn link_text(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
+        let path = Path::new(rel);
+        // Before anything looks at the path.
+        inside(path)?;
+        let (Some(root), Some(folder), Some(name)) =
+            (self.workdir(), path.parent(), path.file_name())
+        else {
+            return Ok(None);
+        };
+        let folder = if folder.as_os_str().is_empty() {
+            root.to_path_buf()
+        } else if self.has_link(folder) {
+            return Ok(None);
+        } else {
+            match self.worktree_real_path(folder)? {
+                Some(folder) => folder,
+                None => return Ok(None),
+            }
+        };
+        let link = folder.join(name);
+        if !link.is_symlink() {
+            return Ok(None);
+        }
+        let text = std::fs::read_link(&link).map_err(err)?;
+        // Git has `/` in a link on every system.
+        let text =
+            gix::path::to_unix_separators_on_windows(gix::path::into_bstr(text).map_err(err)?);
+        Ok(Some(text.into_owned().into()))
     }
 
     /// The real path of a regular worktree file, or `None` when it does not exist
@@ -630,19 +743,20 @@ impl Repo {
             .map_err(err)?;
         let rel_path = rel.as_ref();
         let rel = rel_path.display();
-        let safe = rel_path
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)));
-        if rel_path.as_os_str().is_empty() || !safe {
-            return Err(GitError::Other(format!(
-                "not a path inside the worktree: {rel}"
-            )));
-        }
+        inside(rel_path)?;
         guard::no_network_link(&root, rel_path)?;
         match root.join(rel_path).canonicalize() {
             Ok(real) if real.starts_with(&root) => Ok(Some(real)),
             Ok(_) => Err(GitError::Other(format!("{rel} leaves the worktree"))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            // A file can be in the place of a folder.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(None)
+            }
             Err(e) => Err(err(e)),
         }
     }
@@ -653,9 +767,12 @@ impl Repo {
         let Some(root) = self.workdir() else {
             return false;
         };
-        rel.ancestors()
-            .filter(|part| !part.as_os_str().is_empty())
-            .any(|part| root.join(part).is_symlink())
+        // From the root, so that nothing behind a link is looked at.
+        let mut path = root.to_path_buf();
+        rel.components().any(|part| {
+            path.push(part);
+            path.is_symlink()
+        })
     }
 
     /// The commit id that a revision records for a submodule at `path`, or `None`
@@ -677,12 +794,13 @@ impl Repo {
         rel: impl AsRef<Path>,
     ) -> Result<Option<String>, GitError> {
         let rel = rel.as_ref();
-        let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
-            return Ok(None);
-        };
+        inside(rel)?;
         if self.has_link(rel) {
             return Ok(None);
         }
+        let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
+            return Ok(None);
+        };
         // Only a regular `.git` file or a `.git` folder, or a link to one, as in Git:
         // not a FIFO or a device that could block the read.
         let own_git = std::fs::metadata(dir.join(".git"))
@@ -699,6 +817,68 @@ impl Repo {
         // The recorded id, also when the repository does not have the commit.
         let head = inner.head().map_err(err)?;
         Ok(head.id().map(|id| id.to_string()))
+    }
+
+    /// The commit of the submodule at `path` in the worktree. A submodule that is not
+    /// checked out has the commit that the index records, as in Git.
+    pub fn submodule_commit_now(&self, path: &str) -> Result<Option<String>, GitError> {
+        if let Some(id) = self.submodule_worktree_commit(path)? {
+            return Ok(Some(id));
+        }
+        if self.has_link(Path::new(path)) {
+            return Ok(None);
+        }
+        let there = self.worktree_real_path(path)?;
+        if there.as_ref().is_some_and(|p| !p.is_dir()) {
+            return Ok(None);
+        }
+        // Without a folder, it is deleted or a sparse checkout leaves it out.
+        let left_out = gix::index::entry::Flags::SKIP_WORKTREE;
+        let index = self.inner.index_or_empty().map_err(err)?;
+        Ok(index
+            .entry_by_path_and_stage(path.into(), gix::index::entry::Stage::Unconflicted)
+            .filter(|entry| entry.mode == gix::index::entry::Mode::COMMIT)
+            .filter(|entry| there.is_some() || entry.flags.contains(left_out))
+            .map(|entry| entry.id.to_string()))
+    }
+
+    /// Is the file at `path` of another kind than in `rev`: executable, plain or a link?
+    /// Without such modes in the file system, the index has them.
+    pub fn mode_changed_since(&self, rev: &str, path: &str) -> Result<bool, GitError> {
+        let tree = self.tree(rev)?;
+        let Some(old) = tree.lookup_entry_by_path(path).map_err(err)? else {
+            return Ok(false);
+        };
+        let old = old.mode().kind();
+        let index = self.inner.index_or_empty().map_err(err)?;
+        let indexed = index
+            .entry_by_path(path.into())
+            .and_then(|entry| entry.mode.to_tree_entry_mode())
+            .map_or(old, |mode| mode.kind());
+        #[cfg(unix)]
+        if let Some(root) = self.workdir()
+            && let Ok(meta) = std::fs::symlink_metadata(root.join(path))
+        {
+            use gix::object::tree::EntryKind;
+            use std::os::unix::fs::PermissionsExt;
+            let options = self.inner.filesystem_options().map_err(err)?;
+            let now = if meta.is_symlink() {
+                EntryKind::Link
+            } else if indexed == EntryKind::Link && !options.symlink {
+                indexed
+            } else if !options.executable_bit {
+                match indexed {
+                    EntryKind::BlobExecutable => indexed,
+                    _ => EntryKind::Blob,
+                }
+            } else if meta.permissions().mode() & 0o100 != 0 {
+                EntryKind::BlobExecutable
+            } else {
+                EntryKind::Blob
+            };
+            return Ok(now != old);
+        }
+        Ok(indexed != old)
     }
 
     /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?
@@ -836,6 +1016,64 @@ impl Repo {
         })
     }
 
+    /// The bytes of a worktree file as Git stores them: with its line endings and its
+    /// encoding. No filter driver runs. A file of more than `limit` bytes in the index is
+    /// not read, and an error when the line endings depend on it.
+    pub fn stored_form(&self, path: &str, bytes: &[u8], limit: u64) -> Result<Vec<u8>, GitError> {
+        use gix::filter::{Pipeline, plumbing};
+        use std::io::Read;
+        self.check_attribute_files(&[path.to_owned()])?;
+        let index = self.inner.index_or_empty().map_err(err)?;
+        let mut stack = self
+            .inner
+            .attributes_only(
+                &index,
+                gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+            )
+            .map_err(err)?;
+        let options = plumbing::pipeline::Options {
+            drivers: Vec::new(),
+            crlf_roundtrip_check: plumbing::pipeline::CrlfRoundTripCheck::Skip,
+            ..Pipeline::options(&self.inner).map_err(err)?
+        };
+        let mut pipeline =
+            plumbing::Pipeline::new(Default::default(), self.inner.object_hash(), options);
+        let platform = stack
+            .at_entry(path, Some(gix::index::entry::Mode::FILE))
+            .map_err(err)?;
+        // A file that is stored with CRLF keeps it, so Git looks at the index.
+        let indexed = index.entry_by_path(path.into()).map(|entry| entry.id);
+        let refused = std::cell::Cell::new(false);
+        let mut converted = Vec::new();
+        pipeline
+            .convert_to_git(
+                bytes,
+                Path::new(path),
+                &mut |_, attributes| {
+                    platform.matching_attributes(attributes);
+                },
+                &mut |buffer| {
+                    let header = indexed.and_then(|id| self.inner.find_header(id).ok());
+                    if header.is_some_and(|header| header.size() > limit) {
+                        refused.set(true);
+                        return Ok(None);
+                    }
+                    let object = indexed.and_then(|id| self.inner.find_object(id).ok());
+                    Ok(object.map(|object| {
+                        buffer.clear();
+                        buffer.extend_from_slice(&object.data);
+                    }))
+                },
+            )
+            .map_err(err)?
+            .read_to_end(&mut converted)
+            .map_err(err)?;
+        if refused.get() {
+            return Err(GitError::TooLarge(too_large(path, limit)));
+        }
+        Ok(converted)
+    }
+
     /// One attribute of each path, read from the attribute files only.
     fn attribute_values<T>(
         &self,
@@ -870,7 +1108,7 @@ impl Repo {
         Ok(out)
     }
 
-    /// The raw bytes of a file at a revision, or `None` when it is absent.
+    /// The raw bytes of a file at a revision, or `None` when it is absent or a folder.
     pub fn read_file(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
         self.read_file_up_to(rev, path, u64::MAX)
     }
@@ -886,12 +1124,29 @@ impl Repo {
         let Some(entry) = tree.lookup_entry_by_path(path).map_err(err)? else {
             return Ok(None);
         };
+        if entry.mode().is_tree() {
+            return Ok(None);
+        }
         if entry.id().header().map_err(err)?.size() > limit {
             return Err(GitError::TooLarge(too_large(path, limit)));
         }
         let obj = entry.object().map_err(err)?;
         Ok(Some(obj.data.clone()))
     }
+}
+
+/// Refuse a path that is absolute, empty or has a `..`.
+fn inside(rel: &Path) -> Result<(), GitError> {
+    let safe = rel
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if safe && !rel.as_os_str().is_empty() {
+        return Ok(());
+    }
+    Err(GitError::Other(format!(
+        "not a path inside the worktree: {}",
+        rel.display()
+    )))
 }
 
 /// What happened to a path between two states.
