@@ -468,12 +468,12 @@ def jobs():
     @check("the start screen opens a project")
     def _():
         menu("New comparison")
-        click("Open project")
+        click("Open folder")
         # The dialog starts in the home folder, where a link leads to the repository.
         box = need("repo", "table cell").get_component_iface().get_extents(Atspi.CoordType.SCREEN)
         subprocess.run(["xdotool", "mousemove", str(box.x + 20), str(box.y + box.height // 2), "click", "1"], check=True)
         time.sleep(0.3)
-        # "Open project" of the window starts with the same word.
+        # "Open folder" of the window starts with the same word.
         next(node for node, role, name in nodes() if name == "Open" and role == "push button").do_action(0)
         expect(gone("Choose the project folder"), "the dialog does not close")
         need("Modified, changed.txt")
@@ -481,7 +481,11 @@ def jobs():
     @check("the start screen opens a recent project")
     def _():
         menu("New comparison")
-        click("repo", "push button")
+        # The search has the focus, and Enter takes the first project.
+        need("Search projects")
+        time.sleep(1)
+        type_text("repo")
+        key("Return")
         need("Modified, changed.txt")
 
     @check("a session comes back after a restart")

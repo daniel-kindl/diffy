@@ -28,6 +28,8 @@ import { showImages, type Picture } from "./images";
 import { copyFindingMarkdown, writeClipboard } from "./findingCopy";
 import { selectedIdsForRefresh } from "./findingSelection";
 import { renameText, type RenameOutcome } from "./revisionText";
+import { setUpOptionList } from "./optionList";
+import { projectGroups, projectStatus, type Project } from "./projects";
 import { setUpVersionPicker } from "./versionPicker";
 import { isFrozen, type Choice, type Sides, type Versions } from "./versions";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
@@ -274,7 +276,7 @@ nextChange?.addEventListener("click", () => view?.stepChange(1));
 
 /** Give the focus to what the window shows now. */
 function focusContent(): void {
-  if (startBox && !startBox.hidden) document.getElementById("open-project")?.focus();
+  if (startBox && !startBox.hidden) projectSearch?.focus();
   else if (failedBox && !failedBox.hidden) tryAgain?.focus();
   else if (view) view.focus();
   else noticeBox?.focus();
@@ -312,7 +314,7 @@ function showEmpty(): void {
   if (startBox) {
     const offered = !startBox.hidden;
     startBox.hidden = nothingOpen !== "no input" || Boolean(listing);
-    if (!offered && !startBox.hidden) refreshRecent();
+    if (!offered && !startBox.hidden) refreshProjects();
   }
   const text =
     // The comparison is still on its way.
@@ -920,6 +922,7 @@ const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[d
 const encodingsShown = document.getElementById("encodings-shown");
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
+const startSwap = document.getElementById("start-swap") as HTMLButtonElement | null;
 const projectButton = document.getElementById("open-project") as HTMLButtonElement | null;
 
 function updateComparisonControls(): void {
@@ -927,7 +930,7 @@ function updateComparisonControls(): void {
     button.disabled = comparisonChangePending || (kind !== "paste" && choosing);
   }
   if (projectButton) projectButton.disabled = comparisonChangePending || choosing;
-  for (const button of recentButtons) button.disabled = comparisonChangePending || choosing;
+  if (startSwap) startSwap.disabled = choosing || chosenSide === undefined;
   if (swap) swap.disabled = comparisonChangePending;
   if (whitespaceSelect) whitespaceSelect.disabled = comparisonChangePending;
   if (ignoreCr) ignoreCr.disabled = comparisonChangePending;
@@ -2919,7 +2922,12 @@ function showChosen(side: StartSide | undefined, name = ""): void {
   for (const half of ["before", "after"] as const) {
     const text = document.getElementById(`${half}-chosen`);
     if (text) text.textContent = half === side ? visibleName(name) : "";
+    const box = document.getElementById(`${half}-half`);
+    if (box) box.dataset["chosen"] = String(half === side);
+    const clear = document.getElementById(`${half}-clear`);
+    if (clear) clear.hidden = half !== side;
   }
+  if (startSwap) startSwap.disabled = choosing || side === undefined;
 }
 
 type Chosen = { state: "opened" | "cancelled" } | { state: "waiting"; name: string };
@@ -2929,7 +2937,7 @@ type Chosen = { state: "opened" | "cancelled" } | { state: "waiting"; name: stri
 // page about a new pair with `diffy-changed` and `diffy-tabs-changed`, as for a
 // second diffy, so the reply only ends what belonged to the tab that went away.
 function choose(
-  button: HTMLButtonElement,
+  opener: HTMLElement,
   request: () => Promise<Chosen>,
   what: string,
   // The side waits for the other one: the button to go to.
@@ -2937,7 +2945,7 @@ function choose(
 ): void {
   if (choosing || comparisonChangePending) return;
   choosing = true;
-  let next: HTMLButtonElement | undefined = button;
+  let next: HTMLElement | undefined = opener;
   updateComparisonControls();
   request()
     .then((result) => {
@@ -2963,14 +2971,17 @@ function choose(
     });
 }
 
-function chooseSide({ button, side, kind }: StartButton): void {
-  const folder = kind === "folder";
+function takeSide(
+  { button, side, kind }: StartButton,
+  request: (keep: boolean) => Promise<Chosen>,
+  what: string,
+): void {
   // The side that the page does not show is not part of a new pair.
   const keep = chosenSide !== undefined;
   choose(
     button,
-    () => invoke<Chosen>("choose_side", { side, folder, keep }),
-    folder ? "the folders" : "the files",
+    () => request(keep),
+    what,
     (name) => {
       showChosen(side, name);
       return startButtons.find((b) => b.kind === kind && b.side !== side)?.button;
@@ -2978,53 +2989,114 @@ function chooseSide({ button, side, kind }: StartButton): void {
   );
 }
 
-interface RecentProject {
-  id: string;
-  name: string;
-  place: string;
+function chooseSide(start: StartButton): void {
+  const folder = start.kind === "folder";
+  takeSide(
+    start,
+    (keep) => invoke<Chosen>("choose_side", { side: start.side, folder, keep }),
+    folder ? "the folders" : "the files",
+  );
 }
-const recentBox = document.getElementById("recent");
-const recentList = document.getElementById("recent-list");
-let recentButtons: HTMLButtonElement[] = [];
 
-/** The projects that opened last. Rust keeps the paths and opens one by its id (Q87).
- * Without them the start screen has all its other ways. */
-function refreshRecent(): void {
-  invoke<RecentProject[] | null>("recent_projects")
-    .catch(() => null)
-    .then((projects) => {
-      recentButtons = (projects ?? []).map((project) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "recent-project";
-        const name = document.createElement("span");
-        name.className = "recent-name";
-        name.textContent = visibleName(project.name);
-        const place = document.createElement("span");
-        place.className = "recent-place";
-        place.textContent = visibleName(project.place);
-        button.append(name, " ", place);
-        button.title = place.textContent;
-        button.addEventListener("click", () =>
-          choose(
-            button,
-            () => invoke<Chosen>("open_recent_project", { id: project.id }),
-            "the project",
-          ),
-        );
-        return button;
-      });
-      recentList?.replaceChildren(
-        ...recentButtons.map((button) => {
-          const item = document.createElement("li");
-          item.append(button);
-          return item;
-        }),
-      );
-      if (recentBox) recentBox.hidden = recentButtons.length === 0;
-      updateComparisonControls();
-    });
+startSwap?.addEventListener("click", () => {
+  const side = chosenSide;
+  if (side === undefined || choosing) return;
+  const name = document.getElementById(`${side}-chosen`)?.textContent ?? "";
+  invoke("swap_waiting")
+    .then(() => showChosen(side === "before" ? "after" : "before", name))
+    .catch(fail);
+});
+for (const side of ["before", "after"] as const) {
+  document.getElementById(`${side}-clear`)?.addEventListener("click", () => {
+    invoke("clear_waiting")
+      .then(() => {
+        showChosen(undefined);
+        startButtons.find((b) => b.side === side)?.button.focus();
+      })
+      .catch(fail);
+  });
 }
+
+// A file or a folder that is dragged over a half. Rust keeps what was dropped, and the page
+// says only on which side (Q87).
+type Drag = { state: "over" | "drop"; x: number; y: number } | { state: "leave" };
+listen<Drag>("diffy-drag", ({ payload: drag }) => {
+  const over =
+    drag.state === "leave" ? null : document.elementFromPoint(drag.x, drag.y)?.closest(".half");
+  for (const side of ["before", "after"] as const) {
+    const half = document.getElementById(`${side}-half`);
+    if (!half) continue;
+    const here = half === over;
+    half.dataset["over"] = String(here && drag.state === "over");
+    const start = startButtons.find((b) => b.side === side);
+    if (!here || drag.state !== "drop" || !start) continue;
+    takeSide(start, (keep) => invoke<Chosen>("drop_side", { side, keep }), "what you dropped");
+  }
+}).catch(fail);
+
+// The list of the projects: the recent ones at once, and the ones that Diffy finds after
+// them. Rust keeps the paths and opens one by its id (Q87). Without the list the start
+// screen has all its other ways.
+const projectSearch = document.getElementById("project-search") as HTMLInputElement | null;
+const projectList = document.getElementById("project-list");
+const projectStatusText = document.getElementById("project-status");
+let recentProjects: Project[] = [];
+let foundProjects: Project[] = [];
+// Only the answer for the newest look counts.
+let looking = 0;
+let lookDone = true;
+const projectOptions =
+  projectSearch && projectList
+    ? setUpOptionList<Project>(
+        projectSearch,
+        projectList,
+        (node, project) => {
+          node.dataset["linked"] = String(project.linked);
+          for (const text of [project.name, project.place, project.branch ?? ""]) {
+            const cell = document.createElement("span");
+            cell.textContent = visibleName(text);
+            cell.title = cell.textContent;
+            node.append(cell);
+          }
+        },
+        ({ id }) =>
+          choose(projectSearch, () => invoke<Chosen>("open_listed_project", { id }), "the project"),
+      )
+    : undefined;
+
+/** `keep` leaves the active row where the person moved it. */
+function drawProjects(keep: boolean): void {
+  const typed = projectSearch?.value ?? "";
+  const groups = projectGroups(recentProjects, foundProjects, typed);
+  const before = keep ? projectOptions?.active()?.id : undefined;
+  const at = groups.flatMap(({ rows }) => rows).findIndex(({ id }) => id === before);
+  projectOptions?.show(groups, Math.max(0, at));
+  if (projectStatusText) projectStatusText.textContent = projectStatus(groups, typed, !lookDone);
+}
+
+function refreshProjects(): void {
+  const mine = ++looking;
+  lookDone = false;
+  if (projectSearch) projectSearch.value = "";
+  drawProjects(false);
+  const ask = (command: string, take: (projects: Project[]) => void): void => {
+    invoke<Project[] | null>(command)
+      .catch(() => null)
+      .then((projects) => {
+        if (mine !== looking) return;
+        take(projects ?? []);
+        drawProjects(true);
+      });
+  };
+  ask("recent_projects", (projects) => {
+    recentProjects = projects;
+  });
+  ask("find_projects", (projects) => {
+    foundProjects = projects;
+    lookDone = true;
+  });
+}
+projectSearch?.addEventListener("input", () => drawProjects(false));
 projectButton?.addEventListener("click", () =>
   choose(projectButton, () => invoke<Chosen>("open_project"), "the project"),
 );

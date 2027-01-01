@@ -67,6 +67,14 @@ GROUPS = """for (const d of document.querySelectorAll('#options-panel details'))
 document.getElementById('profile-delete').scrollIntoView();
 const panel = document.getElementById('options-panel');
 if (panel.scrollWidth > panel.clientWidth) throw new Error('the panel is wider than its place');"""
+# The list of the start screen has the projects that Diffy found.
+FOUND = """
+await until(() => document.querySelectorAll('#project-list .option').length > 5, 'no projects');"""
+NO_MATCH = """
+const search = document.getElementById('project-search');
+search.value = 'nothing';
+search.dispatchEvent(new Event('input'));
+await until(() => document.getElementById('project-status').textContent === 'No match', 'no text says it');"""
 # A new input that Rust cannot read: the comparison before must go away.
 FAILS = """window.__fails = 'src/main.rs: Permission denied';
 document.getElementById('tab-new').click();
@@ -249,7 +257,9 @@ STATES = [
     ("review, findings open", REVIEW + PANEL.format("findings-open", "review-panel")),
     ("narrow, review", WRITE),
     ("one column", CLICK.format("view-mode")),
-    ("start screen and two tabs", PANEL.format("tab-new", "start")),
+    ("start screen and two tabs", PANEL.format("tab-new", "start") + FOUND),
+    ("narrow, start screen", PANEL.format("tab-new", "start") + FOUND),
+    ("start screen, search with no match", PANEL.format("tab-new", "start") + FOUND + NO_MATCH),
     ("no file open", NO_FILE),
     ("narrow", "await until(() => !document.getElementById('unified').hidden, 'not one column');"),
     ("narrow, files open", CLICK.format("files-toggle")),

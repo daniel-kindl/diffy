@@ -27,8 +27,11 @@ def make_stub(theme=""):
     delete_session: null,
     // The facts of the file rows and the projects of the start screen (#688).
     line_counts: [{ path: 'README.md', added: 9, removed: 4 }, { path: 'crates/core/src/live.rs', added: 1284, removed: 312 }, { path: 'crates/core/src/tabs.rs', added: 61, removed: 0 }, { path: 'src/main.rs', added: 2, removed: 1 }],
-    recent_projects: [{ id: '1', name: 'diffy', place: '~/projects/diffy' }, { id: '2', name: 'a-project-with-a-long-name', place: '~/work/clients/2026/a-project-with-a-long-name' }],
-    open_recent_project: { state: 'opened' },
+    recent_projects: [{ id: '1', name: 'diffy', place: '~/projects/diffy', branch: null, linked: false }, { id: '2', name: 'a-project-with-a-long-name', place: '~/work/clients/2026/a-project-with-a-long-name', branch: null, linked: false }],
+    find_projects: [['axview', '~/projects/axview', 'main'], ['diffy', '~/projects/diffy', 'feat/side-pickers'], ['diffy-about', '~/projects/diffy-about', 'feat/about-update-progress', true], ...['docket', 'folium', 'herald', 'kynex', 'ocho', 'pleat', 'warden'].map((n) => [n, '~/projects/' + n, 'main'])].map(([name, place, branch, linked]) => ({ id: name === 'diffy' ? '1' : name, name, place, branch, linked: Boolean(linked) })),
+    open_listed_project: { state: 'opened' },
+    swap_waiting: null,
+    clear_waiting: null,
     list_profiles: [{ name: 'quiet review' }, { name: 'strict' }],
     // The update check (spec section 17). ?update shows an available update.
     update_not_installed: null,

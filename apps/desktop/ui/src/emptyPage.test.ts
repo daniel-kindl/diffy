@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Project } from "./projects";
 
 // What the window shows around a comparison, and with none open. The page runs
 // with a fake document and a fake backend, as in paste.test.ts.
@@ -52,6 +53,10 @@ class FixtureElement extends EventTarget {
   setAttribute(name: string, value: string) {
     this.attributes[name] = value;
   }
+  removeAttribute(name: string) {
+    delete this.attributes[name];
+  }
+  scrollIntoView() {}
   getAttribute(name: string) {
     return this.attributes[name] ?? null;
   }
@@ -64,7 +69,8 @@ class FixtureElement extends EventTarget {
 }
 
 const IDS = `status left right app unified sides side-before side-after file-title change-count
-  previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder recent recent-list
+  previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder project-search project-list project-status start-swap
+  before-half after-half before-chosen after-chosen before-clear after-clear before-file after-file
   tab-new open-project failed failed-reason try-again before-version swap view-mode counts more-open review review-open`.split(
   /\s+/,
 );
@@ -115,7 +121,8 @@ interface Backend {
   files?: unknown[] | (() => unknown) | null;
   tabs?: number;
   narrow?: boolean;
-  recent?: { id: string; name: string; place: string }[];
+  recent?: Project[];
+  found?: Project[] | Promise<Project[]>;
 }
 
 /** Start the page. It gives a function that turns the window narrow or wide. */
@@ -125,6 +132,7 @@ async function start({
   tabs = 1,
   narrow = false,
   recent = [],
+  found = [],
 }: Backend) {
   vi.resetModules();
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
@@ -170,7 +178,9 @@ async function start({
       return typeof comparison === "function" ? (comparison as () => unknown)() : comparison;
     if (command === "open_repository_file") return COMPARISON;
     if (command === "recent_projects") return recent;
-    if (command === "open_recent_project") return { state: "opened" };
+    if (command === "find_projects") return found;
+    if (command === "open_listed_project") return { state: "opened" };
+    if (command === "drop_side") return { state: "waiting", name: "old.txt" };
     if (command === "repository_files")
       if (typeof files === "function") return (files as () => unknown)();
       else return files && { files, total: files.length, hidden: 0, generated: 0, sides: SIDES };
@@ -219,28 +229,73 @@ describe("a window with no open file", () => {
     expect(invoke).not.toHaveBeenCalledWith("compare_text", expect.anything());
   });
 
-  it("offers the recent projects, and opens one by its id", async () => {
-    await start({ recent: [{ id: "7f", name: "shop", place: "~/work/shop" }] });
-    await vi.waitFor(() => expect(shown("recent")).toBe(true));
-    const [button] = at("recent-list").children.map((item) => item.firstElementChild);
-    expect(button?.title).toBe("~/work/shop");
-    button?.click();
-    expect(invoke).toHaveBeenCalledWith("open_recent_project", { id: "7f" });
-    expect(button?.disabled).toBe(true);
-    await vi.waitFor(() => expect(button?.disabled).toBe(false));
+  const project = (id: string, name: string, branch: string | null = "main"): Project => ({
+    id,
+    name,
+    place: `~/work/${name}`,
+    branch,
+    linked: false,
+  });
+  /** The names of the rows, group after group. */
+  const listed = () =>
+    at("project-list").children.flatMap((group) =>
+      group.children.slice(1).map((row) => row.children[0]?.textContent),
+    );
+
+  it("lists the recent projects at once, and the found ones after them", async () => {
+    let answer: (projects: Project[]) => void = () => {};
+    const found = new Promise<Project[]>((done) => {
+      answer = done;
+    });
+    await start({ recent: [project("7f", "shop", null)], found });
+    await vi.waitFor(() => expect(listed()).toEqual(["shop"]));
+    expect(at("project-status").textContent).toBe("Looking for projects…");
+    answer([project("a1", "blog"), project("7f", "shop")]);
+    await vi.waitFor(() => expect(listed()).toEqual(["shop", "blog", "shop"]));
+    expect(at("project-status").textContent).toBe("");
+    at("project-list").children[1]?.children[1]?.click();
+    expect(invoke).toHaveBeenCalledWith("open_listed_project", { id: "a1" });
   });
 
-  it("has no list of projects before the first one", async () => {
+  it("says that it found no project", async () => {
     await start({});
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("recent_projects"));
-    await vi.waitFor(() => expect(shown("recent")).toBe(false));
+    await vi.waitFor(() => expect(at("project-status").textContent).toBe("No projects"));
+  });
+
+  it("takes what is dropped on a half, swaps the sides and clears them", async () => {
+    await start({});
+    await vi.waitFor(() => expect(shown("start")).toBe(true));
+    expect(at("start-swap").disabled).toBe(true);
+    const drag = listen.mock.calls.find(([name]) => name === "diffy-drag")?.[1];
+    const over = { closest: () => at("after-half") };
+    Object.assign(document, { elementFromPoint: () => over });
+    drag?.({ payload: { state: "over", x: 1, y: 2 } });
+    expect(at("after-half").dataset["over"]).toBe("true");
+    expect(at("before-half").dataset["over"]).toBe("false");
+    drag?.({ payload: { state: "leave" } });
+    expect(at("after-half").dataset["over"]).toBe("false");
+    drag?.({ payload: { state: "drop", x: 1, y: 2 } });
+    expect(invoke).toHaveBeenCalledWith("drop_side", { side: "after", keep: false });
+    await vi.waitFor(() => expect(at("after-chosen").textContent).toBe("old.txt"));
+    expect(shown("after-clear")).toBe(true);
+
+    await vi.waitFor(() => expect(at("start-swap").disabled).toBe(false));
+    at("start-swap").click();
+    await vi.waitFor(() => expect(at("before-chosen").textContent).toBe("old.txt"));
+    expect(invoke).toHaveBeenCalledWith("swap_waiting");
+    expect(at("after-chosen").textContent).toBe("");
+
+    at("before-clear").click();
+    await vi.waitFor(() => expect(at("before-chosen").textContent).toBe(""));
+    expect(invoke).toHaveBeenCalledWith("clear_waiting");
+    expect(at("start-swap").disabled).toBe(true);
   });
 
   it("does not open a second empty tab", async () => {
     await start({});
     await vi.waitFor(() => expect(shown("start")).toBe(true));
     at("tab-new").click();
-    expect(at("open-project").focus).toHaveBeenCalled();
+    expect(at("project-search").focus).toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalledWith("new_tab");
   });
 

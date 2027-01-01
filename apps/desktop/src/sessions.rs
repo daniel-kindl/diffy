@@ -711,7 +711,7 @@ fn restore_in_tab<R: tauri::Runtime>(
             .ok()
             .and_then(|r| r.as_ref().map(|r| r.root.clone()));
         if let Some(root) = root {
-            crate::recent::remember(Some(db), &root);
+            crate::projects::remember(Some(db), &root);
         }
     }
     Ok(restore)
