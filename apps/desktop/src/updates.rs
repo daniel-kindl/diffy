@@ -360,7 +360,7 @@ enum Progress {
 
 /// A progress with the number that the page gave the install. An event can arrive after
 /// the install failed, and then it must not count for the next one.
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 struct Told {
     attempt: u32,
     #[serde(flatten)]
