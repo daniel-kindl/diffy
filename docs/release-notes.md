@@ -12,14 +12,12 @@ These are known and accepted.
 - The Linux AppImage and the Windows installer have no OS code signature. Both update themselves from v0.0.2: install v0.0.1 by hand.
 - **A console window on Windows 11 before 24H2 (#624).** A console window opens next to the app window. After an update it can cover the app.
 - In a contrast theme, a changed line has no background. The gutter marks and the underline of the changed words show the change.
-- In a window that is only about 240 px high, the panel of **Options** can go past the edge of the window. You can still scroll to each item.
 - In a white contrast theme on Windows, the strip of the minimap stays white.
 - Nobody has listened to the app with a screen reader. The names, the roles and the focus were checked through the accessibility interfaces of Windows and Linux. In the Linux AppImage of v1.0.0, the closed **Options**, **Sessions** and **Profile** buttons have a name but no role.
 
 ### Single features
 
-- In the view with one column, folded lines do not open. Turn on **Show all lines** in **Options**, or use the view with two columns.
-- A pair of files from the start screen starts with the default whitespace mode, as a pair from a second `diffy` does.
+- In the view with one column, folded lines do not open. Turn on **Show all lines** in **Settings**, or use the view with two columns.
 - The AppImage is about 90 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at the start, unless `check_updates` is off, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - Diffy opens a file of 64 MiB at most, both on disk and as UTF-8 text. For a larger file it shows an error with the limit. In a review, a file that grows over the limit shows as not reviewed.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.

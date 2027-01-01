@@ -37,7 +37,7 @@ Diffy does not change a file or a repository. It writes only its own data folder
 
 The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Copy findings** when a repository has one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. The button at the start of the bar closes and opens it. Drag its edge to change its width, or select the edge and press the arrow keys. A double click sets the width back. **Settings** has the width too. In a narrow window the comparison has one column, and the list opens over it.
 
-The menu has the other actions: a new comparison, **Options**, **Sessions**, **Settings**, **What's new** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings**, **What's new** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+The menu has the other actions: a new comparison, **Sessions**, **Settings**, **What's new** and **About Diffy**. **Sessions**, **Settings**, **What's new** and **About Diffy** open a page over the whole window. Escape closes the menu and the page. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
 When Diffy cannot compare the input of a tab, the tab gives the reason. **Try again** reads the files again.
 
@@ -71,19 +71,19 @@ Select **Export** > **HTML** to save the same report as one HTML page that opens
 
 ## Keyboard
 
-| Key | Action |
-|---|---|
-| F3, Alt+Down | Next change |
-| Shift+F3, Alt+Up | Previous change |
-| Ctrl+F or Cmd+F | Find |
-| Ctrl+G or Cmd+G | Go to line |
-| F6 | Switch the side |
-| Ctrl+B or Cmd+B | Close or open the file list |
-| Alt+Page Down | Next changed file |
-| Alt+Page Up | Previous changed file |
-| Alt+R | Mark the file as reviewed or not |
-| Alt+A | Add a finding at the selected lines |
-| Alt+N | Next file that is not reviewed |
+| Key              | Action                              |
+| ---------------- | ----------------------------------- |
+| F3, Alt+Down     | Next change                         |
+| Shift+F3, Alt+Up | Previous change                     |
+| Ctrl+F or Cmd+F  | Find                                |
+| Ctrl+G or Cmd+G  | Go to line                          |
+| F6               | Switch the side                     |
+| Ctrl+B or Cmd+B  | Close or open the file list         |
+| Alt+Page Down    | Next changed file                   |
+| Alt+Page Up      | Previous changed file               |
+| Alt+R            | Mark the file as reviewed or not    |
+| Alt+A            | Add a finding at the selected lines |
+| Alt+N            | Next file that is not reviewed      |
 
 The file keys follow the order of the folders and stop at its ends. A reviewed file keeps its place in that order. They pass over the files of two folders that are identical or equal, and the ones that a filter hides. The review keys work in a repository.
 
@@ -137,17 +137,16 @@ Each pair of versions has its own review. A saved session keeps its versions, an
 
 ## View options
 
-Select **Options** in the menu. These settings change what the view shows. They never change the canonical diff or the anchors of a finding.
+**Comparison** in [Settings](#settings) has these options. They change what the view shows, in the open comparison and in the next ones. They never change the canonical diff or the anchors of a finding.
 
-- **One column**: the removed and the added lines in one column, and not side by side. A narrow window starts with one column.
+- **Layout**: the two sides side by side, or **One column** with the removed and the added lines. A narrow window starts with one column.
 - **Wrap long lines**: always (the default), in text files or never. A text file is Markdown, plain text, reStructuredText, AsciiDoc, Org or TeX, or a file such as `README`.
 - **Show all lines**: the unchanged lines are not folded.
 - **Lines around a change**: how many unchanged lines stay around a change (0 to 50, 3 by default). Click the folded lines, or press Enter on them, to show 20 lines more at each change.
-- **Marked changes**, **In a line**: words, characters or off. A line with less than half of its text in common has no marks.
-- **Ignore**, **Whitespace**: nothing, at line end, amount or all.
-- **Ignore**, **Blank lines** and **CR at line end**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
-- **Encoding**: read **Before** or **After** in another encoding. Automatic is UTF-8, or UTF-16 with a BOM.
-- **Profile**: save the settings under a name, apply them later and delete them. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
+- **Changes in a line**: words, characters or off. A line with less than half of its text in common has no marks.
+- **Whitespace**: show its changes, ignore it at the end of a line, ignore the amount or ignore it.
+- **Ignore blank lines** and **Ignore CR at the end of a line**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
+- **Profile**: save the settings under a name, apply them later and delete them. **None** goes back to your settings. A profile changes the open comparison only. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
 
 ## Sessions
 
@@ -173,7 +172,7 @@ A file with a NUL character is binary: Diffy shows a notice in place of its byte
 
 A PNG, JPEG, GIF, WebP or BMP file shows its two versions side by side, each with its size. Diffy knows the format from the content, not from the name. An image of more than 16 MiB or 64 million pixels, or an animation of more than 1,000 million pixels in all its frames, shows only its size, and a version that is damaged or is not an image says so. An SVG file is text.
 
-For a side, you can select a legacy encoding in **Options**. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. **Swap sides** swaps the sides, and each source stays with its input.
+The encoding of a side is beside its version. You can select a legacy encoding there. A byte order mark sets UTF-8 or UTF-16. With no mark and no selection, a file is UTF-8, and Diffy shows where invalid bytes start. Diffy never guesses an encoding. **Swap sides** swaps the sides, and each source stays with its input.
 
 Diffy highlights supported languages in the side-by-side and unified views. The head file name selects the language, or the base file name when `git difftool` shows a deleted file. JSON and unsupported file types use plain text. Highlighting does not change the diff.
 
@@ -206,7 +205,7 @@ Diffy keeps its database (`diffy.db`), which also has the paths of the recent pr
 
 ## Settings
 
-Select **Settings** in the menu, or press Ctrl+, to change the settings. The page has three sections: Appearance, Comparison and App. Each change applies at once and is saved. A value that is not valid shows its error next to the field and is not saved. **Reset** sets a section back to its defaults: press it two times.
+Select **Settings** in the menu, or press Ctrl+, to change the settings. The page has three parts: **Comparison** with the [view options](#view-options), **Files** with the width of the file list and the patterns of generated files, and **App** with the theme, the update check, the log level and the data folder. Each change applies at once and is saved. A value that is not valid shows its error next to the field and is not saved. **Reset** sets the part that shows back to its defaults: press it two times.
 
 Diffy keeps its settings in `diffy.toml` in its data folder. You can also edit the file by hand while Diffy is closed. Diffy reads it at start. A missing file or a missing key means the default.
 
@@ -219,6 +218,10 @@ mode = "side_by_side"       # side_by_side or unified: the view at start
 context_lines = 3           # 0 to 50: the unchanged lines around a change
 intraline = "word"          # off, word or character: the changes in a line
 wrap = "always"             # always, text or never: the wrap of long lines
+all_lines = false           # true: the unchanged lines are not folded
+whitespace = "exact"        # exact, trailing, amount or all: the whitespace to ignore
+ignore_blank_lines = false  # ignore a change of blank lines only
+ignore_cr = false           # ignore a CR at the end of a line
 generated_globs = []        # patterns of generated files, for example ["dist/**"]
 list_width = 288            # 220 to 900: the width of the file list in pixels
 
@@ -227,11 +230,11 @@ check_updates = true        # check for a newer version at start
 log_level = "info"          # error, warn, info, debug or trace
 ```
 
-- Diffy writes the file only when you change a setting: on the Settings page, or with the shortcuts that write the same settings (**Marked changes**, **Wrap long lines** and the generated-file patterns). It writes a temporary file and then renames it, so a crash does not leave half a file.
+- Diffy writes the file only when you change a setting or the width of the file list. It writes a temporary file and then renames it, so a crash does not leave half a file.
 - A key that Diffy does not know, and each comment, stays in the file.
 - A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid` (or `diffy.toml.invalid.2` when that copy exists). A file that Diffy cannot read is never changed: a change then lasts until Diffy closes.
-- **One column** and **Lines around a change** in **Options** change the open comparison only. The Settings page changes the open comparison and the file, which sets them for a new start. A view profile or a restored session does not change the file.
-- A new log level applies at the next start. The App section also shows the [data folder](#data-folder).
+- A view profile or a restored session does not change the file.
+- A new log level applies at the next start. **App** also shows the [data folder](#data-folder).
 - **Check for updates** always runs when you select it, also when `check_updates` is off.
 - Saved sessions, reviews and view profiles stay in the database.
 - Older versions kept the theme, the changes in a line and the patterns in the storage of the web view. A version from v0.1.0 on moves them, at its first start, into `diffy.toml`. A value that the file already has wins.

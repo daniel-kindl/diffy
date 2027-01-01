@@ -14,6 +14,12 @@ export interface Settings {
   intraline: IntralineMode;
   /** Whether long lines wrap: in files of prose, always or never. */
   wrap: WrapMode;
+  /** Every line shows, also the ones far from a change. */
+  all_lines: boolean;
+  /** The whitespace that the view ignores: exact (none), trailing, amount or all. */
+  whitespace: string;
+  ignore_blank_lines: boolean;
+  ignore_cr: boolean;
   generated_globs: string[];
   /** The width of the file list in pixels. */
   list_width: number;
@@ -32,6 +38,10 @@ export const DEFAULT_SETTINGS: Settings = {
   context_lines: 3,
   intraline: "word",
   wrap: "always",
+  all_lines: false,
+  whitespace: "exact",
+  ignore_blank_lines: false,
+  ignore_cr: false,
   generated_globs: [],
   list_width: 288,
   check_updates: true,
@@ -48,6 +58,7 @@ export function readSettingsView(value: unknown): SettingsView {
   >;
   const d = DEFAULT_SETTINGS;
   const text = (x: unknown): string | null => (typeof x === "string" ? x : null);
+  const flag = (x: unknown, other: boolean): boolean => (typeof x === "boolean" ? x : other);
   const context = typeof s.context_lines === "number" ? s.context_lines : d.context_lines;
   return {
     settings: {
@@ -57,11 +68,17 @@ export function readSettingsView(value: unknown): SettingsView {
         Number.isInteger(context) && context >= 0 && context <= 50 ? context : d.context_lines,
       intraline: parseMode(text(s.intraline)),
       wrap: parseWrap(text(s.wrap)),
+      all_lines: flag(s.all_lines, d.all_lines),
+      whitespace: ["exact", "trailing", "amount", "all"].includes(String(s.whitespace))
+        ? String(s.whitespace)
+        : d.whitespace,
+      ignore_blank_lines: flag(s.ignore_blank_lines, d.ignore_blank_lines),
+      ignore_cr: flag(s.ignore_cr, d.ignore_cr),
       generated_globs: Array.isArray(s.generated_globs)
         ? s.generated_globs.filter((g): g is string => typeof g === "string")
         : d.generated_globs,
       list_width: typeof s.list_width === "number" ? clampWidth(s.list_width) : d.list_width,
-      check_updates: typeof s.check_updates === "boolean" ? s.check_updates : d.check_updates,
+      check_updates: flag(s.check_updates, d.check_updates),
       log_level: text(s.log_level) ?? d.log_level,
     },
     warnings: Array.isArray(v.warnings)

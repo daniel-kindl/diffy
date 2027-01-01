@@ -63,11 +63,19 @@ CLICK = "document.getElementById('{}').click(); await new Promise((r) => setTime
 PANEL = CLICK + "await until(() => !document.getElementById('{}').hidden, 'the panel does not show');"
 PAGE = CLICK + "await until(() => !(!document.getElementById('{}').open), 'the page does not show');"
 NEWS = PAGE.format("news-open", "news")
-# The folded groups of Options open, and the last one in view.
-GROUPS = """for (const d of document.querySelectorAll('#options-panel details')) d.open = true;
-document.getElementById('profile-delete').scrollIntoView();
-const panel = document.getElementById('options-panel');
-if (panel.scrollWidth > panel.clientWidth) throw new Error('the panel is wider than its place');"""
+# The parts of Settings, each in its place. The comparison has one column with its switch.
+PART = """document.getElementById('settings-open').click();
+document.getElementById('settings-tab-{0}').click();
+await until(() => document.getElementById('settings-{0}').checkVisibility(), 'the part does not show');
+const page = document.getElementById('settings');
+if (page.scrollWidth > page.clientWidth) throw new Error('the page is wider than the window');"""
+REFUSED_PATTERN = PART.format("files") + """
+const globs = document.getElementById('globs');
+globs.value = '[';
+globs.dispatchEvent(new Event('input'));
+await until(() => document.getElementById('globs-error').textContent, 'the field has no error');"""
+ONE_COLUMN = """document.querySelector('input[name="view-mode"][value="unified"]').click();
+await new Promise((r) => setTimeout(r, 500));"""
 # The list of the start screen has the projects that Diffy found.
 FOUND = """
 await until(() => document.querySelectorAll('#project-list .option').length > 5, 'no projects');"""
@@ -284,17 +292,18 @@ STATES = [
     ("shorter window", SHORTER),
     ("menu open", "document.getElementById('more-menu').open = true;"),
     ("filter open", "document.getElementById('filters').open = true;"),
-    ("options open", PANEL.format("options-open", "options-panel")),
-    ("options open, all groups", PANEL.format("options-open", "options-panel") + GROUPS),
-    ("narrow, options open, all groups", PANEL.format("options-open", "options-panel") + GROUPS),
+    ("settings, files", PART.format("files")),
+    ("settings, app", PART.format("app")),
+    ("settings, pattern that is not valid", REFUSED_PATTERN),
+    ("narrow, settings, files", PART.format("files")),
     ("review open", REVIEW),
     ("review, finding to write", WRITE),
-    ("one column, finding to write", CLICK.format("view-mode") + WRITE),
+    ("one column, finding to write", ONE_COLUMN + WRITE),
     ("review, press on a card", PRESS),
     ("review, findings open", FINDINGS),
     ("narrow, review, findings open", CLICK.format("files-toggle") + FINDINGS),
     ("narrow, review", WRITE),
-    ("one column", CLICK.format("view-mode")),
+    ("one column", ONE_COLUMN),
     ("start screen and two tabs", PANEL.format("tab-new", "start") + FOUND),
     ("narrow, start screen", PANEL.format("tab-new", "start") + FOUND),
     ("start screen, search with no match", PANEL.format("tab-new", "start") + FOUND + NO_MATCH),
@@ -303,7 +312,7 @@ STATES = [
     ("narrow, files open", CLICK.format("files-toggle")),
     ("file list closed", LIST_CLOSED),
     ("file list, smallest width", WIDER),
-    ("narrow, options open", PANEL.format("options-open", "options-panel")),
+    ("smallest, settings", PART.format("comparison")),
     ("narrow, no file open", NO_FILE),
     ("versions of Before", PICK.format("before")),
     ("versions of After, no file open", NO_FILE + PICK.format("after")),

@@ -33,9 +33,6 @@
       <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4h4l1.5 2H14v7H2z" /></symbol>
       <symbol id="i-list" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM6.5 3.5v9" /></symbol>
       <symbol id="i-menu" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" /></symbol>
-      <symbol id="i-options" viewBox="0 0 16 16">
-        <path d="M2 5h6M12 5h2M2 11h2M8 11h6M10 3v4M6 9v4" />
-      </symbol>
       <symbol id="i-paste" viewBox="0 0 16 16">
         <path d="M5.5 3H4v11h8V3h-1.5M5.5 2h5v2.5h-5z" />
       </symbol>
@@ -135,9 +132,6 @@
           >
             <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>Add finding
           </button>
-          <button id="options-open" type="button" data-needs="input">
-            <svg class="icon" aria-hidden="true"><use href="#i-options" /></svg>Options
-          </button>
           <button id="live-toggle" type="button" hidden>
             <svg class="icon" aria-hidden="true"><use id="live-icon" href="#i-pause" /></svg
             ><span id="live-text">Pause live</span>
@@ -185,20 +179,154 @@
           </button>
           <h2 id="settings-title">Settings</h2>
           <p id="settings-dialog-status" role="status"></p>
+          <button type="button" id="settings-reset" class="quiet">Reset</button>
         </div>
-        <div class="page-column">
-          <section aria-labelledby="settings-appearance">
-            <div class="page-section">
-              <h3 id="settings-appearance">Appearance</h3>
-              <button
-                type="button"
-                class="quiet settings-reset"
-                data-section="appearance"
-                aria-label="Reset appearance"
-              >
-                Reset
-              </button>
+        <div class="page-parts">
+          <div
+            id="settings-tabs"
+            class="part-tabs"
+            role="tablist"
+            aria-label="Parts of the settings"
+            aria-orientation="vertical"
+          >
+            <button
+              id="settings-tab-comparison"
+              type="button"
+              class="quiet"
+              role="tab"
+              data-section="comparison"
+              aria-controls="settings-comparison"
+              aria-selected="true"
+            >
+              Comparison</button
+            ><button
+              id="settings-tab-files"
+              type="button"
+              class="quiet"
+              role="tab"
+              data-section="files"
+              aria-controls="settings-files"
+              aria-selected="false"
+              tabindex="-1"
+            >
+              Files</button
+            ><button
+              id="settings-tab-app"
+              type="button"
+              class="quiet"
+              role="tab"
+              data-section="app"
+              aria-controls="settings-app"
+              aria-selected="false"
+              tabindex="-1"
+            >
+              App
+            </button>
+          </div>
+          <div id="settings-comparison" role="tabpanel" aria-labelledby="settings-tab-comparison">
+            <div class="rows">
+              <div class="row" role="radiogroup" aria-labelledby="view-mode-label">
+                <span id="view-mode-label" class="row-name">Layout</span>
+                <div class="segmented">
+                  <label
+                    ><input type="radio" name="view-mode" value="side_by_side" /><span
+                      >Side by side</span
+                    ></label
+                  ><label
+                    ><input type="radio" name="view-mode" value="unified" /><span
+                      >One column</span
+                    ></label
+                  >
+                </div>
+              </div>
+              <div class="row">
+                <label class="row-name" for="wrap-mode">Wrap long lines</label
+                ><select id="wrap-mode">
+                  <option value="always">Always</option>
+                  <option value="text">In text files</option>
+                  <option value="never">Never</option>
+                </select>
+              </div>
+              <div class="row">
+                <label class="row-name" for="all-lines">Show all lines</label
+                ><input id="all-lines" type="checkbox" role="switch" />
+              </div>
+              <div class="row">
+                <label class="row-name" for="context-lines">Lines around a change</label
+                ><input
+                  id="context-lines"
+                  type="number"
+                  min="0"
+                  max="50"
+                  value="3"
+                  inputmode="numeric"
+                  aria-describedby="context-lines-error"
+                />
+                <p class="row-error" id="context-lines-error" role="alert"></p>
+              </div>
+              <div class="row">
+                <label class="row-name" for="intraline-mode">Changes in a line</label
+                ><select id="intraline-mode">
+                  <option value="word">Words</option>
+                  <option value="character">Characters</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+              <div class="row">
+                <label class="row-name" for="whitespace-mode">Whitespace</label
+                ><select id="whitespace-mode">
+                  <option value="exact">Show changes</option>
+                  <option value="trailing">Ignore at the end of a line</option>
+                  <option value="amount">Ignore the amount</option>
+                  <option value="all">Ignore</option>
+                </select>
+              </div>
+              <div class="row">
+                <label class="row-name" for="ignore-blank">Ignore blank lines</label
+                ><input id="ignore-blank" type="checkbox" role="switch" />
+              </div>
+              <div class="row">
+                <label class="row-name" for="ignore-cr">Ignore CR at the end of a line</label
+                ><input id="ignore-cr" type="checkbox" role="switch" />
+              </div>
+              <div class="row">
+                <label class="row-name" for="profile-select">Profile</label
+                ><select id="profile-select">
+                  <option value="">None</option></select
+                ><button id="profile-save" type="button" aria-label="Save as profile">Save</button
+                ><button id="profile-delete" type="button" disabled>Delete</button>
+              </div>
             </div>
+          </div>
+          <div id="settings-files" role="tabpanel" aria-labelledby="settings-tab-files" hidden>
+            <div class="rows">
+              <div class="row">
+                <label class="row-name" for="list-width">Width of the file list</label
+                ><input
+                  id="list-width"
+                  type="number"
+                  min="220"
+                  max="900"
+                  value="288"
+                  inputmode="numeric"
+                  aria-describedby="list-width-error"
+                />
+                <p class="row-error" id="list-width-error" role="alert"></p>
+              </div>
+              <div class="row stack">
+                <label class="row-name" for="globs">Generated files</label
+                ><textarea
+                  id="globs"
+                  rows="5"
+                  spellcheck="false"
+                  placeholder="dist/**"
+                  aria-describedby="globs-error"
+                ></textarea>
+                <p class="row-error" id="globs-error" role="alert"></p>
+              </div>
+            </div>
+          </div>
+          <div id="settings-app" role="tabpanel" aria-labelledby="settings-tab-app" hidden>
             <div class="rows">
               <div class="row" role="radiogroup" aria-labelledby="settings-theme-label">
                 <span id="settings-theme-label" class="row-name">Theme</span>
@@ -218,108 +346,13 @@
                   >
                 </div>
               </div>
-            </div>
-          </section>
-          <section aria-labelledby="settings-view">
-            <div class="page-section">
-              <h3 id="settings-view">Comparison</h3>
-              <button
-                type="button"
-                class="quiet settings-reset"
-                data-section="view"
-                aria-label="Reset comparison"
-              >
-                Reset
-              </button>
-            </div>
-            <div class="rows">
-              <div class="row" role="radiogroup" aria-labelledby="settings-layout-label">
-                <span id="settings-layout-label" class="row-name">Layout</span>
-                <div class="segmented">
-                  <label
-                    ><input type="radio" name="settings-layout" value="side_by_side" /><span
-                      >Side by side</span
-                    ></label
-                  ><label
-                    ><input type="radio" name="settings-layout" value="unified" /><span
-                      >One column</span
-                    ></label
-                  >
-                </div>
+              <div class="row">
+                <label class="row-name" for="settings-updates">Check for updates at start</label
+                ><input id="settings-updates" type="checkbox" role="switch" />
               </div>
               <div class="row">
-                <label class="row-name" for="settings-context">Lines around a change</label>
-                <input
-                  id="settings-context"
-                  type="number"
-                  min="0"
-                  max="50"
-                  inputmode="numeric"
-                  aria-describedby="settings-context-error"
-                />
-                <p class="row-error" id="settings-context-error" role="alert"></p>
-              </div>
-              <div class="row">
-                <label class="row-name" for="settings-intraline">Changes in a line</label>
-                <select id="settings-intraline">
-                  <option value="word">Words</option>
-                  <option value="character">Characters</option>
-                  <option value="off">Off</option>
-                </select>
-              </div>
-              <div class="row">
-                <label class="row-name" for="settings-wrap">Wrap long lines</label>
-                <select id="settings-wrap">
-                  <option value="always">Always</option>
-                  <option value="text">In text files</option>
-                  <option value="never">Never</option>
-                </select>
-              </div>
-              <div class="row">
-                <label class="row-name" for="settings-list-width">Width of the file list</label>
-                <input
-                  id="settings-list-width"
-                  type="number"
-                  min="220"
-                  max="900"
-                  inputmode="numeric"
-                  aria-describedby="settings-list-width-error"
-                />
-                <p class="row-error" id="settings-list-width-error" role="alert"></p>
-              </div>
-              <div class="row stack">
-                <label class="row-name" for="settings-globs">Generated files</label>
-                <textarea
-                  id="settings-globs"
-                  rows="3"
-                  spellcheck="false"
-                  placeholder="dist/**"
-                  aria-describedby="settings-globs-error"
-                ></textarea>
-                <p class="row-error" id="settings-globs-error" role="alert"></p>
-              </div>
-            </div>
-          </section>
-          <section aria-labelledby="settings-app">
-            <div class="page-section">
-              <h3 id="settings-app">App</h3>
-              <button
-                type="button"
-                class="quiet settings-reset"
-                data-section="app"
-                aria-label="Reset app"
-              >
-                Reset
-              </button>
-            </div>
-            <div class="rows">
-              <div class="row">
-                <label class="row-name" for="settings-updates">Check for updates at start</label>
-                <input id="settings-updates" type="checkbox" role="switch" />
-              </div>
-              <div class="row">
-                <label class="row-name" for="settings-log">Log level</label>
-                <select id="settings-log">
+                <label class="row-name" for="settings-log">Log level</label
+                ><select id="settings-log">
                   <option value="error">Error</option>
                   <option value="warn">Warning</option>
                   <option value="info">Info</option>
@@ -343,7 +376,7 @@
                 <p id="settings-data-error" class="row-error"></p>
               </div>
             </div>
-          </section>
+          </div>
         </div>
       </form>
     </dialog>
@@ -659,16 +692,6 @@
                 <label class="check"
                   ><input id="generated" type="checkbox" /> Show generated files</label
                 >
-                <label class="stack"
-                  >Generated file patterns
-                  <textarea
-                    id="globs"
-                    rows="3"
-                    spellcheck="false"
-                    placeholder="dist/**"
-                    aria-describedby="globs-status"
-                  ></textarea>
-                </label>
               </div>
             </details>
           </div>
@@ -762,6 +785,15 @@
             </div>
           </details>
           <p id="side-before"></p>
+          <select
+            id="enc-left"
+            class="encoding"
+            data-side="left"
+            aria-label="Encoding of Before"
+            title="Encoding"
+            hidden
+          ></select
+          ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
         </div>
         <button id="swap" type="button" class="quiet" aria-label="Swap sides" title="Swap sides">
           <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
@@ -792,6 +824,15 @@
             </div>
           </details>
           <p id="side-after"></p>
+          <select
+            id="enc-right"
+            class="encoding"
+            data-side="right"
+            aria-label="Encoding of After"
+            title="Encoding"
+            hidden
+          ></select
+          ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
           <button id="mark-reviewed" type="button" class="primary" hidden disabled>
             <svg class="icon" aria-hidden="true">
               <use id="mark-reviewed-icon" href="#i-check" />
@@ -936,119 +977,6 @@
         <button id="try-again" type="button" class="primary">Try again</button>
       </div>
     </main>
-    <aside id="options-panel" class="panel" aria-labelledby="options-title" hidden>
-      <div class="panel-head">
-        <h2 id="options-title">Options</h2>
-        <button
-          type="button"
-          class="quiet"
-          data-close
-          aria-label="Close options"
-          title="Close options"
-        >
-          <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
-        </button>
-      </div>
-      <section aria-labelledby="options-view">
-        <h3 id="options-view">View</h3>
-        <div class="rows">
-          <div class="row">
-            <label class="row-name" for="view-mode">One column</label
-            ><input id="view-mode" type="checkbox" role="switch" />
-          </div>
-          <div class="row">
-            <label class="row-name" for="wrap-mode">Wrap long lines</label
-            ><select id="wrap-mode">
-              <option value="always">Always</option>
-              <option value="text">In text files</option>
-              <option value="never">Never</option>
-            </select>
-          </div>
-          <div class="row">
-            <label class="row-name" for="all-lines">Show all lines</label
-            ><input id="all-lines" type="checkbox" role="switch" />
-          </div>
-          <div class="row">
-            <label class="row-name" for="context-lines">Lines around a change</label
-            ><input id="context-lines" type="number" min="0" max="50" value="3" />
-          </div>
-        </div>
-      </section>
-      <section aria-labelledby="options-marks">
-        <h3 id="options-marks">Marked changes</h3>
-        <div class="rows">
-          <div class="row stack" role="radiogroup" aria-labelledby="intraline-label">
-            <span id="intraline-label" class="row-name">In a line</span>
-            <div class="segmented">
-              <label
-                ><input type="radio" name="intraline-mode" value="word" /><span>Words</span></label
-              ><label
-                ><input type="radio" name="intraline-mode" value="character" /><span
-                  >Characters</span
-                ></label
-              ><label
-                ><input type="radio" name="intraline-mode" value="off" /><span>Off</span></label
-              >
-            </div>
-          </div>
-        </div>
-      </section>
-      <section aria-labelledby="options-ignore">
-        <h3 id="options-ignore">Ignore</h3>
-        <div class="rows">
-          <div class="row">
-            <label class="row-name" for="whitespace-mode">Whitespace</label
-            ><select id="whitespace-mode">
-              <option value="exact">Nothing</option>
-              <option value="trailing">At line end</option>
-              <option value="amount">Amount</option>
-              <option value="all">All</option>
-            </select>
-          </div>
-          <div class="row">
-            <label class="row-name" for="ignore-blank">Blank lines</label
-            ><input id="ignore-blank" type="checkbox" role="switch" />
-          </div>
-          <div class="row">
-            <label class="row-name" for="ignore-cr">CR at line end</label
-            ><input id="ignore-cr" type="checkbox" role="switch" />
-          </div>
-        </div>
-      </section>
-      <section aria-labelledby="options-more">
-        <h3 id="options-more">More</h3>
-        <div class="rows">
-          <details>
-            <summary class="row">
-              <span class="row-name">Encoding</span
-              ><span id="encodings-shown" class="row-value">Automatic</span
-              ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-            </summary>
-            <div class="row">
-              <label class="row-name" for="enc-left">Before</label
-              ><select id="enc-left" data-side="left"></select>
-            </div>
-            <div class="row">
-              <label class="row-name" for="enc-right">After</label
-              ><select id="enc-right" data-side="right"></select>
-            </div>
-          </details>
-          <details>
-            <summary class="row">
-              <span class="row-name">Profile</span
-              ><span id="profile-shown" class="row-value">Default settings</span
-              ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-            </summary>
-            <div class="row">
-              <select id="profile-select" aria-label="View profile">
-                <option value="">Default settings</option></select
-              ><button id="profile-save" type="button" aria-label="Save as profile">Save</button
-              ><button id="profile-delete" type="button" disabled>Delete</button>
-            </div>
-          </details>
-        </div>
-      </section>
-    </aside>
     <footer class="statusbar">
       <p id="status" class="status" role="status"></p>
       <p id="selected" class="sr-only" role="status">Select a file.</p>

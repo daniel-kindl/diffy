@@ -142,6 +142,37 @@ impl Default for ViewOptions {
     }
 }
 
+/// The options of a comparison that starts: those of the settings. They are for the
+/// whole run, because a comparison starts in many places.
+#[cfg(not(test))]
+static START_VIEW: std::sync::Mutex<Option<ViewOptions>> = std::sync::Mutex::new(None);
+// The tests run at the same time in one process, so each one has its own.
+#[cfg(test)]
+thread_local! {
+    static START_VIEW: std::sync::Mutex<Option<ViewOptions>> = const { std::sync::Mutex::new(None) };
+}
+
+#[cfg(not(test))]
+fn with_start_view<T>(f: impl FnOnce(&std::sync::Mutex<Option<ViewOptions>>) -> T) -> T {
+    f(&START_VIEW)
+}
+#[cfg(test)]
+fn with_start_view<T>(f: impl FnOnce(&std::sync::Mutex<Option<ViewOptions>>) -> T) -> T {
+    START_VIEW.with(f)
+}
+
+pub fn start_view() -> ViewOptions {
+    with_start_view(|start| start.lock().ok().and_then(|view| *view)).unwrap_or_default()
+}
+
+pub fn set_start_view(view: ViewOptions) {
+    with_start_view(|start| {
+        if let Ok(mut start) = start.lock() {
+            *start = Some(view);
+        }
+    });
+}
+
 impl From<Whitespace> for ViewOptions {
     fn from(whitespace: Whitespace) -> Self {
         Self {
@@ -369,14 +400,15 @@ pub struct Session {
 
 impl Session {
     pub fn new(left: Snapshot, right: Snapshot) -> Self {
+        let view = start_view();
         Self {
             left,
             right,
             left_encoding: None,
             right_encoding: None,
-            whitespace: Whitespace::Exact,
-            ignore_cr: false,
-            ignore_blank_lines: false,
+            whitespace: view.whitespace,
+            ignore_cr: view.ignore_cr,
+            ignore_blank_lines: view.ignore_blank_lines,
             repo_path: None,
             swapped: false,
             folder_path: None,

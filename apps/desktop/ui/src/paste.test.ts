@@ -25,6 +25,7 @@ class FixtureElement extends EventTarget {
   dataset = { side: "left" };
   classList = { add: vi.fn(), toggle: vi.fn() };
   children: FixtureElement[] = [];
+  options: FixtureElement[] = [];
   // The file list measures its pane and its rows (#469). The fixture has no
   // layout, so the list draws its first rows.
   style = Object.assign({} as Record<string, string>, { setProperty: vi.fn() });
@@ -499,6 +500,7 @@ describe("comparison ordering", () => {
   it("blocks a paste while an earlier encoding change is still pending", async () => {
     const input = element("enc-left");
     expect(input.disabled).toBe(false);
+    expect(input.hidden).toBe(false);
     const finishEncoding = deferComparison("select_encoding");
     input.value = "windows-1252";
     input.dispatchEvent(new Event("change"));
@@ -515,7 +517,7 @@ describe("comparison ordering", () => {
     element("before-paste").click();
     submitPaste();
     await vi.waitFor(() => expect(element("status").textContent).toContain("pasted"));
-    expect(input.disabled).toBe(true);
+    expect(input.hidden, "pasted text has no encoding to choose").toBe(true);
   });
 
   it("does not show a late forwarded snapshot over a new paste", async () => {

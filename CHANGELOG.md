@@ -25,7 +25,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - A ring at the end of a row marks a reviewed file.
 - The file list has a heading for each folder, folds reviewed files away, and can be wider.
 - Long lines wrap by default, so you do not scroll sideways.
-- **Options** has groups and switches.
+- **Settings** has every option in one page, and **Options** is gone. The encoding is beside the version of its side.
 - **Swap sides** is between the two sides, and it stays for the next file.
 - A check, a download and an install of an update show their progress.
 

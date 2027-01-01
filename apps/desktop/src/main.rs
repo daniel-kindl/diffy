@@ -327,6 +327,7 @@ fn run_app(launch: cli::Launch) {
                 tracing::warn!("{warning}");
             }
             settings::apply_theme(app.handle(), store.settings());
+            ipc::set_start_view(store.settings().view_options());
             app.manage(settings::State(std::sync::Mutex::new(store)));
             app.manage(data);
             // Read the inputs into snapshots now (Q74). A bad input is an error.

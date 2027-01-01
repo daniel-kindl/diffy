@@ -3,21 +3,34 @@ import { DEFAULT_SETTINGS } from "./settings";
 import { dataFolderText, parseSection, parseWhole, resetChange } from "./settingsDialog";
 
 describe("settings dialog", () => {
-  it("resets each section to the defaults of its settings only", () => {
-    expect(resetChange("appearance")).toEqual({ theme: "system" });
-    expect(resetChange("view")).toEqual({
+  it("resets each part to the defaults of its settings only", () => {
+    expect(resetChange("comparison")).toEqual({
       view: DEFAULT_SETTINGS.view,
+      wrap: "always",
+      all_lines: false,
       context_lines: 3,
       intraline: "word",
-      wrap: "always",
-      generated_globs: [],
-      list_width: 288,
+      whitespace: "exact",
+      ignore_blank_lines: false,
+      ignore_cr: false,
     });
-    expect(resetChange("app")).toEqual({ check_updates: true, log_level: "info" });
+    expect(resetChange("files")).toEqual({ list_width: 288, generated_globs: [] });
+    expect(resetChange("app")).toEqual({
+      theme: "system",
+      check_updates: true,
+      log_level: "info",
+    });
   });
 
-  it("reads the section of a reset button", () => {
-    expect(parseSection("view")).toBe("view");
+  it("gives every setting a part, so each one has a reset", () => {
+    const parts = (["comparison", "files", "app"] as const).map(resetChange);
+    expect(Object.keys(Object.assign({}, ...parts) as object).sort()).toEqual(
+      Object.keys(DEFAULT_SETTINGS).sort(),
+    );
+  });
+
+  it("reads the part of a tab", () => {
+    expect(parseSection("files")).toBe("files");
     expect(parseSection("other")).toBeUndefined();
     expect(parseSection(undefined)).toBeUndefined();
   });

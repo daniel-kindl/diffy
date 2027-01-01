@@ -14,11 +14,3 @@ export const LEGACY_ENCODINGS: readonly { label: string; name: string }[] = [
   { label: "big5", name: "Big5" },
   { label: "euc-kr", name: "EUC-KR" },
 ];
-
-/** What the folded group says: one encoding for both sides, or Before and then After. */
-export function encodingsText(before: string, after: string): string {
-  const names = [before, after].map((label) =>
-    (LEGACY_ENCODINGS.find((e) => e.label === label)?.name ?? label).replace(/ \(.*\)$/, ""),
-  );
-  return [...new Set(names)].join(", ");
-}
