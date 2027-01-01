@@ -778,7 +778,7 @@ log_level = "debug"
     #[test]
     fn a_value_that_is_not_valid_uses_its_default_and_is_named() {
         let (dir, store) = load(
-            "[appearance]\ntheme = \"blue\"\n[view]\ncontext_lines = 99\nintraline = \"off\"\ngenerated_globs = [1]\n[app]\ncheck_updates = \"yes\"\n",
+            "[appearance]\ntheme = \"blue\"\n[view]\ncontext_lines = 99\nintraline = \"off\"\ngenerated_globs = [1]\nlist_width = 901\n[app]\ncheck_updates = \"yes\"\n",
         );
         let d = Settings::default();
         assert_eq!(store.settings().theme, d.theme);
@@ -792,11 +792,12 @@ log_level = "debug"
             "appearance.theme",
             "view.context_lines",
             "view.generated_globs",
+            "view.list_width",
             "app.check_updates",
         ] {
             assert!(w.contains(name), "{name} in {w}");
         }
-        assert_eq!(store.warnings().len(), 4);
+        assert_eq!(store.warnings().len(), 5);
         // The file is not written.
         assert!(read(&dir).contains("\"blue\""));
     }
@@ -858,6 +859,10 @@ log_level = "debug"
         for bad in [
             Change {
                 whitespace: Some("some".into()),
+                ..Change::default()
+            },
+            Change {
+                list_width: Some(901),
                 ..Change::default()
             },
             Change {

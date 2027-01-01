@@ -14,13 +14,13 @@ body {
 }
 /* The text size goes on body, not on html: rem stays the size that the system
    sets, so every rem token scales with it. The bar is at the top, then the file
-   list, the comparison and a panel side by side, then the messages. */
+   list and the comparison side by side, then the messages. */
 body {
   font-family: var(--t-font-ui);
   font-size: var(--t-size-md);
   line-height: var(--t-line);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 ::selection {
@@ -89,8 +89,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
 }
-:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
-  button {
+:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog) button {
   color: var(--c-button-fg);
   background: var(--c-button-bg);
   border-color: var(--c-button-border);
@@ -126,14 +125,12 @@ textarea {
   flex: none;
 }
 /* A quiet button has no box until the pointer is on it. */
-:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
-  :is(button.quiet, summary) {
+:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog) :is(button.quiet, summary) {
   color: var(--c-button-fg);
   background: transparent;
   border-color: transparent;
 }
-:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
-  button.quiet:has(> .icon) {
+:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog) button.quiet:has(> .icon) {
   min-inline-size: 2rem;
   padding: 0 var(--space-2);
 }
@@ -349,8 +346,7 @@ dialog button[aria-disabled="true"] {
   gap: var(--space-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
-    button {
+  :is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog) button {
     transition: none;
   }
 }
@@ -432,6 +428,18 @@ dialog [role="status"]:empty {
   min-width: 0;
   min-height: var(--control-height);
   padding: var(--space-2) var(--space-6);
+}
+/* The encoding that Diffy found. It looks like text until it is used. */
+.sides .encoding {
+  flex: none;
+  inline-size: 7rem;
+  text-overflow: ellipsis;
+  color: var(--c-muted);
+  background: none;
+  border-color: transparent;
+}
+.sides .encoding:hover:not(:disabled) {
+  background: var(--c-chrome-hover);
 }
 /* On the line between the two sides. */
 #swap {
@@ -949,6 +957,9 @@ article.finding-card > p {
   .stage {
     border: 1px solid CanvasText;
   }
+  .part-tabs button[aria-selected="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
@@ -975,6 +986,9 @@ article.finding-card > p {
 /* The list of the changed files and its edge are both in the grid of the page. */
 .list-pane {
   display: contents;
+}
+.list-pane:has(> .explorer[hidden]) {
+  display: none;
 }
 .explorer {
   grid-row: 2;
@@ -1159,6 +1173,12 @@ article.finding-card > p {
   .explorer #files input {
     appearance: auto;
   }
+  /* The system takes the backgrounds away, also the ones that are lines. */
+  .explorer-tabs button:has(> .tab-progress)::after,
+  .explorer-edge:is(:hover, :active)::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
   .explorer #files input:checked::before {
     content: none;
   }
@@ -1206,11 +1226,17 @@ article.finding-card > p {
 }
 .explorer #files button.folder {
   gap: 0;
+}
+.explorer #files button.folder:not(.heading) {
+  white-space: pre;
+  overflow: hidden;
+}
+.explorer #files button.heading {
   padding-inline-start: var(--space-1);
   font-size: var(--t-size-sm);
   color: var(--c-explorer-muted);
 }
-.explorer #files button.folder > .icon {
+.explorer #files button.heading > .icon {
   margin-inline-end: var(--space-1);
 }
 .explorer .folder-parents {
@@ -1227,6 +1253,7 @@ article.finding-card > p {
   font-variant-numeric: tabular-nums;
 }
 .explorer .folder-name,
+.explorer #files button.folder:not(.heading) span:last-child,
 .explorer .file-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1544,6 +1571,41 @@ dialog.page button {
   max-inline-size: 38rem;
   margin-inline: auto;
   padding: var(--space-2) var(--space-6) var(--space-6);
+}
+/* The parts of a page at its side, and the rows of the one that shows. */
+.page-parts {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: var(--space-4);
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 48rem;
+  margin-inline: auto;
+  padding: var(--space-3) var(--space-6) var(--space-6);
+}
+.part-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.part-tabs button {
+  text-align: start;
+  color: var(--c-muted);
+}
+.part-tabs button[aria-selected="true"] {
+  font-weight: var(--t-weight-strong);
+  color: var(--s-text);
+  background: var(--s-surface);
+  box-shadow: var(--shadow-card);
+}
+@media (max-width: 40rem) {
+  .page-parts {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: var(--space-3);
+  }
+  .part-tabs {
+    flex-flow: row wrap;
+  }
 }
 .page-section {
   display: flex;

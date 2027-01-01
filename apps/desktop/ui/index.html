@@ -300,6 +300,19 @@
           </div>
           <div id="settings-files" role="tabpanel" aria-labelledby="settings-tab-files" hidden>
             <div class="rows">
+              <div class="row">
+                <label class="row-name" for="list-width">Width of the file list</label
+                ><input
+                  id="list-width"
+                  type="number"
+                  min="220"
+                  max="900"
+                  value="288"
+                  inputmode="numeric"
+                  aria-describedby="list-width-error"
+                />
+                <p class="row-error" id="list-width-error" role="alert"></p>
+              </div>
               <div class="row stack">
                 <label class="row-name" for="globs">Generated files</label
                 ><textarea
@@ -622,7 +635,7 @@
         </div>
       </form>
     </dialog>
-    <nav class="list-pane" aria-label="Changed files">
+    <nav id="list-pane" class="list-pane" aria-label="Changed files">
       <div id="explorer" class="explorer" hidden>
         <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Review" hidden>
           <button

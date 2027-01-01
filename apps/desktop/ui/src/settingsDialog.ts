@@ -2,22 +2,31 @@
 
 import { DEFAULT_SETTINGS, type Settings } from "./settings";
 
-export type Section = "appearance" | "view" | "app";
+export type Section = "comparison" | "files" | "app";
 
 const SECTION_KEYS: Record<Section, (keyof Settings)[]> = {
-  appearance: ["theme"],
-  view: ["view", "context_lines", "intraline", "wrap", "generated_globs"],
-  app: ["check_updates", "log_level"],
+  comparison: [
+    "view",
+    "wrap",
+    "all_lines",
+    "context_lines",
+    "intraline",
+    "whitespace",
+    "ignore_blank_lines",
+    "ignore_cr",
+  ],
+  files: ["list_width", "generated_globs"],
+  app: ["theme", "check_updates", "log_level"],
 };
 
 export const SECTION_NAMES: Record<Section, string> = {
-  appearance: "Appearance",
-  view: "Comparison",
+  comparison: "Comparison",
+  files: "Files",
   app: "App",
 };
 
 export function parseSection(value: string | undefined): Section | undefined {
-  return value === "appearance" || value === "view" || value === "app" ? value : undefined;
+  return value === "comparison" || value === "files" || value === "app" ? value : undefined;
 }
 
 /** The change that gives each setting of `section` its default. */
@@ -29,12 +38,16 @@ export function resetChange(section: Section): Partial<Settings> {
   return change;
 }
 
-/** The context lines of the field: a whole number from 0 to 50. */
-export function parseContextLines(text: string): { value: number } | { error: string } {
-  const trimmed = text.trim();
-  if (!/^\d+$/.test(trimmed)) return { error: "Enter a whole number from 0 to 50." };
-  const value = Number(trimmed);
-  return value <= 50 ? { value } : { error: "Enter a whole number from 0 to 50." };
+/** The number of a field: a whole number from `min` to `max`. */
+export function parseWhole(
+  text: string,
+  min: number,
+  max: number,
+): { value: number } | { error: string } {
+  const value = /^\d+$/.test(text.trim()) ? Number(text) : NaN;
+  return value >= min && value <= max
+    ? { value }
+    : { error: `Enter a whole number from ${String(min)} to ${String(max)}.` };
 }
 
 export interface DataFolderText {

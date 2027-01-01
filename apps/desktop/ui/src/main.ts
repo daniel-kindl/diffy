@@ -13,7 +13,7 @@ import {
 } from "./editor";
 import { parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { comparedPath } from "./language";
-import { encodingsText, LEGACY_ENCODINGS } from "./encodings";
+import { LEGACY_ENCODINGS } from "./encodings";
 import {
   hunksKey,
   scrollToRestore,
@@ -66,7 +66,7 @@ import {
   type Row,
 } from "./fileRows";
 import { icon } from "./icon";
-import { clampWidth, widthForKey } from "./listWidth";
+import { clampWidth, MAX_WIDTH, MIN_WIDTH, widthForKey } from "./listWidth";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
 import { fileStep, opensSettings, reviewStep, togglesFiles } from "./keys";
@@ -84,7 +84,7 @@ import { drawWhatsNew } from "./whatsNew";
 import {
   SECTION_NAMES,
   dataFolderText,
-  parseContextLines,
+  parseWhole,
   parseSection,
   resetChange,
   type Section,
@@ -99,7 +99,7 @@ import {
 import { describeGoTo, parseLine, sideName } from "./goTo";
 import { besideVersion, changeText, folderText, sourceText, titleText } from "./headings";
 import { closeForDialog, setUpMenus } from "./menus";
-import { closePanel, focusLeaves, setUpPanel } from "./panels";
+import { focusLeaves } from "./focus";
 import { isHarmless } from "./pageErrors";
 import { describeRestore, sessionName, storedName, type Restore } from "./sessionText";
 import { visibleName } from "./visibleName";
@@ -169,12 +169,6 @@ const ignoreBlank = document.getElementById("ignore-blank") as HTMLInputElement 
 const left = document.getElementById("left");
 const right = document.getElementById("right");
 setUpMenus();
-setUpPanel({
-  narrow: () => narrowWindow.matches,
-  opened: () => {
-    if (narrowWindow.matches) setFilesOpen(false);
-  },
-});
 const status = document.getElementById("status");
 const noticeBox = document.getElementById("notice");
 const noticeText = document.getElementById("notice-text");
@@ -220,7 +214,7 @@ let collapseMode = true;
 let contextLines = 3;
 const MAX_CONTEXT_LINES = 50;
 const contextInput = document.getElementById("context-lines") as HTMLInputElement | null;
-const viewSwitch = document.getElementById("view-mode") as HTMLInputElement | null;
+const viewRadios = radiosOf("view-mode");
 const allLines = document.getElementById("all-lines") as HTMLInputElement | null;
 let comparisonChangePending = false;
 let refreshAfterChange = false;
@@ -406,8 +400,6 @@ function showLoaded(c: Comparison | null): void {
 
 /** A narrow window shows the file list over the comparison, and only when asked. */
 function setFilesOpen(open: boolean): void {
-  // The list and a panel lie at the same place there, so one closes the other.
-  if (open && narrowWindow.matches) closePanel();
   if (explorer) explorer.dataset["open"] = String(open);
   labelFilesToggle();
 }
@@ -432,6 +424,7 @@ function setListWidth(width: number): void {
   listWidth = clampWidth(width);
   explorer?.style.setProperty("--list-width", `${String(listWidth)}px`);
   listEdge?.setAttribute("aria-valuenow", String(listWidth));
+  if (widthInput) widthInput.value = String(listWidth);
 }
 
 function saveListWidth(): void {
@@ -461,7 +454,8 @@ listEdge?.addEventListener("dblclick", () => {
 });
 listEdge?.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
-  const width = widthForKey(e.key, listWidth);
+  // The window can be too narrow for the whole width: go on from the one that shows.
+  const width = widthForKey(e.key, explorer?.getBoundingClientRect().width || listWidth);
   if (width === undefined) return;
   e.preventDefault();
   setListWidth(width);
@@ -479,10 +473,16 @@ function labelFilesToggle(): void {
   filesToggle?.setAttribute("aria-expanded", String(filesShown()));
 }
 
+/** The focus is in the list or on its edge, which both go away together. */
+function listHasFocus(): boolean {
+  const active = document.activeElement;
+  return active !== null && (active === listEdge || explorer?.contains?.(active) === true);
+}
+
 function toggleFiles(): void {
   const open = !filesShown();
   // The focus must not go away with the list.
-  if (!open && explorer?.contains?.(document.activeElement)) filesToggle?.focus();
+  if (!open && listHasFocus()) filesToggle?.focus();
   if (!narrowWindow.matches) setFilesCollapsed(!open);
   else {
     setFilesOpen(open);
@@ -502,10 +502,7 @@ function redrawLast(): void {
 function show(c: Comparison): void {
   if (!left || !right) return;
   // The page shows the options that Rust used, also after a forwarded input.
-  if (whitespaceSelect) whitespaceSelect.value = c.whitespace;
-  if (ignoreCr) ignoreCr.checked = c.ignore_cr;
-  if (ignoreBlank) ignoreBlank.checked = c.ignore_blank_lines;
-  showFolderOptions();
+  showLineOptions(folders ?? c);
   // A repository or two folders with no open file: the reply has no sides.
   if (c.sides.length === 0) {
     showNothing("list");
@@ -674,10 +671,9 @@ function saveSetting(
 // The marks inside a changed line (C-04). Rust finds them for the open
 // comparison. The mode is a setting (A-02).
 let intralineMode: IntralineMode = DEFAULT_SETTINGS.intraline;
-const intralineRadios = radiosOf("intraline-mode");
-/** Show the mode in Options. */
+const intralineSelect = document.getElementById("intraline-mode") as HTMLSelectElement | null;
 function showIntralineMode(): void {
-  for (const radio of intralineRadios) radio.checked = radio.value === intralineMode;
+  if (intralineSelect) intralineSelect.value = intralineMode;
 }
 showIntralineMode();
 let intralineRequest = 0;
@@ -700,20 +696,18 @@ function showIntraline(): void {
     });
 }
 
-for (const radio of intralineRadios) {
-  radio.addEventListener("change", () => {
-    markCustom();
-    intralineMode = parseMode(radio.value);
-    saveSetting({ intraline: intralineMode });
-    showIntraline();
-  });
-}
+intralineSelect?.addEventListener("change", () => {
+  markCustom();
+  intralineMode = parseMode(intralineSelect.value);
+  void saveSetting({ intraline: intralineMode }, sayInSettings);
+  showIntraline();
+});
 
 // The wrap of long lines, a setting too.
 const wrapSelect = document.getElementById("wrap-mode") as HTMLSelectElement | null;
 wrapSelect?.addEventListener("change", () => {
   setWrap(parseWrap(wrapSelect.value));
-  saveSetting({ wrap: wrapMode });
+  void saveSetting({ wrap: wrapMode }, sayInSettings);
 });
 
 /** Show the open file again with the new wrap, at the same line. */
@@ -976,17 +970,21 @@ function startRenameSearch(): void {
 // owns the comparison and its view options.
 let folders: (Listing & FolderInfo) | null = null;
 
-/** The controls show the options that the folders are compared with, also when no
- * file of them is open. */
-function showFolderOptions(): void {
-  if (!folders) return;
-  if (whitespaceSelect) whitespaceSelect.value = folders.whitespace;
-  if (ignoreCr) ignoreCr.checked = folders.ignore_cr;
-  if (ignoreBlank) ignoreBlank.checked = folders.ignore_blank_lines;
+interface LineOptions {
+  whitespace: string;
+  ignore_cr: boolean;
+  ignore_blank_lines: boolean;
+}
+
+/** Show how the lines are compared: in the folders, in the open comparison, or with the
+ * settings when nothing is open. */
+function showLineOptions(o: LineOptions = folders ?? last ?? currentSettings): void {
+  if (whitespaceSelect) whitespaceSelect.value = o.whitespace;
+  if (ignoreCr) ignoreCr.checked = o.ignore_cr;
+  if (ignoreBlank) ignoreBlank.checked = o.ignore_blank_lines;
 }
 
 const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
-const encodingsShown = document.getElementById("encodings-shown");
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
 const startSwap = document.getElementById("start-swap") as HTMLButtonElement | null;
@@ -1013,15 +1011,14 @@ function updateComparisonControls(): void {
   }
   for (const select of encodingSelectors) {
     const side = last?.sides[select.dataset["side"] === "left" ? 0 : 1];
-    select.disabled = comparisonChangePending || side?.encoding_override == null;
-    select.value = side?.encoding_override ?? "";
-  }
-  if (encodingsShown) {
-    const [before, after] = last?.sides ?? [];
-    encodingsShown.textContent = encodingsText(
-      before?.encoding_override ?? "",
-      after?.encoding_override ?? "",
-    );
+    const chosen = side?.encoding_override ?? "";
+    select.disabled = comparisonChangePending;
+    // Only a text that Diffy read from bytes has an encoding to choose.
+    select.hidden = side?.encoding_override == null;
+    // The closed control says which encoding Diffy found.
+    const automatic = select.options[0];
+    if (automatic) automatic.text = chosen === "" && side ? side.encoding : "Automatic";
+    select.value = chosen;
   }
 }
 
@@ -1228,62 +1225,40 @@ for (const select of encodingSelectors) {
     changeComparison(() => invoke<Comparison | null>("select_encoding", input), showIfPresent);
   });
 }
-// The whitespace mode changes the view hunks only (C-04, Q82). Rust keeps it
-// with the open comparison and returns the comparison again.
+/** Change how the lines are compared (C-04, Q82). Rust keeps it with the open comparison
+ * and returns the comparison again. It changes the view only. It is a setting too, so the
+ * next comparison starts with it. */
+function changeLines(
+  command: string,
+  input: Record<string, unknown>,
+  setting: Partial<Settings>,
+): void {
+  markCustom();
+  changeComparison(
+    () => invoke<Comparison | null>(command, input),
+    (c) => {
+      void saveSetting(setting, sayInSettings);
+      showIfPresent(c);
+    },
+    (e) => {
+      showLineOptions();
+      sayInSettings(String(e));
+    },
+  );
+}
+
 whitespaceSelect?.addEventListener("change", () => {
-  markCustom();
-  // The select shows the mode that Rust has: go back to it if the change fails
-  // or no comparison is open.
-  const back = () => {
-    if (last) whitespaceSelect.value = last.whitespace;
-  };
-  changeComparison(
-    () => invoke<Comparison | null>("select_whitespace", { mode: whitespaceSelect.value }),
-    (c) => {
-      if (c === null && !folders) back();
-      showIfPresent(c);
-    },
-    (e) => {
-      back();
-      fail(e);
-    },
-  );
+  const mode = whitespaceSelect.value;
+  changeLines("select_whitespace", { mode }, { whitespace: mode });
 });
-// Ignoring a CR at the line end is a view choice like the whitespace mode.
 ignoreCr?.addEventListener("change", () => {
-  markCustom();
-  const back = () => {
-    if (last) ignoreCr.checked = last.ignore_cr;
-  };
-  changeComparison(
-    () => invoke<Comparison | null>("select_ignore_cr", { ignore: ignoreCr.checked }),
-    (c) => {
-      if (c === null && !folders) back();
-      showIfPresent(c);
-    },
-    (e) => {
-      back();
-      fail(e);
-    },
-  );
+  const ignore = ignoreCr.checked;
+  changeLines("select_ignore_cr", { ignore }, { ignore_cr: ignore });
 });
 // Ignoring blank lines marks a hunk of blank lines only; the hunk stays for alignment.
 ignoreBlank?.addEventListener("change", () => {
-  markCustom();
-  const back = () => {
-    if (last) ignoreBlank.checked = last.ignore_blank_lines;
-  };
-  changeComparison(
-    () => invoke<Comparison | null>("select_ignore_blank_lines", { ignore: ignoreBlank.checked }),
-    (c) => {
-      if (c === null && !folders) back();
-      showIfPresent(c);
-    },
-    (e) => {
-      back();
-      fail(e);
-    },
-  );
+  const ignore = ignoreBlank.checked;
+  changeLines("select_ignore_blank_lines", { ignore }, { ignore_blank_lines: ignore });
 });
 swap?.addEventListener("click", () => {
   changeComparison(
@@ -1317,6 +1292,8 @@ interface Listing {
 }
 
 const explorer = document.getElementById("explorer");
+// The landmark of the list and its edge.
+const listPane = document.getElementById("list-pane");
 const search = document.getElementById("search") as HTMLInputElement | null;
 const generated = document.getElementById("generated") as HTMLInputElement | null;
 const list = document.getElementById("files");
@@ -1360,16 +1337,10 @@ function offerFolderStatuses(offer: boolean): boolean {
 
 /** Show the controls of two folders, or those of a repository. */
 function renderFolders(info: (Listing & FolderInfo) | null): void {
-  // The controls go back to the options of the open comparison.
-  if (folders && !info && last) {
-    if (whitespaceSelect) whitespaceSelect.value = last.whitespace;
-    if (ignoreCr) ignoreCr.checked = last.ignore_cr;
-    if (ignoreBlank) ignoreBlank.checked = last.ignore_blank_lines;
-  }
   folders = info;
   if (folderTools) folderTools.hidden = info === null;
   if (reviewedLabel) reviewedLabel.hidden = info !== null;
-  explorer?.setAttribute("aria-label", info ? "Compared files" : "Changed files");
+  listPane?.setAttribute("aria-label", info ? "Compared files" : "Changed files");
   folderCounts = countByFolder(info?.files ?? []);
   folderNotes = new Map(Object.entries(info?.notes ?? {}));
   emptyFolders = new Map((info?.folders ?? []).map((f) => [f.path, f.status]));
@@ -1386,7 +1357,7 @@ function renderFolders(info: (Listing & FolderInfo) | null): void {
   // Only a new text is written, so a screen reader is not told the same again.
   const text = resultText(info);
   if (folderStatus && folderStatus.textContent !== text) folderStatus.textContent = text;
-  showFolderOptions();
+  showLineOptions();
 }
 
 function folderCommand(command: string, args?: Record<string, unknown>): void {
@@ -1461,12 +1432,16 @@ function renderListing(l: Listing): void {
 }
 
 /** The entry that gets the focus in the new rows. A file that the mark moved to or from the
- * reviewed files leaves its place, and the entry below it takes the focus. */
+ * reviewed files leaves its place, and a heading goes away with its last file. The entry
+ * below then takes the focus. */
 function entryAfterMark(focused: FocusedEntry, before: readonly Row<FileEntry>[]): FocusedEntry {
   const keyOf = (r: Row<FileEntry>) =>
     r.kind === "folder" ? r.path : `${r.group}\0${r.item.path}`;
-  const isFocused = (r: Row<FileEntry>) => r.kind === "file" && r.item.path === focused.value;
-  if (focused.attribute === "folder" || listTree) return focused;
+  const isFocused = (r: Row<FileEntry>) =>
+    focused.attribute === "folder"
+      ? r.kind === "folder" && r.path === focused.value
+      : r.kind === "file" && r.item.path === focused.value;
+  if (listTree) return focused;
   const from = before.findIndex(isFocused);
   const old = before[from];
   const now = new Set(listRows.map(keyOf));
@@ -1476,7 +1451,7 @@ function entryAfterMark(focused: FocusedEntry, before: readonly Row<FileEntry>[]
   if (!next) return focused;
   return next.kind === "folder"
     ? { attribute: "folder", value: next.path }
-    : { attribute: focused.attribute, value: next.item.path };
+    : { attribute: focused.attribute === "review" ? "review" : "path", value: next.item.path };
 }
 
 // The listed files as a tree, and as the rows that are open (#469). The page
@@ -1669,12 +1644,15 @@ function folderButton(row: FolderRow): HTMLButtonElement {
       empty === undefined
         ? countsText(folderCounts.get(row.path)).replace(/^(?=.)/, ": ")
         : `, ${statusName(empty).toLowerCase()}`;
-    text.className = "folder-name";
     text.textContent = `${visibleName(row.name)}/ (${files}${detail})`;
     // The counts can be longer than the row.
     button.title = `${visibleName(row.path)}/ (${files}${detail})`;
-    button.append(icon(row.open ? "down" : "right"), text);
+    const mark = document.createElement("span");
+    mark.setAttribute("aria-hidden", "true");
+    mark.textContent = row.open ? "▾ " : "▸ ";
+    button.append(mark, text);
   } else {
+    button.classList.add("heading");
     // The last folder tells the headings apart, so a narrow row cuts the folders before it.
     const name = visibleName(row.name);
     const cut = Math.max(name.lastIndexOf("/"), 0);
@@ -1800,10 +1778,14 @@ function revealFile(path: string): void {
     return;
   }
   let opened = false;
-  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
-    // A tree needs each folder above the file, and a heading is the folder of the file.
-    if (!listTree && path.includes("/", at + 1)) continue;
-    opened = closedFolders.delete(path.slice(0, at)) || opened;
+  if (listTree) {
+    for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
+      opened = closedFolders.delete(path.slice(0, at)) || opened;
+    }
+  } else {
+    // The heading above the file is its folder or the reviewed files.
+    const row = makeRows(new Set()).find((r) => r.kind === "file" && r.item.path === path);
+    opened = row?.kind === "file" && closedFolders.delete(row.group);
   }
   const focused = focusedEntry() ? ({ attribute: "path", value: path } as const) : undefined;
   if (opened) {
@@ -2003,6 +1985,7 @@ function refreshOverview(): void {
 // The patterns of the user are a setting (A-02).
 const globsInput = document.getElementById("globs") as HTMLTextAreaElement | null;
 const globsStatus = document.getElementById("globs-status");
+const globsError = document.getElementById("globs-error");
 
 // Only the newest answer is shown: a slow older one must not replace it or
 // clear a newer pattern error.
@@ -2081,7 +2064,6 @@ function refreshListing(overview = true): void {
 
 function setGlobsMessage(message: string): void {
   if (globsStatus) globsStatus.textContent = message;
-  if (globsInput) globsInput.setAttribute("aria-invalid", message === "" ? "false" : "true");
 }
 
 search?.addEventListener("input", () => refreshListing(false));
@@ -2099,7 +2081,10 @@ globsInput?.addEventListener("input", () => {
   markCustom();
   window.clearTimeout(globsTimer);
   globsTimer = window.setTimeout(() => {
-    saveSetting({ generated_globs: parseGlobs(globsInput.value) });
+    setFieldError(globsInput, globsError, "");
+    void saveSetting({ generated_globs: parseGlobs(globsInput.value) }, (e) =>
+      setFieldError(globsInput, globsError, e),
+    );
     refreshListing(false);
   }, 400);
 });
@@ -2725,19 +2710,26 @@ function redrawView(): void {
   if (focused) view?.focus();
 }
 
-/** The switch in Options says which view shows. */
+/** Settings say which view shows, also the one column of a narrow window. */
 function labelViewMode(): void {
-  if (viewSwitch) viewSwitch.checked = isUnified();
+  const shown = isUnified() ? "unified" : "side_by_side";
+  for (const radio of viewRadios) radio.checked = radio.value === shown;
 }
 
-viewSwitch?.addEventListener("change", () => {
-  setViewMode(viewSwitch.checked);
-});
+for (const radio of viewRadios) {
+  radio.addEventListener("change", () => {
+    const view = radio.value === "unified" ? "unified" : "side_by_side";
+    setViewMode(view === "unified");
+    void saveSetting({ view }, sayInSettings);
+  });
+}
 narrowWindow.addEventListener("change", () => {
   labelViewMode();
   labelFilesToggle();
-  // The list can go away with the focus: each width has its own state.
-  if (!filesShown() && explorer?.contains?.(document.activeElement)) filesToggle?.focus();
+  // The list can go away with the focus: each width has its own state. A narrow window has
+  // no edge to drag.
+  if (filesShown() ? narrowWindow.matches && document.activeElement === listEdge : listHasFocus())
+    filesToggle?.focus();
   if (last && drawnUnified !== isUnified()) redrawView();
 });
 filesToggle?.addEventListener("click", toggleFiles);
@@ -3073,10 +3065,16 @@ function setContextLines(n: number, redraw = true): void {
   if (redraw) redrawLast();
 }
 
+const contextError = document.getElementById("context-lines-error");
 contextInput?.addEventListener("change", () => {
+  const parsed = parseWhole(contextInput.value, 0, MAX_CONTEXT_LINES);
+  setFieldError(contextInput, contextError, "error" in parsed ? parsed.error : "");
+  if ("error" in parsed) return;
   markCustom();
-  // An empty field is not 0 lines: it is the default.
-  setContextLines(contextInput.value.trim() === "" ? 3 : Number(contextInput.value));
+  setContextLines(parsed.value);
+  void saveSetting({ context_lines: parsed.value }, (e) =>
+    setFieldError(contextInput, contextError, e),
+  );
 });
 
 // The generated-file visibility and the user's patterns belong to a profile too
@@ -3111,6 +3109,7 @@ function setCollapseMode(collapse: boolean, redraw = true): void {
 allLines?.addEventListener("change", () => {
   markCustom();
   setCollapseMode(!allLines.checked);
+  void saveSetting({ all_lines: allLines.checked }, sayInSettings);
 });
 
 // The start screen: the two halves of the comparison, each with its own choice (C-02b,
@@ -3516,7 +3515,6 @@ interface Applied {
 const profileSelect = document.getElementById("profile-select") as HTMLSelectElement | null;
 const profileSaveButton = document.getElementById("profile-save") as HTMLButtonElement | null;
 const profileDeleteButton = document.getElementById("profile-delete") as HTMLButtonElement | null;
-const profileShown = document.getElementById("profile-shown");
 const profileDialog = document.getElementById("profile-dialog") as HTMLDialogElement | null;
 const profileForm = document.getElementById("profile-form") as HTMLFormElement | null;
 const profileName = document.getElementById("profile-name") as HTMLInputElement | null;
@@ -3527,8 +3525,8 @@ const profileDeleteConfirm = new Confirm();
 let profileDeleteTimer: number | undefined;
 let profileSaving = false;
 
-// The profile that the view has: "" is the default settings. A change of one
-// control by hand makes the view custom: the select then says so, and the
+// The profile that the view has: "" is none, the settings of the person. A change of one
+// control by hand makes the view of a profile custom: the select then says so, and the
 // profile can be applied again.
 let currentProfile = "";
 const CUSTOM = "__custom";
@@ -3541,8 +3539,6 @@ function updateProfileButtons(): void {
       profileDeleteConfirm.armedId === undefined ? "Delete" : "Delete?";
   }
   if (profileSelect) profileSelect.disabled = comparisonChangePending;
-  const chosen = profileSelect?.selectedOptions?.[0]?.text;
-  if (profileShown && chosen) profileShown.textContent = chosen;
   // The settings that are saved come from the controls: not while one is changing.
   if (profileSaveButton) profileSaveButton.disabled = comparisonChangePending;
 }
@@ -3555,7 +3551,7 @@ function disarmProfileDelete(): void {
 
 /** The view was changed by hand: it is no longer the profile that the select shows. */
 function markCustom(): void {
-  if (!profileSelect || profileSelect.value === CUSTOM) return;
+  if (!profileSelect || profileSelect.value === "" || profileSelect.value === CUSTOM) return;
   if (!Array.from(profileSelect.options).some((o) => o.value === CUSTOM)) {
     profileSelect.add(new Option("Custom settings", CUSTOM), 1);
   }
@@ -3569,7 +3565,7 @@ function refreshProfiles(select = ""): Promise<void> {
     .then((profiles) => {
       if (!profileSelect) return;
       profileSelect.replaceChildren(
-        new Option("Default settings", ""),
+        new Option("None", ""),
         ...profiles.map((p) => new Option(p.name, p.name)),
       );
       currentProfile = profiles.some((p) => p.name === select) ? select : "";
@@ -3577,37 +3573,42 @@ function refreshProfiles(select = ""): Promise<void> {
       disarmProfileDelete();
     })
     .catch(() => {
-      // Without a data folder only the default settings stay in the list.
+      // Without a data folder there is no profile.
       disarmProfileDelete();
     });
 }
 
-profileSelect?.addEventListener("change", () => {
-  disarmProfileDelete();
-  // The custom entry is not a profile: there is nothing to apply.
-  if (profileSelect.value === CUSTOM) return;
-  const name = profileSelect.value === "" ? null : profileSelect.value;
+/** Give the open page the view of a profile, or the settings of the person for `null`. */
+function applyProfile(name: string | null): void {
   changeComparison(
     () => invoke<Applied>("apply_profile", { name }),
     (a) => {
-      // The intraline mode of a profile is a setting of that profile: it is not
-      // saved in diffy.toml, as for a restored session.
+      // The values of a profile belong to it: they are not saved in diffy.toml, as for a
+      // restored session.
       intralineMode = parseMode(a.intraline);
       showIntralineMode();
       setCollapseMode(a.collapse, false);
       setContextLines(a.context_lines, false);
       setGeneratedSettings(a.show_generated, a.generated_globs);
       currentProfile = name ?? "";
+      if (profileSelect) profileSelect.value = currentProfile;
       if (a.comparison) showIfPresent(a.comparison);
       else redrawLast();
-      saySession(name === null ? "Default settings applied." : `Profile applied: ${name}`);
     },
     (e) => {
       // Show again the profile that the view still has.
-      saySession(`The profile was not applied: ${String(e)}`);
+      sayInSettings(`The profile was not applied: ${String(e)}`);
       void refreshProfiles(currentProfile);
     },
   );
+}
+
+profileSelect?.addEventListener("change", () => {
+  disarmProfileDelete();
+  sayInSettings("");
+  // The custom entry is not a profile: there is nothing to apply.
+  if (profileSelect.value === CUSTOM) return;
+  applyProfile(profileSelect.value === "" ? null : profileSelect.value);
 });
 
 profileSaveButton?.addEventListener("click", () => {
@@ -3640,7 +3641,7 @@ profileForm?.addEventListener("submit", (event) => {
   })
     .then(() => {
       profileDialog?.close();
-      saySession(replacing ? `Profile replaced: ${name}` : `Profile saved: ${name}`);
+      sayInSettings(replacing ? `Profile replaced: ${name}` : `Profile saved: ${name}`);
       return refreshProfiles(name);
     })
     .catch((e: unknown) => {
@@ -3664,17 +3665,17 @@ profileDeleteButton?.addEventListener("click", () => {
     window.clearTimeout(profileDeleteTimer);
     profileDeleteTimer = window.setTimeout(disarmProfileDelete, 4000);
     updateProfileButtons();
-    saySession(`Press Delete again to delete the profile: ${name}`);
+    sayInSettings(`Press Delete again to delete the profile: ${name}`);
     return;
   }
   disarmProfileDelete();
   invoke("delete_profile", { name })
     .then(() => {
-      saySession(`Profile deleted: ${name}`);
+      sayInSettings(`Profile deleted: ${name}`);
       return refreshProfiles();
     })
     .catch((e: unknown) => {
-      saySession(`The profile was not deleted: ${String(e)}`);
+      sayInSettings(`The profile was not deleted: ${String(e)}`);
       return refreshProfiles();
     });
 });
@@ -3783,26 +3784,27 @@ function applySettings(s: Settings, globs: boolean): void {
   setListWidth(s.list_width);
   setWrap(s.wrap);
   setViewMode(s.view === "unified", true, false);
+  setCollapseMode(!s.all_lines, false);
   setContextLines(s.context_lines);
+  showLineOptions();
 }
 
-// The Settings page (A-03). Each field saves its change at once. The Changes in
-// a line control and the pattern box of the file list stay as shortcuts: they
-// write the same settings, and the dialog shows them.
+// The Settings page (A-03): every option of Diffy is in one of its parts. Each field shows
+// what the open page has, applies its change at once and saves it.
 const settingsDialog = document.getElementById("settings") as HTMLDialogElement | null;
 const settingsStatus2 = document.getElementById("settings-dialog-status");
-const settingsContext = document.getElementById("settings-context") as HTMLInputElement | null;
-const settingsContextError = document.getElementById("settings-context-error");
-const settingsIntraline = document.getElementById("settings-intraline") as HTMLSelectElement | null;
-const settingsWrap = document.getElementById("settings-wrap") as HTMLSelectElement | null;
-const settingsGlobs = document.getElementById("settings-globs") as HTMLTextAreaElement | null;
-const settingsGlobsError = document.getElementById("settings-globs-error");
+const settingsTabs = Array.from(
+  document.querySelectorAll<HTMLButtonElement>("#settings-tabs [data-section]"),
+);
+const widthInput = document.getElementById("list-width") as HTMLInputElement | null;
+const widthError = document.getElementById("list-width-error");
 const settingsUpdates = document.getElementById("settings-updates") as HTMLInputElement | null;
 const settingsDataShow = document.getElementById("settings-data-show");
 const settingsLog = document.getElementById("settings-log") as HTMLSelectElement | null;
 const settingsResetConfirm = new Confirm();
 let settingsResetTimer: number | undefined;
-const SECTION_IDS: Record<Section, number> = { appearance: 0, view: 1, app: 2 };
+const settingsReset = document.getElementById("settings-reset");
+let settingsPart: Section = "comparison";
 
 function radiosOf(name: string): HTMLInputElement[] {
   return Array.from(document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`));
@@ -3813,20 +3815,59 @@ function setFieldError(field: HTMLElement | null, error: HTMLElement | null, tex
   field?.setAttribute("aria-invalid", text === "" ? "false" : "true");
 }
 
-/** Show the saved settings in the fields of the dialog. */
+/** Show the saved settings in the fields that are only on this page. */
 function fillSettings(): void {
   const s = currentSettings;
   for (const radio of radiosOf("settings-theme")) radio.checked = radio.value === s.theme;
-  for (const radio of radiosOf("settings-layout")) radio.checked = radio.value === s.view;
-  if (settingsContext) settingsContext.value = String(s.context_lines);
-  setFieldError(settingsContext, settingsContextError, "");
-  if (settingsIntraline) settingsIntraline.value = s.intraline;
-  if (settingsWrap) settingsWrap.value = s.wrap;
-  if (settingsGlobs) settingsGlobs.value = s.generated_globs.join("\n");
-  setFieldError(settingsGlobs, settingsGlobsError, "");
   if (settingsUpdates) settingsUpdates.checked = s.check_updates;
   if (settingsLog) settingsLog.value = s.log_level;
 }
+
+/** Forget a value that was refused: the field shows the one that the page has. */
+function forgetFieldErrors(): void {
+  for (const [field, error, value] of [
+    [contextInput, contextError, contextLines],
+    [widthInput, widthError, listWidth],
+  ] as const) {
+    if (error?.textContent && field) field.value = String(value);
+    setFieldError(field, error, "");
+  }
+}
+
+function showSettingsPart(part: Section): void {
+  settingsPart = part;
+  for (const tab of settingsTabs) {
+    const shown = tab.dataset["section"] === part;
+    tab.setAttribute("aria-selected", String(shown));
+    tab.tabIndex = shown ? 0 : -1;
+    const panel = document.getElementById(`settings-${tab.dataset["section"] ?? ""}`);
+    if (panel) panel.hidden = !shown;
+  }
+  disarmSettingsReset();
+}
+
+for (const tab of settingsTabs) {
+  tab.addEventListener("click", () => {
+    const part = parseSection(tab.dataset["section"]);
+    if (part) showSettingsPart(part);
+    sayInSettings("");
+  });
+}
+// The keys of a vertical tablist (the tabs pattern of ARIA).
+document.getElementById("settings-tabs")?.addEventListener("keydown", (e) => {
+  const at = settingsTabs.findIndex((tab) => tab.dataset["section"] === settingsPart);
+  const count = settingsTabs.length;
+  const next = new Map([
+    ["ArrowDown", (at + 1) % count],
+    ["ArrowUp", (at - 1 + count) % count],
+    ["Home", 0],
+    ["End", count - 1],
+  ]).get(e.key);
+  if (next === undefined) return;
+  e.preventDefault();
+  settingsTabs[next]?.click();
+  settingsTabs[next]?.focus();
+});
 
 function disarmSettingsReset(): void {
   window.clearTimeout(settingsResetTimer);
@@ -3834,14 +3875,12 @@ function disarmSettingsReset(): void {
   showResetLabels();
 }
 
-function showResetLabels(): void {
-  for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-reset")) {
-    const section = parseSection(button.dataset.section);
-    if (!section) continue;
-    button.textContent = "Reset";
-    button.setAttribute("aria-label", `Reset ${SECTION_NAMES[section].toLowerCase()}`);
-    button.dataset.armed = "false";
-  }
+function showResetLabels(armed = false): void {
+  if (!settingsReset) return;
+  const name = SECTION_NAMES[settingsPart].toLowerCase();
+  settingsReset.textContent = armed ? "Press again to reset" : "Reset";
+  settingsReset.setAttribute("aria-label", `${armed ? "Press again to reset" : "Reset"} ${name}`);
+  settingsReset.dataset["armed"] = String(armed);
 }
 
 function sayInSettings(text: string): void {
@@ -3852,7 +3891,8 @@ function openSettings(): void {
   if (!settingsDialog || settingsDialog.open) return;
   closeForDialog(document.getElementById("more-menu") as HTMLDetailsElement | null);
   fillSettings();
-  disarmSettingsReset();
+  forgetFieldErrors();
+  showSettingsPart(settingsPart);
   sayInSettings("");
   invoke<unknown>("data_folder")
     .then(
@@ -3865,9 +3905,7 @@ function openSettings(): void {
       if (settingsDataShow) settingsDataShow.hidden = path === "";
     });
   settingsDialog.showModal();
-  radiosOf("settings-theme")
-    .find((r) => r.checked)
-    ?.focus();
+  settingsTabs.find((tab) => tab.dataset["section"] === settingsPart)?.focus();
 }
 
 document.getElementById("settings-open")?.addEventListener("click", openSettings);
@@ -3889,50 +3927,14 @@ for (const radio of radiosOf("settings-theme")) {
     void saveSetting({ theme: preference }, sayInSettings);
   });
 }
-for (const radio of radiosOf("settings-layout")) {
-  radio.addEventListener("change", () => {
-    const view = radio.value === "unified" ? "unified" : "side_by_side";
-    setViewMode(view === "unified");
-    void saveSetting({ view }, sayInSettings);
-  });
-}
-settingsContext?.addEventListener("change", () => {
-  const parsed = parseContextLines(settingsContext.value);
-  if ("error" in parsed) {
-    setFieldError(settingsContext, settingsContextError, parsed.error);
-    return;
-  }
-  setFieldError(settingsContext, settingsContextError, "");
-  markCustom();
-  setContextLines(parsed.value);
-  void saveSetting({ context_lines: parsed.value }, (e) =>
-    setFieldError(settingsContext, settingsContextError, e),
-  );
-});
-settingsIntraline?.addEventListener("change", () => {
-  markCustom();
-  intralineMode = parseMode(settingsIntraline.value);
-  showIntralineMode();
-  showIntraline();
-  void saveSetting({ intraline: intralineMode }, sayInSettings);
-});
-settingsWrap?.addEventListener("change", () => {
-  setWrap(parseWrap(settingsWrap.value));
-  void saveSetting({ wrap: wrapMode }, sayInSettings);
-});
-settingsGlobs?.addEventListener("change", () => {
-  const globs = parseGlobs(settingsGlobs.value);
-  setFieldError(settingsGlobs, settingsGlobsError, "");
-  markCustom();
-  if (globsInput) {
-    window.clearTimeout(globsTimer);
-    globsTypedByHand = false;
-    globsInput.value = globs.join("\n");
-    refreshListing(false);
-  }
-  void saveSetting({ generated_globs: globs }, (e) =>
-    setFieldError(settingsGlobs, settingsGlobsError, e),
-  );
+// The way to another width of the file list without a drag (WCAG 2.5.7).
+widthInput?.addEventListener("change", () => {
+  const parsed = parseWhole(widthInput.value, MIN_WIDTH, MAX_WIDTH);
+  const error = "error" in parsed ? parsed.error : "";
+  setFieldError(widthInput, widthError, error);
+  if ("error" in parsed) return;
+  setListWidth(parsed.value);
+  void saveSetting({ list_width: parsed.value }, (e) => setFieldError(widthInput, widthError, e));
 });
 settingsUpdates?.addEventListener("change", () => {
   void saveSetting({ check_updates: settingsUpdates.checked }, sayInSettings);
@@ -3941,49 +3943,50 @@ settingsLog?.addEventListener("change", () => {
   void saveSetting({ log_level: settingsLog.value }, sayInSettings);
 });
 
-/** Show the defaults of `section` in the page. A reset changes only the
- * settings of its own section: a theme reset keeps the view of the open
- * comparison. A view reset changes the open comparison, as each View field
- * of the dialog does, so the profile becomes custom. The App settings apply
- * at the next start only. */
+/** Show the defaults of `section` in the page. A reset changes only the settings of its own
+ * part: a reset of App keeps the view of the open comparison. The open comparison gets the
+ * defaults of Comparison, also when it has a profile. */
 function applyReset(section: Section): void {
-  if (section === "appearance") {
+  if (section === "app") {
     preference = currentSettings.theme;
     applyTheme(preference);
-  } else if (section === "view") {
-    markCustom();
-    applySettings(currentSettings, true);
+    fillSettings();
+    return;
   }
+  forgetFieldErrors();
+  if (section === "files") {
+    setListWidth(currentSettings.list_width);
+    globsTypedByHand = false;
+    setGeneratedSettings(generated?.checked ?? false, currentSettings.generated_globs);
+    setFieldError(globsInput, globsError, "");
+    return;
+  }
+  setWrap(currentSettings.wrap);
+  setViewMode(currentSettings.view === "unified");
+  applyProfile(null);
 }
 
-// Reset a section: the first press arms it, a second press resets it, as for a
+// Reset the part that shows: the first press arms it, a second press resets it, as for a
 // delete. The arm ends after 4 seconds.
-for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-reset")) {
-  button.addEventListener("click", () => {
-    const section = parseSection(button.dataset.section);
-    if (!section) return;
-    const name = SECTION_NAMES[section];
-    const press = settingsResetConfirm.press(SECTION_IDS[section], performance.now());
-    if (press === "ignore") return;
-    if (press === "arm") {
-      window.clearTimeout(settingsResetTimer);
-      showResetLabels();
-      button.textContent = "Press again to reset";
-      button.setAttribute("aria-label", `Press again to reset ${name.toLowerCase()}`);
-      button.dataset.armed = "true";
-      settingsResetTimer = window.setTimeout(disarmSettingsReset, 4000);
-      sayInSettings(`Press again to give the ${name} settings their defaults.`);
-      return;
-    }
-    disarmSettingsReset();
-    void saveSetting(resetChange(section), sayInSettings).then((saved) => {
-      if (!saved) return;
-      applyReset(section);
-      fillSettings();
-      sayInSettings(`The ${name} settings have their defaults.`);
-    });
+settingsReset?.addEventListener("click", () => {
+  const section = settingsPart;
+  const name = SECTION_NAMES[section];
+  const press = settingsResetConfirm.press(0, performance.now());
+  if (press === "ignore") return;
+  if (press === "arm") {
+    window.clearTimeout(settingsResetTimer);
+    showResetLabels(true);
+    settingsResetTimer = window.setTimeout(disarmSettingsReset, 4000);
+    sayInSettings(`Press again to give the ${name} settings their defaults.`);
+    return;
+  }
+  disarmSettingsReset();
+  void saveSetting(resetChange(section), sayInSettings).then((saved) => {
+    if (!saved) return;
+    applyReset(section);
+    sayInSettings(`The ${name} settings have their defaults.`);
   });
-}
+});
 
 invoke<unknown>("update_not_installed")
   .catch(() => null)

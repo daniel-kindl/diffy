@@ -153,7 +153,13 @@ async function start(stored: Record<string, string>, kept: boolean) {
   vi.resetModules();
   elements.clear();
   for (const id of ["globs", "profile-select", "settings-status", "status"]) element(id);
-  for (const id of ["settings", "settings-open", "settings-context", "settings-context-error"])
+  for (const id of [
+    "settings",
+    "settings-open",
+    "settings-context",
+    "settings-context-error",
+    "settings-list-width",
+  ])
     element(id);
   for (const id of [
     "settings-dialog-status",
@@ -352,6 +358,20 @@ describe("settings dialog", () => {
     expect(invoke).toHaveBeenCalledWith("change_settings", { change: { context_lines: 5 } });
   });
 
+  it("changes the width of the file list without a drag", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const width = element("settings-list-width");
+    expect(width.value).toBe("288");
+    width.value = "219";
+    width.dispatchEvent(new Event("change"));
+    expect(width.attributes["aria-invalid"]).toBe("true");
+    expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+    width.value = "400";
+    width.dispatchEvent(new Event("change"));
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { list_width: 400 } });
+  });
+
   it("resets a section only after a second press", async () => {
     await start({}, true);
     element("settings-open").click();
@@ -370,6 +390,7 @@ describe("settings dialog", () => {
         intraline: "word",
         wrap: "always",
         generated_globs: [],
+        list_width: 288,
       },
     });
     expect(view.dataset["armed"]).toBe("false");
