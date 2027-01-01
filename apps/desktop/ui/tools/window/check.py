@@ -431,6 +431,7 @@ def jobs():
         expect(wait(lambda: says("Live")), "an older commit and the working copy are not live")
         choose_version("After", "HEAD")
         expect(gone("Added, new.txt"), "the working copy still shows")
+        need("Added, since.txt")
         expect(wait(lambda: not says("Live")), "the status still says that it is live")
         click("Close review")
         expect(gone("Mark reviewed"), "the review does not close")

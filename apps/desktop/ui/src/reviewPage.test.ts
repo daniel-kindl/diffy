@@ -76,7 +76,7 @@ class FixtureElement extends EventTarget {
 
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
-  tab-new failed failed-reason try-again revisions-open view-mode counts more-open review
+  tab-new failed failed-reason try-again view-mode counts more-open review
   review-open review-close review-cards review-status finding-form finding-lines finding-new
   f-notes f-severity f-category f-add f-cancel mark-reviewed next-unreviewed findings
   copy-findings file-folder progress progress-text progress-bar sessions selected`.split(/\s+/);

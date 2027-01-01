@@ -1284,6 +1284,10 @@ fn the_stored_form_has_the_line_endings_of_git_and_runs_no_filter() {
         repo.stored_form("crlf.txt", b"two\r\n", 4),
         Err(diffy_git::GitError::TooLarge(_))
     ));
+    // A fixed line ending does not depend on the file in the index.
+    fs::write(p.join(".gitattributes"), "*.txt text eol=lf\n").unwrap();
+    let fixed = repo.stored_form("crlf.txt", b"two\r\n", 4);
+    assert_eq!(fixed.unwrap(), b"two\n");
     assert!(!p.join("ran").exists());
 }
 

@@ -1016,7 +1016,7 @@ impl Repo {
 
     /// The bytes of a worktree file as Git stores them: with its line endings and its
     /// encoding. No filter driver runs. A file of more than `limit` bytes in the index is
-    /// an error. It is not read.
+    /// not read, and an error when the line endings depend on it.
     pub fn stored_form(&self, path: &str, bytes: &[u8], limit: u64) -> Result<Vec<u8>, GitError> {
         use gix::filter::{Pipeline, plumbing};
         use std::io::Read;
@@ -1041,14 +1041,7 @@ impl Repo {
             .map_err(err)?;
         // A file that is stored with CRLF keeps it, so Git looks at the index.
         let indexed = index.entry_by_path(path.into()).map(|entry| entry.id);
-        if let Some(id) = indexed
-            && self
-                .inner
-                .find_header(id)
-                .is_ok_and(|header| header.size() > limit)
-        {
-            return Err(GitError::TooLarge(too_large(path, limit)));
-        }
+        let refused = std::cell::Cell::new(false);
         let mut converted = Vec::new();
         pipeline
             .convert_to_git(
@@ -1058,6 +1051,11 @@ impl Repo {
                     platform.matching_attributes(attributes);
                 },
                 &mut |buffer| {
+                    let header = indexed.and_then(|id| self.inner.find_header(id).ok());
+                    if header.is_some_and(|header| header.size() > limit) {
+                        refused.set(true);
+                        return Ok(None);
+                    }
                     let object = indexed.and_then(|id| self.inner.find_object(id).ok());
                     Ok(object.map(|object| {
                         buffer.clear();
@@ -1068,6 +1066,9 @@ impl Repo {
             .map_err(err)?
             .read_to_end(&mut converted)
             .map_err(err)?;
+        if refused.get() {
+            return Err(GitError::TooLarge(too_large(path, limit)));
+        }
         Ok(converted)
     }
 
