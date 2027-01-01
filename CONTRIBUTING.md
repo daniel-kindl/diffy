@@ -67,7 +67,9 @@ The logo Fold comes from one SVG, `apps/desktop/icons-src/diffy.svg`. To change 
 
 ## Release
 
-The owner decides when to release. A pull request sets the version in the root `Cargo.toml`, `apps/desktop/tauri.conf.json` and `apps/desktop/ui/package.json`, and updates `Cargo.lock` and `package-lock.json` (a build and `npm install` do it).
+The owner decides when to release. A pull request sets the version in the root `Cargo.toml`, `apps/desktop/tauri.conf.json` and `apps/desktop/ui/package.json`, and updates `Cargo.lock` and `package-lock.json` (a build and `npm install` do it). It also gives the changes under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) the heading of the version, `## [1.3.0] - 2027-01-31`, with one or two sentences about the release below it. `## [Unreleased]` stays above it, with nothing below.
+
+The changelog is the one text about a version: **What's new** in the app shows it, and the workflow makes the text of the GitHub release from it. See that text with `node scripts/local/release.mjs notes --version 1.3.0 --changelog CHANGELOG.md --base-url https://github.com/daniel-kindl/diffy/releases/download/v1.3.0 --out notes.md`. The workflow stops before the tag when the changelog has no text for the version.
 
 After it merges, the owner, or an agent under the release rule in [AGENTS.md](AGENTS.md), starts the `release` workflow on `main`. No approval follows.
 

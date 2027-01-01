@@ -62,6 +62,7 @@ for (const s of ['#left .monaco-editor', '#right .monaco-editor'])
 CLICK = "document.getElementById('{}').click(); await new Promise((r) => setTimeout(r, 500));"
 PANEL = CLICK + "await until(() => !document.getElementById('{}').hidden, 'the panel does not show');"
 PAGE = CLICK + "await until(() => !(!document.getElementById('{}').open), 'the page does not show');"
+NEWS = PAGE.format("news-open", "news")
 # The folded groups of Options open, and the last one in view.
 GROUPS = """for (const d of document.querySelectorAll('#options-panel details')) d.open = true;
 document.getElementById('profile-delete').scrollIntoView();
@@ -301,11 +302,14 @@ STATES = [
     ("about page, downloading", DOWNLOADING),
     ("about page, downloading, reduced motion", STILL),
     ("about page, installing", INSTALLING),
+    ("what's new page", NEWS),
+    ("what's new page, an earlier version", NEWS + "document.querySelector('#news .earlier details').open = true;"),
     ("status bar, downloading", STATUS_DOWNLOADING),
     ("sessions page", PAGE.format("sessions-open", "sessions-page")
         + "document.querySelector('#sessions button:last-child').click(); await new Promise((r) => setTimeout(r, 300));"),
     ("narrow, settings page", PAGE.format("settings-open", "settings")),
     ("narrow, about page", CENTERED),
+    ("narrow, what's new page", NEWS + "for (const d of document.querySelectorAll('#news details')) d.open = true;"),
     ("narrow, sessions page", PAGE.format("sessions-open", "sessions-page")),
 ]
 all_results = {}

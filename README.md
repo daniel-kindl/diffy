@@ -64,8 +64,8 @@ It also saves sessions, exports a review as Markdown or HTML, works as a [`git d
 
 - [Website](https://daniel-kindl.github.io/diffy/)
 - [User guide](docs/guide.md)
-- [Release notes](docs/release-notes.md) and [known limitations](docs/release-notes.md#known-limitations)
 - [Changelog](CHANGELOG.md)
+- [Known limitations](docs/release-notes.md#known-limitations)
 - [Contributing](CONTRIBUTING.md): build Diffy, run the checks and open a pull request
 - [Security](SECURITY.md): report a vulnerability in private
 

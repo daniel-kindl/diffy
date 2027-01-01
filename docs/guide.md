@@ -37,7 +37,7 @@ Diffy does not change a file or a repository. It writes only its own data folder
 
 The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Copy findings** when a repository has one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. The button at the start of the bar closes and opens it. In a narrow window the comparison has one column, and the list opens over it.
 
-The menu has the other actions: a new comparison, **Options**, **Sessions**, **Settings** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
+The menu has the other actions: a new comparison, **Options**, **Sessions**, **Settings**, **What's new** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings**, **What's new** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
 When Diffy cannot compare the input of a tab, the tab gives the reason. **Try again** reads the files again.
 
@@ -180,6 +180,8 @@ Diffy highlights supported languages in the side-by-side and unified views. The 
 ## Updates
 
 Diffy checks for a newer version once at start, and again when you select **Check for updates** in **About Diffy**. The check at start says something only when there is a newer version. Diffy never installs an update without your OK: select **Install and restart** in the status bar. Diffy downloads the update and shows how much is there, checks its signature and the version that the signature names, and only then installs it. On Linux, only the AppImage updates itself. A v0.0.x build uses the pre-release channel, and a release uses the stable channel. If the download breaks off or the signature does not match, Diffy keeps the installed version and shows the error in the status bar. On Linux, an AppImage that does not install is also put back. On Windows, the installer runs after Diffy closes, so the installer shows its own error. If an update did not install, Diffy says so at the next start.
+
+At the first start after it installed an update, Diffy opens **What's new**. It has the changes of the installed version, with the fixes in one row that opens, and the earlier versions below. You find it in the menu at any time. A build that is not a release also shows the changes that are not released yet.
 
 ## About
 

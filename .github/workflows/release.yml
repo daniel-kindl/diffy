@@ -95,6 +95,16 @@ jobs:
           cat "$RUNNER_TEMP/version"
           cat "$RUNNER_TEMP/version" >> "$GITHUB_OUTPUT"
 
+      - name: Check that CHANGELOG.md has the text of the version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          node scripts/local/release.mjs notes --version "$VERSION" --changelog CHANGELOG.md \
+            --base-url "https://github.com/$REPO/releases/download/$TAG" --out "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
   build:
     needs: version
     uses: ./.github/workflows/appimage.yml
@@ -246,8 +256,18 @@ jobs:
             --asset "linux-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_amd64.AppImage" \
             --asset "windows-x86_64=$RUNNER_TEMP/dist/Diffy_${VERSION}_x64-setup.exe" \
             --config apps/desktop/tauri.conf.json --base-url "https://github.com/$REPO/releases/download/$TAG" \
-            --notes "Diffy $VERSION. See docs/release-notes.md." --out "$RUNNER_TEMP/latest.json"
+            --notes "Diffy $VERSION. See https://github.com/$REPO/releases/tag/$TAG." --out "$RUNNER_TEMP/latest.json"
           cat "$RUNNER_TEMP/latest.json"
+
+      - name: Write the text of the release
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          node scripts/local/release.mjs notes --version "$VERSION" --changelog CHANGELOG.md \
+            --base-url "https://github.com/$REPO/releases/download/$TAG" --out "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
 
       # If a later step fails after the tag exists, the owner finishes the
       # release by hand from this artifact: the run cannot publish the same tag
@@ -290,13 +310,12 @@ jobs:
           linux="$RUNNER_TEMP/dist/Diffy_${VERSION}_amd64.AppImage"
           windows="$RUNNER_TEMP/dist/Diffy_${VERSION}_x64-setup.exe"
           files=("$linux" "$linux.sig" "$windows" "$windows.sig")
-          notes="Diffy $VERSION for Linux (AppImage) and Windows (installer). The installer has no Authenticode signature, so SmartScreen warns. The known limitations are in docs/release-notes.md."
           if [ "$PRERELEASE" = "true" ]; then
             gh release create "$TAG" "${files[@]}" --verify-tag --title "Diffy $VERSION" \
-              --notes "$notes" --prerelease --latest=false
+              --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
           else
             gh release create "$TAG" "${files[@]}" "$RUNNER_TEMP/latest.json" --verify-tag \
-              --title "Diffy $VERSION" --notes "$notes" --latest
+              --title "Diffy $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
           fi
           # Each release, stable or not, moves the pre-release channel to it.
           if ! gh release view channel-prerelease > /dev/null 2>&1; then

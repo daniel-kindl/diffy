@@ -1762,6 +1762,89 @@ dialog button[data-armed="true"]:not(:disabled) {
     background: none;
   }
 }
+/* A version in What's new, and the kind of each change. */
+.version-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: baseline;
+  margin-block: var(--space-4) var(--space-2);
+}
+.version-head h3 {
+  margin: 0;
+  font-size: var(--t-size-2xl);
+}
+.version-tag {
+  padding-inline: var(--space-2);
+  font-size: var(--t-size-sm);
+  border: 1px solid var(--s-separator);
+  border-radius: 1rem;
+}
+.version-date {
+  color: var(--c-muted);
+}
+#news ul ul {
+  padding: 0;
+  list-style: none;
+}
+#news .row {
+  flex-wrap: nowrap;
+}
+#news .row > .row-name {
+  flex: 1;
+}
+#news .row > .row-value {
+  flex: none;
+}
+.change-mark {
+  display: flex;
+  flex: none;
+  color: var(--s-accent);
+}
+.change-mark[data-kind="Changed"] {
+  color: var(--s-success);
+}
+.change-mark[data-kind="Fixed"] {
+  color: var(--s-warning);
+}
+.change-mark[data-kind="Security"] {
+  color: var(--s-danger);
+}
+.change-mark[data-kind="Removed"] {
+  color: var(--c-muted);
+}
+#news li + li {
+  border-top: 1px solid var(--s-separator);
+}
+#news .row + .row {
+  border-top: 1px solid var(--s-separator);
+}
+#news summary {
+  list-style: none;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  user-select: none;
+}
+#news summary::-webkit-details-marker {
+  display: none;
+}
+#news summary:hover {
+  background: var(--c-chrome-hover);
+}
+#news details:not([open]) > summary > .icon {
+  rotate: -90deg;
+}
+/* The changes of an earlier version are part of its row. */
+#news .earlier .rows,
+#news .fixes > ul {
+  margin: 0;
+  border-top: 1px solid var(--s-separator);
+  box-shadow: none;
+}
+.version-intro {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+}
 .about-links {
   display: flex;
   flex-wrap: wrap;

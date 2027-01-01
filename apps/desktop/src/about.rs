@@ -178,7 +178,7 @@ pub enum Link {
 pub fn link_url(link: Link) -> String {
     match link {
         Link::Repository => REPOSITORY.to_string(),
-        Link::ReleaseNotes => format!("{REPOSITORY}/blob/main/docs/release-notes.md"),
+        Link::ReleaseNotes => format!("{REPOSITORY}/releases"),
         Link::Issues => format!("{REPOSITORY}/issues"),
         Link::License => format!("{REPOSITORY}/blob/main/README.md#license"),
         Link::Notices => format!("{REPOSITORY}/network/dependencies"),
