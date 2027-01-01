@@ -427,7 +427,7 @@ function toggleFiles(): void {
   if (!narrowWindow.matches) setFilesCollapsed(!open);
   else {
     setFilesOpen(open);
-    if (open) search?.focus();
+    if (open) (findingsShown ? findingsTab : search)?.focus();
   }
 }
 
@@ -1551,13 +1551,13 @@ function fileButton(f: FileEntry, name: string, folder: string): HTMLButtonEleme
 }
 
 /** The mark of a reviewed file, before its name. */
-function reviewedBox(f: FileEntry, name: string): HTMLInputElement {
+function reviewedBox(f: FileEntry, name: string, folder: string): HTMLInputElement {
   const box = document.createElement("input");
   box.type = "checkbox";
   box.checked = reviewedPaths.has(f.path);
   box.disabled = fileRowsOff();
   box.dataset["review"] = f.path;
-  box.setAttribute("aria-label", `Reviewed: ${visibleName(name)}`);
+  box.setAttribute("aria-label", `Reviewed: ${visibleName(`${name} ${folder}`.trim())}`);
   box.addEventListener("change", () => {
     const mark = box.checked;
     void markFile(f.path, mark).then((done) => {
@@ -1609,7 +1609,7 @@ function rowItem(row: Row<FileEntry>): HTMLLIElement {
   if (row.kind === "folder") li.append(folderButton(row));
   else {
     // Two folders have no review. The button of the file is always the last one.
-    if (!folders) li.append(reviewedBox(row.item, row.name));
+    if (!folders) li.append(reviewedBox(row.item, row.name, row.folder));
     li.append(fileButton(row.item, row.name, row.folder));
   }
   return li;
@@ -1706,9 +1706,15 @@ function revealFile(path: string): void {
   }
   const index = listRows.findIndex((r) => r.kind === "file" && r.item.path === path);
   const top = index * rowHeight + list.getBoundingClientRect().top;
-  const pane = explorer.getBoundingClientRect().top;
-  const seen = top >= pane && top + rowHeight <= pane + explorer.clientHeight;
-  if (!seen) explorer.scrollTop += top - pane - explorer.clientHeight / 2;
+  if (index < 0) return;
+  // The search stays above the rows that scroll.
+  const pane = Math.max(
+    explorer.getBoundingClientRect().top,
+    search?.getBoundingClientRect().bottom || 0,
+  );
+  const bottom = explorer.getBoundingClientRect().top + explorer.clientHeight;
+  const seen = top >= pane && top + rowHeight <= bottom;
+  if (!seen) explorer.scrollTop += top - (pane + bottom) / 2;
   drawRows(undefined, false);
   restoreFocus(list, focused);
 }
@@ -2016,6 +2022,7 @@ function inputChanged(): void {
   awaitingInput = true;
   // The line of a session is not one of the new input.
   pendingScrollLine = 0;
+  revealLater = undefined;
   selectFile(undefined);
   refreshComparison();
   refreshListing();
@@ -2069,6 +2076,7 @@ function offerReview(offer: boolean): void {
     showFindingsTab(false);
   }
   if (explorerTabs) explorerTabs.hidden = !offer;
+  filesView?.setAttribute("role", offer ? "tabpanel" : "group");
   updateReviewControls();
   showReview();
 }
@@ -2273,12 +2281,12 @@ function updateReviewControls(): void {
   if (!markButton) return;
   const marks = canReview() && !reviewedPaths.has(selectedPath ?? "");
   // The next file can open also while none is open, for example at the start.
-  const next = reviewKey !== null && folders === null && nextToReview() !== undefined;
+  const next = nextToReview() !== undefined;
   const label = !marks && next ? "Next file" : next ? "Reviewed, next file" : "Reviewed";
   if (markText) markText.textContent = label;
   markIcon?.setAttribute("href", !marks && next ? "#i-next" : "#i-check");
   markButton.setAttribute("aria-label", label);
-  markButton.title = `${label} (${marks ? "Alt+R" : "Alt+N"})`;
+  markButton.title = !marks && next ? `${label} (Alt+N)` : label;
   markButton.hidden = !reviewable || folders !== null;
   markButton.disabled = comparisonChangePending || (!marks && !next);
   // One filled button at a time, for the next step: Save finding, while the form is open.
@@ -2290,8 +2298,9 @@ function updateExport(): void {
     if (button) button.disabled = reviewKey === null || exportBusy;
 }
 
-// The buttons of the findings that show, to keep the focus when the list is made new.
-let findingButtons: HTMLButtonElement[] = [];
+// The buttons of the open and of the resolved findings, to keep the focus when the lists are
+// made new.
+let findingButtons: HTMLButtonElement[][] = [];
 
 function renderFindings(findings: Finding[]): void {
   shownFindings = findings;
@@ -2313,18 +2322,22 @@ function renderFindings(findings: Finding[]): void {
     findingsCount.textContent = String(count);
     findingsCount.hidden = count === 0;
   }
-  if (noFindings) noFindings.hidden = findings.length > 0;
+  // Before they are loaded, nobody knows.
+  if (noFindings) noFindings.hidden = findings.length > 0 || reviewKey === null;
   if (resolvedBox) resolvedBox.hidden = resolved.buttons.length === 0;
   if (resolvedCount) resolvedCount.textContent = `${String(resolved.buttons.length / 2)} resolved`;
   const focused = document.activeElement as HTMLButtonElement | null;
-  const at = focused ? findingButtons.indexOf(focused) : -1;
+  const places = findingButtons.map((buttons) => (focused ? buttons.indexOf(focused) : -1));
   findingsList?.replaceChildren(...open.groups);
   resolvedList?.replaceChildren(...resolved.groups);
-  findingButtons = [...open.buttons, ...(resolvedBox?.open ? resolved.buttons : [])];
-  if (at < 0) return;
-  // The same button again, or the one that took its place.
-  const same = findingButtons.find((b) => b.dataset["row"] === focused?.dataset["row"]);
-  (same ?? findingButtons[Math.min(at, findingButtons.length - 1)] ?? findingsTab)?.focus();
+  findingButtons = [open.buttons, resolved.buttons];
+  places.forEach((place, group) => {
+    if (place < 0) return;
+    const buttons = findingButtons[group] ?? [];
+    // The same button again, or the one that took its place in the group.
+    const same = buttons.find((b) => b.dataset["row"] === focused?.dataset["row"]);
+    (same ?? buttons[Math.min(place, buttons.length - 1)] ?? findingsTab)?.focus();
+  });
 }
 
 /** Go to the lines of a finding, in the open file or in its own one. */
@@ -2408,6 +2421,8 @@ async function markFile(path: string, mark: boolean): Promise<boolean> {
     if (mark) reviewedPaths.add(path);
     else reviewedPaths.delete(path);
     updateReviewControls();
+    // The button goes off with the last file.
+    if (markButton?.disabled && document.activeElement === markButton) focusContent();
     // Another file can be open by now.
     if (path === selectedPath) say(mark ? "Marked as reviewed." : "Marked as not reviewed.");
     refreshListing();
@@ -2430,16 +2445,14 @@ markButton?.addEventListener("click", (e) => {
     return;
   }
   void markFile(path, true).then((done) => {
-    if (!done || path !== selectedPath) return;
-    if (nextToReview()) openNext();
-    // The button goes off with the last file.
-    else if (document.activeElement === markButton) focusContent();
+    if (done && path === selectedPath) openNext();
   });
 });
 
 /** The next listed file to review after the open one, and from the start of the list after
  * the last one. */
 function nextToReview(): FileEntry | undefined {
+  if (reviewKey === null || folders !== null) return undefined;
   const files = listedFiles();
   const from = files.findIndex((f) => f.path === (selectedPath ?? fileOpenPath));
   // The list can be older than the last mark.
@@ -2625,8 +2638,8 @@ document.addEventListener(
 );
 explorer?.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || !narrowWindow.matches || !last) return;
-  // The first Escape closes the open filter.
-  if (e.target instanceof Element && e.target.closest("details[open]")) return;
+  // The first Escape closes the open filter or the open export.
+  if (e.target instanceof Element && e.target.closest("details.menu[open]")) return;
   setFilesOpen(false);
   filesToggle?.focus();
 });

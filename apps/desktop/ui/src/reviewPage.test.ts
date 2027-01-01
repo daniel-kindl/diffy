@@ -87,6 +87,8 @@ const IDS = `status left right app unified sides side-before side-after file-tit
   copy-findings file-folder progress progress-text progress-bar sessions selected`.split(/\s+/);
 let elements: Map<string, FixtureElement>;
 let active: FixtureElement | undefined;
+/** The answer to each question about the window, such as whether it is narrow. */
+let query: EventTarget & { matches: boolean };
 const at = (id: string): FixtureElement => {
   const found = elements.get(id);
   if (!found) throw Error(`missing test element ${id}`);
@@ -199,7 +201,7 @@ beforeEach(async () => {
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
   for (const id of ["start", "failed", "notice", "explorer", "sides", "review", "findings-view"])
     at(id).hidden = true;
-  const query = Object.assign(new EventTarget(), { matches: false });
+  query = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
     clearTimeout: vi.fn(),
@@ -414,6 +416,23 @@ describe("the review of a repository", () => {
     await vi.waitFor(() => expect(view.focus).toHaveBeenCalled());
   });
 
+  it("keeps the focus when the key marks the last file", async () => {
+    reviewed.add("src/b.rs");
+    live();
+    await vi.waitFor(() => expect(label()).toBe("Reviewed"));
+    at("mark-reviewed").focus();
+    view.focus.mockClear();
+    press("r");
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(true));
+    expect(view.focus).toHaveBeenCalledOnce();
+  });
+
+  it("names only a shortcut that does the same as the button", async () => {
+    expect(at("mark-reviewed").title).toBe("Reviewed, next file");
+    press("r");
+    await vi.waitFor(() => expect(at("mark-reviewed").title).toBe("Next file (Alt+N)"));
+  });
+
   it("stays at the file when the mark fails", async () => {
     const answer = defer("mark_file_reviewed");
     at("mark-reviewed").click();
@@ -508,6 +527,54 @@ describe("the review of a repository", () => {
     toggle(2)?.click();
     await vi.waitFor(() => expect(at("findings-count").hidden).toBe(true));
     expect(at("copy-findings").hidden).toBe(true);
+    expect(active).toBe(at("findings-tab"));
+  });
+
+  it("keeps the focus in the group of the resolved findings", async () => {
+    at("findings-resolved").open = true;
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { id?: number }) => {
+      if (command !== "resolve_finding") return backend?.(command, input) as unknown;
+      findings = findings.map((f) => (f.id === input?.id ? { ...f, resolved: !f.resolved } : f));
+      return null;
+    });
+    const toggle = (list: string, id: number) =>
+      everyNode(at(list)).find((n) => n.dataset["row"] === `${String(id)} toggle`);
+    toggle("findings", 1)?.focus();
+    toggle("findings", 1)?.click();
+    await vi.waitFor(() => expect(at("resolved-count").textContent).toBe("2 resolved"));
+    expect(active, "not the same finding in the other group").toBe(toggle("findings", 2));
+    toggle("resolved", 3)?.focus();
+    toggle("resolved", 3)?.click();
+    await vi.waitFor(() => expect(at("resolved-count").textContent).toBe("1 resolved"));
+    expect(active).toBe(toggle("resolved", 1));
+    toggle("resolved", 1)?.click();
+    await vi.waitFor(() => expect(at("findings-resolved").hidden).toBe(true));
+    expect(active).toBe(at("findings-tab"));
+  });
+
+  it("says that there are no findings only when they are loaded", async () => {
+    findings = [];
+    const backend = invoke.getMockImplementation();
+    let locked = true;
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "review_findings" && locked) throw Error("locked");
+      return backend?.(command, input) as unknown;
+    });
+    vi.resetModules();
+    await import("./main");
+    await vi.waitFor(() => expect(at("review-status").textContent).toContain("locked"));
+    expect(at("findings-empty").hidden).toBe(true);
+    locked = false;
+    at("retry-findings").click();
+    await vi.waitFor(() => expect(at("findings-empty").hidden).toBe(false));
+  });
+
+  it("gives the focus to the open tab when the list opens", () => {
+    at("findings-tab").click();
+    query.matches = true;
+    at("files-toggle").click();
+    if (at("explorer").dataset["open"] !== "true") at("files-toggle").click();
     expect(active).toBe(at("findings-tab"));
   });
 
@@ -703,7 +770,7 @@ describe("the bar and the list of a review", () => {
       found.dispatchEvent(new Event("change"));
       return found;
     };
-    expect(box(1)?.attributes["aria-label"]).toBe("Reviewed: b.rs");
+    expect(box(1)?.attributes["aria-label"]).toBe("Reviewed: b.rs src");
     tick(1);
     await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/b.rs"])));
     await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
