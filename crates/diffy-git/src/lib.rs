@@ -625,6 +625,9 @@ impl Repo {
         limit: u64,
     ) -> Result<Option<Vec<u8>>, GitError> {
         if let Some(text) = self.link_text(rel)? {
+            if text.len() as u64 > limit {
+                return Err(GitError::TooLarge(too_large(rel, limit)));
+            }
             return Ok(Some(text));
         }
         // Git does not look behind a linked folder. On Windows this is also a junction,
@@ -648,10 +651,21 @@ impl Repo {
         }
     }
 
+    /// Is the path a symbolic link, in the commit `rev` or else in the worktree?
+    pub fn is_link(&self, rev: Option<&str>, path: &str) -> Result<bool, GitError> {
+        let Some(rev) = rev else {
+            return Ok(self.link_text(path)?.is_some());
+        };
+        let entry = self.tree(rev)?.lookup_entry_by_path(path).map_err(err)?;
+        Ok(entry.is_some_and(|entry| entry.mode().is_link()))
+    }
+
     /// The text of the symbolic link at `rel`, or `None` when it is no link or is behind
     /// one.
     fn link_text(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
         let path = Path::new(rel);
+        // Before anything looks at the path.
+        inside(path)?;
         let (Some(root), Some(folder), Some(name)) =
             (self.workdir(), path.parent(), path.file_name())
         else {
@@ -697,14 +711,7 @@ impl Repo {
             .map_err(err)?;
         let rel_path = rel.as_ref();
         let rel = rel_path.display();
-        let safe = rel_path
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)));
-        if rel_path.as_os_str().is_empty() || !safe {
-            return Err(GitError::Other(format!(
-                "not a path inside the worktree: {rel}"
-            )));
-        }
+        inside(rel_path)?;
         guard::no_network_link(&root, rel_path)?;
         match root.join(rel_path).canonicalize() {
             Ok(real) if real.starts_with(&root) => Ok(Some(real)),
@@ -728,9 +735,12 @@ impl Repo {
         let Some(root) = self.workdir() else {
             return false;
         };
-        rel.ancestors()
-            .filter(|part| !part.as_os_str().is_empty())
-            .any(|part| root.join(part).is_symlink())
+        // From the root, so that nothing behind a link is looked at.
+        let mut path = root.to_path_buf();
+        rel.components().any(|part| {
+            path.push(part);
+            path.is_symlink()
+        })
     }
 
     /// The commit id that a revision records for a submodule at `path`, or `None`
@@ -1026,6 +1036,20 @@ impl Repo {
         let obj = entry.object().map_err(err)?;
         Ok(Some(obj.data.clone()))
     }
+}
+
+/// Refuse a path that is absolute, empty or has a `..`.
+fn inside(rel: &Path) -> Result<(), GitError> {
+    let safe = rel
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if safe && !rel.as_os_str().is_empty() {
+        return Ok(());
+    }
+    Err(GitError::Other(format!(
+        "not a path inside the worktree: {}",
+        rel.display()
+    )))
 }
 
 /// What happened to a path between two states.

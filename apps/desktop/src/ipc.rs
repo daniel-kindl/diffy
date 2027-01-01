@@ -5,7 +5,7 @@
 use diffy_comparison::canonical::canonical_hunks;
 use diffy_comparison::profile::{Profile, Whitespace};
 use diffy_comparison::text::{Detected, decode, legacy_encoding};
-use diffy_comparison::{Snapshot, Source};
+use diffy_comparison::{ContentId, Snapshot, Source};
 use diffy_git::{Repo, WorktreeKind};
 use diffy_review::explorer::{self, ChangedFile, Filter, GeneratedRules, Status};
 use encoding_rs::Encoding;
@@ -1324,11 +1324,7 @@ impl RepoState {
     /// `None` when the file is too large to open: it is not read.
     pub fn current_bytes(&self, repo: &Repo, path: &str) -> Result<Option<Vec<u8>>, String> {
         let limit = MAX_SIDE_BYTES as u64;
-        let submodule = match self.frozen_head() {
-            Some(head) => repo.submodule_commit(head, path).ok().flatten(),
-            None => repo.submodule_commit_now(path).ok().flatten(),
-        };
-        if let Some(id) = submodule {
+        if let Some(id) = self.current_submodule(repo, path) {
             return Ok(Some(submodule_line(&id)));
         }
         let read = match self.frozen_head() {
@@ -1340,6 +1336,29 @@ impl RepoState {
             Err(diffy_git::GitError::TooLarge(_)) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn current_submodule(&self, repo: &Repo, path: &str) -> Option<String> {
+        match self.frozen_head() {
+            Some(head) => repo.submodule_commit(head, path),
+            None => repo.submodule_commit_now(path),
+        }
+        .ok()
+        .flatten()
+    }
+
+    /// What a review mark is for: the `current_bytes` of a file. A link or a submodule is
+    /// never the same as a file with its text.
+    pub fn identity(&self, repo: &Repo, path: &str, bytes: Vec<u8>) -> ContentId {
+        let kind: &[u8] = if self.current_submodule(repo, path).is_some() {
+            b"submodule\0"
+        } else if repo.is_link(self.frozen_head(), path).unwrap_or(false) {
+            b"link\0"
+        } else {
+            // The marks that are saved have this identity.
+            b""
+        };
+        Snapshot::new(Source::File(path.to_owned()), [kind, &bytes].concat()).id()
     }
 
     /// Read the changed files again. The review key and the database stay, so
@@ -1736,6 +1755,27 @@ mod repo_path_tests {
         let since = now.compare_since("HEAD~1").unwrap();
         assert_eq!(sides(&since), ("a".to_owned(), text.clone()));
         assert_eq!(sides(&now).1, text);
+
+        // A file with the text of a link is not the link that was reviewed, and the other
+        // way round, in the worktree and between commits.
+        let mut now = now;
+        now.db = Some(outside.path().join("review.db"));
+        let reviewed =
+            |state: &RepoState| !crate::review::reviewed_paths(state).unwrap().is_empty();
+        let report = |state: &RepoState| crate::review::overview_of(state).unwrap().files_reviewed;
+        let plain = || {
+            std::fs::remove_file(p.join("link")).unwrap();
+            std::fs::write(p.join("link"), "target").unwrap();
+        };
+        plain();
+        crate::review::mark_reviewed(&now, "link").unwrap();
+        assert_eq!((reviewed(&now), report(&now)), (true, 1));
+        link("target".as_ref());
+        assert_eq!((reviewed(&now), report(&now)), (false, 0));
+        crate::review::mark_reviewed(&now, "link").unwrap();
+        assert_eq!((reviewed(&now), report(&now)), (true, 1));
+        plain();
+        assert!(!reviewed(&now));
     }
 
     #[test]

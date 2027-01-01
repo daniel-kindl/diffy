@@ -145,7 +145,7 @@ fn content_id(r: &RepoState, path: &str) -> Result<ContentId, String> {
     let bytes = r
         .current_bytes(&repo, path)?
         .ok_or_else(|| format!("{path} is larger than {MAX_SIDE_BYTES} bytes"))?;
-    Ok(Snapshot::new(Source::File(path.to_owned()), bytes).id())
+    Ok(r.identity(&repo, path, bytes))
 }
 
 fn changed(r: &RepoState, path: &str) -> Result<(), String> {
@@ -196,7 +196,7 @@ pub fn reviewed_paths(r: &RepoState) -> Result<HashSet<String>, String> {
         let Some(bytes) = r.current_bytes(&repo, path)? else {
             continue;
         };
-        if Snapshot::new(Source::File(path.to_owned()), bytes).id() == saved {
+        if r.identity(&repo, path, bytes) == saved {
             out.insert(path.to_owned());
         }
     }
@@ -468,10 +468,7 @@ fn judge(r: &RepoState) -> Result<Judged, String> {
                 text_fits.insert(finding.id, fits);
             }
         }
-        current.insert(
-            f.path.clone(),
-            Snapshot::new(Source::File(f.path.clone()), bytes).id(),
-        );
+        current.insert(f.path.clone(), r.identity(&repo, &f.path, bytes));
     }
     let is_outdated = |f: &diffy_review::Finding| {
         if !current.contains_key(&f.anchor.path) {

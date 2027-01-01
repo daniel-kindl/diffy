@@ -455,7 +455,16 @@ fn a_symbolic_link_out_of_the_worktree_is_not_followed() {
         repo.read_worktree_file("link").unwrap().unwrap(),
         secret.to_str().unwrap().as_bytes()
     );
+    let length = secret.to_str().unwrap().len() as u64;
+    assert!(repo.read_worktree_file_up_to("link", length).is_ok());
+    assert!(matches!(
+        repo.read_worktree_file_up_to("link", length - 1),
+        Err(diffy_git::GitError::TooLarge(_))
+    ));
+    assert!(repo.is_link(None, "link").unwrap());
+    assert!(!repo.is_link(None, "a.txt").unwrap());
     for behind in ["folder/secret", "folder/second"] {
+        assert!(!repo.is_link(None, behind).unwrap());
         assert_eq!(repo.read_worktree_file(behind).unwrap(), None);
     }
 }
