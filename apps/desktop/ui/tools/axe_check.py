@@ -102,10 +102,15 @@ document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
 await until(() => document.getElementById('notice-text').textContent === 'Select a file', 'no text asks for a file');"""
 # An update on the About page. The check waits, and the install goes on in the stub.
+SPINS = """
+for (const id of ['update-spinner', 'about-update-spinner']) {
+  const spinner = document.getElementById(id);
+  if (spinner.hidden || getComputedStyle(spinner).animationName !== 'spin') throw new Error('the spinner does not spin: ' + id);
+}"""
 CHECKING = PAGE.format("about-open", "about") + """window.__delay = { check_for_update: 60000 };
 document.getElementById('about-update-check').click();
 for (const id of ['update-spinner', 'about-update-spinner'])
-  await until(() => !document.getElementById(id).hidden, 'no spinner shows: ' + id);"""
+  await until(() => !document.getElementById(id).hidden, 'no spinner shows: ' + id);""" + SPINS
 # An install from one of its two buttons: the focus moves on, and both places show the download.
 INSTALL = """const install = document.getElementById('{0}');
 install.hidden = false;
@@ -125,6 +130,13 @@ EMPTY_STATUS = """if (document.querySelector('.statusbar').getBoundingClientRect
 DOWNLOADING = EMPTY_STATUS + PAGE.format("about-open", "about") + INSTALL.format(
     "about-update-install", "(document.activeElement.id === 'about-update-check')") + PERCENT
 STATUS_DOWNLOADING = INSTALL.format("update-install", "document.activeElement.closest('.stage')") + PERCENT
+INSTALLING = DOWNLOADING + """
+window.__update({ phase: 'installing' });
+for (const id of ['update', 'about-update']) {
+  await until(() => document.getElementById(id + '-status').textContent.startsWith('Verifying'), 'no install shows: ' + id);
+  for (const part of ['-progress', '-percent'])
+    if (!document.getElementById(id + part).hidden) throw new Error('the download still shows: ' + id + part);
+}""" + SPINS
 # The rules for reduced motion, used here without the setting of the system.
 STILL = PAGE.format("about-open", "about") + INSTALL.format(
     "about-update-install", "(document.activeElement.id === 'about-update-check')") + """const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules])
@@ -184,6 +196,7 @@ STATES = [
     ("about page, checking", CHECKING),
     ("about page, downloading", DOWNLOADING),
     ("about page, downloading, reduced motion", STILL),
+    ("about page, installing", INSTALLING),
     ("status bar, downloading", STATUS_DOWNLOADING),
     ("sessions page", PAGE.format("sessions-open", "sessions-page")
         + "document.querySelector('#sessions button:last-child').click(); await new Promise((r) => setTimeout(r, 300));"),
