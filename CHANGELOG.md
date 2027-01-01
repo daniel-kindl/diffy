@@ -19,6 +19,12 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 - **Swap sides** is between the two sides, and it stays for the next file of a repository.
 
+### Fixed
+
+- A symbolic link shows where it leads, as in Git, and not the file behind it.
+- A file in the place of a folder opens, and so do the files that were in the folder.
+- A submodule that is not checked out shows the commit that is staged.
+
 ### Removed
 
 - The dialog **Compare revisions**. The lists of versions replace it.

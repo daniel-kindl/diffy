@@ -1326,7 +1326,7 @@ impl RepoState {
         let limit = MAX_SIDE_BYTES as u64;
         let submodule = match self.frozen_head() {
             Some(head) => repo.submodule_commit(head, path).ok().flatten(),
-            None => self.submodule_now(repo, path),
+            None => repo.submodule_commit_now(path).ok().flatten(),
         };
         if let Some(id) = submodule {
             return Ok(Some(submodule_line(&id)));
@@ -1340,16 +1340,6 @@ impl RepoState {
             Err(diffy_git::GitError::TooLarge(_)) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
-    }
-
-    /// The commit of a submodule in the worktree.
-    fn submodule_now(&self, repo: &Repo, path: &str) -> Option<String> {
-        match &self.revisions {
-            Some(_) => repo.submodule_commit_now(path),
-            None => repo.submodule_worktree_commit(path),
-        }
-        .ok()
-        .flatten()
     }
 
     /// Read the changed files again. The review key and the database stay, so
@@ -1434,7 +1424,7 @@ impl RepoState {
         // that is not a submodule keeps its own content: a submodule that was
         // replaced by a file, or a file by a submodule, shows both as they are.
         let old = repo.submodule_commit(base_rev, from).ok().flatten();
-        let new = self.submodule_now(&repo, path);
+        let new = repo.submodule_commit_now(path).ok().flatten();
         if old.is_some() || new.is_some() {
             let base = commit_side(&repo, base_rev, from, limit)?;
             let head = match &new {
@@ -1651,7 +1641,14 @@ mod repo_path_tests {
         };
         let other = "1".repeat(40);
         let line = format!("Subproject commit {other}\n");
-        assert_eq!(shown(&stage(&other)), (c.base.clone(), line));
+        assert_eq!(shown(&stage(&other)), (c.base.clone(), line.clone()));
+        let mut uncommitted = RepoState::open(&outer).unwrap();
+        assert_eq!(shown(&uncommitted).1, line);
+        uncommitted.db = Some(temp.path().join("uncommitted.db"));
+        crate::review::mark_reviewed(&uncommitted, "sub").unwrap();
+        assert_eq!(reviewed(&uncommitted), 1);
+        stage(&"2".repeat(40));
+        assert_eq!(reviewed(&uncommitted), 0);
         let first = git(&outer, &["rev-parse", "HEAD~1:sub"]);
         assert!(stage(&first).files.is_empty());
 
@@ -1700,6 +1697,101 @@ mod repo_path_tests {
         assert_eq!(count(), 1);
         mode(0o644);
         assert_eq!(count(), 0);
+    }
+
+    /// Git stores the text of a link and never what is behind it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_compared_by_its_text() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret"), "secret\n").unwrap();
+        let p = d.path();
+        let link = |to: &std::path::Path| {
+            let _ = std::fs::remove_file(p.join("link"));
+            symlink(to, p.join("link")).unwrap();
+        };
+        git(p, &["init", "-q", "-b", "main"]);
+        std::fs::write(p.join("a"), "content of a\n").unwrap();
+        link("a".as_ref());
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "c1"]);
+        link("b".as_ref());
+        git(p, &["commit", "-q", "-am", "c2"]);
+
+        // The link is as it was in the first commit, so only `HEAD` is different.
+        link("a".as_ref());
+        let now = RepoState::open(p).unwrap();
+        let sides = |state: &RepoState| {
+            let c = state.session_for("link").unwrap().comparison().unwrap();
+            (c.base, c.head)
+        };
+        assert_eq!(sides(&now), ("b".to_owned(), "a".to_owned()));
+        assert!(now.compare_since("HEAD~1").unwrap().files.is_empty());
+
+        // A link out of the worktree shows where it leads, and nothing of that file.
+        let secret = outside.path().join("secret");
+        link(&secret);
+        let text = secret.to_str().unwrap().to_owned();
+        let since = now.compare_since("HEAD~1").unwrap();
+        assert_eq!(sides(&since), ("a".to_owned(), text.clone()));
+        assert_eq!(sides(&now).1, text);
+    }
+
+    #[test]
+    fn a_folder_and_a_file_can_replace_each_other() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let item = p.join("item");
+        let commit = |message: &str| {
+            git(p, &["add", "-A"]);
+            git(p, &["commit", "-q", "--allow-empty", "-m", message]);
+        };
+        let folder = || {
+            let _ = std::fs::remove_file(&item);
+            std::fs::create_dir(&item).unwrap();
+            std::fs::write(item.join("file.txt"), "inside\n").unwrap();
+        };
+        let file = || {
+            std::fs::remove_dir_all(&item).unwrap();
+            std::fs::write(&item, "one\ntwo\nthree\n").unwrap();
+        };
+        let check = |state: &RepoState, added: (&str, &str), deleted: (&str, &str)| {
+            let status = |path: &str| state.files.iter().find(|f| f.path == path).unwrap().status;
+            let sides = |path: &str| {
+                let c = state.session_for(path).unwrap().comparison().unwrap();
+                assert!(c.notice.is_none());
+                (c.base, c.head)
+            };
+            assert_eq!(state.files.len(), 2);
+            assert_eq!(status(added.0), super::Status::Added);
+            assert_eq!(status(deleted.0), super::Status::Deleted);
+            assert_eq!(sides(added.0), (String::new(), added.1.to_owned()));
+            assert_eq!(sides(deleted.0), (deleted.1.to_owned(), String::new()));
+        };
+        let (flat, nested) = (("item", "one\ntwo\nthree\n"), ("item/file.txt", "inside\n"));
+        git(p, &["init", "-q", "-b", "main"]);
+        folder();
+        commit("folder");
+        file();
+        check(&RepoState::open(p).unwrap(), flat, nested);
+        commit("file");
+        let state = RepoState::open(p).unwrap();
+        check(&state.compare_since("HEAD~1").unwrap(), flat, nested);
+        check(
+            &state.compare_revisions("HEAD~1", "HEAD").unwrap(),
+            flat,
+            nested,
+        );
+        folder();
+        check(&RepoState::open(p).unwrap(), nested, flat);
+        commit("folder again");
+        check(&state.compare_since("HEAD~1").unwrap(), nested, flat);
+        check(
+            &state.compare_revisions("HEAD~1", "HEAD").unwrap(),
+            nested,
+            flat,
+        );
     }
 
     #[test]

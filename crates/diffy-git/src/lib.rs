@@ -611,9 +611,9 @@ impl Repo {
     }
 
     /// The raw bytes of a worktree file, or `None` when it does not exist. The
-    /// path must be relative and stay inside the worktree: a `..` component,
-    /// an absolute path, or a symbolic link that leaves the worktree is an
-    /// error. A file is read as it is, with no filter.
+    /// path must be relative and stay inside the worktree: a `..` component or
+    /// an absolute path is an error. A file is read as it is, with no filter. A
+    /// symbolic link has its text, as in Git: what is behind it is not read.
     pub fn read_worktree_file(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
         self.read_worktree_file_up_to(rel, u64::MAX)
     }
@@ -624,6 +624,14 @@ impl Repo {
         rel: &str,
         limit: u64,
     ) -> Result<Option<Vec<u8>>, GitError> {
+        if let Some(text) = self.link_text(rel)? {
+            return Ok(Some(text));
+        }
+        // Git does not look behind a linked folder. On Windows this is also a junction,
+        // which Git can follow.
+        if cfg!(unix) && self.has_link(Path::new(rel)) {
+            return Ok(None);
+        }
         match self.worktree_file_path(rel)? {
             // The errors name `rel`: the real path has a `\\?\` prefix on Windows.
             Some(real) => {
@@ -638,6 +646,35 @@ impl Repo {
             }
             None => Ok(None),
         }
+    }
+
+    /// The text of the symbolic link at `rel`, or `None` when it is no link or is behind
+    /// one.
+    fn link_text(&self, rel: &str) -> Result<Option<Vec<u8>>, GitError> {
+        let path = Path::new(rel);
+        let (Some(root), Some(folder), Some(name)) =
+            (self.workdir(), path.parent(), path.file_name())
+        else {
+            return Ok(None);
+        };
+        let folder = if folder.as_os_str().is_empty() {
+            root.to_path_buf()
+        } else if self.has_link(folder) {
+            return Ok(None);
+        } else {
+            match self.worktree_real_path(folder)? {
+                Some(folder) => folder,
+                None => return Ok(None),
+            }
+        };
+        let link = folder.join(name);
+        if !link.is_symlink() {
+            return Ok(None);
+        }
+        let text = std::fs::read_link(&link).map_err(err)?;
+        // Git has `/` in a link on every system.
+        let text = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(text));
+        Ok(Some(text.into_owned().into()))
     }
 
     /// The real path of a regular worktree file, or `None` when it does not exist
@@ -671,7 +708,15 @@ impl Repo {
         match root.join(rel_path).canonicalize() {
             Ok(real) if real.starts_with(&root) => Ok(Some(real)),
             Ok(_) => Err(GitError::Other(format!("{rel} leaves the worktree"))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            // A file can be in the place of a folder.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(None)
+            }
             Err(e) => Err(err(e)),
         }
     }
@@ -955,7 +1000,7 @@ impl Repo {
         Ok(out)
     }
 
-    /// The raw bytes of a file at a revision, or `None` when it is absent.
+    /// The raw bytes of a file at a revision, or `None` when it is absent or a folder.
     pub fn read_file(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
         self.read_file_up_to(rev, path, u64::MAX)
     }
@@ -971,6 +1016,9 @@ impl Repo {
         let Some(entry) = tree.lookup_entry_by_path(path).map_err(err)? else {
             return Ok(None);
         };
+        if entry.mode().is_tree() {
+            return Ok(None);
+        }
         if entry.id().header().map_err(err)?.size() > limit {
             return Err(GitError::TooLarge(too_large(path, limit)));
         }

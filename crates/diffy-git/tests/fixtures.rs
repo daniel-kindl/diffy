@@ -441,13 +441,23 @@ fn reads_a_worktree_file_and_refuses_paths_that_leave_the_worktree() {
 
 #[cfg(unix)]
 #[test]
-fn a_symbolic_link_out_of_the_worktree_is_refused() {
+fn a_symbolic_link_out_of_the_worktree_is_not_followed() {
     let d = fixture();
     let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("secret"), "s").unwrap();
-    std::os::unix::fs::symlink(outside.path().join("secret"), d.path().join("link")).unwrap();
+    let secret = outside.path().join("secret");
+    fs::write(&secret, "s").unwrap();
+    std::os::unix::fs::symlink(&secret, d.path().join("link")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), d.path().join("folder")).unwrap();
+    std::os::unix::fs::symlink(&secret, outside.path().join("second")).unwrap();
     let repo = Repo::discover(d.path()).unwrap();
-    assert!(repo.read_worktree_file("link").is_err());
+    // The text of the link, and nothing of the file.
+    assert_eq!(
+        repo.read_worktree_file("link").unwrap().unwrap(),
+        secret.to_str().unwrap().as_bytes()
+    );
+    for behind in ["folder/secret", "folder/second"] {
+        assert_eq!(repo.read_worktree_file(behind).unwrap(), None);
+    }
 }
 
 #[test]
