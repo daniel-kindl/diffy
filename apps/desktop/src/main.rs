@@ -10,7 +10,7 @@ mod live;
 mod logging;
 mod outside;
 mod profiles;
-mod recent;
+mod projects;
 mod review;
 mod revisions;
 mod sessions;
@@ -247,7 +247,7 @@ fn open_start<R: tauri::Runtime>(
             repository,
         );
         if let (Ok(_), Some(root)) = (&was_new, root) {
-            recent::remember(db, &root);
+            projects::remember(db, &root);
         }
         // The repository of the active tab is watched, and the old one is not.
         // A tab that was selected, not opened, was not watched in the background:
@@ -287,11 +287,18 @@ fn run_app(launch: cli::Launch) {
         .manage(ipc::Open::default())
         .manage(ipc::FileOpens::default())
         .manage(files::Waiting::default())
+        .manage(files::Dropped::default())
+        .manage(projects::Found::default())
         .manage(ipc::Repository::default())
         .manage(revisions::RenameJob::default())
         .manage(tabs::Tabs::default())
         .manage(sessions::Db::default())
         .manage(live::Live::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(event) = event {
+                files::dragged(window, event);
+            }
+        })
         .setup(move |app| {
             use tauri::Manager;
             // Select the data folder first, before anything in `setup` stores a
@@ -339,7 +346,7 @@ fn run_app(launch: cli::Launch) {
             if let Ok(mut repo) = app.state::<ipc::Repository>().0.lock() {
                 *repo = start.repository.map(|mut r| {
                     attach_db(app.handle(), &mut r);
-                    recent::remember(r.db.as_deref(), &r.root);
+                    projects::remember(r.db.as_deref(), &r.root);
                     r
                 });
             }
@@ -373,9 +380,13 @@ fn run_app(launch: cli::Launch) {
             sessions::delete_session,
             sessions::restore_session,
             files::choose_side,
+            files::drop_side,
+            files::swap_waiting,
+            files::clear_waiting,
             files::open_project,
-            recent::recent_projects,
-            recent::open_recent_project,
+            projects::recent_projects,
+            projects::find_projects,
+            projects::open_listed_project,
             folders::folder_files,
             folders::open_folder_file,
             folders::set_folder_gitignore,

@@ -19,14 +19,15 @@ The [README](../README.md) says what Diffy is and how to install it. This page e
 
 ## Open something
 
-Start Diffy and select **Open project**, or give it a path. The commands below call the program `diffy`: use the path of the AppImage, or of `diffy-desktop.exe` on Windows.
+Start Diffy and select a project, or give it a path. The commands below call the program `diffy`: use the path of the AppImage, or of `diffy-desktop.exe` on Windows.
 
 - `diffy <left> <right>` compares two files or [two folders](#compare-two-folders).
 - `diffy <repo-path>` opens a Git repository and lists its changed files. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** in the menu freezes what you see until you resume. The status shows live, paused, stale or error.
 - `diffy` with no path opens the start screen. **New comparison** in the menu (**⋯**) opens it too.
-  - **Open project** opens the folder of a Git repository, like `diffy <repo-path>`.
-  - **Recent projects** has the last five projects that you opened. A project whose folder is missing does not show.
-  - It has a half for each side, **Before** and **After**. Choose a **File** or a **Folder** in each half, in any order. When both sides are there, they open like a second `diffy <left> <right>`. A file and a folder do not compare, so the newer choice stays.
+  - The list has the last five projects that you opened, then the projects that Diffy finds, each with its worktrees below it. Type a part of the name, the folder or the branch, and press Enter or click one. It opens like `diffy <repo-path>`.
+  - Diffy looks for Git repositories in your home folder, four folders deep, and beside your recent projects. It skips hidden folders, links, mounted drives and folders inside a repository. It shows a worktree wherever it is.
+  - **Open folder** opens a repository that is not in the list.
+  - It has a half for each side, **Before** and **After**. Choose a **File** or a **Folder** in each half, or drop one on it, in any order. When both sides are there, they open like a second `diffy <left> <right>`. A file and a folder do not compare, so the newer choice stays. **Swap sides** moves a choice to the other half.
   - **Paste** compares two texts that you paste.
 - `diffy --help` and `diffy --version` print the usage and the version.
 

@@ -15,6 +15,8 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - A branch, a tag or a commit compares with the working copy. The comparison is live, has its own review and can be saved.
 - The worktrees of a repository are in the list, with their branches.
 - A button at the start of the bar, or Ctrl+B, closes and opens the file list.
+- Diffy finds your projects and their worktrees. The start screen lists them with a search.
+- Drop a file or a folder on **Before** or **After** on the start screen, and swap the two before they open.
 
 ### Changed
 

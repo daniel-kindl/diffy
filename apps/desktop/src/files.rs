@@ -149,10 +149,23 @@ pub fn choose<R: tauri::Runtime>(
     }
 }
 
+/// Take a side for the page. `keep` is false when the page shows no side that waits: then
+/// an older one, such as the one of a closed tab, is dropped.
+fn take<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    waiting: &Waiting,
+    choice: Option<Choice>,
+    keep: bool,
+) -> Result<Chosen, String> {
+    if !keep {
+        *waiting.0.lock().map_err(|e| e.to_string())? = None;
+    }
+    choose(app, waiting, choice)
+}
+
 /// The page asks Rust to choose one side: a file or a folder. It sends no path (Q87).
-/// `keep` is false when the page shows no side that waits: then an older one, such as
-/// the one of a closed tab, is dropped. The dialog blocks until the person answers, so
-/// it runs off the main thread, which it waits for.
+/// The dialog blocks until the person answers, so it runs off the main thread, which it
+/// waits for.
 #[tauri::command]
 pub async fn choose_side(
     app: tauri::AppHandle,
@@ -161,11 +174,6 @@ pub async fn choose_side(
     keep: bool,
 ) -> Result<Chosen, String> {
     crate::ipc::off_main_thread(app, move |app| {
-        use tauri::Manager;
-        let waiting = app.state::<Waiting>();
-        if !keep {
-            *waiting.0.lock().map_err(|e| e.to_string())? = None;
-        }
         let title = match (side, folder) {
             (Side::Before, false) => "Choose the Before file",
             (Side::After, false) => "Choose the After file",
@@ -181,7 +189,95 @@ pub async fn choose_side(
         let choice = path
             .and_then(|path| path.into_path().ok())
             .map(|path| Choice { side, folder, path });
-        choose(app, &waiting, choice)
+        take(app, &tauri::Manager::state::<Waiting>(app), choice, keep)
+    })
+    .await
+}
+
+/// The other side is the one that waits now, and what it compares with is still open.
+#[tauri::command]
+pub fn swap_waiting(waiting: tauri::State<'_, Waiting>) -> Result<(), String> {
+    swap(&waiting)
+}
+
+fn swap(waiting: &Waiting) -> Result<(), String> {
+    if let Some(choice) = waiting.0.lock().map_err(|e| e.to_string())?.as_mut() {
+        choice.side = match choice.side {
+            Side::Before => Side::After,
+            Side::After => Side::Before,
+        };
+    }
+    Ok(())
+}
+
+/// The side that waits is not wanted any more.
+#[tauri::command]
+pub fn clear_waiting(waiting: tauri::State<'_, Waiting>) -> Result<(), String> {
+    *waiting.0.lock().map_err(|e| e.to_string())? = None;
+    Ok(())
+}
+
+/// What the person dropped on the window last, until the page says on which side.
+#[derive(Default)]
+pub struct Dropped(Mutex<Vec<PathBuf>>);
+
+/// Something is dragged over the window. The page gets the place, and never a path (Q87).
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase", tag = "state")]
+enum Drag {
+    Over { x: f64, y: f64 },
+    Drop { x: f64, y: f64 },
+    Leave,
+}
+
+/// Tell the page about a drag, in the pixels of the page.
+pub fn dragged(window: &tauri::Window, event: &tauri::DragDropEvent) {
+    use tauri::{DragDropEvent, Emitter, Manager};
+    // GTK counts in the pixels of the page already.
+    let scale = if cfg!(target_os = "linux") {
+        1.0
+    } else {
+        window.scale_factor().unwrap_or(1.0)
+    };
+    let drag = match event {
+        DragDropEvent::Enter { position, .. } | DragDropEvent::Over { position } => Drag::Over {
+            x: position.x / scale,
+            y: position.y / scale,
+        },
+        DragDropEvent::Drop { paths, position } => {
+            if let Ok(mut dropped) = window.state::<Dropped>().0.lock() {
+                dropped.clone_from(paths);
+            }
+            Drag::Drop {
+                x: position.x / scale,
+                y: position.y / scale,
+            }
+        }
+        _ => Drag::Leave,
+    };
+    let _ = window.emit("diffy-drag", drag);
+}
+
+/// The side for what the person dropped: one file or one folder.
+fn dropped_choice(dropped: &Dropped, side: Side) -> Result<Choice, String> {
+    let mut paths = std::mem::take(&mut *dropped.0.lock().map_err(|e| e.to_string())?);
+    match (paths.pop(), paths.is_empty()) {
+        (Some(path), true) => Ok(Choice {
+            side,
+            folder: path.is_dir(),
+            path,
+        }),
+        _ => Err("drop one file or one folder on a side".to_owned()),
+    }
+}
+
+/// The page says on which side the person dropped something. It sends no path (Q87).
+#[tauri::command]
+pub async fn drop_side(app: tauri::AppHandle, side: Side, keep: bool) -> Result<Chosen, String> {
+    crate::ipc::off_main_thread(app, move |app| {
+        use tauri::Manager;
+        let choice = dropped_choice(&app.state::<Dropped>(), side)?;
+        take(app, &app.state::<Waiting>(), Some(choice), keep)
     })
     .await
 }
@@ -333,6 +429,50 @@ mod tests {
                 tabs_changed.load(Ordering::SeqCst)
             ),
             (1, 1)
+        );
+    }
+
+    #[test]
+    fn a_side_that_waits_can_change_its_side() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, ..) = files(d.path());
+        let app = mock_app();
+        let waiting = Waiting::default();
+        swap(&waiting).unwrap();
+        choose(app.handle(), &waiting, choice(Side::Before, false, &a)).unwrap();
+        swap(&waiting).unwrap();
+        let opened = choose(app.handle(), &waiting, choice(Side::Before, false, &b));
+        assert_eq!(opened, Ok(Chosen::Opened));
+        assert_eq!(open_pair(&app), ("b\n".to_owned(), "a\n".to_owned()));
+    }
+
+    #[test]
+    fn one_dropped_file_or_folder_is_a_side_and_it_counts_once() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, ..) = files(d.path());
+        let dropped = Dropped::default();
+        let put = |paths: &[&Path]| {
+            *dropped.0.lock().unwrap() = paths.iter().map(|p| p.to_path_buf()).collect();
+        };
+        put(&[&a]);
+        assert_eq!(
+            dropped_choice(&dropped, Side::After).ok(),
+            choice(Side::After, false, &a)
+        );
+        dropped_choice(&dropped, Side::After).unwrap_err();
+        put(&[d.path()]);
+        let folder = dropped_choice(&dropped, Side::Before).ok();
+        assert_eq!(folder, choice(Side::Before, true, d.path()));
+        put(&[&a, &b]);
+        dropped_choice(&dropped, Side::Before).unwrap_err();
+    }
+
+    #[test]
+    fn the_page_gets_the_place_of_a_drag_and_no_path() {
+        let drop = serde_json::to_value(Drag::Drop { x: 3.0, y: 4.0 }).unwrap();
+        assert_eq!(
+            drop,
+            serde_json::json!({ "state": "drop", "x": 3.0, "y": 4.0 })
         );
     }
 

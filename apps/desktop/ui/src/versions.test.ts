@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { firstActive, movedIndex } from "./versionPicker";
+import { movedIndex } from "./optionList";
+import { firstActive } from "./versionPicker";
 import { ageText, groupsOf, isFrozen, sideText, type Side, type Versions } from "./versions";
 
 const DAY = 86400;

@@ -623,24 +623,63 @@
           </figure>
         </div>
       </div>
-      <div id="start" class="start halves" hidden>
-        <button id="open-project" type="button" class="primary">Open project</button>
-        <section id="recent" class="recent" aria-labelledby="recent-title" hidden>
-          <h2 id="recent-title">Recent projects</h2>
-          <ul id="recent-list" class="rows"></ul>
+      <div id="start" class="start" hidden>
+        <section class="projects" aria-label="Projects">
+          <div class="projects-head">
+            <input
+              id="project-search"
+              type="text"
+              role="combobox"
+              aria-label="Search projects"
+              aria-expanded="true"
+              aria-autocomplete="list"
+              aria-controls="project-list"
+              placeholder="Search projects"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="open-project" type="button">Open folder</button>
+          </div>
+          <div id="project-list" role="listbox" aria-label="Projects"></div>
+          <p id="project-status" role="status"></p>
         </section>
-        <section class="half" aria-labelledby="before-title">
+        <section id="before-half" class="half" aria-labelledby="before-title">
           <h2 id="before-title">Before</h2>
-          <p id="before-chosen" class="chosen" role="status"></p>
+          <div class="chosen-line">
+            <p id="before-chosen" class="chosen" role="status"></p>
+            <button id="before-clear" type="button" class="quiet" aria-label="Clear Before" hidden>
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </div>
           <div class="start-choices">
             <button id="before-file" type="button" aria-label="Before: File">File</button
             ><button id="before-folder" type="button" aria-label="Before: Folder">Folder</button
             ><button id="before-paste" type="button" aria-label="Before: Paste">Paste</button>
           </div>
         </section>
-        <section class="half" aria-labelledby="after-title">
+        <button
+          id="start-swap"
+          type="button"
+          class="quiet"
+          aria-label="Swap sides"
+          title="Swap sides"
+        >
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M5 3L2 6l3 3M2 6h9M11 7l3 3-3 3M14 10H5" />
+          </svg>
+        </button>
+        <section id="after-half" class="half" aria-labelledby="after-title">
           <h2 id="after-title">After</h2>
-          <p id="after-chosen" class="chosen" role="status"></p>
+          <div class="chosen-line">
+            <p id="after-chosen" class="chosen" role="status"></p>
+            <button id="after-clear" type="button" class="quiet" aria-label="Clear After" hidden>
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </div>
           <div class="start-choices">
             <button id="after-file" type="button" aria-label="After: File">File</button
             ><button id="after-folder" type="button" aria-label="After: Folder">Folder</button
