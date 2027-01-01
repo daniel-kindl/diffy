@@ -84,7 +84,7 @@ const IDS = `status left right app unified sides side-before side-after file-tit
   findings-tab files-view findings-view findings-count findings-empty findings-resolved
   resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel
   mark-reviewed mark-reviewed-text mark-reviewed-icon findings manual-copy manual-copy-text
-  copy-findings file-folder progress progress-text search reviewed-filter status-filter generated explorer-edge sessions selected`.split(
+  copy-findings file-folder progress progress-text search comparison-close reviewed-filter status-filter generated explorer-edge sessions selected`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
@@ -491,12 +491,84 @@ describe("the review of a repository", () => {
     expect(label()).toBe("Reviewed");
   });
 
-  it("keeps the finding that the person writes when the keys close the comparison", async () => {
-    press("a");
-    expect(at("finding-form").hidden).toBe(false);
-    press("w", { altKey: false, ctrlKey: true });
-    expect(at("review-status").textContent).toBe("Save or cancel the finding first.");
-    expect(called("close_tab")).toEqual([]);
+  describe("a close of the comparison with a finding that is not saved", () => {
+    let now: number;
+    beforeEach(() => {
+      now = 1000;
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+    });
+    afterEach(() => vi.restoreAllMocks());
+    const close = () => at("comparison-close").click();
+    const write = (text: string) => {
+      press("a");
+      at("f-notes").value = text;
+      at("f-notes").dispatchEvent(new Event("input"));
+    };
+
+    it("takes a second press, from the keys and from the menu", async () => {
+      write("Not clear.");
+      press("w", { altKey: false, ctrlKey: true });
+      expect(at("review-status").textContent).toBe(
+        "The finding is not saved. Close again to drop it.",
+      );
+      // A double click is one press.
+      now += 100;
+      close();
+      expect(called("close_tab")).toEqual([]);
+      now += 1000;
+      close();
+      await vi.waitFor(() => expect(called("close_tab")).toHaveLength(1));
+      expect(at("f-notes").value).toBe("");
+    });
+
+    it("shows a finding on another file first", async () => {
+      write("Not clear.");
+      await openFile(1);
+      expect(at("finding-form").hidden).toBe(true);
+      close();
+      expect(called("close_tab")).toEqual([]);
+      await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
+      expect(invoke).toHaveBeenCalledWith("open_repository_file", { path: "src/a.rs" });
+      expect(at("f-notes").value).toBe("Not clear.");
+      expect(at("review-status").textContent).toBe(
+        "The finding is not saved. Close again to drop it.",
+      );
+    });
+
+    it("asks again after more text", () => {
+      write("Not clear.");
+      close();
+      now += 1000;
+      at("f-notes").dispatchEvent(new Event("input"));
+      close();
+      expect(called("close_tab")).toEqual([]);
+    });
+
+    it("does not drop the finding while its file opens", async () => {
+      write("Not clear.");
+      await openFile(1);
+      let opened = (): void => undefined;
+      const backend = invoke.getMockImplementation();
+      invoke.mockImplementation(async (command: string, input?: unknown) => {
+        if (command === "open_repository_file") await new Promise<void>((r) => (opened = r));
+        return backend?.(command, input) as unknown;
+      });
+      close();
+      now += 1000;
+      close();
+      expect(called("close_tab")).toEqual([]);
+      expect(at("f-notes").value).toBe("Not clear.");
+      opened();
+      await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
+      close();
+      await vi.waitFor(() => expect(called("close_tab")).toHaveLength(1));
+    });
+
+    it.each([undefined, " "])("does not ask when the notes are %j", async (text) => {
+      if (text !== undefined) write(text);
+      close();
+      await vi.waitFor(() => expect(called("close_tab")).toHaveLength(1));
+    });
   });
 
   it("does the steps of a review with the keyboard", async () => {

@@ -850,10 +850,34 @@ tabNew?.addEventListener("click", () => {
   if (startBox && !startBox.hidden) focusContent();
   else newTab();
 });
+// Closing drops a finding that is not saved, so it takes a second press.
+const dropFindingConfirm = new Confirm();
+
+/** Nothing would be lost, or the person presses close again. The first press shows the
+ * finding, which can be on another file. */
+function mayDropFinding(): boolean {
+  if (!composing || !findingNotes?.value.trim()) return true;
+  // The file of the finding can still be on its way, and then nothing closes.
+  if (comparisonChangePending) return false;
+  const press = dropFindingConfirm.press(0, performance.now());
+  if (press === "confirm") {
+    findingNotes.value = "";
+    return true;
+  }
+  if (press === "arm") {
+    if (!writes()) {
+      openFile(composing.path);
+      revealFile(composing.path);
+    }
+    say("The finding is not saved. Close again to drop it.", true);
+  }
+  return false;
+}
+
 // Closes the tab that is active; the last tab is emptied, not removed.
 for (const button of [tabClose, document.getElementById("comparison-close")]) {
   button?.addEventListener("click", () => {
-    if (activeTab !== undefined) closeTab(activeTab);
+    if (activeTab !== undefined && mayDropFinding()) closeTab(activeTab);
   });
 }
 
@@ -2326,6 +2350,7 @@ let keptFocus: HTMLElement | string | undefined;
 function writeFinding(lines: LineRange): void {
   if (selectedPath === undefined) return;
   composing = { path: selectedPath, lines, text: reviewText() };
+  dropFindingConfirm.disarm();
   showReview();
   // The card brings itself into view when it gets the focus.
   findingNotes?.focus({ preventScroll: true });
@@ -2359,6 +2384,8 @@ newFinding?.addEventListener("click", () => {
   else writeFinding(view?.selectedLines(reviewSide()) ?? { start: 1, end: 1 });
 });
 document.getElementById("f-cancel")?.addEventListener("click", () => closeFinding());
+// A person who writes on did not want to drop the finding.
+findingNotes?.addEventListener("input", () => dropFindingConfirm.disarm());
 findingForm?.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented) return;
   e.stopPropagation();
@@ -3995,11 +4022,7 @@ const shortcutActions: Partial<Record<ShortcutId, () => boolean>> = {
   },
   file_list: () => press("files-toggle"),
   new_comparison: () => press("tab-new"),
-  close_comparison: () => {
-    if (!writes()) return press("comparison-close");
-    say("Save or cancel the finding first.", true);
-    return true;
-  },
+  close_comparison: () => press("comparison-close"),
   settings: () => (openSettings(), true),
 };
 
