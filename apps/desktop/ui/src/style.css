@@ -1206,6 +1206,9 @@ article.finding-card > p {
   flex: 0 1 9rem;
   min-width: 0;
 }
+#options-panel .row > select[data-side] {
+  flex-basis: 12rem;
+}
 #options-panel .segmented label {
   flex: 1 1 auto;
 }
@@ -1273,6 +1276,10 @@ article.finding-card > p {
 .panel input[role="switch"]:checked::before {
   inset-inline: auto 3px;
   background: var(--s-on-accent);
+}
+.panel input[role="switch"]:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 .panel textarea {
   display: block;

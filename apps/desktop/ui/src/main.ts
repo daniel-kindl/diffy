@@ -3243,7 +3243,7 @@ function updateProfileButtons(): void {
     const isSaved = profileSelect.value !== "" && profileSelect.value !== CUSTOM;
     profileDeleteButton.disabled = !isSaved || comparisonChangePending;
     profileDeleteButton.textContent =
-      profileDeleteConfirm.armedId === undefined ? "Delete" : "Click again to delete";
+      profileDeleteConfirm.armedId === undefined ? "Delete" : "Delete?";
   }
   if (profileSelect) profileSelect.disabled = comparisonChangePending;
   const chosen = profileSelect?.selectedOptions?.[0]?.text;

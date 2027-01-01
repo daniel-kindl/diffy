@@ -140,7 +140,7 @@ Each pair of versions has its own review. A saved session keeps its versions, an
 
 Select **Options** in the menu. These settings change what the view shows. They never change the canonical diff or the anchors of a finding.
 
-- **One column**: the removed and the added lines in one column, and not side by side. A narrow window always has one column.
+- **One column**: the removed and the added lines in one column, and not side by side. A narrow window starts with one column.
 - **Wrap long lines**: always (the default), in text files or never. A text file is Markdown, plain text, reStructuredText, AsciiDoc, Org or TeX, or a file such as `README`.
 - **Show all lines**: the unchanged lines are not folded.
 - **Lines around a change**: how many unchanged lines stay around a change (0 to 50, 3 by default). Click the folded lines, or press Enter on them, to show 20 lines more at each change.
@@ -225,7 +225,7 @@ check_updates = true        # check for a newer version at start
 log_level = "info"          # error, warn, info, debug or trace
 ```
 
-- Diffy writes the file only when you change a setting: on the Settings page, or with the shortcuts that write the same settings (**Changes in a line**, **Wrap long lines** and the generated-file patterns). It writes a temporary file and then renames it, so a crash does not leave half a file.
+- Diffy writes the file only when you change a setting: on the Settings page, or with the shortcuts that write the same settings (**Marked changes**, **Wrap long lines** and the generated-file patterns). It writes a temporary file and then renames it, so a crash does not leave half a file.
 - A key that Diffy does not know, and each comment, stays in the file.
 - A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid` (or `diffy.toml.invalid.2` when that copy exists). A file that Diffy cannot read is never changed: a change then lasts until Diffy closes.
 - **One column** and **Lines around a change** in **Options** change the open comparison only. The Settings page changes the open comparison and the file, which sets them for a new start. A view profile or a restored session does not change the file.
