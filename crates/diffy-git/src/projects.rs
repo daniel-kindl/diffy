@@ -192,8 +192,8 @@ mod tests {
         }
         repository(&home.join("work/shop/vendor/inside"));
         std::fs::create_dir(home.join("notes")).unwrap();
-        // A worktree is found wherever it is.
-        let fix = root.join("elsewhere");
+        // A worktree is found wherever it is. Git for Windows refuses a canonical path.
+        let fix = d.path().join("elsewhere");
         git(
             &home.join("work/shop"),
             &["worktree", "add", "-q", "-b", "fix", fix.to_str().unwrap()],
