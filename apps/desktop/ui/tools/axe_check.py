@@ -101,6 +101,13 @@ await new Promise((r) => setTimeout(r, 500));
 document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
 await until(() => document.getElementById('notice-text').textContent === 'Select a file', 'no text asks for a file');"""
+# An update on the About page. The check waits, and the install goes on in the stub.
+CHECKING = PAGE.format("about-open", "about") + """window.__delay = { check_for_update: 60000 };
+document.getElementById('about-update-check').click();
+await until(() => !document.getElementById('about-update-spinner').hidden, 'no spinner shows');"""
+DOWNLOADING = PAGE.format("about-open", "about") + """document.getElementById('update-install').click();
+window.__update({ phase: 'downloading', percent: 42 });
+await until(() => document.getElementById('about-update-percent').textContent === '42 %', 'no percent shows');"""
 # The states that are checked: the page as it opens, the page with no file, each menu
 # and panel open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
@@ -137,6 +144,8 @@ STATES = [
     ("paste page", PANEL.format("tab-new", "start") + PAGE.format("after-paste", "paste")),
     ("settings page", PAGE.format("settings-open", "settings")),
     ("about page", PAGE.format("about-open", "about")),
+    ("about page, checking", CHECKING),
+    ("about page, downloading", DOWNLOADING),
     ("sessions page", PAGE.format("sessions-open", "sessions-page")
         + "document.querySelector('#sessions button:last-child').click(); await new Promise((r) => setTimeout(r, 300));"),
     ("narrow, settings page", PAGE.format("settings-open", "settings")),

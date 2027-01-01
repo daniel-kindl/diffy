@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INSTALLING, installFailedText, readCheck, updateView } from "./updates";
+import { installFailedText, progressView, readCheck, updateView } from "./updates";
 
 describe("update check answer", () => {
   it("reads each answer of Rust", () => {
@@ -86,10 +86,23 @@ describe("update view", () => {
     });
   });
 
-  it("has the texts of the install", () => {
-    expect(INSTALLING).toBe(
-      "Downloading and checking Diffy. It restarts when the update is installed.",
-    );
+  it("shows a download with its percent, then the install", () => {
+    expect(progressView({ phase: "downloading", percent: 42 })).toEqual({
+      text: "Downloading the update",
+      canInstall: false,
+      busy: { kind: "download", percent: 42 },
+    });
+    expect(progressView({ phase: "downloading", percent: null })?.busy).toEqual({
+      kind: "download",
+      percent: null,
+    });
+    expect(progressView({ phase: "installing" })?.busy).toEqual({ kind: "wait" });
+    for (const other of [null, "downloading", {}, { phase: "done" }]) {
+      expect(progressView(other)).toBeNull();
+    }
+  });
+
+  it("says that a failed install changed nothing", () => {
     for (const error of ["bad signature", "bad signature.", "bad signature\n"]) {
       expect(installFailedText(error)).toBe("bad signature. Nothing was changed.");
     }

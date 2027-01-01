@@ -1392,9 +1392,54 @@ dialog .segmented label {
 .page .about-app button {
   margin-top: var(--space-2);
 }
+/* What an update does now: a spinner for a wait, a bar for a download. */
+.update-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  justify-content: center;
+}
+.about-app .update-state {
+  min-height: 1.5rem;
+  margin-top: var(--space-1);
+}
+.spinner {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  border: 2px solid var(--s-separator);
+  border-block-start-color: var(--s-accent);
+  border-radius: 50%;
+  animation: spin 800ms linear infinite;
+}
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+.update-progress {
+  inline-size: 8rem;
+  accent-color: var(--s-accent);
+}
+.about-app .update-progress {
+  inline-size: 12rem;
+}
+.update-percent {
+  min-inline-size: 5ch;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
 .about-links {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   margin: var(--space-4) calc(-1 * var(--space-3)) 0;
   padding: 0;
   list-style: none;

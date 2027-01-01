@@ -13,10 +13,38 @@ export interface UpdateView {
   text: string;
   /** Show the Install and restart button. */
   canInstall: boolean;
+  /** What runs now. */
+  busy?: Busy;
 }
 
-export const INSTALLING =
-  "Downloading and checking Diffy. It restarts when the update is installed.";
+/** A wait of unknown length, or a download. `percent` is null for an unknown size. */
+export type Busy = { kind: "wait" } | { kind: "download"; percent: number | null };
+
+export const CHECKING: UpdateView = {
+  text: "Checking for updates",
+  canInstall: false,
+  busy: { kind: "wait" },
+};
+export const DOWNLOADING: UpdateView = {
+  text: "Downloading the update",
+  canInstall: false,
+  busy: { kind: "download", percent: null },
+};
+const INSTALLING: UpdateView = {
+  text: "Installing the update. Diffy restarts.",
+  canInstall: false,
+  busy: { kind: "wait" },
+};
+
+/** What to show for the progress that Rust tells, or null for any other value. */
+export function progressView(value: unknown): UpdateView | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { phase, percent } = value as Record<string, unknown>;
+  if (phase === "installing") return INSTALLING;
+  if (phase !== "downloading") return null;
+  const known = typeof percent === "number" ? percent : null;
+  return { ...DOWNLOADING, busy: { kind: "download", percent: known } };
+}
 
 const UNEXPECTED: UpdateCheck = {
   state: "failed",
