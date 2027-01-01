@@ -25,6 +25,8 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - A symbolic link shows where it leads, as in Git, and not the file behind it.
 - A file in the place of a folder opens, and so do the files that were in the folder.
 - A submodule that is not checked out shows the commit that is staged.
+- A file opens before the first commit of a repository.
+- A deleted file shows as deleted when an ignored file is in its place.
 - The links of **About Diffy** are in the center.
 
 ### Removed
