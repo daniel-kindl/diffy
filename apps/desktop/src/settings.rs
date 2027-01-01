@@ -51,7 +51,7 @@ impl Default for Settings {
             view: "side_by_side".into(),
             context_lines: 3,
             intraline: "word".into(),
-            wrap: "text".into(),
+            wrap: "always".into(),
             generated_globs: Vec::new(),
             check_updates: true,
             log_level: "info".into(),
@@ -561,6 +561,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path()));
         assert_eq!(store.settings(), &Settings::default());
+        // No line of code ends out of the window.
+        assert_eq!(store.settings().wrap, "always");
         assert!(store.warnings().is_empty());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
         // Without a data folder too.

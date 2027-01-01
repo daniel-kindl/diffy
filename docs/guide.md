@@ -142,7 +142,7 @@ Select **Options** in the menu. These settings change what the view shows. They 
 - **Whitespace**: exact, ignore trailing, ignore amount or ignore all.
 - **Ignore CR at line end** and **Ignore blank lines**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
 - **Changes in a line**: words, characters or off. A line with less than half of its text in common has no marks.
-- **Wrap long lines**: in text files (the default), always or never. A text file is Markdown, plain text, reStructuredText, AsciiDoc, Org or TeX, or a file such as `README`.
+- **Wrap long lines**: always (the default), in text files or never. A text file is Markdown, plain text, reStructuredText, AsciiDoc, Org or TeX, or a file such as `README`.
 - **Context lines**: how many unchanged lines stay around a change (0 to 50, 3 by default). Click the folded lines, or press Enter on them, to show 20 lines more at each change. **Show all lines** shows all of them.
 - **Profile**: save the settings under a name, apply them later and delete them. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
 - **Encoding before** and **Encoding after**: read a side in another encoding.
@@ -214,7 +214,7 @@ theme = "system"            # system, light or dark
 mode = "side_by_side"       # side_by_side or unified: the view at start
 context_lines = 3           # 0 to 50: the unchanged lines around a change
 intraline = "word"          # off, word or character: the changes in a line
-wrap = "text"               # text, always or never: the wrap of long lines
+wrap = "always"             # always, text or never: the wrap of long lines
 generated_globs = []        # patterns of generated files, for example ["dist/**"]
 
 [app]
