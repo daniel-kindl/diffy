@@ -1369,13 +1369,13 @@ article.finding-card > p {
 .findings-note:empty {
   display: none;
 }
-.findings-view h3 {
+.findings-view h2 {
   margin: var(--space-2) 0 0;
   padding-inline: var(--space-2);
   font-size: var(--t-size-sm);
   overflow-wrap: anywhere;
 }
-.findings-view h3 span {
+.findings-view h2 span {
   font-weight: normal;
   color: var(--c-explorer-muted);
 }

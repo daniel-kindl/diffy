@@ -162,7 +162,7 @@ export function findingGroups<F extends ListedFinding>(
     const cut = path.lastIndexOf("/");
     const group = document.createElement("section");
     group.setAttribute("aria-label", visibleName(path));
-    const heading = document.createElement("h3");
+    const heading = document.createElement("h2");
     heading.textContent = visibleName(path.slice(cut + 1));
     if (cut > 0) {
       const folder = document.createElement("span");
