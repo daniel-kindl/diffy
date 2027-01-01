@@ -336,7 +336,7 @@ function showNothing(kind: "list" | "no input" | "failed"): void {
   if (last || nothingOpen !== kind) {
     setFilesOpen(true);
     // With no file open, the list is the way on.
-    if (kind === "list") setFilesCollapsed(false);
+    if (kind === "list" && explorer?.dataset["collapsed"] === "true") setFilesCollapsed(false);
   }
   nothingOpen = kind;
   awaitingInput = false;
