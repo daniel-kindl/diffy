@@ -19,6 +19,14 @@ describe("settings answer", () => {
     });
   });
 
+  it("wraps every file by default, and keeps the value that the person chose", () => {
+    expect(DEFAULT_SETTINGS.wrap).toBe("always");
+    for (const wrap of ["text", "never"] as const) {
+      const settings = { ...DEFAULT_SETTINGS, wrap };
+      expect(readSettingsView({ settings }).settings.wrap).toBe(wrap);
+    }
+  });
+
   it("uses the default for each value that is not valid", () => {
     for (const bad of [undefined, null, "x", {}, { settings: null }]) {
       expect(readSettingsView(bad)).toEqual({ settings: DEFAULT_SETTINGS, warnings: [] });

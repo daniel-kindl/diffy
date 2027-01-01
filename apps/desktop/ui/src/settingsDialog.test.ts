@@ -9,7 +9,7 @@ describe("settings dialog", () => {
       view: DEFAULT_SETTINGS.view,
       context_lines: 3,
       intraline: "word",
-      wrap: "text",
+      wrap: "always",
       generated_globs: [],
     });
     expect(resetChange("app")).toEqual({ check_updates: true, log_level: "info" });

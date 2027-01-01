@@ -51,7 +51,7 @@ impl Default for Settings {
             view: "side_by_side".into(),
             context_lines: 3,
             intraline: "word".into(),
-            wrap: "text".into(),
+            wrap: "always".into(),
             generated_globs: Vec::new(),
             check_updates: true,
             log_level: "info".into(),
@@ -561,6 +561,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path()));
         assert_eq!(store.settings(), &Settings::default());
+        // No line of code ends out of the window.
+        assert_eq!(store.settings().wrap, "always");
         assert!(store.warnings().is_empty());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
         // Without a data folder too.
@@ -579,7 +581,7 @@ theme = "dark"
 mode = "unified"
 context_lines = 0
 intraline = "character"
-wrap = "always"
+wrap = "never"
 generated_globs = ["dist/**", "*.min.js"]
 
 [app]
@@ -595,7 +597,7 @@ log_level = "debug"
                 view: "unified".into(),
                 context_lines: 0,
                 intraline: "character".into(),
-                wrap: "always".into(),
+                wrap: "never".into(),
                 generated_globs: vec!["dist/**".into(), "*.min.js".into()],
                 check_updates: false,
                 log_level: "debug".into(),
@@ -605,6 +607,17 @@ log_level = "debug"
             log_level(&store.settings().log_level),
             tracing::level_filters::LevelFilter::DEBUG
         );
+    }
+
+    #[test]
+    fn a_wrap_that_the_person_chose_stays() {
+        for wrap in WRAPS {
+            let (_dir, store) = load(&format!("[view]\nwrap = \"{wrap}\"\n"));
+            assert_eq!(store.settings().wrap, *wrap);
+            assert!(store.warnings().is_empty(), "{:?}", store.warnings());
+        }
+        // The older default is still a choice.
+        assert!(WRAPS.contains(&"text"));
     }
 
     #[test]

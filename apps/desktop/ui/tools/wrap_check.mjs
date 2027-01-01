@@ -56,6 +56,53 @@ await sleep(1000);
 const plain = await measure();
 check("no line wraps when the wrap is off", !wraps(plain), plain);
 check("the lines are level when the wrap is off", uneven(plain).length === 0, uneven(plain));
-clearTimeout(guard);
 page.close();
+
+// Code wraps too. A finding at a long line has its card below all rows of the line, and below
+// the space beside the longer line of the other side. The focus brings all of it into view.
+const code = await startPage({
+  before: `let internals;
+Object.defineProperty(window, '__TAURI_INTERNALS__', {
+  get: () => internals,
+  set: (value) => {
+    const { invoke } = value;
+    value.invoke = async (cmd, args) => {
+      const answer = await invoke(cmd, args);
+      if (!answer?.hunks) return answer;
+      const long = (text, words) =>
+        text.split('\\n').map((l, i) => (i === 19 ? l + ' word'.repeat(words) : l)).join('\\n');
+      return { ...answer, base: long(answer.base, 120), head: long(answer.head, 60) };
+    };
+    internals = value;
+  },
+});`,
+});
+await code.load(1280, 420);
+const press = (id) => code.evaluate(`document.getElementById('${id}').click()`);
+await code.evaluate(`document.querySelector('#files button[data-path="src/main.rs"]').click()`);
+await sleep(1000);
+await press("review-open");
+await sleep(1000);
+const card = await code
+  .evaluate(
+    `(async () => {
+      const wait = () => new Promise((r) => setTimeout(r, 500));
+      const button = [...document.querySelectorAll('.line-card')].at(-1).querySelector('button');
+      button.focus();
+      await wait();
+      const rows = [...document.querySelectorAll('#right .view-line')].filter((l) => l.textContent.includes('word'));
+      const box = button.closest('.line-card').getBoundingClientRect();
+      const editor = document.querySelector('#right .monaco-editor').getBoundingClientRect();
+      return JSON.stringify({ rows: rows.length, card: [box.top, box.bottom], editor: [editor.top, editor.bottom] });
+    })()`,
+  )
+  .then(JSON.parse);
+check("a long line of code wraps", card.rows > 1, card);
+check(
+  "the card below it is in view",
+  card.card[0] >= card.editor[0] - 1 && card.card[1] <= card.editor[1] + 1,
+  card,
+);
+clearTimeout(guard);
+code.close();
 process.exit(failed === 0 ? 0 : 1);

@@ -5,14 +5,14 @@ import { gaps, type Hunk } from "./hunks";
 export type WrapMode = "text" | "always" | "never";
 
 export function parseWrap(value: string | null | undefined): WrapMode {
-  return value === "always" || value === "never" ? value : "text";
+  return value === "text" || value === "never" ? value : "always";
 }
 
 const TEXT_EXTENSIONS = new Set(["md", "markdown", "mdx", "txt", "rst", "adoc", "org", "tex"]);
 const TEXT_NAMES = new Set(["README", "LICENSE", "COPYING", "NOTICE", "CHANGELOG"]);
 
-/** Does the text of this file wrap? In code the end of a line has a meaning of its own, so
- * only a file of prose wraps by itself. */
+/** Does the text of this file wrap? With `text`, only a file of prose does: in code
+ * the end of a line has a meaning of its own. */
 export function wraps(mode: WrapMode, path: string): boolean {
   if (mode !== "text") return mode === "always";
   const name = path.split(/[\\/]/).pop() ?? "";
