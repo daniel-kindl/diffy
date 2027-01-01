@@ -33,10 +33,10 @@ A simple before and after. The code is the one raised surface. The bar, the file
 
 ## Layout
 
-- One bar: the file name with its folder in a muted color, the number of changes, previous and next, **Review**, the menu. **Review** stays pressed while the review is open.
+- One bar: the button of the file list, the file name with its folder in a muted color, the number of changes, previous and next, **Review**, the menu. **Review** stays pressed while the review is open.
 - Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
 - In a repository the source of each side is a list of versions, with a search. **Swap sides** is on the line between the two sides. Both show also with no open file.
-- The file list shows for a repository and for two folders. The tabs show only with more than one comparison. The status line shows only when it has something to say.
+- The file list shows for a repository and for two folders. Its button closes and opens it. The tabs show only with more than one comparison. The status line shows only when it has something to say.
 - A repository has a flat list: the status mark, the name, then the folder in a muted color. At the end of a row are the open findings, the added and the removed lines, and a check for a reviewed file. The progress of the review is above the list. Two folders have a tree.
 - A review has a bar below the comparison with its actions. A finding is a card below its line, on the After side. The other side stays level.
 - Options and the list of all findings are panels beside the comparison.
@@ -68,5 +68,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2026-12-29, approved: the violet of the logo as the accent, in place of blue (#688).
 - 2027-01-01, approved: the versions of a repository are chosen at **Before** and **After**, with **Swap sides** between them (#705). It replaces the dialog **Compare revisions**.
 - 2027-01-01, requested by the owner: a spinner for a wait and a bar for a download of an update, and the links of About in the center (#706).
+- 2027-01-01, requested by the owner: a button in the bar closes and opens the file list in a window of every width (#710).
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

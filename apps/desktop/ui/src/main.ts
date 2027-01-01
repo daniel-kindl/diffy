@@ -58,7 +58,7 @@ import {
 import { flatRows, rowWindow, treeRows, type FolderRow, type Row } from "./fileRows";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
-import { fileStep, opensSettings, reviewStep } from "./keys";
+import { fileStep, opensSettings, reviewStep, togglesFiles } from "./keys";
 import {
   channelText,
   detailsText,
@@ -296,6 +296,7 @@ function updateSurroundings(): void {
   }
   showSides();
   if (filesToggle) filesToggle.hidden = explorer?.hidden ?? true;
+  labelFilesToggle();
   if (failedBox) failedBox.hidden = open || nothingOpen !== "failed";
   if (!open) showEmpty();
   else if (startBox) startBox.hidden = true;
@@ -332,7 +333,11 @@ function showEmpty(): void {
 /** The active tab has no open comparison. */
 function showNothing(kind: "list" | "no input" | "failed"): void {
   // A live refresh of a list with no open file leaves the list and a panel as they are.
-  if (last || nothingOpen !== kind) setFilesOpen(true);
+  if (last || nothingOpen !== kind) {
+    setFilesOpen(true);
+    // With no file open, the list is the way on.
+    if (kind === "list" && explorer?.dataset["collapsed"] === "true") setFilesCollapsed(false);
+  }
   nothingOpen = kind;
   awaitingInput = false;
   last = undefined;
@@ -386,7 +391,38 @@ function setFilesOpen(open: boolean): void {
   // The list and a panel lie at the same place there, so one closes the other.
   if (open && narrowWindow.matches) closePanels();
   if (explorer) explorer.dataset["open"] = String(open);
-  filesToggle?.setAttribute("aria-expanded", String(open));
+  labelFilesToggle();
+}
+
+/** A wide window has the list beside the comparison, until the person closes it. */
+function setFilesCollapsed(collapsed: boolean): void {
+  if (!explorer) return;
+  explorer.dataset["collapsed"] = String(collapsed);
+  labelFilesToggle();
+  // The open file can have changed meanwhile. In a closed folder, or hidden by a filter, it
+  // has no row to go to.
+  const row = listRows.find((r) => r.kind === "file" && r.item.path === selectedPath);
+  if (!collapsed && selectedPath && row) revealFile(selectedPath);
+}
+
+function filesShown(): boolean {
+  if (narrowWindow.matches) return explorer?.dataset["open"] === "true";
+  return explorer?.dataset["collapsed"] !== "true";
+}
+
+function labelFilesToggle(): void {
+  filesToggle?.setAttribute("aria-expanded", String(filesShown()));
+}
+
+function toggleFiles(): void {
+  const open = !filesShown();
+  // The focus must not go away with the list.
+  if (!open && explorer?.contains?.(document.activeElement)) filesToggle?.focus();
+  if (!narrowWindow.matches) setFilesCollapsed(!open);
+  else {
+    setFilesOpen(open);
+    if (open) search?.focus();
+  }
 }
 
 /** Draw the comparison that is there again. It is no answer about a new input that is
@@ -2466,13 +2502,24 @@ document.getElementById("view-mode")?.addEventListener("click", () => {
 });
 narrowWindow.addEventListener("change", () => {
   labelViewMode();
+  labelFilesToggle();
+  // The list can go away with the focus: each width has its own state.
+  if (!filesShown() && explorer?.contains?.(document.activeElement)) filesToggle?.focus();
   if (last && drawnUnified !== isUnified()) redrawView();
 });
-filesToggle?.addEventListener("click", () => {
-  const open = filesToggle.getAttribute("aria-expanded") !== "true";
-  setFilesOpen(open);
-  if (open) search?.focus();
-});
+filesToggle?.addEventListener("click", toggleFiles);
+// In the capture phase, before the keys of Monaco.
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (!togglesFiles(e) || document.querySelector("dialog[open]")) return;
+    if (!filesToggle || filesToggle.hidden) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) toggleFiles();
+  },
+  true,
+);
 explorer?.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || !narrowWindow.matches || !last) return;
   // The first Escape closes the open filter.

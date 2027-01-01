@@ -19,11 +19,16 @@
         id="files-toggle"
         type="button"
         class="quiet"
-        aria-expanded="false"
+        aria-label="File list"
+        title="File list (Ctrl+B)"
+        aria-expanded="true"
         aria-controls="explorer"
+        aria-keyshortcuts="Control+B Meta+B"
         hidden
       >
-        Files
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 3.5h11v9h-11zM6.5 3.5v9" />
+        </svg>
       </button>
       <h1 id="file-title" class="title">Diffy</h1>
       <p id="file-folder" class="title-folder"></p>
