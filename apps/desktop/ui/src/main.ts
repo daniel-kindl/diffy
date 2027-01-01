@@ -327,8 +327,10 @@ function showEmpty(): void {
           : "Select a file";
   if (noticeBox) noticeBox.hidden = text === "";
   if (noticeText && noticeText.textContent !== text) noticeText.textContent = text;
-  // Without a list, the answer about the list is there first: then the start screen stays.
-  const settled = listing ? nothingOpen !== undefined : listing === null && !startBox?.hidden;
+  // The start screen stays when the tab has no list and no input is on its way.
+  const settled = listing
+    ? nothingOpen !== undefined
+    : listing === null && !awaitingInput && !startBox?.hidden;
   if (focusNext && settled) {
     focusNext = false;
     focusContent();

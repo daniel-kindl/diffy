@@ -71,7 +71,7 @@ class FixtureElement extends EventTarget {
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder project-search project-list project-status start-swap
   before-half after-half before-chosen after-chosen before-clear after-clear before-file after-file
-  tab-new open-project failed failed-reason try-again before-version swap view-mode counts more-open review review-open`.split(
+  tab-new open-project failed failed-reason try-again before-version swap view-mode counts more-open review review-open sessions`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
@@ -177,6 +177,22 @@ async function start({
     if (command === "current_comparison")
       return typeof comparison === "function" ? (comparison as () => unknown)() : comparison;
     if (command === "open_repository_file") return COMPARISON;
+    if (command === "list_sessions") return [{ id: 3, name: "two files" }];
+    if (command === "restore_session")
+      return {
+        restored: true,
+        left: "unchanged",
+        right: "unchanged",
+        left_path: "/x/old",
+        right_path: "/x/new",
+        view: "side",
+        intraline: "word",
+        collapse: true,
+        context_lines: 3,
+        show_generated: false,
+        generated_globs: [],
+        scroll_line: 0,
+      };
     if (command === "recent_projects") return recent;
     if (command === "find_projects") return found;
     if (command === "open_listed_project") return { state: "opened" };
@@ -300,6 +316,25 @@ describe("a window with no open file", () => {
     at("tab-new").click();
     await vi.waitFor(() => expect(at("project-search").focus).toHaveBeenCalledOnce());
     expect(shown("start")).toBe(true);
+  });
+
+  it("gives the focus to the two files of a session, and not to the search", async () => {
+    let answer: (c: unknown) => void = () => {};
+    let asked = false;
+    const { view } = await start({
+      comparison: () => (asked ? new Promise((done) => (answer = done)) : null),
+    });
+    await vi.waitFor(() => expect(shown("start")).toBe(true));
+    asked = true;
+    const open = at("sessions").children[0]?.children.find((b) => b.textContent === "Open");
+    invoke.mockClear();
+    open?.click();
+    // The list answers before the files.
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("folder_files", expect.anything()));
+    await new Promise((done) => setTimeout(done));
+    expect(at("project-search").focus).not.toHaveBeenCalled();
+    answer(COMPARISON);
+    await vi.waitFor(() => expect(view.focus).toHaveBeenCalledOnce());
   });
 
   it("does not open a second empty tab", async () => {
