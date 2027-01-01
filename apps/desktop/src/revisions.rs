@@ -355,6 +355,8 @@ fn folder_name(folder: &Path) -> String {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct NamedDto {
     pub name: String,
+    /// The full name, as `Choice` takes it.
+    pub reference: String,
     /// The time of its commit, in seconds since 1970.
     pub time: i64,
 }
@@ -397,6 +399,7 @@ fn list_in(root: &Path) -> Result<VersionsDto, String> {
         list.into_iter()
             .map(|n| NamedDto {
                 name: n.name,
+                reference: n.reference,
                 time: n.time,
             })
             .collect()
@@ -941,6 +944,8 @@ mod tests {
             "moved",
             "staged",
             "moved-edit",
+            "undone",
+            "edited-twice",
         ] {
             write(name, &format!("{name}\none\n"));
         }
@@ -963,6 +968,14 @@ mod tests {
         fs::remove_file(p.join("new-gone")).unwrap();
         git(p, &["mv", "staged", "staged-to"]);
         git(p, &["add", "gone-back"]);
+        // The index and the worktree each changed these, and `undone` is as it was.
+        write("undone", "staged\n");
+        write("edited-twice", "staged\n");
+        write("new-undone", "staged\n");
+        git(p, &["add", "undone", "edited-twice", "new-undone"]);
+        write("undone", "undone\none\n");
+        write("edited-twice", "again\n");
+        fs::remove_file(p.join("new-undone")).unwrap();
 
         let state = RepoState::open(p).unwrap().compare_since("HEAD~1").unwrap();
         let got: Vec<String> = state
@@ -1078,6 +1091,31 @@ mod tests {
         fs::write(d.path().join("live.txt"), "live\n").unwrap();
         assert_eq!(refresh(), Some(true));
         assert!(paths(&repository).contains(&("live.txt".into(), "Added".into())));
+        // The open file gets back the content of the older commit.
+        let session = repository
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .session_for("a.txt");
+        *open.0.lock().unwrap() = Some(session.unwrap());
+        let edited = fs::read(d.path().join("a.txt")).unwrap();
+        fs::write(d.path().join("a.txt"), "one\nTWO\n").unwrap();
+        assert_eq!(refresh(), Some(true));
+        assert!(!paths(&repository).iter().any(|(path, _)| path == "a.txt"));
+        let c = open
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .comparison()
+            .unwrap();
+        assert_eq!(
+            (c.base.as_str(), c.head.as_str()),
+            ("one\nTWO\n", "one\nTWO\n")
+        );
+        fs::write(d.path().join("a.txt"), edited).unwrap();
         // A commit changes nothing between the older commit and the worktree.
         git(d.path(), &["add", "."]);
         git(d.path(), &["commit", "-q", "-m", "c4"]);
@@ -1118,6 +1156,47 @@ mod tests {
         };
         let refused = choose_in(&repository, &open, SideName::After, &stranger, || {});
         assert!(refused.unwrap_err().contains("is not a worktree"));
+    }
+
+    #[test]
+    fn a_branch_and_a_tag_with_the_same_name_are_two_choices() {
+        let (d, repository, open) = fixture();
+        git(d.path(), &["branch", "release", "HEAD~1"]);
+        git(d.path(), &["tag", "release", "HEAD~2"]);
+        let versions = list_in(d.path()).unwrap();
+        for (list, at) in [(versions.branches, "HEAD~1"), (versions.tags, "HEAD~2")] {
+            let row = list.iter().find(|n| n.name == "release").unwrap();
+            let choice = revision(&row.reference);
+            let sides = choose_in(&repository, &open, SideName::Before, &choice, || {}).unwrap();
+            let id = git(d.path(), &["rev-parse", at]);
+            assert_eq!(sides.before, commit(&row.reference, &id));
+        }
+    }
+
+    #[test]
+    fn a_branch_without_a_commit_is_compared_with_another_one() {
+        let (d, _, open) = fixture();
+        let p = d.path();
+        git(p, &["switch", "-q", "--orphan", "fresh"]);
+        fs::write(p.join("b.txt"), "new\n").unwrap();
+        fs::write(p.join("a.txt"), "other\n").unwrap();
+        let repository = Mutex::new(Some(RepoState::open(p).unwrap()));
+        choose_in(
+            &repository,
+            &open,
+            SideName::Before,
+            &revision("main"),
+            || {},
+        )
+        .unwrap();
+        // b.txt is as it is in main, and it is not in the list.
+        assert_eq!(
+            paths(&repository),
+            [
+                ("a.txt".into(), "Modified".into()),
+                ("new.txt".into(), "Deleted".into()),
+            ]
+        );
     }
 
     #[test]

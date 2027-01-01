@@ -12,12 +12,19 @@ export interface Sides {
   after: Side;
 }
 
+/** `reference` is the full name: a branch and a tag can share the short one. */
+interface Named {
+  name: string;
+  reference: string;
+  time: number;
+}
+
 /** What a side can be, as Rust lists it: the newest first. */
 export interface Versions {
   worktrees: { folder: string; name: string; branch: string; open: boolean }[];
-  branches: { name: string; time: number }[];
+  branches: Named[];
   commits: { id: string; subject: string }[];
-  tags: { name: string; time: number }[];
+  tags: Named[];
 }
 
 /** What the person chose, as Rust takes it. `uncommitted` sets both sides. */
@@ -32,6 +39,8 @@ export interface Row {
   detail: string;
   choice: Choice;
   current: boolean;
+  /** It is what the person typed, and not only a text that has it. */
+  exact: boolean;
 }
 
 export interface Group {
@@ -43,6 +52,16 @@ const ID_LENGTH = 7;
 /** The rows of a group before the person types, and after. */
 const SHORT = 5;
 const LONG = 20;
+
+/** `refs/heads/main` is `main` for a person. */
+function shortName(name: string): string {
+  return name.replace(/^refs\/(?:heads|tags|remotes)\//, "");
+}
+
+/** A text that can only be a revision, such as `HEAD~2`, `@{1}` or an id. */
+const EXPRESSION = /^(?:HEAD|@)$|[~^:]|@\{|^[0-9a-f]{7,40}$/;
+/** Git takes no shorter id. */
+const SHORTEST_ID = 4;
 
 /** The name of a side and what stands beside it. */
 export function sideText(side: Side): { name: string; detail: string } {
@@ -56,7 +75,7 @@ export function sideText(side: Side): { name: string; detail: string } {
       // An id that the person typed or chose says nothing that the short one does not.
       return side.name === "" || side.name.startsWith(side.id)
         ? { name: side.id, detail: "" }
-        : { name: visibleName(side.name), detail: side.id };
+        : { name: visibleName(shortName(side.name)), detail: side.id };
   }
 }
 
@@ -93,15 +112,18 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
   };
   const named = (name: string): boolean => side.kind === "commit" && side.name === name;
   const revision = (name: string): Choice => ({ kind: "revision", name });
-  const refs = (list: Versions["branches"]): Row[] =>
+  const refs = (list: Named[]): Row[] =>
     list
       .filter(({ name }) => fits(name))
+      // The name itself is never cut off by newer ones that only have it.
+      .sort((a, b) => Number(b.name === query) - Number(a.name === query))
       .slice(0, most)
-      .map(({ name, time }) => ({
+      .map(({ name, reference, time }) => ({
         text: visibleName(name),
         detail: ageText(time, now),
-        choice: revision(name),
-        current: named(name),
+        choice: revision(reference),
+        current: named(reference),
+        exact: name === query,
       }));
 
   const shownHere = side.kind === "working_copy";
@@ -113,6 +135,7 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
       detail: visibleName(branch),
       choice: { kind: "working_copy", folder },
       current: shownHere && open,
+      exact: false,
     }));
   const usual: Row[] = [
     {
@@ -120,6 +143,7 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
       detail: "",
       choice: { kind: "uncommitted" },
       current: false,
+      exact: false,
     },
   ];
   // The group of the working copies has it with its name when there are more.
@@ -129,6 +153,7 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
       detail: "",
       choice: { kind: "working_copy", folder: null },
       current: shownHere,
+      exact: false,
     });
   }
   // A new repository has no commit to compare with.
@@ -139,6 +164,7 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
       detail: newest.id.slice(0, ID_LENGTH),
       choice: revision("HEAD"),
       current: side.kind === "last_commit" || named("HEAD"),
+      exact: false,
     });
   }
   const commits = versions.commits
@@ -149,6 +175,7 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
       detail: id.slice(0, ID_LENGTH),
       choice: revision(id),
       current: named(id),
+      exact: query.length >= SHORTEST_ID && id.startsWith(query),
     }));
   const groups: Group[] = [
     { title: "", rows: usual.filter(({ text }) => fits(text)) },
@@ -157,11 +184,16 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
     { title: "Commits", rows: commits },
     { title: "Tags", rows: refs(versions.tags) },
   ];
-  const known = groups.some(({ rows }) =>
-    rows.some(({ choice }) => choice.kind === "revision" && choice.name === query),
-  );
-  if (query !== "" && !known) {
-    const row = { text: visibleName(query), detail: "", choice: revision(query), current: false };
+  const known = [...versions.branches, ...versions.tags].some(({ name }) => name === query);
+  const listed = versions.commits.some(({ id }) => id === query);
+  if (query !== "" && !known && !listed) {
+    const row = {
+      text: visibleName(query),
+      detail: "",
+      choice: revision(query),
+      current: false,
+      exact: EXPRESSION.test(query),
+    };
     groups.push({ title: "Revision", rows: [row] });
   }
   return groups.filter(({ rows }) => rows.length > 0);

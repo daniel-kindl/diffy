@@ -252,7 +252,16 @@ impl Repo {
 
     /// The changed files between two revisions, with exact renames only.
     pub fn changes(&self, base: &str, head: &str) -> Result<Vec<Change>, GitError> {
-        let (a, b) = (self.tree(base)?, self.tree(head)?);
+        Self::changes_of_trees(&self.tree(base)?, &self.tree(head)?)
+    }
+
+    /// The changed files between a revision and a branch with no commit: each one is
+    /// deleted.
+    pub fn changes_to_unborn(&self, base: &str) -> Result<Vec<Change>, GitError> {
+        Self::changes_of_trees(&self.tree(base)?, &self.inner.empty_tree())
+    }
+
+    fn changes_of_trees(a: &gix::Tree<'_>, b: &gix::Tree<'_>) -> Result<Vec<Change>, GitError> {
         let mut platform = a.changes().map_err(err)?;
         platform.options(|o| {
             o.track_rewrites(Some(gix::diff::Rewrites {
@@ -264,7 +273,7 @@ impl Repo {
         });
         let mut out = Vec::new();
         platform
-            .for_each_to_obtain_tree(&b, |change| -> gix::Result<_> {
+            .for_each_to_obtain_tree(b, |change| -> gix::Result<_> {
                 let entry = |m: gix::object::tree::EntryMode| m.is_blob() || m.is_link();
                 match change {
                     TreeChange::Addition {

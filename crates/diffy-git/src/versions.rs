@@ -9,6 +9,8 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     pub name: String,
+    /// The full name, such as `refs/heads/main`: a branch and a tag can share the short one.
+    pub reference: String,
     pub id: String,
     /// The time of the commit, in seconds since 1970.
     pub time: i64,
@@ -132,9 +134,11 @@ fn named(mut reference: gix::Reference<'_>) -> Option<Named> {
         return None;
     }
     let name = reference.name().shorten().to_str().ok()?.to_owned();
+    let full = reference.name().as_bstr().to_str().ok()?.to_owned();
     let commit = reference.peel_to_commit().ok()?;
     Some(Named {
         name,
+        reference: full,
         id: commit.id().to_string(),
         time: commit.time().ok()?.seconds,
     })

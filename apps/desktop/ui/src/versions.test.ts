@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { movedIndex } from "./versionPicker";
+import { firstActive, movedIndex } from "./versionPicker";
 import { ageText, groupsOf, isFrozen, sideText, type Side, type Versions } from "./versions";
 
 const DAY = 86400;
@@ -9,15 +9,16 @@ const B = "bbbbbbb000000000000000000000000000000000";
 const VERSIONS: Versions = {
   worktrees: [{ folder: "/p/app", name: "app", branch: "main", open: true }],
   branches: [
-    { name: "main", time: NOW },
-    { name: "feat/coupons", time: NOW - DAY },
+    { name: "main", reference: "refs/heads/main", time: NOW },
+    { name: "feat/coupons", reference: "refs/heads/feat/coupons", time: NOW - DAY },
   ],
   commits: [
     { id: A, subject: "Add coupons" },
     { id: B, subject: "First version" },
   ],
-  tags: [{ name: "v1.0.0", time: NOW - 20 * DAY }],
+  tags: [{ name: "v1.0.0", reference: "refs/tags/v1.0.0", time: NOW - 20 * DAY }],
 };
+const head = (name: string, time = NOW) => ({ name, reference: `refs/heads/${name}`, time });
 const OPEN: Side = { kind: "working_copy", folder: null };
 const shown = (versions: Versions, side: Side, typed = "") =>
   groupsOf(versions, side, typed, NOW).map(({ title, rows }) => [
@@ -74,11 +75,36 @@ describe("the list of versions", () => {
         .map((r) => r.text);
     expect(current(OPEN)).toEqual(["Working copy"]);
     expect(current({ kind: "last_commit" })).toEqual(["Last commit"]);
-    expect(current({ kind: "commit", name: "main", id: "aaaaaaa" })).toEqual(["main"]);
+    expect(current({ kind: "commit", name: "refs/heads/main", id: "aaaaaaa" })).toEqual(["main"]);
     expect(current({ kind: "commit", name: B, id: "bbbbbbb" })).toEqual(["First version"]);
   });
+  it("keeps a branch and a tag with the same name apart", () => {
+    const tags = [{ name: "main", reference: "refs/tags/main", time: NOW }];
+    const rows = groupsOf({ ...VERSIONS, tags }, OPEN, "main", NOW).flatMap((g) => g.rows);
+    expect(rows.map((r) => r.choice)).toEqual([
+      { kind: "revision", name: "refs/heads/main" },
+      { kind: "revision", name: "refs/tags/main" },
+    ]);
+  });
+  it("takes what the person typed before a newer name that only has it", () => {
+    const branches = Array.from({ length: 30 }, (_, i) => head(`main-${String(i)}`));
+    branches.push(head("main", NOW - DAY), head("ahead-HEAD"), head(`fix-${B.slice(0, 7)}`));
+    const commits = [...VERSIONS.commits, { id: "c".repeat(40), subject: "Undo HEAD~2" }];
+    const enter = (typed: string) => {
+      const rows = groupsOf({ ...VERSIONS, branches, commits }, OPEN, typed, NOW).flatMap(
+        (g) => g.rows,
+      );
+      return rows[firstActive(rows, typed)]?.choice;
+    };
+    expect(enter("main")).toEqual({ kind: "revision", name: "refs/heads/main" });
+    expect(enter("HEAD~2")).toEqual({ kind: "revision", name: "HEAD~2" });
+    expect(enter("HEAD")).toEqual({ kind: "revision", name: "HEAD" });
+    expect(enter(B.slice(0, 7))).toEqual({ kind: "revision", name: B });
+    expect(enter("main-")).toEqual({ kind: "revision", name: "refs/heads/main-0" });
+    expect(enter("")).toEqual({ kind: "working_copy", folder: null });
+  });
   it("is short until the person types, and a new repository has no last commit", () => {
-    const branches = Array.from({ length: 30 }, (_, i) => ({ name: `b${String(i)}`, time: NOW }));
+    const branches = Array.from({ length: 30 }, (_, i) => head(`b${String(i)}`));
     const many = { ...VERSIONS, branches };
     const rows = (typed: string) =>
       groupsOf(many, OPEN, typed, NOW).find((g) => g.title === "Branches")?.rows.length;
@@ -95,6 +121,9 @@ describe("the text of a side", () => {
     [{ kind: "last_commit" }, "Last commit", ""],
     [{ kind: "commit", name: "HEAD", id: "aaaaaaa" }, "Last commit", "aaaaaaa"],
     [{ kind: "commit", name: "main", id: "aaaaaaa" }, "main", "aaaaaaa"],
+    [{ kind: "commit", name: "refs/heads/feat/a", id: "aaaaaaa" }, "feat/a", "aaaaaaa"],
+    [{ kind: "commit", name: "refs/tags/v1", id: "aaaaaaa" }, "v1", "aaaaaaa"],
+    [{ kind: "commit", name: "refs/remotes/origin/main", id: "aaaaaaa" }, "origin/main", "aaaaaaa"],
     [{ kind: "commit", name: A, id: "aaaaaaa" }, "aaaaaaa", ""],
     [{ kind: "commit", name: "", id: "aaaaaaa" }, "aaaaaaa", ""],
   ] as [Side, string, string][])("of %j is %s", (side, name, detail) => {

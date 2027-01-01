@@ -1,6 +1,6 @@
 // The picker of one side: a disclosure with a search field and the versions in groups.
 // The field is a combobox (ARIA 1.2): it keeps the focus, and the arrows move in the list.
-import { groupsOf, sideText, type Choice, type Side, type Versions } from "./versions";
+import { groupsOf, sideText, type Choice, type Row, type Side, type Versions } from "./versions";
 
 export interface VersionPicker {
   show(side: Side): void;
@@ -12,6 +12,13 @@ export interface VersionPicker {
 interface Backend {
   load: () => Promise<Versions | null>;
   choose: (choice: Choice) => void;
+}
+
+/** The row that Enter takes at first: what the person typed, or the first one that has it.
+ * With nothing typed, it is what shows now. */
+export function firstActive(rows: Row[], typed: string): number {
+  const at = rows.findIndex((row) => (typed.trim() === "" ? row.current : row.exact));
+  return Math.max(0, at);
 }
 
 /** The index after a key, or null for a key that does not move in the list. */
@@ -85,9 +92,12 @@ export function setUpVersionPicker(
         return group;
       }),
     );
-    // What the person typed selects the first row, else the list starts at what shows now.
-    const current = options.findIndex(({ node }) => node.dataset["current"] === "true");
-    activate(field.value.trim() === "" ? Math.max(0, current) : 0);
+    activate(
+      firstActive(
+        groups.flatMap(({ rows }) => rows),
+        field.value,
+      ),
+    );
   };
 
   menu.addEventListener("toggle", () => {

@@ -533,6 +533,11 @@ impl Session {
 
     /// The legacy encoding chosen for each side, as the label that
     /// `set_encoding` takes. An empty string is the automatic decoding.
+    /// The newer version is on the left.
+    pub fn is_swapped(&self) -> bool {
+        self.swapped
+    }
+
     pub fn encoding_labels(&self) -> (String, String) {
         let label = |e: Option<&'static Encoding>| {
             e.map_or_else(String::new, |e| e.name().to_ascii_lowercase())
@@ -940,9 +945,14 @@ fn generated_attributes(
     })
 }
 
-/// The changed files between two commits, with exact renames only (Q67).
-fn scan_commits(repo: &Repo, base: &str, head: &str) -> Result<Scan, String> {
-    let changes = repo.changes(base, head).map_err(|e| e.to_string())?;
+/// The changed files between two commits, with exact renames only (Q67). Without `head`,
+/// the branch has no commit yet.
+fn scan_commits(repo: &Repo, base: &str, head: Option<&str>) -> Result<Scan, String> {
+    let changes = match head {
+        Some(head) => repo.changes(base, head),
+        None => repo.changes_to_unborn(base),
+    }
+    .map_err(|e| e.to_string())?;
     let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
     let attributes = generated_attributes(repo, &paths);
     let mut scan = Scan::default();
@@ -968,19 +978,24 @@ fn scan_commits(repo: &Repo, base: &str, head: &str) -> Result<Scan, String> {
 
 /// The changed files between the commit `base` and the worktree: the changes of the
 /// commits since `base`, joined with the changes that are not committed. Only a path
-/// with both kinds of change is read. A rename is found only when it is exact and
+/// that changed in two of the three steps (the commits, the index and the worktree) is
+/// read, because the changes can cancel each other out. A rename is found only when it is exact and
 /// neither of its two files changed after the commit.
 pub(crate) fn scan_since(root: &std::path::Path, base: &str) -> Result<Scan, String> {
     let repo = Repo::discover(root).map_err(|e| e.to_string())?;
     let entries = repo.worktree_status_by_path().map_err(|e| e.to_string())?;
+    // Changed in the index and again in the worktree, and whether `HEAD` has the file.
+    let mut twice: std::collections::BTreeMap<String, bool> = entries
+        .iter()
+        .filter(|e| e.staged.is_some() && (e.unstaged.is_some() || e.untracked))
+        .map(|e| (e.path.clone(), e.staged != Some(WorktreeKind::Added)))
+        .collect();
     let uncommitted = worktree_files(&repo, entries);
-    let Some(head) = repo.head_commit().map_err(|e| e.to_string())? else {
-        return Err("the branch has no commit yet".to_owned());
-    };
+    let head = repo.head_commit().map_err(|e| e.to_string())?;
     let Scan {
         files,
         mut renamed_from,
-    } = scan_commits(&repo, base, &head)?;
+    } = scan_commits(&repo, base, head.as_deref())?;
     let mut all: std::collections::BTreeMap<String, ChangedFile> = uncommitted
         .into_iter()
         .map(|f| (f.path.clone(), f))
@@ -1012,12 +1027,26 @@ pub(crate) fn scan_since(root: &std::path::Path, base: &str) -> Result<Scan, Str
             all.insert(file.path.clone(), file);
             continue;
         }
-        match status_since(&repo, base, &file) {
+        twice.remove(&file.path);
+        match status_since(&repo, base, &file.path, file.status != Status::Added) {
             Some(status) => {
                 all.insert(file.path.clone(), ChangedFile { status, ..file });
             }
             None => {
                 all.remove(&file.path);
+            }
+        }
+    }
+    // No commit since `base` changed these, so `base` has what `HEAD` has.
+    for (path, was_there) in twice {
+        match status_since(&repo, base, &path, was_there) {
+            Some(status) => {
+                if let Some(file) = all.get_mut(&path) {
+                    file.status = status;
+                }
+            }
+            None => {
+                all.remove(&path);
             }
         }
     }
@@ -1027,12 +1056,10 @@ pub(crate) fn scan_since(root: &std::path::Path, base: &str) -> Result<Scan, Str
     })
 }
 
-/// What happened since `base` to a file that changed in a commit and again in the
-/// worktree. `None` when it is as it was. What cannot be read counts as changed.
-fn status_since(repo: &Repo, base: &str, committed: &ChangedFile) -> Option<Status> {
-    let path = &committed.path;
+/// What happened since `base` to a file that changed more than once. `None` when it is as
+/// it was. What cannot be read counts as changed.
+fn status_since(repo: &Repo, base: &str, path: &str, was_there: bool) -> Option<Status> {
     let limit = MAX_SIDE_BYTES as u64;
-    let was_there = committed.status != Status::Added;
     let module = (
         repo.submodule_commit(base, path).ok().flatten(),
         repo.submodule_worktree_commit(path).ok().flatten(),
@@ -1198,7 +1225,7 @@ impl RepoState {
         let head = repo
             .resolve_commit(head.trim())
             .map_err(|e| format!("{head}: {e}"))?;
-        let scan = scan_commits(&repo, &base, &head)?;
+        let scan = scan_commits(&repo, &base, Some(&head))?;
         Ok(self.with_revisions(base, Some(head), scan))
     }
 
@@ -1308,19 +1335,35 @@ impl RepoState {
 
     /// The comparison of one changed file, in the order of the two sides.
     pub fn session_for(&self, path: &str) -> Result<Session, String> {
-        let mut session = self.session_up_to(path, MAX_SIDE_BYTES as u64)?;
+        self.listed(path)?;
+        self.reread_session(path)
+    }
+
+    fn listed(&self, path: &str) -> Result<(), String> {
+        if self.files.iter().any(|f| f.path == path) {
+            Ok(())
+        } else {
+            Err(format!("{path} is not a changed file"))
+        }
+    }
+
+    /// The same with another limit: a side that is larger is an error. The older
+    /// version is always on the left.
+    pub(crate) fn session_up_to(&self, path: &str, limit: u64) -> Result<Session, String> {
+        self.listed(path)?;
+        self.read_session(path, limit)
+    }
+
+    /// The same for the open file after a refresh, also when it has no change any more.
+    pub(crate) fn reread_session(&self, path: &str) -> Result<Session, String> {
+        let mut session = self.read_session(path, MAX_SIDE_BYTES as u64)?;
         if self.sides.flipped {
             session.swap();
         }
         Ok(session)
     }
 
-    /// The same with another limit: a side that is larger is an error. The older
-    /// version is always on the left.
-    pub(crate) fn session_up_to(&self, path: &str, limit: u64) -> Result<Session, String> {
-        if !self.files.iter().any(|f| f.path == path) {
-            return Err(format!("{path} is not a changed file"));
-        }
+    fn read_session(&self, path: &str, limit: u64) -> Result<Session, String> {
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
         // A renamed file has its old path on the base side.
         let from = self

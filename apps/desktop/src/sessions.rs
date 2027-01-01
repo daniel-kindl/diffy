@@ -201,12 +201,16 @@ pub fn save_repo_in(
         source: sessions::repository_source(&root.display().to_string()),
         content_id: String::new(),
     };
+    let navigation = Navigation {
+        swapped: session.is_swapped(),
+        ..navigation_of(input, session.encoding_labels(), Some(file.to_owned()))
+    };
     save_row(
         db,
         input,
         view_of(session),
         [source.clone(), source],
-        navigation_of(input, session.encoding_labels(), Some(file.to_owned())),
+        navigation,
         baseline_of(revisions),
     )
 }
@@ -270,6 +274,7 @@ fn navigation_of(
         left_encoding,
         right_encoding,
         folders: None,
+        swapped: false,
     }
 }
 
@@ -532,6 +537,8 @@ fn restore_any(
             }
         }
     }
+    // Before the file opens: its encodings are the ones of the left and the right side.
+    state.sides.flipped = nav.swapped;
     // The open comparison belongs to the repository: build the new one first,
     // then replace both at once. With no file to open there is no comparison,
     // so the file list of this repository is never shown with a file of another.
@@ -1146,6 +1153,29 @@ mod tests {
         let c = open.0.lock().unwrap().as_ref().unwrap().comparison();
         let c = c.unwrap();
         assert_eq!((c.base.as_str(), c.head.as_str()), ("one\n", "three\n"));
+    }
+
+    #[test]
+    fn a_session_with_the_working_copy_on_the_left_comes_back_that_way() {
+        let (_d, state) = repo_with_two_commits();
+        let mut compared = state.compare_since("HEAD~1").unwrap();
+        compared.sides.flipped = true;
+        let mut session = compared.session_for("a.txt").unwrap();
+        session.set_encoding(Side::Left, "windows-1252").unwrap();
+        let encodings = session.encoding_labels();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let revisions = compared.revisions.as_ref();
+        let id = save_repo_in(&compared.root, revisions, &session, &db, &input("left")).unwrap();
+        let open = Open::default();
+        let repository = Mutex::new(None);
+        restore_any_in(&open, &repository, &db, id, || {}).unwrap();
+        assert!(repository.lock().unwrap().as_ref().unwrap().sides.flipped);
+        let guard = open.0.lock().unwrap();
+        let restored = guard.as_ref().unwrap();
+        assert_eq!(restored.encoding_labels(), encodings);
+        let c = restored.comparison().unwrap();
+        assert_eq!((c.base.as_str(), c.head.as_str()), ("worktree\n", "one\n"));
     }
 
     #[test]

@@ -163,7 +163,16 @@ pub fn refresh_in(
             .map_err(|_| "the session is locked".to_owned())?
             .as_ref()
             .and_then(|s| s.repo_path().map(str::to_owned));
-        let rebuilt = path.and_then(|p| state.session_for(&p).ok());
+        let rebuilt = path.and_then(|p| {
+            // A file can get back the content of an older commit: it then shows no
+            // change. Against `HEAD` the last change stays on the screen.
+            if state.revisions.is_some() {
+                state.reread_session(&p)
+            } else {
+                state.session_for(&p)
+            }
+            .ok()
+        });
         (changed, rebuilt)
     };
     // Step 3: the open comparison.

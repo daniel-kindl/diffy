@@ -77,6 +77,10 @@ pub struct Navigation {
     /// Only a session of two folders has them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<FolderFilters>,
+    /// A session of a repository shows the newer version on the left. A session saved
+    /// before this field exists shows it on the right.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub swapped: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -276,6 +280,7 @@ mod tests {
                 left_encoding: "windows-1252".into(),
                 right_encoding: String::new(),
                 folders: None,
+                swapped: false,
             },
         }
     }

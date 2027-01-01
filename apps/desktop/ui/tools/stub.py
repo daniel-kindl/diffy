@@ -49,9 +49,9 @@ def make_stub(theme=""):
     rename_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40, repository: false, selected_file: null, note: null },
     list_versions: { worktrees: [{ folder: '/home/a/diffy', name: 'diffy', branch: 'main', open: true }, { folder: '/home/a/diffy-pickers', name: 'diffy-pickers', branch: 'feat/side-pickers', open: false }],
-      branches: [{ name: 'main', time: Date.now() / 1000 }, { name: 'feat/side-pickers', time: Date.now() / 1000 - 90000 }, { name: 'origin/main', time: Date.now() / 1000 - 90000 }],
+      branches: [{ name: 'main', reference: 'refs/heads/main', time: Date.now() / 1000 }, { name: 'feat/side-pickers', reference: 'refs/heads/feat/side-pickers', time: Date.now() / 1000 - 90000 }, { name: 'origin/main', reference: 'refs/remotes/origin/main', time: Date.now() / 1000 - 90000 }],
       commits: [{ id: '188a8507d66c28820b25659927dd440fbb08dd3c', subject: 'chore(deps): update toml_edit to v0.25.22 (#704)' }, { id: '83358a7000000000000000000000000000000000', subject: 'ci: make the required checks faster (#703)' }],
-      tags: [{ name: 'v1.2.0', time: Date.now() / 1000 - 260000 }] },
+      tags: [{ name: 'v1.2.0', reference: 'refs/tags/v1.2.0', time: Date.now() / 1000 - 260000 }] },
     repository_files: { sides: { before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } }, files: [
       { path: "README.md", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/live.rs", status: "modified", generated: false, reviewed: false },

@@ -129,7 +129,7 @@ Only one side can be a working copy. When you choose one for a side and the othe
 
 Diffy resolves a name to a commit when you choose it, and shows its id beside the name. A branch that moves later does not change what you see. **Last commit** beside the working copy has no id: it follows your next commit.
 
-**A commit and the working copy** show the commits since then together with the work that is not committed. The comparison is live. A file that was renamed without an edit shows as renamed. Each other rename shows as a deleted and an added file.
+**A commit and the working copy** show the commits since then together with the work that is not committed. The comparison is live. A file that a commit renamed without an edit, and that did not change after it, shows as renamed. Each other rename, also one that is only staged, shows as a deleted and an added file.
 
 **Two commits** have no live status, because they do not change. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. The search reads 256 MiB at most: it leaves out a file that does not fit, and says that it may have missed some. A search of more than 1,000,000 file pairs is skipped.
 

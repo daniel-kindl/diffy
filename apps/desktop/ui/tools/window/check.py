@@ -210,7 +210,8 @@ def menu(item):
 
 def choose_version(side, words):
     """Open the picker of a side with the keyboard, type and take the first version."""
-    focus(side, "push button")
+    # The name of the button has the version too: "Before Last commit".
+    focus(f"{side} ")
     key("space")
     need(f"{side}: branch, tag or commit")
     type_text(words)
