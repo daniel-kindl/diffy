@@ -463,6 +463,12 @@ fn a_symbolic_link_out_of_the_worktree_is_not_followed() {
     ));
     assert!(repo.is_link(None, "link").unwrap());
     assert!(!repo.is_link(None, "a.txt").unwrap());
+    // A link to itself cannot be followed: to try is an error.
+    std::os::unix::fs::symlink("loop", d.path().join("loop")).unwrap();
+    for path in ["loop", "loop/sub", "folder/secret"] {
+        assert_eq!(repo.submodule_worktree_commit(path).unwrap(), None);
+        assert_eq!(repo.submodule_commit_now(path).unwrap(), None);
+    }
     for behind in ["folder/secret", "folder/second"] {
         assert!(!repo.is_link(None, behind).unwrap());
         assert_eq!(repo.read_worktree_file(behind).unwrap(), None);

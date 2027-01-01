@@ -762,12 +762,13 @@ impl Repo {
         rel: impl AsRef<Path>,
     ) -> Result<Option<String>, GitError> {
         let rel = rel.as_ref();
-        let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
-            return Ok(None);
-        };
+        inside(rel)?;
         if self.has_link(rel) {
             return Ok(None);
         }
+        let Some(dir) = self.worktree_real_path(rel)?.filter(|p| p.is_dir()) else {
+            return Ok(None);
+        };
         // Only a regular `.git` file or a `.git` folder, or a link to one, as in Git:
         // not a FIFO or a device that could block the read.
         let own_git = std::fs::metadata(dir.join(".git"))
@@ -792,8 +793,10 @@ impl Repo {
         if let Some(id) = self.submodule_worktree_commit(path)? {
             return Ok(Some(id));
         }
-        let folder = self.worktree_real_path(path)?.is_some_and(|p| p.is_dir());
-        if !folder || self.has_link(Path::new(path)) {
+        if self.has_link(Path::new(path)) {
+            return Ok(None);
+        }
+        if !self.worktree_real_path(path)?.is_some_and(|p| p.is_dir()) {
             return Ok(None);
         }
         let index = self.inner.index_or_empty().map_err(err)?;

@@ -1347,15 +1347,30 @@ impl RepoState {
         .flatten()
     }
 
-    /// What a review mark is for: the `current_bytes` of a file. A link or a submodule is
-    /// never the same as a file with its text.
+    /// What a review mark is for: the `current_bytes` of a file and what it is. A missing
+    /// file and a file with text have the identity that the saved marks have.
     pub fn identity(&self, repo: &Repo, path: &str, bytes: Vec<u8>) -> ContentId {
-        let kind: &[u8] = if self.current_submodule(repo, path).is_some() {
-            b"submodule\0"
-        } else if repo.is_link(self.frozen_head(), path).unwrap_or(false) {
-            b"link\0"
+        const KINDS: [&[u8]; 4] = [b"submodule\0", b"link\0", b"empty\0", b"file\0"];
+        let [submodule, link, empty, file] = KINDS;
+        let head = self.frozen_head();
+        let kind = if self.current_submodule(repo, path).is_some() {
+            submodule
+        } else if repo.is_link(head, path).unwrap_or(false) {
+            link
+        } else if bytes.is_empty() {
+            let there = match head {
+                Some(head) => repo.read_file_up_to(head, path, 0),
+                None => repo.read_worktree_file_up_to(path, 0),
+            };
+            if matches!(there, Ok(None)) {
+                b""
+            } else {
+                empty
+            }
+        } else if KINDS.iter().any(|kind| bytes.starts_with(kind)) {
+            // No file can look like another kind.
+            file
         } else {
-            // The marks that are saved have this identity.
             b""
         };
         Snapshot::new(Source::File(path.to_owned()), [kind, &bytes].concat()).id()
@@ -1776,6 +1791,37 @@ mod repo_path_tests {
         assert_eq!((reviewed(&now), report(&now)), (true, 1));
         plain();
         assert!(!reviewed(&now));
+        // Also not a file that has the identity of the link as its text.
+        std::fs::write(p.join("link"), "link\0target").unwrap();
+        assert!(!reviewed(&now));
+    }
+
+    #[test]
+    fn a_deleted_file_is_not_the_empty_file_that_was_reviewed() {
+        let d = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        crate::testutil::init_with_a_txt(d.path(), "one\n", "first");
+        let file = d.path().join("a.txt");
+        let now = || {
+            let mut state = RepoState::open(d.path()).unwrap();
+            state.db = Some(db.path().join("review.db"));
+            state
+        };
+        let reviewed = |state: &RepoState| {
+            let listed = crate::review::reviewed_paths(state).unwrap().len();
+            let reported = crate::review::overview_of(state).unwrap().files_reviewed;
+            assert_eq!(listed, reported);
+            listed
+        };
+        std::fs::write(&file, "").unwrap();
+        crate::review::mark_reviewed(&now(), "a.txt").unwrap();
+        assert_eq!(reviewed(&now()), 1);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(reviewed(&now()), 0);
+        crate::review::mark_reviewed(&now(), "a.txt").unwrap();
+        assert_eq!(reviewed(&now()), 1);
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(reviewed(&now()), 0);
     }
 
     #[test]
