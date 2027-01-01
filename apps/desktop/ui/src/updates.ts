@@ -13,10 +13,40 @@ export interface UpdateView {
   text: string;
   /** Show the Install and restart button. */
   canInstall: boolean;
+  /** What runs now. */
+  busy?: Busy;
 }
 
-export const INSTALLING =
-  "Downloading and checking Diffy. It restarts when the update is installed.";
+/** A wait of unknown length, or a download. `percent` is null for an unknown size. */
+export type Busy = { kind: "wait" } | { kind: "download"; percent: number | null };
+
+export const CHECKING: UpdateView = {
+  text: "Checking for updates",
+  canInstall: false,
+  busy: { kind: "wait" },
+};
+export const DOWNLOADING: UpdateView = {
+  text: "Downloading the update",
+  canInstall: false,
+  busy: { kind: "download", percent: null },
+};
+// The signature is checked after the download, so an install is not certain yet.
+const INSTALLING: UpdateView = {
+  text: "Verifying and installing the update",
+  canInstall: false,
+  busy: { kind: "wait" },
+};
+
+/** What to show for the progress of this install, or null for any other value. */
+export function progressView(value: unknown, attempt: number): UpdateView | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { attempt: of, phase, percent } = value as Record<string, unknown>;
+  if (of !== attempt) return null;
+  if (phase === "installing") return INSTALLING;
+  if (phase !== "downloading") return null;
+  const known = typeof percent === "number" ? percent : null;
+  return { ...DOWNLOADING, busy: { kind: "download", percent: known } };
+}
 
 const UNEXPECTED: UpdateCheck = {
   state: "failed",

@@ -31,7 +31,8 @@ import { renameText, type RenameOutcome } from "./revisionText";
 import { parseMode, type IntralineMode, type LineMarks } from "./intraline";
 import { Confirm } from "./confirm";
 import { overviewText, type Overview } from "./overview";
-import { INSTALLING, installFailedText, readCheck, updateView, type UpdateView } from "./updates";
+import type { UpdateView } from "./updates";
+import { UpdateRun } from "./updateRun";
 import { dataFolderProblem } from "./dataFolder";
 import { findingCard, findingRow, linesText, movedLines, type LineRange } from "./reviewNotes";
 import { splitLines } from "./unified";
@@ -3313,39 +3314,54 @@ void refreshProfiles();
 // user starts the install with the button.
 const updateStatus = document.getElementById("update-status");
 const updateInstall = document.getElementById("update-install") as HTMLButtonElement | null;
-let updateNotInstalled: string | undefined;
+// A check is often faster than the eye: it shows at least this long.
+const CHECK_SHOWS_MS = 600;
 
+/** The status bar and the About page (A-04) show the same. */
 function showUpdate(view: UpdateView): void {
-  if (updateStatus) updateStatus.textContent = view.text;
-  if (updateInstall) updateInstall.hidden = !view.canInstall;
-  // The About page shows the same check (A-04).
-  const aboutStatus = document.getElementById("about-update-status");
-  if (aboutStatus) aboutStatus.textContent = view.text;
-  const aboutInstall = document.getElementById("about-update-install");
-  if (aboutInstall) aboutInstall.hidden = !view.canInstall;
+  const { busy } = view;
+  const check = document.getElementById("about-update-check") as HTMLButtonElement | null;
+  // The focus stays on a button that is not disabled.
+  check?.setAttribute("aria-disabled", String(busy !== undefined));
+  for (const place of ["", "about-"]) {
+    const part = (name: string) => document.getElementById(`${place}update-${name}`);
+    const text = part("status");
+    // Only a new text is written, so a screen reader is not told the same again.
+    if (text && text.textContent !== view.text) text.textContent = view.text;
+    const install = part("install");
+    if (install) {
+      const focused = !view.canInstall && install === document.activeElement;
+      install.hidden = !view.canInstall;
+      // A hidden button loses the focus.
+      if (focused && place === "") focusContent();
+      else if (focused) check?.focus();
+    }
+    const spinner = part("spinner");
+    if (spinner) spinner.hidden = busy?.kind !== "wait";
+    const bar = part("progress") as HTMLProgressElement | null;
+    const percent = busy?.kind === "download" ? busy.percent : null;
+    if (bar) {
+      bar.hidden = busy?.kind !== "download";
+      // Without a value, the bar says that the size is not known.
+      if (percent === null) bar.removeAttribute("value");
+      else bar.value = percent;
+    }
+    const number = part("percent");
+    if (number) {
+      number.hidden = percent === null;
+      number.textContent = percent === null ? "" : `${String(percent)} %`;
+    }
+  }
 }
 
-function checkForUpdate(manual: boolean): Promise<void> {
-  if (manual) showUpdate({ text: "Checking for updates.", canInstall: false });
-  return invoke<unknown>("check_for_update", { manual })
-    .catch((e: unknown) => ({ state: "failed", message: String(e) }))
-    .then((answer) => {
-      showUpdate(updateView(readCheck(answer), manual, updateNotInstalled));
-      if (manual) updateNotInstalled = undefined;
-    });
-}
-
-updateInstall?.addEventListener("click", () => {
-  if (updateInstall) updateInstall.disabled = true;
-  if (updateStatus) updateStatus.textContent = INSTALLING;
-  invoke("install_update")
-    .catch((e: unknown) => {
-      showUpdate({ text: installFailedText(String(e)), canInstall: false });
-    })
-    .finally(() => {
-      if (updateInstall) updateInstall.disabled = false;
-    });
+const updateRun = new UpdateRun({
+  show: showUpdate,
+  check: (manual) => invoke<unknown>("check_for_update", { manual }),
+  install: (attempt) => invoke("install_update", { attempt }),
+  shown: () => new Promise((done) => setTimeout(done, CHECK_SHOWS_MS)),
 });
+updateInstall?.addEventListener("click", () => void updateRun.install());
+listen("diffy-update-progress", ({ payload }) => updateRun.progress(payload)).catch(fail);
 
 // The data folder of this run (A-01). Without one, Diffy saves no sessions, reviews or profiles, and
 // the status bar says why.
@@ -3598,8 +3614,8 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-res
 invoke<unknown>("update_not_installed")
   .catch(() => null)
   .then((target) => {
-    if (typeof target === "string") updateNotInstalled = target;
-    return checkForUpdate(false);
+    if (typeof target === "string") updateRun.notInstalled = target;
+    return updateRun.checkAtStart();
   });
 
 // The About page (A-04): the build, the update channel and the data paths.
@@ -3654,7 +3670,7 @@ function openAbout(): void {
 
 document.getElementById("about-open")?.addEventListener("click", openAbout);
 document.getElementById("about-update-check")?.addEventListener("click", () => {
-  void checkForUpdate(true);
+  void updateRun.check();
 });
 document.getElementById("about-update-install")?.addEventListener("click", () => {
   updateInstall?.click();

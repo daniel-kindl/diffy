@@ -335,25 +335,81 @@ pub async fn check_for_update(
 pub async fn install_update(
     app: AppHandle,
     updates: tauri::State<'_, Updates>,
+    attempt: u32,
 ) -> Result<(), String> {
     let update = updates.take_found()?;
     let dir = data_dir(&app).ok_or_else(|| "Diffy has no data folder.".to_string())?;
-    install(&dir, &update).await?;
+    install(&dir, &update, |progress| {
+        // The page only shows it: an update goes on without it.
+        let _ = tauri::Emitter::emit(&app, "diffy-update-progress", Told { attempt, progress });
+    })
+    .await?;
     app.restart()
+}
+
+/// How far an install is, for the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+enum Progress {
+    /// `percent` is `None` when the server does not say how large the update is.
+    Downloading { percent: Option<u8> },
+    /// The download is complete: the signature check and then the install.
+    Installing,
+}
+
+/// A progress with the number that the page gave the install. An event can arrive after
+/// the install failed, and then it must not count for the next one.
+#[derive(Clone, Debug, serde::Serialize)]
+struct Told {
+    attempt: u32,
+    #[serde(flatten)]
+    progress: Progress,
+}
+
+/// Counts the bytes of a download. It gives a progress only when the percent changes,
+/// so the page does not get one for each part of a large file.
+#[derive(Default)]
+struct Download {
+    received: u64,
+    told: Option<Progress>,
+}
+
+impl Download {
+    fn add(&mut self, bytes: usize, total: Option<u64>) -> Option<Progress> {
+        self.received = self.received.saturating_add(bytes as u64);
+        let percent = total
+            .filter(|total| *total > 0)
+            .map(|total| (u128::from(self.received) * 100 / u128::from(total)).min(100))
+            .and_then(|percent| u8::try_from(percent).ok());
+        let now = Progress::Downloading { percent };
+        (self.told.replace(now) != Some(now)).then_some(now)
+    }
 }
 
 /// Store the target version in `dir`, then download, check and install the
 /// update. A failure changes nothing: the updater checks the signature before
 /// it writes a file, and an AppImage that does not install is put back (Q50,
 /// Q55). So the target is forgotten, and the next start reports nothing.
-async fn install(dir: &Path, update: &tauri_plugin_updater::Update) -> Result<(), String> {
+async fn install(
+    dir: &Path,
+    update: &tauri_plugin_updater::Update,
+    tell: impl Fn(Progress),
+) -> Result<(), String> {
     store_pending(dir, &update.version).map_err(|e| {
         tracing::error!("the update did not start: {e}");
         format!("The update did not start: {e}")
     })?;
     tracing::info!(version = %update.version, "update install started");
+    let mut download = Download::default();
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            |bytes, total| {
+                if let Some(progress) = download.add(bytes, total) {
+                    tell(progress);
+                }
+            },
+            || tell(Progress::Installing),
+        )
         .await
         .map_err(|e| {
             clear_pending(dir);
@@ -365,6 +421,25 @@ async fn install(dir: &Path, update: &tauri_plugin_updater::Update) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_progress_names_its_install() {
+        let told = |progress| {
+            serde_json::to_value(Told {
+                attempt: 2,
+                progress,
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            told(Progress::Downloading { percent: Some(42) }),
+            serde_json::json!({ "attempt": 2, "phase": "downloading", "percent": 42 })
+        );
+        assert_eq!(
+            told(Progress::Installing),
+            serde_json::json!({ "attempt": 2, "phase": "installing" })
+        );
+    }
 
     #[test]
     fn only_the_check_at_start_follows_the_setting() {
@@ -800,6 +875,26 @@ mod tests {
     }
 
     #[test]
+    fn a_download_tells_each_percent_one_time() {
+        let mut download = Download::default();
+        let percent = |p| Some(Progress::Downloading { percent: Some(p) });
+        assert_eq!(download.add(0, Some(1000)), percent(0));
+        assert_eq!(download.add(9, Some(1000)), None);
+        assert_eq!(download.add(1, Some(1000)), percent(1));
+        assert_eq!(download.add(5000, Some(1000)), percent(100));
+        // A server that does not say the size, or says 0.
+        let mut download = Download::default();
+        let unknown = Some(Progress::Downloading { percent: None });
+        assert_eq!(download.add(10, None), unknown);
+        assert_eq!(download.add(10, Some(0)), None);
+        let json = serde_json::to_value(Progress::Downloading { percent: Some(7) }).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "phase": "downloading", "percent": 7 })
+        );
+    }
+
+    #[test]
     fn a_download_that_breaks_off_installs_nothing() {
         let app = app_with_updater();
         let (_root, data, exe) = installed();
@@ -809,7 +904,7 @@ mod tests {
         answer.extend_from_slice(&elf_package()[..10]);
         let (url, hits) = serve(answer);
         let update = test_update(&app, &exe, &url, ELF_SIGNATURE);
-        let result = tauri::async_runtime::block_on(install(&data, &update));
+        let result = tauri::async_runtime::block_on(install(&data, &update, |_| {}));
         assert!(result.is_err(), "{result:?}");
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_unchanged(&data, &exe);
@@ -822,7 +917,14 @@ mod tests {
         // A whole package, but the signature is of another package.
         let (url, hits) = serve(ok(&elf_package()));
         let update = test_update(&app, &exe, &url, NOT_AN_APPIMAGE_SIGNATURE);
-        let message = tauri::async_runtime::block_on(install(&data, &update)).unwrap_err();
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell = |progress| told.borrow_mut().push(progress);
+        let message = tauri::async_runtime::block_on(install(&data, &update, tell)).unwrap_err();
+        let percent = Some(100);
+        assert_eq!(
+            told.into_inner()[..],
+            [Progress::Downloading { percent }, Progress::Installing]
+        );
         assert!(
             message.starts_with("The update did not install: "),
             "{message}"
@@ -842,7 +944,7 @@ mod tests {
         std::fs::write(&data, b"").unwrap();
         let (url, hits) = serve(ok(&elf_package()));
         let update = test_update(&app, &exe, &url, ELF_SIGNATURE);
-        let message = tauri::async_runtime::block_on(install(&data, &update)).unwrap_err();
+        let message = tauri::async_runtime::block_on(install(&data, &update, |_| {})).unwrap_err();
         assert!(
             message.starts_with("The update did not start: "),
             "{message}"
@@ -863,7 +965,7 @@ mod tests {
         // The signature is correct, but the package is not an AppImage.
         let (url, _hits) = serve(ok(NOT_AN_APPIMAGE));
         let update = test_update(&app, &exe, &url, NOT_AN_APPIMAGE_SIGNATURE);
-        assert!(tauri::async_runtime::block_on(install(&data, &update)).is_err());
+        assert!(tauri::async_runtime::block_on(install(&data, &update, |_| {})).is_err());
         assert_unchanged(&data, &exe);
     }
 
@@ -874,7 +976,7 @@ mod tests {
         let (_root, data, exe) = installed();
         let (url, _hits) = serve(ok(&elf_package()));
         let update = test_update(&app, &exe, &url, ELF_SIGNATURE);
-        tauri::async_runtime::block_on(install(&data, &update)).unwrap();
+        tauri::async_runtime::block_on(install(&data, &update, |_| {})).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), elf_package());
         // The target stays stored for the next start (Q77).
         assert_eq!(

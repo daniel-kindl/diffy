@@ -8,6 +8,14 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 
 ## [Unreleased]
 
+### Changed
+
+- A check, a download and an install of an update show that they run, in the status bar and in **About Diffy**.
+
+### Fixed
+
+- The links of **About Diffy** are in the center.
+
 ## [1.2.0] - 2026-12-29
 
 A review goes from file to file without detours, long changes are easier to read, and the window has the violet of the logo. The database has no new migration.

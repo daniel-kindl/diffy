@@ -43,7 +43,6 @@ def make_stub(theme=""):
     open_place: null,
     open_link: null,
     check_for_update: location.search.includes('update') ? { state: 'available', version: '0.0.3' } : { state: 'current' },
-    install_update: null,
     save_profile: null,
     delete_profile: null,
     rename_session: null,
@@ -62,7 +61,7 @@ def make_stub(theme=""):
       notes: "The value is ten times higher.", resolved: false} ] },
   };
   window.__TAURI_INTERNALS__ = {
-    transformCallback: () => 0,
+    transformCallback: (callback) => (window.__callbacks = window.__callbacks || []).push(callback) - 1,
     unregisterCallback: () => {},
     convertFileSrc: (p) => p,
     invoke: async (cmd, args) => {
@@ -122,6 +121,13 @@ def make_stub(theme=""):
         c.ignore_cr = args.ignore;
         if (args.ignore) c.hunks = [c.hunks[1]];
         return c;
+      }
+      // An install that runs on: window.__update(view) gives the events of Rust
+      // for the first install.
+      if (cmd === 'install_update') return new Promise(() => {});
+      if (cmd === 'plugin:event|listen' && args.event === 'diffy-update-progress') {
+        window.__update = (payload) => window.__callbacks[args.handler]({ event: args.event, id: 1, payload: { attempt: 1, ...payload } });
+        return 1;
       }
       if (cmd === 'save_session') { data.list_sessions.unshift({ id: 3, name: args.input.name }); return 3; }
       if (cmd === 'list_tabs' || cmd === 'new_tab' || cmd === 'select_tab' || cmd === 'close_tab') {
