@@ -516,7 +516,7 @@ describe("the window around a comparison", () => {
   it("lists the changed files of a repository flat, with the folder after the name", async () => {
     await start({ files: FILES });
     await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
-    const buttons = at("files").children.map((li) => li.lastElementChild);
+    const buttons = at("files").children.map((li) => li.firstElementChild);
     expect(buttons.map((b) => b?.attributes["aria-label"])).toEqual([
       "Modified, a.rs src/ui, reviewed",
       "Added, README.md",
@@ -602,7 +602,7 @@ describe("a narrow window", () => {
     await start({ files: FILES, narrow: true });
     await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
     expect(at("explorer").dataset["open"]).toBe("true");
-    at("files").children[0]?.lastElementChild?.click();
+    at("files").children[0]?.firstElementChild?.click();
     await vi.waitFor(() => expect(at("explorer").dataset["open"]).toBe("false"));
     at("files-toggle").click();
     expect(at("explorer").dataset["open"]).toBe("true");

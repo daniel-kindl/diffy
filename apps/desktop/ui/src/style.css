@@ -952,6 +952,9 @@ article.finding-card > p {
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
+  .explorer #files input {
+    appearance: auto;
+  }
   :is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
     :is(button, select, input, textarea):disabled,
   dialog button[aria-disabled="true"] {
@@ -1077,8 +1080,31 @@ article.finding-card > p {
   align-items: center;
   height: 2rem;
 }
+/* The mark of a reviewed file is a ring that fills. */
 .explorer #files input {
-  margin: 0 var(--space-1) 0 var(--space-2);
+  display: grid;
+  place-content: center;
+  appearance: none;
+  margin: 0 var(--space-2) 0 var(--space-1);
+  border: 1.5px solid var(--c-field-border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.explorer #files input:hover:not(:disabled) {
+  border-color: var(--s-accent);
+}
+.explorer #files input:checked {
+  background: var(--s-accent);
+  border-color: var(--s-accent);
+}
+.explorer #files input:checked::before {
+  inline-size: 3px;
+  block-size: 7px;
+  margin-block-end: 2px;
+  border: solid var(--s-on-accent);
+  border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg;
+  content: "";
 }
 /* The spacers already keep the rows in place, so the browser must not move
    the scroll to keep a row still when rows come and go at the ends. */
@@ -1106,12 +1132,18 @@ article.finding-card > p {
   border: 0;
   border-radius: var(--radius-md);
 }
-.explorer #files button:hover {
+/* The ring is a part of the row. */
+.explorer #files li {
+  border-radius: var(--radius-md);
+}
+.explorer #files li:hover {
   background: var(--c-chrome-hover);
 }
 /* The file that is open. The weight stays when a theme takes the colors away. */
 .explorer #files button[aria-current="true"] {
   font-weight: var(--t-weight-strong);
+}
+.explorer #files li:has(> button[aria-current="true"]) {
   background: var(--s-surface);
   box-shadow: var(--shadow-card);
 }

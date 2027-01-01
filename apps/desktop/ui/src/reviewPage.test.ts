@@ -828,8 +828,8 @@ describe("the review of a repository", () => {
 });
 
 describe("the bar and the list of a review", () => {
-  const button = (index: number) => at("files").children[index]?.lastElementChild;
-  const box = (index: number) => at("files").children[index]?.firstElementChild;
+  const button = (index: number) => at("files").children[index]?.firstElementChild;
+  const box = (index: number) => at("files").children[index]?.lastElementChild;
   const facts = (index: number) =>
     button(index)
       ?.children.at(-1)

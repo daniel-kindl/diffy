@@ -37,7 +37,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
 - In a repository the source of each side is a list of versions, with a search. **Swap sides** is on the line between the two sides. Both show also with no open file.
 - The file list shows for a repository and for two folders. Its button closes and opens it. The tabs show only with more than one comparison. The status line shows only when it has something to say.
-- A repository has a flat list: the box for a reviewed file, the status mark, the name, then the folder in a muted color. At the end of a row are the open findings, and the added and the removed lines. The progress of the review is above the list. Two folders have a tree.
+- A repository has a flat list: the status mark, the name, then the folder in a muted color. At the end of a row are the open findings, the added and the removed lines, and a ring that fills when the file is reviewed. The progress of the review is above the list. Two folders have a tree.
 - A review has no mode of its own. Its one filled button is at the end of the After side: it marks the file and opens the next one. All findings are in a tab beside the files. A finding is a card below its line, on the After side. The other side stays level.
 - Options is a panel beside the comparison. It has groups of rows, each with its name above it. A setting that is on or off is a switch. Encoding and Profile are folded and show their value.
 - Settings, What's new, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
@@ -75,5 +75,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: a review without a mode: a box for each file, one button for the next step, and **Findings** as a tab beside **Files** (#717). It replaces **Review** in the bar, the bar below the comparison and the panel of the findings.
 - 2027-01-01, approved: an icon for the actions of the bar, the menu, the filter, the start screen and the card of a finding (#719).
 - 2027-01-01, approved: **What's new** as a page with the changes of each version, which opens by itself after an update (#720).
+- 2027-01-01, approved: a ring at the end of the row for a reviewed file. It replaces the box before the name.
+- 2027-01-01, approved: one Settings page with its parts at the side, in place of **Options** and **Settings**, and shortcuts that a person can change.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

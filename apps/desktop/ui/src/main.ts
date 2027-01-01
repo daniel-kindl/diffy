@@ -1492,7 +1492,7 @@ function updateRowFacts(): void {
       .flatMap((r) => (r.kind === "file" ? [[r.item.path, r] as const] : [])),
   );
   for (const item of Array.from(list?.children ?? [])) {
-    const button = item.lastElementChild as HTMLElement | null;
+    const button = item.firstElementChild as HTMLElement | null;
     const row = rows.get(button?.dataset["path"] ?? "");
     const box = button?.lastElementChild;
     if (button && box && row) {
@@ -1552,7 +1552,7 @@ function fileButton(f: FileEntry, name: string, folder: string): HTMLButtonEleme
   return button;
 }
 
-/** The mark of a reviewed file, before its name. */
+/** The mark of a reviewed file, at the end of its row. */
 function reviewedBox(f: FileEntry, name: string, folder: string): HTMLInputElement {
   const box = document.createElement("input");
   box.type = "checkbox";
@@ -1610,9 +1610,9 @@ function rowItem(row: Row<FileEntry>): HTMLLIElement {
   li.style.paddingLeft = `${String((row.level - 1) * INDENT_PX)}px`;
   if (row.kind === "folder") li.append(folderButton(row));
   else {
-    // Two folders have no review. The button of the file is always the last one.
-    if (!folders) li.append(reviewedBox(row.item, row.name, row.folder));
+    // The button of the file is always the first one. Two folders have no review.
     li.append(fileButton(row.item, row.name, row.folder));
+    if (!folders) li.append(reviewedBox(row.item, row.name, row.folder));
   }
   return li;
 }

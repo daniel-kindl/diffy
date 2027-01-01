@@ -55,9 +55,9 @@ Tabs are not saved with a session. The selected file of a tab is not remembered 
 
 A repository always has its review. Each unresolved finding of a file shows below its line, and the list on the left has two tabs: **Files** and **Findings**.
 
-**Files** shows how many files are reviewed. Each file has a box for its mark, the number of its unresolved findings and its added (`+`) and removed (`−`) lines, as `git diff --numstat` counts them: the whitespace options do not change them. A binary file and a file of more than 1 MiB have no count.
+**Files** shows how many files are reviewed. Each file has a ring that you fill to mark it as reviewed, the number of its unresolved findings and its added (`+`) and removed (`−`) lines, as `git diff --numstat` counts them: the whitespace options do not change them. A binary file and a file of more than 1 MiB have no count.
 
-- **Reviewed, next file** marks the open file as reviewed and opens the next file of the list that is not. After the last file it goes on at the start. The box of a file marks it too, and takes the mark back. A file that changes after the mark loses it.
+- **Reviewed, next file** marks the open file as reviewed and opens the next file of the list that is not. After the last file it goes on at the start. The ring of a file marks it too, and takes the mark back. A file that changes after the mark loses it.
 - To add a finding, click **+** at a line, or select the lines on the **After** side and choose **Add finding** in the menu. After **Swap sides** the new version, and so the findings, are on the **Before** side. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
 - **Resolve** on a finding takes it away from the code.
 - **Copy findings** in the bar copies all unresolved findings as Markdown. Each one has its file, its lines, the text of the lines (20 at most) and the notes. It says whether the lines are of the working copy or of a commit.
