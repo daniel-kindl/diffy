@@ -1318,12 +1318,10 @@ fn a_worktree_with_its_git_files_elsewhere_is_in_the_list() {
     fs::create_dir(&outer).unwrap();
     git(&outer, &["init", "-q", "-b", "main"]);
     let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
-    git(
-        &outer,
-        &[&add[..], &[main.to_str().unwrap(), "sub"]].concat(),
-    );
+    // Git takes no path of the form `\\?\D:\main`, which `canonicalize` gives on Windows.
+    git(&outer, &[&add[..], &["../main", "sub"]].concat());
     let (sub, second) = (outer.join("sub"), root.join("second"));
-    git(&sub, &["worktree", "add", "-q", second.to_str().unwrap()]);
+    git(&sub, &["worktree", "add", "-q", "../../second"]);
     assert_eq!(folders(&sub), [sub.clone(), second.clone()]);
     assert_eq!(folders(&second), [sub, second]);
 }
