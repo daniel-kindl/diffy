@@ -3909,7 +3909,8 @@ document.getElementById("settings-open")?.addEventListener("click", openSettings
 /** Press a button with its keys. It gives false when the button is not there now. */
 function press(id: string): boolean {
   const button = document.getElementById(id) as HTMLButtonElement | null;
-  if (!button || button.hidden || button.disabled) return false;
+  // A part of the page that is hidden hides its buttons too, such as the two sides.
+  if (!button || button.hidden || button.disabled || button.closest?.("[hidden]")) return false;
   button.click();
   return true;
 }
@@ -3936,7 +3937,11 @@ const shortcutActions: Partial<Record<ShortcutId, () => boolean>> = {
   },
   file_list: () => press("files-toggle"),
   new_comparison: () => press("tab-new"),
-  close_comparison: () => press("comparison-close"),
+  close_comparison: () => {
+    if (!writes()) return press("comparison-close");
+    say("Save or cancel the finding first.", true);
+    return true;
+  },
   settings: () => (openSettings(), true),
 };
 
@@ -3977,7 +3982,11 @@ const shortcutRows = SHORTCUTS.map(({ id, name }) => {
   error.id = `shortcut-${id}-error`;
   error.setAttribute("role", "alert");
   button.setAttribute("aria-describedby", error.id);
-  button.addEventListener("click", () => waitForKeys(waitingShortcut === id ? undefined : id));
+  button.addEventListener("click", () => {
+    // The wait ends when the focus goes away, so the button must have it.
+    button.focus();
+    waitForKeys(waitingShortcut === id ? undefined : id);
+  });
   button.addEventListener("blur", () => {
     if (waitingShortcut === id) waitForKeys(undefined);
   });
@@ -4007,9 +4016,14 @@ const shortcutRows = SHORTCUTS.map(({ id, name }) => {
 document.getElementById("shortcut-rows")?.append(...shortcutRows.map(({ row }) => row));
 
 function waitForKeys(id: ShortcutId | undefined): void {
+  const before = waitingShortcut;
   waitingShortcut = id;
-  for (const { error } of shortcutRows) error.textContent = "";
-  drawShortcutRows();
+  for (const row of shortcutRows) {
+    // The other rows stay as they are: a new cap below the pointer would lose its click.
+    if (row.id !== before && row.id !== id) continue;
+    row.error.textContent = "";
+    drawShortcutRow(row);
+  }
 }
 
 function chooseKeys(id: ShortcutId, keys: string): void {
@@ -4020,19 +4034,17 @@ function chooseKeys(id: ShortcutId, keys: string): void {
   );
 }
 
-function drawShortcutRows(): void {
-  for (const { id, button } of shortcutRows) {
-    const waits = waitingShortcut === id;
-    const keys = keysOf(id);
-    button.dataset["waiting"] = String(waits);
-    // The spaces are for a screen reader, which reads the caps as one text.
-    const caps = keys.split("+").flatMap((key) => {
-      const cap = document.createElement("kbd");
-      cap.textContent = key;
-      return [cap, " "];
-    });
-    button.replaceChildren(...(waits ? ["Press keys"] : caps));
-  }
+function drawShortcutRow({ id, button }: (typeof shortcutRows)[number]): void {
+  const waits = waitingShortcut === id;
+  const keys = keysOf(id);
+  button.dataset["waiting"] = String(waits);
+  // The spaces are for a screen reader, which reads the caps as one text.
+  const caps = keys.split("+").flatMap((key) => {
+    const cap = document.createElement("kbd");
+    cap.textContent = key;
+    return [cap, " "];
+  });
+  button.replaceChildren(...(waits ? ["Press keys"] : caps));
 }
 
 /** Show the keys of each action in the page: in Settings, the menu and the tooltips. */
@@ -4045,7 +4057,7 @@ function showShortcuts(): void {
     if (shown) shown.textContent = keys;
     else button.title = `${button.getAttribute("aria-label") ?? ""} (${keys})`;
   }
-  drawShortcutRows();
+  shortcutRows.forEach(drawShortcutRow);
   updateReviewControls();
 }
 

@@ -491,6 +491,14 @@ describe("the review of a repository", () => {
     expect(label()).toBe("Reviewed");
   });
 
+  it("keeps the finding that the person writes when the keys close the comparison", async () => {
+    press("a");
+    expect(at("finding-form").hidden).toBe(false);
+    press("w", { altKey: false, ctrlKey: true });
+    expect(at("review-status").textContent).toBe("Save or cancel the finding first.");
+    expect(called("close_tab")).toEqual([]);
+  });
+
   it("does the steps of a review with the keyboard", async () => {
     press("r");
     await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/a.rs"])));

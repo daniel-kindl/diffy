@@ -53,6 +53,11 @@ class FixtureElement extends EventTarget {
     this.attributes[name] = value;
   }
   removeAttribute() {}
+  /** A part of the page around this one that is hidden. */
+  hiddenPart: object | null = null;
+  closest() {
+    return this.hiddenPart;
+  }
   getAttribute(name: string) {
     return this.attributes[name] ?? null;
   }
@@ -715,8 +720,12 @@ describe("shortcuts", () => {
   it("changes the keys after a click, and refuses keys that another action has", async () => {
     await start({}, true);
     const [, button, error] = row("Swap sides");
+    const other = row("One column")[1];
+    const [cap] = other.children;
     button.click();
     expect(caps(button)).toEqual(["Press keys"]);
+    expect(button.focus, "the end of the focus ends the wait").toHaveBeenCalled();
+    expect(other.children[0], "another row keeps its caps").toBe(cap);
     // The keys that the page waits for do nothing else.
     expect(hit(",", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
     type(button, "Alt", { altKey: true });
@@ -781,6 +790,9 @@ describe("shortcuts", () => {
     close.hidden = true;
     expect(hit("w", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
     close.hidden = false;
+    close.hiddenPart = {};
+    expect(hit("w", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
+    close.hiddenPart = null;
     expect(hit("w", { ctrlKey: true }).preventDefault).toHaveBeenCalled();
     expect(pressed).toHaveBeenCalledOnce();
   });

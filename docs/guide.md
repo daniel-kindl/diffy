@@ -243,7 +243,7 @@ log_level = "info"          # error, warn, info, debug or trace
 ```
 
 - Diffy writes the file only when you change a setting or the width of the file list. It writes a temporary file and then renames it, so a crash does not leave half a file.
-- A key that Diffy does not know, and each comment, stays in the file.
+- A key that Diffy does not know, and each comment, stays in the file. Only the comments of a shortcut go away with it, when it gets its default keys back.
 - A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid` (or `diffy.toml.invalid.2` when that copy exists). A file that Diffy cannot read is never changed: a change then lasts until Diffy closes.
 - A view profile or a restored session does not change the file.
 - The names in `[keys]` are `next_change`, `previous_change`, `next_file`, `previous_file`, `mark_reviewed`, `next_to_review`, `add_finding`, `copy_findings`, `swap_sides`, `one_column`, `wrap_lines`, `file_list`, `new_comparison`, `close_comparison` and `settings`.

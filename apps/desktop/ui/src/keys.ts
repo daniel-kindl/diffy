@@ -49,6 +49,10 @@ const FIXED: Record<string, string> = {
   "Alt+F4": "Close the window",
 };
 
+export function isFixed(keys: string): boolean {
+  return keys in FIXED;
+}
+
 /** The name of the key in a shortcut, or undefined for a key that has none. */
 function keyName(e: KeyInfo): string | undefined {
   const code = e.code ?? "";
@@ -58,9 +62,10 @@ function keyName(e: KeyInfo): string | undefined {
   if (/^F([1-9]|1[0-2])$/.test(e.key)) return e.key;
   if (e.key === "PageUp") return "Page Up";
   if (e.key === "PageDown") return "Page Down";
+  // Dvorak and AZERTY have a comma at the place of a letter: the character counts.
+  if (/^[!-~]$/.test(e.key)) return e.key;
   // A layout with another script, for example Cyrillic, has the letter as the place only.
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-  return /^[!-~]$/.test(e.key) ? e.key : undefined;
+  return /^Key[A-Z]$/.test(code) ? code.slice(3) : undefined;
 }
 
 /** Whether `keys` is a shortcut: a function key, or Ctrl or Alt with another key. Both
@@ -100,11 +105,14 @@ export function keysOf(id: ShortcutId): string {
   return chosen[id] ?? defaultKeys(id);
 }
 
-/** The action of the keys. The first one has them when a file by hand gives them twice. */
+/** The action of the keys. When a file by hand gives the keys of another action to one, the
+ * choice of the person wins over the default. */
 export function shortcutOf(e: KeyInfo): ShortcutId | undefined {
   const keys = pressedKeys(e);
-  if (keys === undefined || keys in FIXED) return undefined;
-  return SHORTCUTS.find((s) => keysOf(s.id) === keys)?.id;
+  if (keys === undefined || isFixed(keys)) return undefined;
+  const found =
+    SHORTCUTS.find((s) => chosen[s.id] === keys) ?? SHORTCUTS.find((s) => keysOf(s.id) === keys);
+  return found?.id;
 }
 
 /** The name of another action than `id` that has the keys. */

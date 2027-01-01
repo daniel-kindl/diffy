@@ -3,7 +3,7 @@
 
 import { parseGlobs } from "./globs";
 import { parseMode, type IntralineMode } from "./intraline";
-import { isShortcut, SHORTCUTS, type ShortcutKeys } from "./keys";
+import { isFixed, isShortcut, SHORTCUTS, type ShortcutKeys } from "./keys";
 import { clampWidth } from "./listWidth";
 import { parsePreference, type ThemePreference } from "./theme";
 import { parseWrap, type WrapMode } from "./wrap";
@@ -57,7 +57,7 @@ function readKeys(value: unknown): ShortcutKeys {
   const keys: ShortcutKeys = {};
   for (const { id } of SHORTCUTS) {
     const chosen = all[id];
-    if (typeof chosen === "string" && isShortcut(chosen)) keys[id] = chosen;
+    if (typeof chosen === "string" && isShortcut(chosen) && !isFixed(chosen)) keys[id] = chosen;
   }
   return keys;
 }

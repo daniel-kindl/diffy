@@ -47,7 +47,7 @@ describe("settings answer", () => {
         whitespace: "some",
         ignore_blank_lines: "yes",
         ignore_cr: null,
-        keys: { swap_sides: "X", fly: "Alt+X", next_file: 3 },
+        keys: { swap_sides: "X", one_column: "Ctrl+C", fly: "Alt+X", next_file: 3 },
         generated_globs: ["a", 1],
         check_updates: "no",
         log_level: 2,

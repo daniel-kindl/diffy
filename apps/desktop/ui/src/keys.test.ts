@@ -71,6 +71,9 @@ describe("shortcutOf", () => {
     ["Ctrl+Shift+B", k("B", { ctrlKey: true, shiftKey: true }), undefined],
     ["Alt+1", k("1", { altKey: true, code: "Digit1" }), "one_column"],
     ["Alt+1 in a Czech layout", k("+", { altKey: true, code: "Digit1" }), "one_column"],
+    // The comma is at the place of W there, which would close the comparison.
+    ["Ctrl+, in Dvorak", k(",", { ctrlKey: true, code: "KeyW" }), "settings"],
+    ["Ctrl+, in AZERTY", k(",", { ctrlKey: true, code: "KeyM" }), "settings"],
     ["Ctrl+B in a Cyrillic layout", k("и", { ctrlKey: true, code: "KeyB" }), "file_list"],
   ])("%s", (_name, info, id) => {
     expect(shortcutOf(info)).toBe(id);
@@ -81,6 +84,11 @@ describe("shortcutOf", () => {
     expect(shortcutOf(k("S", { ctrlKey: true, shiftKey: true }))).toBe("swap_sides");
     expect(shortcutOf(k("s", { altKey: true }))).toBeUndefined();
     expect(keysOf("swap_sides")).toBe("Ctrl+Shift+S");
+  });
+
+  it("prefers the choice of the person over the default of another action", () => {
+    setShortcuts({ swap_sides: "Alt+A" });
+    expect(shortcutOf(k("a", { altKey: true }))).toBe("swap_sides");
   });
 
   it("never takes a key that every program has", () => {

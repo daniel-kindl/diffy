@@ -139,9 +139,27 @@ const SHORTCUTS: [&str; 15] = [
     "settings",
 ];
 
+/// The keys that no action can have, as in `keys.ts`.
+const FIXED_KEYS: &[&str] = &[
+    "Ctrl+F",
+    "Ctrl+G",
+    "F6",
+    "Ctrl+A",
+    "Ctrl+C",
+    "Ctrl+V",
+    "Ctrl+X",
+    "Ctrl+Y",
+    "Ctrl+Shift+Z",
+    "Ctrl+Z",
+    "Alt+F4",
+];
+
 /// Whether `keys` is a shortcut, such as `F3`, `Shift+F3`, `Alt+Page Down` or `Ctrl+,`: a
 /// function key, or Ctrl or Alt with another key. `keys.ts` has the same rule.
 fn is_shortcut(keys: &str) -> bool {
+    if FIXED_KEYS.contains(&keys) {
+        return false;
+    }
     let held = keys
         .strip_prefix("Ctrl+")
         .or_else(|| keys.strip_prefix("Alt+"));
@@ -652,7 +670,16 @@ impl Store {
                 *entry = Item::Table(Table::new());
             }
             if let Some(table) = entry.as_table_like_mut() {
-                table.insert(name, item);
+                // A value that is there gets the new one in its place, with its comments.
+                match (table.get_mut(name).and_then(Item::as_value_mut), item) {
+                    (Some(old), Item::Value(mut new)) => {
+                        *new.decor_mut() = old.decor().clone();
+                        *old = new;
+                    }
+                    (_, item) => {
+                        table.insert(name, item);
+                    }
+                }
             }
         }
         write_atomic(&path, doc.to_string().as_bytes())
@@ -1024,6 +1051,24 @@ log_level = "debug"
     }
 
     #[test]
+    fn a_change_keeps_the_comments_of_the_other_keys() {
+        let (dir, mut store) = load(
+            "[keys]\n# why\nnext_file = \"Ctrl+Page Down\" # big\nswap_sides = \"Alt+X\" # hand\n",
+        );
+        let mut keys = store.settings().keys.clone();
+        keys.insert("swap_sides".into(), "Alt+Y".into());
+        let change = Change {
+            keys: Some(keys),
+            ..Change::default()
+        };
+        store.change(change).unwrap();
+        assert_eq!(
+            read(&dir),
+            "[keys]\n# why\nnext_file = \"Ctrl+Page Down\" # big\nswap_sides = \"Alt+Y\" # hand\n"
+        );
+    }
+
+    #[test]
     fn a_reset_of_the_keys_adds_nothing_to_the_file() {
         let (dir, mut store) = load("[view]\nwrap = \"never\"\n");
         let change = Change {
@@ -1052,6 +1097,7 @@ log_level = "debug"
             "F13",
             "F05",
             "Ctrl+Alt+A",
+            "Ctrl+C",
             "Ctrl+a",
             "Ctrl++",
             "Alt+",
