@@ -1308,7 +1308,7 @@ article.finding-card > p {
   rotate: 180deg;
 }
 /* On or off, at once. The knob has another place and another color. */
-.panel input[role="switch"] {
+:is(.panel, .page) input[role="switch"] {
   position: relative;
   appearance: none;
   inline-size: 2.25rem;
@@ -1319,7 +1319,7 @@ article.finding-card > p {
   border-radius: 1rem;
   cursor: pointer;
 }
-.panel input[role="switch"]::before {
+:is(.panel, .page) input[role="switch"]::before {
   position: absolute;
   inset-block: 3px;
   inset-inline-start: 3px;
@@ -1328,15 +1328,15 @@ article.finding-card > p {
   border-radius: 50%;
   content: "";
 }
-.panel input[role="switch"]:checked {
+:is(.panel, .page) input[role="switch"]:checked {
   background: var(--s-accent);
   border-color: var(--s-accent);
 }
-.panel input[role="switch"]:checked::before {
+:is(.panel, .page) input[role="switch"]:checked::before {
   inset-inline: auto 3px;
   background: var(--s-on-accent);
 }
-.panel input[role="switch"]:disabled {
+:is(.panel, .page) input[role="switch"]:disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -1615,10 +1615,18 @@ dialog.page button {
   overflow-wrap: anywhere;
   user-select: text;
 }
-.row > dd.row-value:has(> button) {
+/* The value is below the name, and the buttons of all rows are level at the end. */
+.row > .row-value:has(> button) {
   display: flex;
+  flex: 1 0 100%;
   gap: var(--space-2);
   align-items: center;
+  justify-content: space-between;
+}
+/* Its word ends where the values of the other rows end. */
+.row > .row-value > button {
+  flex: none;
+  margin-inline-end: calc(-1 * var(--space-3));
 }
 .row > input[type="number"] {
   inline-size: 5rem;
@@ -1881,23 +1889,23 @@ dialog button[data-armed="true"]:not(:disabled) {
 }
 
 @media (forced-colors: active) {
-  .panel input[role="switch"],
-  .panel input[role="switch"]::before {
+  :is(.panel, .page) input[role="switch"],
+  :is(.panel, .page) input[role="switch"]::before {
     forced-color-adjust: none;
     background: Canvas;
     border-color: CanvasText;
   }
-  .panel input[role="switch"]::before {
+  :is(.panel, .page) input[role="switch"]::before {
     background: CanvasText;
   }
-  .panel input[role="switch"]:checked {
+  :is(.panel, .page) input[role="switch"]:checked {
     background: Highlight;
     border-color: Highlight;
   }
-  .panel input[role="switch"]:checked::before {
+  :is(.panel, .page) input[role="switch"]:checked::before {
     background: HighlightText;
   }
-  .panel input[role="switch"]:disabled {
+  :is(.panel, .page) input[role="switch"]:disabled {
     border-color: GrayText;
   }
   .rows,

@@ -247,7 +247,12 @@ for (const top of new Set(links.map((box) => box.top))) {
   const left = Math.min(...row.map((box) => box.left));
   const right = Math.max(...row.map((box) => box.right));
   if (Math.abs((left + right) / 2 - column) > 1) throw new Error('the links are not in the center');
-}"""
+}
+// Show is at the end of each row, level with the values.
+const end = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().right; };
+await until(() => document.getElementById('about-data-mode').textContent !== '', 'no data mode shows');
+for (const show of document.querySelectorAll('.about-show'))
+  if (Math.abs(end(show) - end(document.getElementById('about-data-mode'))) > 1.5) throw new Error('Show is not at the end of its row');"""
 # The states that are checked: the page as it opens, the page with no file, each menu
 # and panel open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [

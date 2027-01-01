@@ -299,7 +299,7 @@
             <div class="rows">
               <div class="row">
                 <label class="row-name" for="settings-updates">Check for updates at start</label>
-                <input id="settings-updates" type="checkbox" />
+                <input id="settings-updates" type="checkbox" role="switch" />
               </div>
               <div class="row">
                 <label class="row-name" for="settings-log">Log level</label>
@@ -313,15 +313,17 @@
               </div>
               <div class="row">
                 <span class="row-name">Data folder</span>
-                <span id="settings-data-path" class="row-value"></span>
-                <button
-                  type="button"
-                  id="settings-data-show"
-                  class="quiet"
-                  aria-label="Show the data folder in the file manager"
-                >
-                  Show
-                </button>
+                <div class="row-value">
+                  <span id="settings-data-path"></span
+                  ><button
+                    type="button"
+                    id="settings-data-show"
+                    class="quiet"
+                    aria-label="Show the data folder in the file manager"
+                  >
+                    Show
+                  </button>
+                </div>
                 <p id="settings-data-error" class="row-error"></p>
               </div>
             </div>
