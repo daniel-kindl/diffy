@@ -97,16 +97,17 @@ jobs:
           LINUXDEPLOY_SHA256: 36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
           APPIMAGE_PLUGIN_SHA256: 992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3
         run: |
+          # The folders are the ones of tauri-bundler 2.13 (bundle/linux/appimage/linuxdeploy.rs).
           CACHE="$HOME/.cache/tauri"
-          mkdir -p "$CACHE"
-          fetch() { curl -fsSL --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum --check --strict; }
+          fetch() {
+            mkdir -p "$(dirname "$2")"
+            curl -fsSL --retry 3 -o "$2" "$1"
+            echo "$3  $2" | tee -a "$RUNNER_TEMP/bundler-tools.sha256" | sha256sum --check --strict
+            chmod +x "$2"
+          }
           fetch "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64" "$CACHE/AppRun-x86_64" "$APPRUN_SHA256"
-          fetch "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage" "$CACHE/linuxdeploy-plugin-appimage.AppImage" "$APPIMAGE_PLUGIN_SHA256"
-          fetch "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage" "$CACHE/linuxdeploy-07333c6-x86_64.AppImage" "$LINUXDEPLOY_SHA256"
-          # The bundler zeroes 3 bytes at offset 8 of linuxdeploy, so that it runs
-          # without FUSE: the same patch, made after the check of the original.
-          dd if=/dev/zero of="$CACHE/linuxdeploy-07333c6-x86_64.AppImage" bs=1 count=3 seek=8 conv=notrunc
-          chmod +x "$CACHE"/AppRun-x86_64 "$CACHE"/linuxdeploy-plugin-appimage.AppImage "$CACHE"/linuxdeploy-07333c6-x86_64.AppImage
+          fetch "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage" "$CACHE/linuxdeploy-plugin-appimage-x86_64/linuxdeploy-plugin-appimage.AppImage" "$APPIMAGE_PLUGIN_SHA256"
+          fetch "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage" "$CACHE/linuxdeploy-07333c6-x86_64/linuxdeploy-07333c6-x86_64.AppImage" "$LINUXDEPLOY_SHA256"
 
       # The Tauri CLI finds tauri.conf.json in the folder it runs in and below, so
       # it runs in apps/desktop. Its beforeBuildCommand would run `npm run build`
@@ -121,18 +122,20 @@ jobs:
         working-directory: apps/desktop
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]},"build":{"beforeBuildCommand":""}}'
+        # It turns on pipefail, so a build that fails is not hidden by tee.
+        shell: bash
+        run: |
+          ui/node_modules/.bin/tauri build --bundles appimage --config '{"bundle":{"active":true,"targets":["appimage"]},"build":{"beforeBuildCommand":""}}' 2>&1 | tee "$RUNNER_TEMP/appimage.log"
 
-      # The build must not have replaced a tool. The linuxdeploy hash is the one of
-      # the patched file (the pinned original, with the 3 bytes zeroed).
+      # A new Tauri can look for a tool in another place. It then downloads one that
+      # nobody checked, and the build still passes.
       - name: Check that the build used the pinned tools
         run: |
-          cd "$HOME/.cache/tauri"
-          printf '%s\n' \
-            "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  AppRun-x86_64" \
-            "bd9521cd5ff3ca351fecb78cd9b236a4e37b3621014ac05cac0c2d767ffa0474  linuxdeploy-07333c6-x86_64.AppImage" \
-            "992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3  linuxdeploy-plugin-appimage.AppImage" \
-            | sha256sum --check --strict
+          if grep -E 'Downloading.*https?://' "$RUNNER_TEMP/appimage.log"; then
+            echo "::error::The bundler downloaded a tool in place of the pinned one. Put it where the bundler looks for it."
+            exit 1
+          fi
+          sha256sum --check --strict "$RUNNER_TEMP/bundler-tools.sha256"
 
       - name: List the AppImage
         run: ls -l target/release/bundle/appimage/
