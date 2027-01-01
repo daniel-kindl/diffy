@@ -43,7 +43,7 @@ impl Project {
     }
 }
 
-/// The folders that the last search found, by the id that the page has.
+/// The folders that the searches found, by the id that the page has.
 #[derive(Default)]
 pub struct Found(Mutex<HashMap<String, PathBuf>>);
 
@@ -116,7 +116,8 @@ fn find_in(db: Option<&Path>, home: Option<&Path>, found: &Found) -> Result<Vec<
             Some(shown)
         })
         .collect();
-    *found.0.lock().map_err(|e| e.to_string())? = folders;
+    // An older search can end later. An id stays the same, so both can add.
+    found.0.lock().map_err(|e| e.to_string())?.extend(folders);
     Ok(list)
 }
 
@@ -135,12 +136,17 @@ fn open_in<R: tauri::Runtime>(
     open_folder_as_project(app, Some(path), db)
 }
 
+/// The home folder without links, as the projects have it: `/home` can be a link.
+fn home_of(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path().home_dir().ok()?.canonicalize().ok()
+}
+
 /// The recent projects. A folder on a drive that does not answer can take long, so the
 /// check runs off the main thread.
 #[tauri::command]
 pub async fn recent_projects(app: tauri::AppHandle) -> Result<Vec<Project>, String> {
     crate::ipc::off_main_thread(app, |app| {
-        let home = app.path().home_dir().ok();
+        let home = home_of(app);
         crate::review_db(app).map_or_else(|| Ok(Vec::new()), |db| list_in(&db, home.as_deref()))
     })
     .await
@@ -151,12 +157,7 @@ pub async fn recent_projects(app: tauri::AppHandle) -> Result<Vec<Project>, Stri
 #[tauri::command]
 pub async fn find_projects(app: tauri::AppHandle) -> Result<Vec<Project>, String> {
     crate::ipc::off_main_thread(app, |app| {
-        // `tauri` gives the home folder as the system has it, which can be a link.
-        let home = app
-            .path()
-            .home_dir()
-            .ok()
-            .and_then(|home| home.canonicalize().ok());
+        let home = home_of(app);
         find_in(
             crate::review_db(app).as_deref(),
             home.as_deref(),

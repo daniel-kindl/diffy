@@ -180,7 +180,7 @@ async function start({
     if (command === "recent_projects") return recent;
     if (command === "find_projects") return found;
     if (command === "open_listed_project") return { state: "opened" };
-    if (command === "drop_side") return { state: "waiting", name: "old.txt" };
+    if (command === "drop_side") return { state: "waiting", name: "old\u202Etxt" };
     if (command === "repository_files")
       if (typeof files === "function") return (files as () => unknown)();
       else return files && { files, total: files.length, hidden: 0, generated: 0, sides: SIDES };
@@ -276,12 +276,12 @@ describe("a window with no open file", () => {
     expect(at("after-half").dataset["over"]).toBe("false");
     drag?.({ payload: { state: "drop", x: 1, y: 2 } });
     expect(invoke).toHaveBeenCalledWith("drop_side", { side: "after", keep: false });
-    await vi.waitFor(() => expect(at("after-chosen").textContent).toBe("old.txt"));
+    await vi.waitFor(() => expect(at("after-chosen").textContent).toBe("old[U+202E]txt"));
     expect(shown("after-clear")).toBe(true);
 
     await vi.waitFor(() => expect(at("start-swap").disabled).toBe(false));
     at("start-swap").click();
-    await vi.waitFor(() => expect(at("before-chosen").textContent).toBe("old.txt"));
+    await vi.waitFor(() => expect(at("before-chosen").textContent).toBe("old[U+202E]txt"));
     expect(invoke).toHaveBeenCalledWith("swap_waiting");
     expect(at("after-chosen").textContent).toBe("");
 

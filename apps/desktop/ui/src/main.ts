@@ -2916,9 +2916,11 @@ for (const side of ["before", "after"] as const) {
 let choosing = false;
 // The side that waits, as the page shows it.
 let chosenSide: StartSide | undefined;
+let chosenName = "";
 
 function showChosen(side: StartSide | undefined, name = ""): void {
   chosenSide = side;
+  chosenName = name;
   for (const half of ["before", "after"] as const) {
     const text = document.getElementById(`${half}-chosen`);
     if (text) text.textContent = half === side ? visibleName(name) : "";
@@ -3001,7 +3003,7 @@ function chooseSide(start: StartButton): void {
 startSwap?.addEventListener("click", () => {
   const side = chosenSide;
   if (side === undefined || choosing) return;
-  const name = document.getElementById(`${side}-chosen`)?.textContent ?? "";
+  const name = chosenName;
   invoke("swap_waiting")
     .then(() => showChosen(side === "before" ? "after" : "before", name))
     .catch(fail);

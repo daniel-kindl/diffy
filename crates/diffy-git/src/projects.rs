@@ -3,6 +3,7 @@
 
 use crate::{Head, Repo, guard};
 use std::collections::{HashSet, VecDeque};
+use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,7 @@ pub struct Project {
 
 /// The projects below `home` and directly in each folder of `beside`, by name. A project
 /// has its worktrees after it, also those outside these folders. Left out are hidden
-/// folders, links, another file system and the network, and a folder inside a project.
+/// folders, links, mounted folders and the network, and a folder inside a project.
 pub fn find(home: Option<&Path>, beside: &[PathBuf]) -> Vec<Project> {
     let end = Instant::now() + MAX_TIME;
     let mut waiting: VecDeque<(PathBuf, usize)> = beside
@@ -31,13 +32,14 @@ pub fn find(home: Option<&Path>, beside: &[PathBuf]) -> Vec<Project> {
         .filter(|(folder, _)| !guard::opened_from_network(folder))
         .filter_map(|(folder, depth)| Some((folder.canonicalize().ok()?, depth)))
         .collect();
+    let mounts = mounts();
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    while let Some((folder, depth)) = waiting.pop_front() {
-        if Instant::now() > end {
-            break;
-        }
-        for child in folders_in(&folder) {
+    'search: while let Some((folder, depth)) = waiting.pop_front() {
+        for child in folders_in(&folder, &mounts) {
+            if Instant::now() > end {
+                break 'search;
+            }
             if child.join(".git").symlink_metadata().is_ok() {
                 add(&child, &mut seen, &mut found);
             } else if depth + 1 < MAX_DEPTH {
@@ -56,30 +58,58 @@ pub fn find(home: Option<&Path>, beside: &[PathBuf]) -> Vec<Project> {
 }
 
 /// The folders in a folder. One that cannot be read has none.
-fn folders_in(folder: &Path) -> Vec<PathBuf> {
-    let system = file_system(folder);
+fn folders_in(folder: &Path, mounts: &HashSet<PathBuf>) -> Vec<PathBuf> {
     std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         // The type of a link is a link, so it is not followed.
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter(|entry| !is_hidden(entry))
         .map(|entry| entry.path())
-        .filter(|path| file_system(path) == system)
+        .filter(|path| !mounts.contains(path))
         .collect()
 }
 
-/// A mounted folder can be a server that does not answer.
-#[cfg(unix)]
-fn file_system(folder: &Path) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
-    folder.symlink_metadata().ok().map(|meta| meta.dev())
+fn is_hidden(entry: &DirEntry) -> bool {
+    // Windows hides a folder with an attribute, such as `AppData`.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const HIDDEN: u32 = 0x2;
+        if entry
+            .metadata()
+            .is_ok_and(|meta| meta.file_attributes() & HIDDEN != 0)
+        {
+            return true;
+        }
+    }
+    entry.file_name().to_string_lossy().starts_with('.')
 }
 
-#[cfg(not(unix))]
-fn file_system(_: &Path) -> Option<u64> {
-    None
+/// The folders where something is mounted. That can be a server that does not answer, so
+/// nothing looks at them.
+fn mounts() -> HashSet<PathBuf> {
+    if cfg!(target_os = "linux") {
+        mounts_of(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default())
+    } else {
+        HashSet::new()
+    }
+}
+
+/// The fifth field of each line, where the kernel writes a space as `\040`.
+fn mounts_of(info: &str) -> HashSet<PathBuf> {
+    info.lines()
+        .filter_map(|line| line.split(' ').nth(4))
+        .map(|field| {
+            let field = field
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\012", "\n")
+                .replace("\\134", "\\");
+            PathBuf::from(field)
+        })
+        .collect()
 }
 
 /// Add the project in a folder with its worktrees. One that Diffy cannot open is left out.
@@ -194,6 +224,37 @@ mod tests {
                 row("drive/next", "main", false)
             ]
         );
+    }
+
+    #[test]
+    fn a_mounted_folder_is_not_looked_at() {
+        let info = "29 1 0:26 /home /home rw - btrfs /dev/a rw\n\
+                    40 29 0:50 / /home/a/my\\040server rw - nfs4 host:/ rw\n";
+        let mounts = mounts_of(info);
+        assert!(
+            mounts.contains(Path::new("/home/a/my server")),
+            "{mounts:?}"
+        );
+        let d = tempfile::tempdir().unwrap();
+        for name in ["here", "server"] {
+            std::fs::create_dir(d.path().join(name)).unwrap();
+        }
+        let mounts = HashSet::from([d.path().join("server")]);
+        assert_eq!(folders_in(d.path(), &mounts), [d.path().join("here")]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_with_the_hidden_attribute_is_left_out() {
+        let d = tempfile::tempdir().unwrap();
+        repository(&d.path().join("AppData/tool"));
+        assert_eq!(find(Some(d.path()), &[]).len(), 1);
+        let hide = Command::new("attrib")
+            .arg("+h")
+            .arg(d.path().join("AppData"))
+            .status();
+        assert!(hide.unwrap().success());
+        assert!(find(Some(d.path()), &[]).is_empty());
     }
 
     #[test]
