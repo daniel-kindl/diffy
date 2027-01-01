@@ -857,6 +857,7 @@ describe("the bar and the list of a review", () => {
   };
 
   it("marks a file with its box, and takes the mark away again when that fails", async () => {
+    pointerOver("explorer");
     const tick = (index: number) => {
       const found = box(index);
       if (!found) throw Error("no box");
@@ -1011,7 +1012,71 @@ describe("the bar and the list of a review", () => {
     expect(fileRows()).toHaveLength(1);
   });
 
+  const tickFirst = async () => {
+    const found = box(0);
+    if (!found) throw Error("no box");
+    found.checked = true;
+    found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    return found;
+  };
+
+  it("keeps the place for the keyboard when the pointer rests outside the list", async () => {
+    (await tickFirst()).focus();
+    pointerOver("left");
+    expect(headings()).toHaveLength(1);
+  });
+
+  it("does not keep the place for another filter", async () => {
+    pointerOver("explorer");
+    await tickFirst();
+    at("search").dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+  });
+
+  it("does not keep the place for another comparison", async () => {
+    pointerOver("explorer");
+    await tickFirst();
+    for (const [name, run] of listen.mock.calls) {
+      if (name === "diffy-changed") (run as (e: unknown) => void)({ payload: "input" });
+    }
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+  });
+
+  it("does not keep the place of a file whose mark failed", async () => {
+    pointerOver("explorer");
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: unknown) => {
+      if (command === "mark_file_reviewed") throw Error("locked");
+      return backend?.(command, input) as unknown;
+    });
+    const found = box(0);
+    if (!found) throw Error("no box");
+    found.checked = true;
+    found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(found.checked).toBe(false));
+    invoke.mockImplementation(backend ?? (async () => null));
+    press("r");
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+  });
+
+  it("leaves the scroll of the findings alone when a file comes to the top of the list", async () => {
+    const size = vi.spyOn(FixtureElement.prototype, "getBoundingClientRect");
+    size.mockReturnValue({ top: 0, height: 32 });
+    reviewed.add("src/a.rs").add("src/b.rs");
+    live();
+    await vi.waitFor(() => expect(fileRows()).toHaveLength(0));
+    at("findings-tab").click();
+    at("explorer").scrollTop = 200;
+    reviewed.delete("src/a.rs");
+    live();
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+    expect(at("explorer").scrollTop).toBe(200);
+    size.mockRestore();
+  });
+
   it("gives the focus to the next file when the marked one goes away", async () => {
+    pointerOver("explorer");
     at("files").querySelectorAll = () =>
       at("files").children.flatMap((li) => li.children) as FixtureElement[];
     box(0)?.focus();

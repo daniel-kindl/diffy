@@ -1456,7 +1456,8 @@ function replaceRows(): void {
   const before = listRows;
   const focused = focusedEntry();
   listRows = makeRows();
-  if (list && explorer && rowHeight > 0 && explorer.scrollTop > 0) {
+  // The findings have the same pane, and the scroll is theirs while they show.
+  if (list && explorer && !findingsShown && rowHeight > 0 && explorer.scrollTop > 0) {
     const listTop = list.getBoundingClientRect().top;
     const viewTop = search?.getBoundingClientRect().bottom ?? 0;
     const first = Math.max(0, Math.ceil((viewTop - listTop) / rowHeight));
@@ -1470,6 +1471,7 @@ function replaceRows(): void {
 
 // A file that gets its mark at its ring keeps its place while the pointer or the focus is in
 // the list: a row must not go away below the pointer. By path, the mark of its place.
+// Another comparison and another filter start without them.
 const heldPlaces = new Map<string, boolean>();
 let pointerInList = false;
 
@@ -1480,14 +1482,16 @@ function releasePlaces(): void {
 }
 // WebKit sends no leave event to the list when a new draw replaced the row below the pointer,
 // so the page looks where the pointer goes.
+function pointerMoved(inList: boolean): void {
+  const left = pointerInList && !inList;
+  pointerInList = inList;
+  // A person at the keyboard has the focus in the list, and the pointer rests elsewhere.
+  if (left) releasePlaces();
+}
 document.addEventListener("pointerover", (e) => {
-  pointerInList = explorer?.contains(e.target as Node | null) ?? false;
-  if (!pointerInList) releasePlaces();
+  pointerMoved(explorer?.contains(e.target as Node | null) ?? false);
 });
-document.addEventListener("pointerleave", () => {
-  pointerInList = false;
-  releasePlaces();
-});
+document.addEventListener("pointerleave", () => pointerMoved(false));
 list?.addEventListener("focusout", () => {
   // A new draw takes the focused row out of the page and then gives the focus back.
   window.setTimeout(() => {
@@ -1685,9 +1689,12 @@ function reviewedBox({ item: f, name, folder }: FileRow<FileEntry>): HTMLInputEl
   box.setAttribute("aria-label", `Reviewed: ${visibleName(`${name} ${folder}`.trim())}`);
   box.addEventListener("change", () => {
     const mark = box.checked;
-    if (!heldPlaces.has(f.path)) heldPlaces.set(f.path, !mark);
+    const held = heldPlaces.has(f.path);
+    if (!held) heldPlaces.set(f.path, !mark);
     void markFile(f.path, mark).then((done) => {
-      if (!done) box.checked = !mark;
+      if (done) return;
+      box.checked = !mark;
+      if (!held) heldPlaces.delete(f.path);
     });
   });
   return box;
@@ -2116,13 +2123,17 @@ function setGlobsMessage(message: string): void {
   if (globsStatus) globsStatus.textContent = message;
 }
 
-search?.addEventListener("input", () => refreshListing(false));
+function filterList(): void {
+  heldPlaces.clear();
+  refreshListing(false);
+}
+search?.addEventListener("input", filterList);
 generated?.addEventListener("change", () => {
   markCustom();
   refreshListing(false);
 });
-statusFilter?.addEventListener("change", () => refreshListing(false));
-reviewedFilter?.addEventListener("change", () => refreshListing(false));
+statusFilter?.addEventListener("change", filterList);
+reviewedFilter?.addEventListener("change", filterList);
 // The list follows the box while the user types, after a short pause. The
 // patterns are saved after the same pause.
 let globsTimer: number | undefined;
@@ -2169,6 +2180,7 @@ function inputChanged(): void {
   // The list of the input before says nothing about this one.
   listing = undefined;
   lineCounts.clear();
+  heldPlaces.clear();
   countsRound++;
   nothingOpen = undefined;
   awaitingInput = true;

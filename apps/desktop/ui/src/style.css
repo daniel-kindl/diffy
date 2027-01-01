@@ -1039,6 +1039,7 @@ article.finding-card > p {
   }
   .explorer::-webkit-scrollbar {
     inline-size: 10px;
+    block-size: 10px;
   }
   .explorer::-webkit-scrollbar-thumb {
     min-height: 2rem;
