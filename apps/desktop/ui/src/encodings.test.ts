@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LEGACY_ENCODINGS } from "./encodings";
+import { encodingsText, LEGACY_ENCODINGS } from "./encodings";
 
 describe("LEGACY_ENCODINGS", () => {
   it("starts with the default and has unique labels", () => {
@@ -10,5 +10,17 @@ describe("LEGACY_ENCODINGS", () => {
 
   it("has no utf-16 or utf-8 entry, because the BOM and the default cover them", () => {
     expect(LEGACY_ENCODINGS.some((e) => /^utf/i.test(e.label))).toBe(false);
+  });
+});
+
+describe("the encodings of the two sides", () => {
+  it.each([
+    ["", "", "Automatic"],
+    ["", "windows-1250", "Automatic, Windows-1250"],
+    ["windows-1250", "", "Windows-1250, Automatic"],
+    ["gbk", "gbk", "GBK"],
+    ["koi8-r", "big5", "KOI8-R, Big5"],
+  ])("%s and %s", (before, after, expected) => {
+    expect(encodingsText(before, after)).toBe(expected);
   });
 });

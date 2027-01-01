@@ -19,6 +19,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 ### Changed
 
 - Long lines wrap in every file by default, and not only in text files. **Wrap long lines** changes it, and a value that you chose stays.
+- **Options** has groups, with a switch for each setting that is on or off. **One column** is in **Options** and not in the menu.
 - **Swap sides** is between the two sides, and it stays for the next file of a repository.
 - A check, a download and an install of an update show that they run, in the status bar and in **About Diffy**.
 

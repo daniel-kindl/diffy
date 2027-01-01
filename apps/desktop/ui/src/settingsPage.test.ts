@@ -76,6 +76,7 @@ function element(id: string): FixtureElement {
 }
 
 let radios: FixtureElement[] = [];
+let marks: FixtureElement[] = [];
 let resets: FixtureElement[] = [];
 let layouts: FixtureElement[] = [];
 let shows: FixtureElement[] = [];
@@ -145,8 +146,7 @@ const SETTINGS = {
 async function start(stored: Record<string, string>, kept: boolean) {
   vi.resetModules();
   elements.clear();
-  for (const id of ["globs", "profile-select", "intraline-mode", "settings-status", "status"])
-    element(id);
+  for (const id of ["globs", "profile-select", "settings-status", "status"]) element(id);
   for (const id of ["settings", "settings-open", "settings-context", "settings-context-error"])
     element(id);
   for (const id of [
@@ -163,6 +163,11 @@ async function start(stored: Record<string, string>, kept: boolean) {
   layouts = ["side_by_side", "unified"].map((value) => {
     const radio = new FixtureElement("", value);
     radio.name = "settings-layout";
+    return radio;
+  });
+  marks = ["word", "character", "off"].map((value) => {
+    const radio = new FixtureElement("", value);
+    radio.name = "intraline-mode";
     return radio;
   });
   keydown = undefined;
@@ -209,13 +214,15 @@ async function start(stored: Record<string, string>, kept: boolean) {
         ? radios
         : query === 'input[name="settings-layout"]'
           ? layouts
-          : query === ".settings-reset"
-            ? resets
-            : query === ".about-show"
-              ? shows
-              : query === ".about-link"
-                ? links
-                : [],
+          : query === 'input[name="intraline-mode"]'
+            ? marks
+            : query === ".settings-reset"
+              ? resets
+              : query === ".about-show"
+                ? shows
+                : query === ".about-link"
+                  ? links
+                  : [],
     createElement: () => new FixtureElement(),
     documentElement: root,
   });
@@ -454,7 +461,7 @@ describe("settings dialog", () => {
     const unified = layouts[1] as FixtureElement;
     unified.checked = true;
     unified.dispatchEvent(new Event("change"));
-    expect(element("view-mode").textContent).toBe("Side by side");
+    expect(element("view-mode").checked).toBe(true);
     const context = element("settings-context");
     context.value = "7";
     context.dispatchEvent(new Event("change"));
@@ -463,7 +470,7 @@ describe("settings dialog", () => {
     const intraline = element("settings-intraline");
     intraline.value = "character";
     intraline.dispatchEvent(new Event("change"));
-    expect(element("intraline-mode").value).toBe("character");
+    expect(marks.find((radio) => radio.checked)?.value).toBe("character");
     expect(element("profile-select").value).toBe("__custom");
     const globs = element("settings-globs");
     globs.value = "dist/**";
