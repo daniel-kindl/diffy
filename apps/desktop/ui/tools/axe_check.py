@@ -111,6 +111,24 @@ await until(() => document.querySelector('#{0}-versions [aria-selected="true"]')
   if (panel.left < stage.left || panel.right > stage.right || panel.bottom > stage.bottom)
     throw new Error('the list of versions is cut off');
 }}"""
+# A pattern that is not valid keeps the list. The versions follow the comparison.
+BAD_PATTERN = """const globs = document.getElementById('globs');
+globs.value = '[';
+globs.dispatchEvent(new Event('input'));
+await until(() => document.getElementById('globs-status').textContent, 'the pattern is not refused');
+const named = (side, name) => () => document.getElementById(side + '-version-text').textContent.includes(name)
+  && !document.getElementById(side + '-version').hidden;
+const calls = (cmd) => window.__calls.filter(([name]) => name === cmd).length;
+await until(named('before', 'Last commit'), 'Before is not the last commit');
+document.getElementById('swap').click();
+await until(named('before', 'Working copy'), 'the swap does not show at Before');
+await until(named('after', 'Last commit'), 'the swap does not show at After');
+const lists = calls('repository_files');
+""" + PICK.format("before") + """
+document.querySelector('#before-versions [role=option]').click();
+await until(() => calls('compare_worktree') === 1 && calls('repository_files') > lists, 'no version is chosen');
+await new Promise((r) => setTimeout(r, 300));
+await until(named('before', 'Last commit'), 'the versions are gone');"""
 # A long list of versions above a visible status row: its last row can be reached.
 LONG_PICK = """const { invoke } = window.__TAURI_INTERNALS__;
 const named = (kind) => Array.from({ length: 30 }, (_, i) => ({ name: 'b' + i, reference: 'refs/' + kind + '/b' + i, time: 0 }));
@@ -211,6 +229,7 @@ STATES = [
     ("versions of After, no file open", NO_FILE + PICK.format("after")),
     ("narrow, versions of After", PICK.format("after")),
     ("long list of versions", LONG_PICK),
+    ("versions, pattern that is not valid", BAD_PATTERN),
     ("medium, versions of After", PICK.format("after")),
     ("smallest, versions of Before", PICK.format("before")),
     ("smallest, versions of After", PICK.format("after")),

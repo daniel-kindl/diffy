@@ -833,6 +833,34 @@ mod tests {
         }
     }
 
+    /// Git does not list an ignored file, so a file that the older commit does not have
+    /// either is on no side.
+    #[test]
+    fn an_ignored_file_does_not_replace_the_open_file() {
+        let d = repo_with_a_change();
+        let p = d.path();
+        std::fs::write(p.join("new.txt"), "added\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "second"]);
+        let now = RepoState::open(p).unwrap();
+        let state = now.compare_since("HEAD~1").unwrap();
+        let session = state.session_for("new.txt").unwrap();
+        let repo = Mutex::new(Some(state));
+        let open = Open(Mutex::new(Some(session)));
+        let sides = || {
+            let c = open.0.lock().unwrap().as_ref().unwrap().comparison();
+            let c = c.unwrap();
+            (c.base, c.head)
+        };
+        assert_eq!(sides(), (String::new(), "added\n".to_owned()));
+
+        std::fs::write(p.join(".gitignore"), "new.txt\n").unwrap();
+        git(p, &["rm", "-q", "--cached", "new.txt"]);
+        std::fs::write(p.join("new.txt"), "secret\n").unwrap();
+        assert!(refresh(&repo, &open));
+        assert_eq!(sides(), (String::new(), String::new()));
+    }
+
     #[test]
     fn a_cancelled_refresh_changes_nothing_that_comes_after_the_cancel() {
         let d = repo_with_a_change();

@@ -1496,6 +1496,16 @@ impl RepoState {
             }
         };
         let base_label = diffy_comparison::Source::GitObject(format!("{base_name}:{from}"));
+        if self.revisions.is_some() && self.listed(path).is_err() {
+            // The file is as it was, or on no side. In the worktree can be an ignored
+            // file that Git does not compare.
+            let base = commit_side(&repo, base_rev, from, limit)?;
+            return Ok(Session::new(
+                Snapshot::new(base_label, base.clone()),
+                Snapshot::new(diffy_comparison::Source::File(path.to_owned()), base),
+            )
+            .with_repo_path(path));
+        }
         // A submodule is compared by its commit, as `git diff` shows it. A side
         // that is not a submodule keeps its own content: a submodule that was
         // replaced by a file, or a file by a submodule, shows both as they are.
@@ -2367,6 +2377,18 @@ pub fn list_files(
 
 #[derive(Default)]
 pub struct Repository(pub Mutex<Option<RepoState>>);
+
+/// The two versions that the open repository compares.
+#[tauri::command]
+pub fn repository_sides(
+    state: tauri::State<'_, Repository>,
+) -> Result<Option<crate::revisions::SidesDto>, String> {
+    let guard = state
+        .0
+        .lock()
+        .map_err(|_| "the repository is locked".to_owned())?;
+    Ok(guard.as_ref().map(crate::revisions::SidesDto::of))
+}
 
 #[tauri::command]
 pub fn repository_files(

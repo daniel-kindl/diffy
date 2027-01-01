@@ -391,6 +391,7 @@ fn run_app(launch: cli::Launch) {
             ipc::select_ignore_blank_lines,
             ipc::swap_sides,
             ipc::repository_files,
+            ipc::repository_sides,
             ipc::open_repository_file,
             line_counts::line_counts,
             revisions::choose_version,

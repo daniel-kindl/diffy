@@ -157,6 +157,7 @@ def make_stub(theme=""):
         else sides[args.side] = args.choice.kind === 'revision' ? { kind: 'commit', name: args.choice.name, id: '188a850' } : { kind: 'working_copy', folder: null };
         if (cmd !== 'swap_sides') return data.repository_files.sides;
       }
+      if (cmd === 'repository_sides') return window.__folders ? null : data.repository_files.sides;
       if (cmd === 'detect_renames') return { renames: 1, complete: true, cancelled: false, not_applicable: false };
       if (cmd === 'cancel_renames') return null;
       if (cmd === 'select_ignore_blank_lines') {
@@ -206,6 +207,7 @@ def make_stub(theme=""):
       if (cmd === 'repository_files') {
         // The listing follows the filters of the page, as Rust does.
         const i = args.input || {};
+        if ((i.generated_globs || []).includes('[')) throw 'Generated file patterns: the pattern [ is not valid';
         const all = data.repository_files.files;
         const shown = all.filter((f) =>
           (!i.search || f.path.toLowerCase().includes(i.search.toLowerCase())) &&

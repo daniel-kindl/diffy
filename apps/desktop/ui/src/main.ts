@@ -1804,7 +1804,6 @@ function refreshListing(overview = true): void {
       if (listing === undefined) {
         // The files of the input before must not stay beside this one.
         listing = null;
-        sides = null;
         listFiles = [];
         listTree = undefined;
         listRows = [];
@@ -1813,6 +1812,15 @@ function refreshListing(overview = true): void {
         if (counts) counts.textContent = "";
         updateSurroundings();
       }
+      // The versions have no pattern: they are right also without a list.
+      invoke<Sides | null>("repository_sides")
+        .catch(() => null)
+        .then((now) => {
+          if (request !== listingRequest) return;
+          sides = now;
+          updateSurroundings();
+        })
+        .catch(fail);
     });
 }
 
