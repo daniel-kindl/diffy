@@ -67,6 +67,18 @@ describe("one update job at a time", () => {
     },
   );
 
+  it("does not check at start when the person was faster", async () => {
+    const { run, checks, last } = setUp();
+    const manual = run.check();
+    await settle();
+    await run.checkAtStart();
+    checks[0]?.resolve(AVAILABLE);
+    await manual;
+    await run.checkAtStart();
+    expect(checks.map((c) => c.manual)).toEqual([true]);
+    expect(last()?.canInstall).toBe(true);
+  });
+
   it("does not repeat the answer of an earlier check at start", async () => {
     const { run, checks } = setUp();
     const start = run.checkAtStart();

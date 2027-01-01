@@ -23,6 +23,8 @@ export class UpdateRun {
   /** The target of an update that did not install at the last start (Q77). */
   notInstalled: string | undefined;
   private job: "check" | "install" | undefined;
+  /** The person started a job. */
+  private used = false;
   private attempt = 0;
   private atStart: Promise<unknown> | undefined;
 
@@ -30,17 +32,20 @@ export class UpdateRun {
 
   /** The check at start. It says nothing while it runs. */
   async checkAtStart(): Promise<void> {
+    // The person was faster, and that answer stays.
+    if (this.used) return;
     this.atStart = this.ask(false);
     const answer = await this.atStart;
     this.atStart = undefined;
     // The person started a check in the meantime: that one shows the answer.
-    if (this.job) return;
+    if (this.used) return;
     this.backend.show(updateView(readCheck(answer), false, this.notInstalled));
   }
 
   async check(): Promise<void> {
     if (this.job) return;
     this.job = "check";
+    this.used = true;
     this.backend.show(CHECKING);
     const [answer] = await Promise.all([this.answer(), this.backend.shown()]);
     this.job = undefined;
@@ -51,6 +56,7 @@ export class UpdateRun {
   async install(): Promise<void> {
     if (this.job) return;
     this.job = "install";
+    this.used = true;
     this.attempt++;
     this.backend.show(DOWNLOADING);
     try {

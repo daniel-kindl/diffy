@@ -1439,6 +1439,17 @@ dialog .segmented label {
   .spinner {
     animation: none;
   }
+  /* The bar of a download of unknown size moves. This one stands still. */
+  .update-progress:indeterminate {
+    appearance: none;
+    block-size: 0.375rem;
+    background: var(--s-separator);
+    border: 0;
+    border-radius: var(--radius-sm);
+  }
+  .update-progress:indeterminate::-webkit-progress-bar {
+    background: none;
+  }
 }
 .about-links {
   display: flex;
