@@ -1258,6 +1258,43 @@ fn the_versions_are_the_branches_the_tags_and_the_history() {
     );
 }
 
+/// The folder of Git files can be anywhere: with `--separate-git-dir`, and for a submodule.
+#[test]
+fn a_worktree_with_its_git_files_elsewhere_is_in_the_list() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let (main, linked) = (root.join("main"), root.join("linked"));
+    let store = root.join("store");
+    fs::create_dir(&main).unwrap();
+    let store = store.to_str().unwrap();
+    git(
+        &main,
+        &["init", "-q", "-b", "main", "--separate-git-dir", store],
+    );
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&main, &["worktree", "add", "-q", "../linked"]);
+    let folders = |folder: &Path| -> Vec<std::path::PathBuf> {
+        let found = Repo::discover(folder).unwrap().worktrees().unwrap();
+        found.into_iter().map(|w| w.folder).collect()
+    };
+    assert_eq!(folders(&main), [main.clone(), linked.clone()]);
+    // Nothing in the repository names the folder of the main one.
+    assert_eq!(folders(&linked), [linked]);
+
+    let outer = root.join("outer");
+    fs::create_dir(&outer).unwrap();
+    git(&outer, &["init", "-q", "-b", "main"]);
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    git(
+        &outer,
+        &[&add[..], &[main.to_str().unwrap(), "sub"]].concat(),
+    );
+    let (sub, second) = (outer.join("sub"), root.join("second"));
+    git(&sub, &["worktree", "add", "-q", second.to_str().unwrap()]);
+    assert_eq!(folders(&sub), [sub.clone(), second.clone()]);
+    assert_eq!(folders(&second), [sub, second]);
+}
+
 #[test]
 fn the_worktrees_are_the_ones_of_git_that_are_still_there() {
     let d = fixture();

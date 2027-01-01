@@ -1890,6 +1890,46 @@ mod repo_path_tests {
     }
 
     #[test]
+    fn a_file_outside_a_sparse_checkout_has_the_content_of_the_index() {
+        let d = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        for folder in ["in", "out"] {
+            std::fs::create_dir(p.join(folder)).unwrap();
+            std::fs::write(p.join(folder).join("a.txt"), "one\n").unwrap();
+        }
+        symlink("one", p.join("out/link")).unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "first"]);
+        std::fs::write(p.join("out/a.txt"), "two\n").unwrap();
+        std::fs::remove_file(p.join("out/link")).unwrap();
+        symlink("two", p.join("out/link")).unwrap();
+        git(p, &["commit", "-q", "-am", "second"]);
+        git(p, &["sparse-checkout", "set", "in"]);
+        assert!(!p.join("out").exists());
+
+        let now = RepoState::open(p).unwrap();
+        assert!(now.files.is_empty());
+        let mut since = now.compare_since("HEAD~1").unwrap();
+        since.db = Some(db.path().join("review.db"));
+        let sides = |path: &str| {
+            let c = since.session_for(path).unwrap().comparison().unwrap();
+            (c.base, c.head)
+        };
+        assert_eq!(since.files.len(), 2);
+        assert_eq!(sides("out/a.txt"), ("one\n".to_owned(), "two\n".to_owned()));
+        assert_eq!(sides("out/link"), ("one".to_owned(), "two".to_owned()));
+        // The mark stays when the files come back.
+        for path in ["out/a.txt", "out/link"] {
+            crate::review::mark_reviewed(&since, path).unwrap();
+        }
+        git(p, &["sparse-checkout", "disable"]);
+        assert!(p.join("out/a.txt").exists());
+        assert_eq!(crate::review::reviewed_paths(&since).unwrap().len(), 2);
+    }
+
+    #[test]
     fn a_file_opens_before_the_first_commit() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();

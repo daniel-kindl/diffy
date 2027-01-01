@@ -72,27 +72,44 @@ impl Repo {
 
     /// The worktrees of the repository, as `git worktree list` has them: the main one
     /// first. A folder that is gone, or that belongs to another repository now, is left
-    /// out. So is one on the network, which is not looked at.
+    /// out. So is one on the network, which is not looked at. A linked one does not know
+    /// the folder of a main one that `--separate-git-dir` made.
     pub fn worktrees(&self) -> Result<Vec<Worktree>, GitError> {
         let common = self.inner.common_dir().canonicalize().map_err(err)?;
         // A bare repository has no main worktree.
-        let main = (common.file_name() == Some(".git".as_ref()))
+        let beside = (common.file_name() == Some(".git".as_ref()))
             .then(|| common.parent().map(ToOwned::to_owned))
             .flatten();
+        // The one of a submodule is in its configuration.
+        let configured = self
+            .inner
+            .config_snapshot()
+            .trusted_path("core.worktree")
+            .ok()
+            .flatten()
+            .map(|folder| common.join(folder))
+            .filter(|folder| crate::guard::linked_worktree(&common, folder).is_ok());
+        let is_main = self.inner.git_dir().canonicalize().map_err(err)? == common;
+        let this = self.workdir().map(ToOwned::to_owned);
+        let (main, this) = if is_main { (this, None) } else { (None, this) };
         let linked = self.inner.worktrees().map_err(err)?;
         let linked = linked
             .iter()
             .filter_map(|proxy| proxy.base().ok())
             .filter(|folder| crate::guard::linked_worktree(&common, folder).is_ok());
+        let mut seen = std::collections::HashSet::new();
         Ok(main
             .into_iter()
+            .chain(beside)
+            .chain(configured)
             .chain(linked)
+            .chain(this)
             .filter_map(|folder| {
                 let folder = folder.canonicalize().ok()?;
                 let repo = Self::discover(&folder).ok()?;
                 let own = repo.workdir()?.canonicalize().ok()? == folder
                     && repo.inner.common_dir().canonicalize().ok()? == common;
-                own.then_some(())?;
+                (own && seen.insert(folder.clone())).then_some(())?;
                 Some(Worktree {
                     head: repo.head().ok()?,
                     folder,

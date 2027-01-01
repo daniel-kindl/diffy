@@ -647,14 +647,44 @@ impl Repo {
                         _ => err(e),
                     })
             }
-            None => Ok(None),
+            None => {
+                let Some((id, _)) = self.not_checked_out(rel)? else {
+                    return Ok(None);
+                };
+                if self.inner.find_header(id).map_err(err)?.size() > limit {
+                    return Err(GitError::TooLarge(too_large(rel, limit)));
+                }
+                let object = self.inner.find_object(id).map_err(err)?;
+                Ok(Some(object.data.clone()))
+            }
         }
+    }
+
+    /// The object and the mode in the index of a file that a sparse checkout leaves out.
+    /// For Git it is unchanged, and not deleted.
+    fn not_checked_out(
+        &self,
+        path: &str,
+    ) -> Result<Option<(gix::ObjectId, gix::index::entry::Mode)>, GitError> {
+        use gix::index::entry::{Flags, Mode, Stage};
+        let index = self.inner.index_or_empty().map_err(err)?;
+        let Some(entry) = index
+            .entry_by_path_and_stage(path.into(), Stage::Unconflicted)
+            .filter(|entry| entry.flags.contains(Flags::SKIP_WORKTREE))
+            .filter(|entry| entry.mode != Mode::COMMIT)
+        else {
+            return Ok(None);
+        };
+        let there = self.has_link(Path::new(path)) || self.worktree_real_path(path)?.is_some();
+        Ok((!there).then_some((entry.id, entry.mode)))
     }
 
     /// Is the path a symbolic link, in the commit `rev` or else in the worktree?
     pub fn is_link(&self, rev: Option<&str>, path: &str) -> Result<bool, GitError> {
         let Some(rev) = rev else {
-            return Ok(self.link_text(path)?.is_some());
+            let left_out = self.not_checked_out(path)?;
+            return Ok(self.link_text(path)?.is_some()
+                || left_out.is_some_and(|(_, mode)| mode == gix::index::entry::Mode::SYMLINK));
         };
         let entry = self.tree(rev)?.lookup_entry_by_path(path).map_err(err)?;
         Ok(entry.is_some_and(|entry| entry.mode().is_link()))
@@ -796,13 +826,17 @@ impl Repo {
         if self.has_link(Path::new(path)) {
             return Ok(None);
         }
-        if !self.worktree_real_path(path)?.is_some_and(|p| p.is_dir()) {
+        let there = self.worktree_real_path(path)?;
+        if there.as_ref().is_some_and(|p| !p.is_dir()) {
             return Ok(None);
         }
+        // Without a folder, it is deleted or a sparse checkout leaves it out.
+        let left_out = gix::index::entry::Flags::SKIP_WORKTREE;
         let index = self.inner.index_or_empty().map_err(err)?;
         Ok(index
             .entry_by_path_and_stage(path.into(), gix::index::entry::Stage::Unconflicted)
             .filter(|entry| entry.mode == gix::index::entry::Mode::COMMIT)
+            .filter(|entry| there.is_some() || entry.flags.contains(left_out))
             .map(|entry| entry.id.to_string()))
     }
 
