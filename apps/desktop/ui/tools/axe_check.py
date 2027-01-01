@@ -105,7 +105,9 @@ await until(() => document.getElementById('notice-text').textContent === 'Select
 SPINS = """
 for (const id of ['update-spinner', 'about-update-spinner']) {
   const spinner = document.getElementById(id);
-  if (spinner.hidden || getComputedStyle(spinner).animationName !== 'spin') throw new Error('the spinner does not spin: ' + id);
+  const [spin] = spinner.hidden ? [] : spinner.getAnimations();
+  const at = (time) => { spin.currentTime = time; return getComputedStyle(spinner).rotate; };
+  if (spin?.playState !== 'running' || at(100) === at(300)) throw new Error('the spinner does not spin: ' + id);
 }"""
 CHECKING = PAGE.format("about-open", "about") + """window.__delay = { check_for_update: 60000 };
 document.getElementById('about-update-check').click();
