@@ -1320,10 +1320,17 @@ impl RepoState {
 
     /// The bytes of a changed file on the head side: the file in the worktree, or
     /// the file in the head commit when two revisions are compared. A file that
-    /// does not exist there has no bytes. `None` when the file is too large to open:
-    /// it is not read.
+    /// does not exist there has no bytes, and a submodule has the line with its commit.
+    /// `None` when the file is too large to open: it is not read.
     pub fn current_bytes(&self, repo: &Repo, path: &str) -> Result<Option<Vec<u8>>, String> {
         let limit = MAX_SIDE_BYTES as u64;
+        let submodule = match self.frozen_head() {
+            Some(head) => repo.submodule_commit(head, path).ok().flatten(),
+            None => self.submodule_now(repo, path),
+        };
+        if let Some(id) = submodule {
+            return Ok(Some(submodule_line(&id)));
+        }
         let read = match self.frozen_head() {
             Some(head) => repo.read_file_up_to(head, path, limit),
             None => repo.read_worktree_file_up_to(path, limit),
@@ -1333,6 +1340,16 @@ impl RepoState {
             Err(diffy_git::GitError::TooLarge(_)) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// The commit of a submodule in the worktree.
+    fn submodule_now(&self, repo: &Repo, path: &str) -> Option<String> {
+        match &self.revisions {
+            Some(_) => repo.submodule_commit_now(path),
+            None => repo.submodule_worktree_commit(path),
+        }
+        .ok()
+        .flatten()
     }
 
     /// Read the changed files again. The review key and the database stay, so
@@ -1416,15 +1433,10 @@ impl RepoState {
         // A submodule is compared by its commit, as `git diff` shows it. A side
         // that is not a submodule keeps its own content: a submodule that was
         // replaced by a file, or a file by a submodule, shows both as they are.
-        let old = repo.submodule_commit(base_rev, path).ok().flatten();
-        let new = match &self.revisions {
-            Some(_) => repo.submodule_commit_now(path),
-            None => repo.submodule_worktree_commit(path),
-        }
-        .ok()
-        .flatten();
+        let old = repo.submodule_commit(base_rev, from).ok().flatten();
+        let new = self.submodule_now(&repo, path);
         if old.is_some() || new.is_some() {
-            let base = commit_side(&repo, base_rev, path, limit)?;
+            let base = commit_side(&repo, base_rev, from, limit)?;
             let head = match &new {
                 Some(id) => submodule_line(id),
                 None => repo
@@ -1609,13 +1621,59 @@ mod repo_path_tests {
         for state in &compared {
             assert_eq!(shown(state), (c.base.clone(), c.head.clone()));
         }
+        // A reviewed submodule needs a review again when it has another commit. Two
+        // commits do not change.
+        let marked = compared.map(|mut state| {
+            state.db = Some(temp.path().join("review.db"));
+            crate::review::mark_reviewed(&state, "sub").unwrap();
+            state
+        });
+        let reviewed = |state: &RepoState| crate::review::reviewed_paths(state).unwrap().len();
+        assert_eq!(marked.each_ref().map(reviewed), [1, 1]);
+        std::fs::write(outer.join("sub/f"), "c\n").unwrap();
+        git(&outer.join("sub"), &["commit", "-q", "-am", "i3"]);
+        assert_eq!(marked.each_ref().map(reviewed), [0, 1]);
+        git(&outer.join("sub"), &["checkout", "-q", "HEAD~1"]);
+        assert_eq!(marked.each_ref().map(reviewed), [1, 1]);
+
         // A clone without its submodules has an empty folder in its place.
         std::fs::remove_dir_all(outer.join("sub")).unwrap();
         std::fs::create_dir(outer.join("sub")).unwrap();
         assert_eq!(
             shown(&clean.compare_since("HEAD~1").unwrap()),
-            (c.base, c.head)
+            (c.base.clone(), c.head)
         );
+        // There, the index says which commit it has.
+        let stage = |id: &str| {
+            let entry = format!("160000,{id},sub");
+            git(&outer, &["update-index", "--cacheinfo", &entry]);
+            clean.compare_since("HEAD~1").unwrap()
+        };
+        let other = "1".repeat(40);
+        let line = format!("Subproject commit {other}\n");
+        assert_eq!(shown(&stage(&other)), (c.base.clone(), line));
+        let first = git(&outer, &["rev-parse", "HEAD~1:sub"]);
+        assert!(stage(&first).files.is_empty());
+
+        // A submodule with another name and the same commit has no changed line.
+        git(&outer, &["reset", "-q", "--hard"]);
+        let entry = git(&outer, &["rev-parse", "HEAD:sub"]);
+        git(&outer, &["rm", "-q", "--cached", "sub"]);
+        let moved = format!("160000,{entry},moved");
+        git(&outer, &["update-index", "--add", "--cacheinfo", &moved]);
+        git(&outer, &["commit", "-q", "-m", "s3"]);
+        std::fs::remove_dir(outer.join("sub")).unwrap();
+        std::fs::create_dir(outer.join("moved")).unwrap();
+        for state in [
+            clean.compare_since("HEAD~1").unwrap(),
+            clean.compare_revisions("HEAD~1", "HEAD").unwrap(),
+        ] {
+            let files: Vec<_> = state.files.iter().map(|f| (&*f.path, f.status)).collect();
+            assert_eq!(files, [("moved", super::Status::Renamed)]);
+            let c = state.session_for("moved").unwrap().comparison().unwrap();
+            assert_eq!(c.base, format!("Subproject commit {entry}\n"));
+            assert_eq!(c.base, c.head);
+        }
     }
 
     #[cfg(unix)]

@@ -111,6 +111,23 @@ await until(() => document.querySelector('#{0}-versions [aria-selected="true"]')
   if (panel.left < stage.left || panel.right > stage.right || panel.bottom > stage.bottom)
     throw new Error('the list of versions is cut off');
 }}"""
+# A long list of versions above a visible status row: its last row can be reached.
+LONG_PICK = """const { invoke } = window.__TAURI_INTERNALS__;
+const named = (kind) => Array.from({ length: 30 }, (_, i) => ({ name: 'b' + i, reference: 'refs/' + kind + '/b' + i, time: 0 }));
+window.__TAURI_INTERNALS__.invoke = (cmd, args) => cmd === 'list_versions'
+  ? Promise.resolve({ worktrees: [], branches: named('heads'), commits: [], tags: named('tags') }) : invoke(cmd, args);
+document.getElementById('session-status').textContent = 'Saved: a';
+if (document.querySelector('.statusbar').getBoundingClientRect().height === 0) throw new Error('no status row shows');
+""" + PICK.format("before") + """
+const field = document.querySelector('#before-version input');
+field.value = 'b';
+field.dispatchEvent(new Event('input'));
+const list = document.getElementById('before-versions');
+if (list.scrollHeight <= list.clientHeight) throw new Error('the list is not long enough for this check');
+list.scrollTop = list.scrollHeight;
+const end = (part) => part.getBoundingClientRect().bottom;
+if (end([...list.querySelectorAll('[role=option]')].at(-1)) > end(document.querySelector('.stage')))
+  throw new Error('the last version is cut off');"""
 # The states that are checked: the page as it opens, the page with no file, each menu
 # and panel open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
@@ -135,6 +152,7 @@ STATES = [
     ("versions of Before", PICK.format("before")),
     ("versions of After, no file open", NO_FILE + PICK.format("after")),
     ("narrow, versions of After", PICK.format("after")),
+    ("long list of versions", LONG_PICK),
     ("medium, versions of After", PICK.format("after")),
     ("smallest, versions of Before", PICK.format("before")),
     ("smallest, versions of After", PICK.format("after")),

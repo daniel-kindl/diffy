@@ -731,16 +731,20 @@ impl Repo {
     }
 
     /// The commit of the submodule at `path` in the worktree. A submodule that is not
-    /// checked out has the commit that `HEAD` records, as in Git.
+    /// checked out has the commit that the index records, as in Git.
     pub fn submodule_commit_now(&self, path: &str) -> Result<Option<String>, GitError> {
         if let Some(id) = self.submodule_worktree_commit(path)? {
             return Ok(Some(id));
         }
         let folder = self.worktree_real_path(path)?.is_some_and(|p| p.is_dir());
-        if !folder || self.has_link(Path::new(path)) || self.head_commit()?.is_none() {
+        if !folder || self.has_link(Path::new(path)) {
             return Ok(None);
         }
-        self.submodule_commit("HEAD", path)
+        let index = self.inner.index_or_empty().map_err(err)?;
+        Ok(index
+            .entry_by_path_and_stage(path.into(), gix::index::entry::Stage::Unconflicted)
+            .filter(|entry| entry.mode == gix::index::entry::Mode::COMMIT)
+            .map(|entry| entry.id.to_string()))
     }
 
     /// Is the file at `path` of another kind than in `rev`: executable, plain or a link?
