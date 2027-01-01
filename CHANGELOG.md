@@ -39,6 +39,9 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - A deleted file shows as deleted when an ignored file is in its place.
 - The links of **About Diffy** are in the center, and **Show** is at the end of each row, also in **Settings**.
 - A finding at a wrapped line comes fully into view.
+- The scroll bar does not cover the rings of the file list, and the list does not jump when you mark a file.
+- **Find** shows its icons, and the two sides stay level while it is open.
+- Long line numbers in one column are not cut.
 
 ### Removed
 

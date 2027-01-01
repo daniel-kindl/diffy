@@ -84,7 +84,7 @@ const IDS = `status left right app unified sides side-before side-after file-tit
   findings-tab files-view findings-view findings-count findings-empty findings-resolved
   resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel
   mark-reviewed mark-reviewed-text mark-reviewed-icon findings manual-copy manual-copy-text
-  copy-findings file-folder progress progress-text search reviewed-filter explorer-edge sessions selected`.split(
+  copy-findings file-folder progress progress-text search reviewed-filter status-filter generated explorer-edge sessions selected`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
@@ -838,6 +838,11 @@ describe("the review of a repository", () => {
 });
 
 describe("the bar and the list of a review", () => {
+  const pointerOver = (id: string) => {
+    for (const [type, run] of vi.mocked(document.addEventListener).mock.calls) {
+      if (type === "pointerover") (run as (e: unknown) => void)({ target: at(id) });
+    }
+  };
   const fileRows = () => at("files").children.filter((li) => li.children.length === 2);
   const button = (index: number) => fileRows()[index]?.firstElementChild;
   const box = (index: number) => fileRows()[index]?.lastElementChild;
@@ -852,6 +857,7 @@ describe("the bar and the list of a review", () => {
   };
 
   it("marks a file with its box, and takes the mark away again when that fails", async () => {
+    pointerOver("explorer");
     const tick = (index: number) => {
       const found = box(index);
       if (!found) throw Error("no box");
@@ -863,6 +869,7 @@ describe("the bar and the list of a review", () => {
     tick(1);
     await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/b.rs"])));
     await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    pointerOver("left");
     expect(fileRows()).toHaveLength(1);
     const backend = invoke.getMockImplementation();
     invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
@@ -988,7 +995,93 @@ describe("the bar and the list of a review", () => {
     expect(active).toBe(at("files-toggle"));
   });
 
+  it("keeps a file that gets its mark at its ring in its place until the pointer leaves", async () => {
+    pointerOver("explorer");
+    const found = box(0);
+    if (!found) throw Error("no box");
+    found.checked = true;
+    found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    expect(headings()).toHaveLength(1);
+    expect(box(0)?.checked).toBe(true);
+    expect(button(0)?.dataset["path"]).toBe("src/a.rs");
+    pointerOver("explorer");
+    expect(headings()).toHaveLength(1);
+    pointerOver("left");
+    expect(headings()).toHaveLength(2);
+    expect(fileRows()).toHaveLength(1);
+  });
+
+  const tickFirst = async () => {
+    const found = box(0);
+    if (!found) throw Error("no box");
+    found.checked = true;
+    found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    return found;
+  };
+
+  it("keeps the place for the keyboard when the pointer rests outside the list", async () => {
+    (await tickFirst()).focus();
+    pointerOver("left");
+    expect(headings()).toHaveLength(1);
+  });
+
+  it.each([
+    ["search", "input"],
+    ["status-filter", "change"],
+    ["reviewed-filter", "change"],
+    ["generated", "change"],
+  ])("does not keep the place when %s changes", async (id, event) => {
+    pointerOver("explorer");
+    await tickFirst();
+    at(id).dispatchEvent(new Event(event));
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+  });
+
+  it("does not keep the place for another comparison", async () => {
+    pointerOver("explorer");
+    await tickFirst();
+    for (const [name, run] of listen.mock.calls) {
+      if (name === "diffy-changed") (run as (e: unknown) => void)({ payload: "input" });
+    }
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+  });
+
+  it("does not keep the place of a file whose mark failed", async () => {
+    pointerOver("explorer");
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: unknown) => {
+      if (command === "mark_file_reviewed") throw Error("locked");
+      return backend?.(command, input) as unknown;
+    });
+    const found = box(0);
+    if (!found) throw Error("no box");
+    found.checked = true;
+    found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(found.checked).toBe(false));
+    invoke.mockImplementation(backend ?? (async () => null));
+    press("r");
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+  });
+
+  it("leaves the scroll of the findings alone when a file comes to the top of the list", async () => {
+    const size = vi.spyOn(FixtureElement.prototype, "getBoundingClientRect");
+    size.mockReturnValue({ top: 0, height: 32 });
+    reviewed.add("src/a.rs").add("src/b.rs");
+    live();
+    await vi.waitFor(() => expect(fileRows()).toHaveLength(0));
+    at("findings-tab").click();
+    at("explorer").scrollTop = 200;
+    reviewed.delete("src/a.rs");
+    live();
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+    expect(at("explorer").scrollTop).toBe(200);
+    size.mockRestore();
+  });
+
   it("gives the focus to the next file when the marked one goes away", async () => {
+    pointerOver("explorer");
     at("files").querySelectorAll = () =>
       at("files").children.flatMap((li) => li.children) as FixtureElement[];
     box(0)?.focus();
@@ -996,6 +1089,9 @@ describe("the bar and the list of a review", () => {
     if (!found) throw Error("no box");
     found.checked = true;
     found.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    expect(active?.dataset["review"]).toBe("src/a.rs");
+    pointerOver("left");
     await vi.waitFor(() => expect(headings()).toHaveLength(2));
     expect(active?.dataset["review"]).toBe("src/b.rs");
   });

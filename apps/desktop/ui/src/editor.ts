@@ -3,6 +3,7 @@
 // go to line, clipboard, context menu and the read-only message. There is no
 // editing feature, folding, hover or link feature.
 import * as monaco from "monaco-editor/editor/editor.api.js";
+import "monaco-editor/features/codicon/register.js";
 import "monaco-editor/editor/contrib/find/browser/findController.js";
 import "monaco-editor/editor/contrib/toggleTabFocusMode/browser/toggleTabFocusMode.js";
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess.js";
@@ -136,6 +137,8 @@ function create(
     overviewRulerBorder: false,
     scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
     scrollBeyondLastLine: false,
+    // A space above the lines of one side only would move the two sides apart.
+    find: { addExtraSpaceOnTop: false },
     wordWrap: wrap ? "on" : "off",
     wrappingIndent: "same",
     renderLineHighlight: "none",
@@ -858,7 +861,7 @@ export function showUnified(
   editor.updateOptions({
     // The number column shows the base and the head number of each line.
     lineNumbers: (n: number) => lineLabel(lines[n - 1]),
-    lineNumbersMinChars: 9,
+    lineNumbersMinChars: lines.reduce((width, l) => Math.max(width, 1 + lineLabel(l).length), 9),
   });
   const decorations = lines.flatMap((l, i) =>
     l.kind === "context"

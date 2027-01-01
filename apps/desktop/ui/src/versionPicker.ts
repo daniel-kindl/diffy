@@ -65,9 +65,16 @@ export function setUpVersionPicker(
     field.value = "";
     error.textContent = "";
     versions = null;
+    list.ariaBusy = "true";
     draw();
     field.focus();
-    load().then(
+    const loaded = load();
+    void loaded
+      .catch(() => null)
+      .then(() => {
+        if (mine === opening) list.ariaBusy = "false";
+      });
+    loaded.then(
       (found) => {
         if (mine !== opening) return;
         versions = found;
