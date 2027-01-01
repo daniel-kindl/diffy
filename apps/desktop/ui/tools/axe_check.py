@@ -69,6 +69,11 @@ document.getElementById('settings-tab-{0}').click();
 await until(() => document.getElementById('settings-{0}').checkVisibility(), 'the part does not show');
 const page = document.getElementById('settings');
 if (page.scrollWidth > page.clientWidth) throw new Error('the page is wider than the window');"""
+REFUSED_PATTERN = PART.format("files") + """
+const globs = document.getElementById('globs');
+globs.value = '[';
+globs.dispatchEvent(new Event('input'));
+await until(() => document.getElementById('globs-error').textContent, 'the field has no error');"""
 ONE_COLUMN = """document.querySelector('input[name="view-mode"][value="unified"]').click();
 await new Promise((r) => setTimeout(r, 500));"""
 # The list of the start screen has the projects that Diffy found.
@@ -289,6 +294,7 @@ STATES = [
     ("filter open", "document.getElementById('filters').open = true;"),
     ("settings, files", PART.format("files")),
     ("settings, app", PART.format("app")),
+    ("settings, pattern that is not valid", REFUSED_PATTERN),
     ("narrow, settings, files", PART.format("files")),
     ("review open", REVIEW),
     ("review, finding to write", WRITE),

@@ -71,6 +71,19 @@ fn all() -> ListInput {
 }
 
 #[test]
+fn two_new_folders_have_the_options_of_the_settings() {
+    let (before, after) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    crate::ipc::set_start_view(ViewOptions {
+        whitespace: diffy_comparison::profile::Whitespace::Trailing,
+        ignore_cr: true,
+        ignore_blank_lines: false,
+    });
+    let folder = FolderComparison::new(before.path(), after.path()).unwrap();
+    let shown = nothing_of(&folder);
+    assert_eq!((shown.whitespace, shown.ignore_cr), ("trailing", true));
+}
+
+#[test]
 fn the_union_has_a_status_for_each_file_and_the_folders_do_not_change() {
     let t = Trees::new();
     t.write("base/same.txt", "1\n")

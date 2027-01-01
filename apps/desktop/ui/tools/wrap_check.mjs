@@ -78,6 +78,12 @@ Object.defineProperty(window, '__TAURI_INTERNALS__', {
 });`,
 });
 await code.load(1280, 420);
+// The file is reviewed, so it is in the closed group at the end of the list.
+await code.evaluate(`(async () => {
+  [...document.querySelectorAll('#files button')].find((b) => b.textContent.includes('Reviewed')).click();
+  await new Promise((r) => setTimeout(r, 300));
+  document.querySelector('#files button[data-path="src/main.rs"]').click();
+})()`);
 await sleep(1000);
 const card = await code
   .evaluate(

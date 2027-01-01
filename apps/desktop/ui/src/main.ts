@@ -365,6 +365,8 @@ function showNothing(kind: "list" | "no input" | "failed"): void {
     const part = document.getElementById(id);
     if (part) part.hidden = true;
   }
+  // The next comparison starts with the settings.
+  showLineOptions();
   updateComparisonControls();
   updateSurroundings();
   showReview();
@@ -3594,7 +3596,10 @@ function applyProfile(name: string | null): void {
       currentProfile = name ?? "";
       if (profileSelect) profileSelect.value = currentProfile;
       if (a.comparison) showIfPresent(a.comparison);
-      else redrawLast();
+      else {
+        showLineOptions();
+        redrawLast();
+      }
     },
     (e) => {
       // Show again the profile that the view still has.
@@ -3826,6 +3831,11 @@ function fillSettings(): void {
 
 /** Forget a value that was refused: the field shows the one that the page has. */
 function forgetFieldErrors(): void {
+  if (globsError?.textContent && globsInput) {
+    globsInput.value = currentSettings.generated_globs.join("\n");
+    refreshListing(false);
+  }
+  setFieldError(globsInput, globsError, "");
   for (const [field, error, value] of [
     [contextInput, contextError, contextLines],
     [widthInput, widthError, listWidth],
@@ -3854,13 +3864,15 @@ for (const tab of settingsTabs) {
     sayInSettings("");
   });
 }
-// The keys of a vertical tablist (the tabs pattern of ARIA).
+// The keys of a tablist (the tabs pattern of ARIA). In a narrow window the tabs are a row.
 document.getElementById("settings-tabs")?.addEventListener("keydown", (e) => {
   const at = settingsTabs.findIndex((tab) => tab.dataset["section"] === settingsPart);
   const count = settingsTabs.length;
   const next = new Map([
     ["ArrowDown", (at + 1) % count],
+    ["ArrowRight", (at + 1) % count],
     ["ArrowUp", (at - 1 + count) % count],
+    ["ArrowLeft", (at - 1 + count) % count],
     ["Home", 0],
     ["End", count - 1],
   ]).get(e.key);
@@ -3956,14 +3968,15 @@ function applyReset(section: Section): void {
   }
   forgetFieldErrors();
   if (section === "files") {
+    markCustom();
     setListWidth(currentSettings.list_width);
     globsTypedByHand = false;
     setGeneratedSettings(generated?.checked ?? false, currentSettings.generated_globs);
-    setFieldError(globsInput, globsError, "");
     return;
   }
   setWrap(currentSettings.wrap);
-  setViewMode(currentSettings.view === "unified");
+  // A narrow window goes back to one column.
+  setViewMode(currentSettings.view === "unified", true, false);
   applyProfile(null);
 }
 
@@ -3972,6 +3985,10 @@ function applyReset(section: Section): void {
 settingsReset?.addEventListener("click", () => {
   const section = settingsPart;
   const name = SECTION_NAMES[section];
+  if (comparisonChangePending) {
+    sayInSettings("A file opens. Try again in a moment.");
+    return;
+  }
   const press = settingsResetConfirm.press(0, performance.now());
   if (press === "ignore") return;
   if (press === "arm") {

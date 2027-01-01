@@ -18,7 +18,6 @@ These are known and accepted.
 ### Single features
 
 - In the view with one column, folded lines do not open. Turn on **Show all lines** in **Settings**, or use the view with two columns.
-- A pair of files from the start screen starts with the default whitespace mode, as a pair from a second `diffy` does.
 - The AppImage is about 90 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at the start, unless `check_updates` is off, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - Diffy opens a file of 64 MiB at most, both on disk and as UTF-8 text. For a larger file it shows an error with the limit. In a review, a file that grows over the limit shows as not reviewed.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.

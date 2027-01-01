@@ -74,7 +74,7 @@ class FixtureElement extends EventTarget {
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder project-search project-list project-status start-swap
   before-half after-half before-chosen after-chosen before-clear after-clear before-file after-file
-  tab-new open-project failed failed-reason try-again before-version swap counts more-open review sessions`.split(
+  tab-new open-project failed failed-reason try-again before-version swap counts more-open review sessions settings-reset`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
@@ -593,7 +593,7 @@ describe("a narrow window", () => {
     const { resize } = await start({ comparison: COMPARISON, narrow: true });
     expect(editor.showUnified).toHaveBeenCalled();
     expect(at("sides").dataset["row"]).toBe("true");
-    // The switch in Options says what shows.
+    // Settings say what shows.
     expect(oneColumnShown()).toBe(true);
 
     resize(false);
@@ -606,6 +606,19 @@ describe("a narrow window", () => {
     resize(false);
     resize(true);
     expect(at("sides").dataset["row"]).toBe("false");
+  });
+
+  it("goes back to one column with a reset of the settings", async () => {
+    await start({ comparison: COMPARISON, narrow: true });
+    switchView(false);
+    expect(at("sides").dataset["row"]).toBe("false");
+    const now = vi.spyOn(performance, "now");
+    for (const time of [1000, 2000]) {
+      now.mockReturnValue(time);
+      at("settings-reset").click();
+    }
+    await vi.waitFor(() => expect(at("sides").dataset["row"]).toBe("true"));
+    now.mockRestore();
   });
 
   it("opens the list over the comparison, and closes it when a file opens", async () => {

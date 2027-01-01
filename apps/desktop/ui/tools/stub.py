@@ -208,6 +208,8 @@ def make_stub(theme=""):
         }
         return c;
       }
+      if (cmd === 'change_settings' && (args.change.generated_globs || []).includes('['))
+        throw 'the pattern [ is not valid';
       if (cmd === 'repository_files') {
         // The listing follows the filters of the page, as Rust does.
         const i = args.input || {};

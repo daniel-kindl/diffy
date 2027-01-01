@@ -434,6 +434,7 @@ dialog [role="status"]:empty {
   flex: none;
   appearance: none;
   inline-size: 7rem;
+  padding-inline-end: var(--space-6);
   text-align: end;
   text-overflow: ellipsis;
   color: var(--c-muted);
@@ -442,6 +443,16 @@ dialog [role="status"]:empty {
 }
 .sides .encoding:hover:not(:disabled) {
   background: var(--c-chrome-hover);
+}
+.sides .encoding[hidden] + .icon {
+  display: none;
+}
+/* The arrow lies over the end of the list, which takes the click. */
+.sides .encoding + .icon {
+  flex: none;
+  margin-inline: calc(-1 * var(--space-6)) var(--space-1);
+  color: var(--c-muted);
+  pointer-events: none;
 }
 /* On the line between the two sides. */
 #swap {
@@ -1345,8 +1356,6 @@ article.finding-card > p {
   min-height: 1.5rem;
 }
 
-/* A panel beside the comparison: Options. */
-/* The groups of Options: each has its name above its rows. */
 /* On or off, at once. The knob has another place and another color. */
 .page input[role="switch"] {
   position: relative;

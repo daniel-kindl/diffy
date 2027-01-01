@@ -95,9 +95,10 @@ pub fn list_in(db: &Path) -> Result<Vec<ProfileDto>, String> {
 /// Save the settings under a name. A name is 1 to 100 characters, as for a session.
 pub fn save_in(db: &Path, input: &SaveProfile) -> Result<(), String> {
     let name = clean_name(&input.name)?;
-    // The page lists the built-in profile as "Default settings".
-    if name.eq_ignore_ascii_case("default") {
-        return Err("the name Default is reserved for the default settings".to_owned());
+    // The page lists **None** for the settings of the person. An older version had
+    // **Default** there.
+    if ["none", "default"].contains(&name.to_ascii_lowercase().as_str()) {
+        return Err(format!("the name {name} is reserved"));
     }
     // Every value is checked before the database is opened.
     if input.context_lines > MAX_CONTEXT_LINES {
@@ -278,9 +279,13 @@ mod tests {
                 name: "x".repeat(101),
                 ..input("x")
             },
-            // The built-in profile has this name in the page, in any case.
+            // The page has an entry with this name, in any case.
             SaveProfile {
-                name: " DEFAULT ".into(),
+                name: " NONE ".into(),
+                ..input("x")
+            },
+            SaveProfile {
+                name: "Default".into(),
                 ..input("x")
             },
             SaveProfile {
@@ -320,7 +325,15 @@ mod tests {
             ("amount", true, 0)
         );
         assert_eq!((applied.intraline, applied.collapse), ("character", false));
-        // The default profile goes back to the exact view and needs no database.
+        // None goes back to the settings of the person and needs no database.
+        let own = Profile {
+            whitespace: diffy_comparison::profile::Whitespace::All,
+            context_lines: 9,
+            ..Profile::default()
+        };
+        let back = apply_in(&open, None, None, own).unwrap();
+        assert_eq!(back.comparison.unwrap().whitespace, "all");
+        assert_eq!(back.context_lines, 9);
         let back = apply_in(&open, None, None, Profile::default()).unwrap();
         let c = back.comparison.unwrap();
         assert_eq!(
@@ -390,5 +403,22 @@ mod tests {
         };
         assert!(save_in(&db, &bad_pattern).is_err());
         assert!(!db.exists());
+    }
+
+    #[test]
+    fn a_new_comparison_has_the_options_of_the_settings() {
+        crate::ipc::set_start_view(ViewOptions {
+            whitespace: diffy_comparison::profile::Whitespace::Amount,
+            ignore_cr: true,
+            ignore_blank_lines: true,
+        });
+        let open = open_pair("a  b\n", "a b\r\n");
+        let guard = open.0.lock().unwrap();
+        let c = guard.as_ref().unwrap().comparison().unwrap();
+        assert_eq!(
+            (c.whitespace, c.ignore_cr, c.ignore_blank_lines),
+            ("amount", true, true)
+        );
+        assert!(c.hunks.is_empty());
     }
 }

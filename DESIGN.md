@@ -78,5 +78,5 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: a ring at the end of the row for a reviewed file. It replaces the box before the name.
 - 2027-01-01, approved: the file list with a heading for each folder, the reviewed files folded at the end, the progress in the **Files** tab, the filter in the search and an edge to drag. It replaces the flat list.
 - 2027-01-01, approved: one Settings page with its parts at the side. It replaces **Options** and the sections of **Settings** (#731).
-- 2026-12-28, rejected: the denser
+- 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::intraline::parse_mode;
-use crate::ipc::{ViewOptions, parse_whitespace, set_start_view};
+use crate::ipc::{GLOB_ERROR_PREFIX, ViewOptions, clean_globs, parse_whitespace, set_start_view};
 
 use diffy_comparison::profile::{Profile, Whitespace};
 use serde::{Deserialize, Serialize};
@@ -388,6 +388,9 @@ impl Change {
             keys.push(Key::CheckUpdates);
         }
         if let Some(v) = self.generated_globs {
+            // The file keeps the patterns as the person wrote them.
+            clean_globs(&v)
+                .map_err(|e| e.strip_prefix(GLOB_ERROR_PREFIX).unwrap_or(&e).to_owned())?;
             next.generated_globs = v
                 .into_iter()
                 .map(|g| g.trim().to_owned())
@@ -514,7 +517,9 @@ impl Store {
             intraline: old
                 .intraline
                 .filter(|v| INTRALINE.contains(&v.as_str()) && !has(Key::Intraline)),
-            generated_globs: old.generated_globs.filter(|_| !has(Key::GeneratedGlobs)),
+            generated_globs: old
+                .generated_globs
+                .filter(|v| clean_globs(v).is_ok() && !has(Key::GeneratedGlobs)),
             ..Change::default()
         };
         self.change(change)?;
@@ -884,6 +889,10 @@ log_level = "debug"
             },
             Change {
                 wrap: Some("sometimes".into()),
+                ..Change::default()
+            },
+            Change {
+                generated_globs: Some(vec!["dist/**".into(), "[".into()]),
                 ..Change::default()
             },
         ] {

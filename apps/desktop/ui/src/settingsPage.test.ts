@@ -440,6 +440,11 @@ describe("settings dialog", () => {
     expect(shown()).toEqual(["app"]);
     press("Home");
     expect(shown()).toEqual(["comparison"]);
+    // In a narrow window the tabs are a row.
+    press("ArrowRight");
+    expect(shown()).toEqual(["files"]);
+    press("ArrowLeft");
+    expect(shown()).toEqual(["comparison"]);
   });
 
   it("keeps how the lines are compared as a setting", async () => {
@@ -468,6 +473,20 @@ describe("settings dialog", () => {
     element("all-lines").checked = true;
     element("all-lines").dispatchEvent(new Event("change"));
     expect(invoke).toHaveBeenCalledWith("change_settings", { change: { all_lines: true } });
+  });
+
+  it("shows the defaults of the whitespace after a reset with nothing open", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    const whitespace = element("whitespace-mode");
+    whitespace.value = "all";
+    const now = vi.spyOn(performance, "now");
+    for (const time of [1000, 2000]) {
+      now.mockReturnValue(time);
+      element("settings-reset").click();
+    }
+    await vi.waitFor(() => expect(whitespace.value).toBe("exact"));
+    now.mockRestore();
   });
 
   it("goes back to the settings when the profile is None", async () => {
@@ -534,6 +553,11 @@ describe("settings dialog", () => {
     await vi.waitFor(() => expect(element("globs-error").textContent).toBe(refusal));
     expect(globs.attributes["aria-invalid"]).toBe("true");
     expect(element("settings-dialog-status").textContent).toBe("");
+    // The next time, the field has the patterns that are saved.
+    element("settings").open = false;
+    element("settings-open").click();
+    expect(globs.value).toBe("saved/**");
+    expect(element("globs-error").textContent).toBe("");
   });
 
   it("keeps the view of the open comparison when another part resets", async () => {
