@@ -42,6 +42,11 @@ export function reviewStep(e: KeyInfo): "mark" | "add" | "next" | undefined {
   return ({ r: "mark", a: "add", n: "next" } as const)[e.key.toLowerCase() as "r" | "a" | "n"];
 }
 
+/** Ctrl+B (Cmd+B on a Mac keyboard) closes and opens the file list. */
+export function togglesFiles(e: KeyInfo): boolean {
+  return (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b";
+}
+
 /** Ctrl+, (Cmd+, on a Mac keyboard) opens the Settings (A-03), as in other
  * desktop apps. */
 export function opensSettings(e: KeyInfo): boolean {

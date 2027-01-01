@@ -79,6 +79,7 @@ Click **Export as HTML** to save the same report as one HTML page that opens in 
 | Ctrl+F or Cmd+F | Find |
 | Ctrl+G or Cmd+G | Go to line |
 | F6 | Switch the side |
+| Ctrl+B or Cmd+B | Close or open the file list |
 | Alt+Page Down | Next changed file |
 | Alt+Page Up | Previous changed file |
 | Alt+R | Mark the file as reviewed or not |

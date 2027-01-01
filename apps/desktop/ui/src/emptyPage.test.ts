@@ -421,6 +421,50 @@ describe("the window around a comparison", () => {
   });
 });
 
+describe("the file list of a wide window", () => {
+  const state = () => [
+    at("explorer").dataset["collapsed"] === "true",
+    at("files-toggle").getAttribute("aria-expanded"),
+  ];
+
+  it("closes and opens with its button, and stays closed for the next file", async () => {
+    await start({ comparison: COMPARISON, files: FILES });
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(2));
+    expect(shown("files-toggle")).toBe(true);
+    expect(state()).toEqual([false, "true"]);
+    at("files-toggle").click();
+    expect(state()).toEqual([true, "false"]);
+    (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(state()).toEqual([true, "false"]);
+    at("files-toggle").click();
+    expect(state()).toEqual([false, "true"]);
+  });
+
+  it("comes back when no file is open", async () => {
+    let answer: unknown = COMPARISON;
+    await start({ comparison: () => answer, files: FILES });
+    await vi.waitFor(() => expect(shown("sides")).toBe(true));
+    at("files-toggle").click();
+    expect(state()).toEqual([true, "false"]);
+    answer = NOTHING_SELECTED;
+    (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
+    await vi.waitFor(() => expect(state()).toEqual([false, "true"]));
+  });
+
+  it("has its own state beside the list of a narrow window", async () => {
+    const { resize } = await start({ comparison: COMPARISON, files: FILES });
+    at("files-toggle").click();
+    resize(true);
+    expect(state()[1]).toBe("false");
+    at("files-toggle").click();
+    expect(at("explorer").dataset["open"]).toBe("true");
+    expect(state()[1]).toBe("true");
+    resize(false);
+    expect(state()).toEqual([true, "false"]);
+  });
+});
+
 describe("a narrow window", () => {
   it("shows one column until the person chooses the other view", async () => {
     const { resize } = await start({ comparison: COMPARISON, narrow: true });

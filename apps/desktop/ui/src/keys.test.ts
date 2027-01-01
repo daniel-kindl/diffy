@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionFor, fileStep, type KeyInfo, opensSettings, reviewStep } from "./keys";
+import { actionFor, fileStep, type KeyInfo, opensSettings, reviewStep, togglesFiles } from "./keys";
 
 const k = (key: string, mods: Partial<KeyInfo> = {}): KeyInfo => ({
   key,
@@ -76,5 +76,17 @@ describe("settings shortcut", () => {
     expect(opensSettings(key(",", { ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(opensSettings(key(",", { ctrlKey: true, altKey: true }))).toBe(false);
     expect(opensSettings(key(".", { ctrlKey: true }))).toBe(false);
+  });
+});
+
+describe("the key of the file list", () => {
+  const none = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+  const key = (name: string, held: Partial<KeyInfo>): KeyInfo => ({ ...none, key: name, ...held });
+  it("is Ctrl+B or Cmd+B alone", () => {
+    expect(togglesFiles(key("b", { ctrlKey: true }))).toBe(true);
+    expect(togglesFiles(key("b", { metaKey: true }))).toBe(true);
+    expect(togglesFiles(key("b", {}))).toBe(false);
+    expect(togglesFiles(key("b", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(togglesFiles(key("B", { ctrlKey: true, shiftKey: true }))).toBe(false);
   });
 });

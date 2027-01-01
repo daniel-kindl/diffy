@@ -101,6 +101,21 @@ await new Promise((r) => setTimeout(r, 500));
 document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
 await until(() => document.getElementById('notice-text').textContent === 'Select a file', 'no text asks for a file');"""
+# The list closes, and the comparison takes its place. The focus in the list goes to the
+# button. The list comes back with its rows, at the open file.
+LIST_CLOSED = """const list = document.getElementById('explorer');
+const button = document.getElementById('files-toggle');
+const start = () => document.querySelector('.stage').getBoundingClientRect().left;
+const key = () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true }));
+const before = start();
+document.getElementById('search').focus();
+key();
+if (list.checkVisibility() || start() >= before - 100) throw new Error('the list does not close');
+if (document.activeElement !== button) throw new Error('the focus is lost');
+key();
+await until(() => document.querySelector('#files button[data-path="src/main.rs"]')?.checkVisibility(), 'the list does not come back');
+if (Math.abs(start() - before) > 1) throw new Error('the list has another width');
+key();"""
 # The list of versions of a side.
 PICK = """document.querySelector('#{0}-version summary').click();
 await until(() => document.querySelector('#{0}-versions [aria-selected="true"]'), 'no version shows');
@@ -223,6 +238,7 @@ STATES = [
     ("no file open", NO_FILE),
     ("narrow", "await until(() => !document.getElementById('unified').hidden, 'not one column');"),
     ("narrow, files open", CLICK.format("files-toggle")),
+    ("file list closed", LIST_CLOSED),
     ("narrow, options open", PANEL.format("options-open", "options-panel")),
     ("narrow, no file open", NO_FILE),
     ("versions of Before", PICK.format("before")),
