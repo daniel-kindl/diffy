@@ -2130,7 +2130,7 @@ function filterList(): void {
 search?.addEventListener("input", filterList);
 generated?.addEventListener("change", () => {
   markCustom();
-  refreshListing(false);
+  filterList();
 });
 statusFilter?.addEventListener("change", filterList);
 reviewedFilter?.addEventListener("change", filterList);

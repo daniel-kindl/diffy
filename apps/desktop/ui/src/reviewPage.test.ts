@@ -84,7 +84,7 @@ const IDS = `status left right app unified sides side-before side-after file-tit
   findings-tab files-view findings-view findings-count findings-empty findings-resolved
   resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel
   mark-reviewed mark-reviewed-text mark-reviewed-icon findings manual-copy manual-copy-text
-  copy-findings file-folder progress progress-text search reviewed-filter explorer-edge sessions selected`.split(
+  copy-findings file-folder progress progress-text search reviewed-filter status-filter generated explorer-edge sessions selected`.split(
   /\s+/,
 );
 let elements: Map<string, FixtureElement>;
@@ -1027,10 +1027,15 @@ describe("the bar and the list of a review", () => {
     expect(headings()).toHaveLength(1);
   });
 
-  it("does not keep the place for another filter", async () => {
+  it.each([
+    ["search", "input"],
+    ["status-filter", "change"],
+    ["reviewed-filter", "change"],
+    ["generated", "change"],
+  ])("does not keep the place when %s changes", async (id, event) => {
     pointerOver("explorer");
     await tickFirst();
-    at("search").dispatchEvent(new Event("input"));
+    at(id).dispatchEvent(new Event(event));
     await vi.waitFor(() => expect(headings()).toHaveLength(2));
   });
 
