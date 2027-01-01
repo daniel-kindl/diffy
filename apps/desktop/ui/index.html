@@ -52,7 +52,7 @@
     <header class="bar">
       <div id="tabs" class="tabs" hidden>
         <div id="tablist" role="tablist" aria-label="Open comparisons"></div>
-        <button id="tab-close" type="button" class="quiet" aria-label="Close tab">
+        <button id="tab-close" type="button" class="quiet" aria-label="Close tab" title="Close tab">
           <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
       </div>
@@ -160,7 +160,14 @@
     <dialog id="settings" class="page" aria-labelledby="settings-title">
       <form method="dialog" id="settings-form">
         <div class="page-bar">
-          <button type="submit" value="close" id="settings-close" class="quiet" aria-label="Back">
+          <button
+            type="submit"
+            value="close"
+            id="settings-close"
+            class="quiet"
+            aria-label="Back"
+            title="Back"
+          >
             <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
           <h2 id="settings-title">Settings</h2>
@@ -316,7 +323,14 @@
     <dialog id="about" class="page" aria-labelledby="about-title">
       <form method="dialog">
         <div class="page-bar">
-          <button type="submit" value="close" id="about-close" class="quiet" aria-label="Back">
+          <button
+            type="submit"
+            value="close"
+            id="about-close"
+            class="quiet"
+            aria-label="Back"
+            title="Back"
+          >
             <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
           <h2 id="about-title">About Diffy</h2>
@@ -483,7 +497,14 @@
     <dialog id="sessions-page" class="page" aria-labelledby="sessions-title">
       <form method="dialog">
         <div class="page-bar">
-          <button type="submit" value="close" id="sessions-close" class="quiet" aria-label="Back">
+          <button
+            type="submit"
+            value="close"
+            id="sessions-close"
+            class="quiet"
+            aria-label="Back"
+            title="Back"
+          >
             <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
           <h2 id="sessions-title">Sessions</h2>
@@ -523,7 +544,7 @@
     <dialog id="paste" class="page" aria-labelledby="paste-title">
       <form method="dialog" id="paste-form">
         <div class="page-bar">
-          <button type="button" id="paste-cancel" class="quiet" aria-label="Back">
+          <button type="button" id="paste-cancel" class="quiet" aria-label="Back" title="Back">
             <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
           <h2 id="paste-title">Compare text</h2>
@@ -768,7 +789,14 @@
           <h2 id="before-title">Before</h2>
           <div class="chosen-line">
             <p id="before-chosen" class="chosen" role="status"></p>
-            <button id="before-clear" type="button" class="quiet" aria-label="Clear Before" hidden>
+            <button
+              id="before-clear"
+              type="button"
+              class="quiet"
+              aria-label="Clear Before"
+              title="Clear Before"
+              hidden
+            >
               <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
             </button>
           </div>
@@ -795,7 +823,14 @@
           <h2 id="after-title">After</h2>
           <div class="chosen-line">
             <p id="after-chosen" class="chosen" role="status"></p>
-            <button id="after-clear" type="button" class="quiet" aria-label="Clear After" hidden>
+            <button
+              id="after-clear"
+              type="button"
+              class="quiet"
+              aria-label="Clear After"
+              title="Clear After"
+              hidden
+            >
               <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
             </button>
           </div>
@@ -847,7 +882,13 @@
     <aside id="options-panel" class="panel" aria-labelledby="options-title" hidden>
       <div class="panel-head">
         <h2 id="options-title">Options</h2>
-        <button type="button" class="quiet" data-close aria-label="Close options">
+        <button
+          type="button"
+          class="quiet"
+          data-close
+          aria-label="Close options"
+          title="Close options"
+        >
           <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
       </div>

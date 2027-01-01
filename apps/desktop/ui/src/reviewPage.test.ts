@@ -80,7 +80,7 @@ class FixtureElement extends EventTarget {
 const IDS = `status left right app unified sides side-before side-after file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
   tab-new failed failed-reason try-again view-mode counts more-open review
-  review-cards review-status retry-findings finding-form finding-lines finding-new explorer-tabs files-tab
+  review-cards review-status retry-findings live-toggle live-text live-icon finding-form finding-lines finding-new explorer-tabs files-tab
   findings-tab files-view findings-view findings-count findings-empty findings-resolved
   resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel
   mark-reviewed mark-reviewed-text mark-reviewed-icon findings manual-copy manual-copy-text
@@ -252,6 +252,8 @@ beforeEach(async () => {
     if (command === "list_sessions") return [{ id: 7, name: "s" }];
     if (command === "review_findings") return { review_key: 1, findings };
     if (command === "line_counts") return counts;
+    if (command === "live_status") return { status: "live", paused: false, waiting: false };
+    if (command === "set_live_paused") return { status: "paused", paused: true, waiting: false };
     if (command === "resolve_finding")
       findings = findings.map((f) => (f.id === input?.id ? { ...f, resolved: true } : f));
     return null;
@@ -685,6 +687,21 @@ describe("the review of a repository", () => {
     const card = marks?.cards[0]?.node as unknown as FixtureElement;
     return everyNode(card).find((n) => n.attributes["aria-label"]?.startsWith("Resolve "));
   };
+
+  it("says what a click on the live button does, with its icon", async () => {
+    const shown = () => [
+      at("live-text").textContent,
+      at("live-icon").attributes["href"],
+      at("live-toggle").textContent,
+    ];
+    await vi.waitFor(() => expect(shown()).toEqual(["Pause live", "#i-pause", ""]));
+    at("live-toggle").click();
+    await vi.waitFor(() => expect(shown()).toEqual(["Resume live", "#i-play", ""]));
+  });
+
+  it("shows the word of the button that resolves a finding", () => {
+    expect(resolveButton()?.children.at(-1)).toBe("Resolve");
+  });
 
   it("does not say on another file that a finding of the file before is resolved", async () => {
     const answer = defer("resolve_finding");
