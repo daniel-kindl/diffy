@@ -53,11 +53,22 @@ class FixtureElement extends EventTarget {
     this.attributes[name] = value;
   }
   removeAttribute() {}
+  /** A part of the page around this one that is hidden. */
+  hiddenPart: object | null = null;
+  closest() {
+    return this.hiddenPart;
+  }
+  getAttribute(name: string) {
+    return this.attributes[name] ?? null;
+  }
   add(option: FixtureElement) {
     this.options.push(option);
   }
-  append(element: FixtureElement) {
-    this.children.push(element);
+  append(...elements: FixtureElement[]) {
+    this.children.push(...elements);
+  }
+  querySelector(): FixtureElement | null {
+    return this.children.find((child) => child.attributes["class"] === "menu-keys") ?? null;
   }
   replaceChildren(...children: FixtureElement[]) {
     this.children = children;
@@ -77,6 +88,8 @@ function element(id: string): FixtureElement {
 
 let radios: FixtureElement[] = [];
 let tabs: FixtureElement[] = [];
+/** A button of the bar and one of the menu, with the keys of an action. */
+let named: FixtureElement[] = [];
 let layouts: FixtureElement[] = [];
 let shows: FixtureElement[] = [];
 let links: FixtureElement[] = [];
@@ -150,6 +163,8 @@ const SETTINGS = {
   warnings: [],
 };
 
+let settings: object = SETTINGS.settings;
+
 /** Load the page with `stored` in the browser storage. `kept` is the answer
  * of Rust to the move of these values. */
 async function start(stored: Record<string, string>, kept: boolean) {
@@ -162,8 +177,12 @@ async function start(stored: Record<string, string>, kept: boolean) {
     "settings-tabs",
     "settings-comparison",
     "settings-files",
+    "settings-shortcuts",
     "settings-app",
     "settings-reset",
+    "shortcut-rows",
+    "swap",
+    "comparison-close",
     "context-lines-error",
     "list-width",
     "list-width-error",
@@ -209,11 +228,20 @@ async function start(stored: Record<string, string>, kept: boolean) {
     radio.name = "settings-theme";
     return radio;
   });
-  tabs = ["comparison", "files", "app"].map((section) => {
+  tabs = ["comparison", "files", "shortcuts", "app"].map((section) => {
     const button = new FixtureElement();
     button.dataset = { section };
     return button;
   });
+  named = ["swap_sides", "add_finding"].map((shortcut) => {
+    const button = new FixtureElement();
+    button.dataset = { shortcut };
+    button.attributes["aria-label"] = "Swap sides";
+    return button;
+  });
+  const inMenu = new FixtureElement();
+  inMenu.attributes["class"] = "menu-keys";
+  named[1]?.append(inMenu);
   const removeItem = vi.fn();
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -235,13 +263,15 @@ async function start(stored: Record<string, string>, kept: boolean) {
         ? radios
         : query === 'input[name="view-mode"]'
           ? layouts
-          : query === "#settings-tabs [data-section]"
-            ? tabs
-            : query === ".about-show"
-              ? shows
-              : query === ".about-link"
-                ? links
-                : [],
+          : query === "[data-shortcut]"
+            ? named
+            : query === "#settings-tabs [data-section]"
+              ? tabs
+              : query === ".about-show"
+                ? shows
+                : query === ".about-link"
+                  ? links
+                  : [],
     createElement: () => new FixtureElement(),
     createElementNS: () => new FixtureElement(),
     documentElement: root,
@@ -255,7 +285,7 @@ async function start(stored: Record<string, string>, kept: boolean) {
         if (refused && args?.change && refused in args.change) throw refusal;
         return SETTINGS;
       case "get_settings":
-        return SETTINGS;
+        return { settings, warnings: [] };
       case "apply_profile":
         return {
           comparison: null,
@@ -287,6 +317,7 @@ async function start(stored: Record<string, string>, kept: boolean) {
 afterEach(() => {
   refused = undefined;
   updated = false;
+  settings = SETTINGS.settings;
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -410,7 +441,7 @@ describe("settings dialog", () => {
     const now = vi.spyOn(performance, "now");
     now.mockReturnValue(1000);
     reset.click();
-    tabs[2]?.click();
+    tabs[3]?.click();
     expect(reset.dataset["armed"]).toBe("false");
     now.mockReturnValue(2000);
     reset.click();
@@ -423,7 +454,9 @@ describe("settings dialog", () => {
     await start({}, true);
     element("settings-open").click();
     const shown = () =>
-      ["comparison", "files", "app"].filter((part) => !element(`settings-${part}`).hidden);
+      ["comparison", "files", "shortcuts", "app"].filter(
+        (part) => !element(`settings-${part}`).hidden,
+      );
     const press = (key: string) =>
       element("settings-tabs").dispatchEvent(Object.assign(new Event("keydown"), { key }));
     expect(shown()).toEqual(["comparison"]);
@@ -431,7 +464,12 @@ describe("settings dialog", () => {
     press("ArrowDown");
     expect(shown()).toEqual(["files"]);
     expect(tabs[1]?.focus).toHaveBeenCalled();
-    expect(tabs.map((tab) => tab.attributes["aria-selected"])).toEqual(["false", "true", "false"]);
+    expect(tabs.map((tab) => tab.attributes["aria-selected"])).toEqual([
+      "false",
+      "true",
+      "false",
+      "false",
+    ]);
     press("End");
     expect(shown()).toEqual(["app"]);
     press("ArrowDown");
@@ -510,6 +548,7 @@ describe("settings dialog", () => {
       altKey: false,
       shiftKey: false,
       preventDefault,
+      stopPropagation: vi.fn(),
     } as unknown as KeyboardEvent);
     expect(preventDefault).toHaveBeenCalled();
     expect(element("settings").open).toBe(true);
@@ -521,6 +560,7 @@ describe("settings dialog", () => {
       altKey: false,
       shiftKey: false,
       preventDefault,
+      stopPropagation: vi.fn(),
     } as unknown as KeyboardEvent);
     expect(element("settings").open).toBe(false);
   });
@@ -581,6 +621,8 @@ describe("settings dialog", () => {
     expect(lines.value).toBe("10");
     await press(2);
     expect(lines.value).toBe("10");
+    await press(3);
+    expect(lines.value).toBe("10");
     expect(invoke).not.toHaveBeenCalledWith("apply_profile", expect.anything());
     // The open comparison gets the defaults too, also when it has a profile.
     element("profile-select").value = "strict";
@@ -611,7 +653,7 @@ describe("settings dialog", () => {
   it("shows the defaults in the page and in the fields after a reset of App", async () => {
     await start({}, true);
     element("settings-open").click();
-    tabs[2]?.click();
+    tabs[3]?.click();
     const dark = radios[2] as FixtureElement;
     // A browser unchecks the other radios of the group; the fixture does not.
     for (const radio of radios) radio.checked = radio === dark;
@@ -625,6 +667,134 @@ describe("settings dialog", () => {
     await vi.waitFor(() => expect(root.removeAttribute).toHaveBeenCalledWith("data-theme"));
     expect(radios.find((radio) => radio.checked)?.value).toBe("system");
     now.mockRestore();
+  });
+});
+
+describe("shortcuts", () => {
+  const hit = (key: string, held: object = {}) => {
+    const event = {
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      repeat: false,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      ...held,
+    };
+    keydown?.(event as unknown as KeyboardEvent);
+    return event;
+  };
+  /** The name, the button and the error of an action in Settings. */
+  const row = (name: string) => {
+    const found = element("shortcut-rows").children.find(
+      (r) => r.children[0]?.textContent === name,
+    );
+    return found?.children as [FixtureElement, FixtureElement, FixtureElement];
+  };
+  const caps = (button: FixtureElement) =>
+    button.children
+      .map((c) => (typeof c === "string" ? (c as string) : c.textContent))
+      .filter((text) => text !== " ");
+  const type = (button: FixtureElement, key: string, held: object = {}) =>
+    button.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        ...held,
+      }),
+    );
+
+  it("shows the keys in Settings, in the menu and in the tooltips", async () => {
+    settings = { ...SETTINGS.settings, keys: { swap_sides: "Ctrl+Shift+S" } };
+    await start({}, true);
+    expect(caps(row("Swap sides")[1])).toEqual(["Ctrl", "Shift", "S"]);
+    expect(named[0]?.attributes["aria-keyshortcuts"]).toBe("Control+Shift+S Meta+Shift+S");
+    expect(named[1]?.children[0]?.textContent).toBe("Alt+A");
+  });
+
+  it("changes the keys after a click, and refuses keys that another action has", async () => {
+    await start({}, true);
+    const [, button, error] = row("Swap sides");
+    const other = row("One column")[1];
+    const [cap] = other.children;
+    button.click();
+    expect(caps(button)).toEqual(["Press keys"]);
+    expect(button.focus, "the end of the focus ends the wait").toHaveBeenCalled();
+    expect(other.children[0], "another row keeps its caps").toBe(cap);
+    // The keys that the page waits for do nothing else.
+    expect(hit(",", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
+    type(button, "Alt", { altKey: true });
+    expect(error.textContent).toBe("");
+    type(button, "r", { altKey: true });
+    expect(error.textContent).toBe("Mark as reviewed has these keys.");
+    type(button, "x");
+    expect(error.textContent).toBe("These keys cannot be used.");
+    expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+    type(button, "x", { altKey: true });
+    expect(error.textContent).toBe("");
+    expect(invoke).toHaveBeenCalledWith("change_settings", {
+      change: { keys: { swap_sides: "Alt+X" } },
+    });
+  });
+
+  it("saves no keys that are the default", async () => {
+    settings = { ...SETTINGS.settings, keys: { swap_sides: "Alt+X", next_file: "Alt+J" } };
+    await start({}, true);
+    const [, button] = row("Swap sides");
+    button.click();
+    type(button, "s", { altKey: true });
+    expect(invoke).toHaveBeenCalledWith("change_settings", {
+      change: { keys: { next_file: "Alt+J" } },
+    });
+  });
+
+  it("stops to wait with Escape and when the focus goes away", async () => {
+    await start({}, true);
+    const [, button] = row("Swap sides");
+    button.click();
+    type(button, "Escape");
+    expect(caps(button)).toEqual(["Alt", "S"]);
+    button.click();
+    button.dispatchEvent(new Event("blur"));
+    expect(caps(button)).toEqual(["Alt", "S"]);
+    expect(invoke).not.toHaveBeenCalledWith("change_settings", expect.anything());
+  });
+
+  it("turns the wrap and the layout on and off", async () => {
+    await start({}, true);
+    for (const wrap of ["never", "always"]) {
+      invoke.mockClear();
+      expect(hit("w", { altKey: true }).preventDefault).toHaveBeenCalled();
+      expect(invoke).toHaveBeenCalledWith("change_settings", { change: { wrap } });
+    }
+    for (const view of ["unified", "side_by_side"]) {
+      invoke.mockClear();
+      hit("1", { altKey: true });
+      expect(invoke).toHaveBeenCalledWith("change_settings", { change: { view } });
+    }
+    invoke.mockClear();
+    hit("w", { altKey: true, repeat: true });
+    expect(invoke, "a key that is held down").not.toHaveBeenCalled();
+  });
+
+  it("presses a button only when it is there", async () => {
+    await start({}, true);
+    const pressed = vi.fn();
+    const close = element("comparison-close");
+    close.addEventListener("click", pressed);
+    close.hidden = true;
+    expect(hit("w", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
+    close.hidden = false;
+    close.hiddenPart = {};
+    expect(hit("w", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
+    close.hiddenPart = null;
+    expect(hit("w", { ctrlKey: true }).preventDefault).toHaveBeenCalled();
+    expect(pressed).toHaveBeenCalledOnce();
   });
 });
 

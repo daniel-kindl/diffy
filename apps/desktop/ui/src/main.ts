@@ -69,7 +69,19 @@ import { icon } from "./icon";
 import { clampWidth, MAX_WIDTH, MIN_WIDTH, widthForKey } from "./listWidth";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
-import { fileStep, opensSettings, reviewStep, togglesFiles } from "./keys";
+import {
+  ariaKeys,
+  defaultKeys,
+  isModifier,
+  keysOf,
+  ownerOf,
+  pressedKeys,
+  setShortcuts,
+  SHORTCUTS,
+  type ShortcutId,
+  type ShortcutKeys,
+  shortcutOf,
+} from "./keys";
 import {
   channelText,
   detailsText,
@@ -705,7 +717,8 @@ intralineSelect?.addEventListener("change", () => {
   showIntraline();
 });
 
-// The wrap of long lines, a setting too.
+// The wrap of long lines, a setting too. Its keys turn it off and on again as it was.
+let wrapChosen: WrapMode = "always";
 const wrapSelect = document.getElementById("wrap-mode") as HTMLSelectElement | null;
 wrapSelect?.addEventListener("change", () => {
   setWrap(parseWrap(wrapSelect.value));
@@ -715,6 +728,7 @@ wrapSelect?.addEventListener("change", () => {
 /** Show the open file again with the new wrap, at the same line. */
 function setWrap(mode: WrapMode): void {
   if (wrapSelect) wrapSelect.value = mode;
+  if (mode !== "never") wrapChosen = mode;
   if (mode === wrapMode) return;
   wrapMode = mode;
   redrawView();
@@ -1843,19 +1857,6 @@ function stepFile(step: 1 | -1): void {
   }
 }
 
-// In the capture phase, so that Monaco does not scroll a page as well.
-document.addEventListener(
-  "keydown",
-  (e) => {
-    const step = fileStep(e);
-    if (step === undefined || document.querySelector("dialog[open]")) return;
-    e.preventDefault();
-    e.stopPropagation();
-    stepFile(step);
-  },
-  true,
-);
-
 let drawPending = false;
 function scheduleDraw(): void {
   if (drawPending) return;
@@ -2391,7 +2392,7 @@ function updateReviewControls(): void {
   if (markText) markText.textContent = label;
   markIcon?.setAttribute("href", !marks && next ? "#i-next" : "#i-check");
   markButton.setAttribute("aria-label", label);
-  markButton.title = !marks && next ? `${label} (Alt+N)` : label;
+  markButton.title = !marks && next ? `${label} (${keysOf("next_to_review")})` : label;
   markButton.hidden = !reviewable || folders !== null;
   markButton.disabled = comparisonChangePending || (!marks && !next);
   // One filled button at a time, for the next step: Save finding, while the form is open.
@@ -2575,26 +2576,19 @@ function openNext(): void {
   revealFile(next.path);
 }
 
-document.addEventListener(
-  "keydown",
-  (e) => {
-    const step = reviewStep(e);
-    // Two folders and two files have no review.
-    if (step === undefined || reviewKey === null || document.querySelector("dialog[open]")) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.repeat) return;
-    if (step === "add") newFinding?.click();
-    else if (comparisonChangePending) return;
-    else if (step === "next") {
-      if (nextToReview()) openNext();
-      else say("The list has no other file to review.", true);
-    } else if (selectedPath !== undefined) {
-      void markFile(selectedPath, !reviewedPaths.has(selectedPath));
-    }
-  },
-  true,
-);
+function stepReview(step: "mark" | "add" | "next"): boolean {
+  // Two folders and two files have no review.
+  if (reviewKey === null) return false;
+  if (step === "add") newFinding?.click();
+  else if (comparisonChangePending) return true;
+  else if (step === "next") {
+    if (nextToReview()) openNext();
+    else say("The list has no other file to review.", true);
+  } else if (selectedPath !== undefined) {
+    void markFile(selectedPath, !reviewedPaths.has(selectedPath));
+  }
+  return true;
+}
 
 // A double click on Save finding must not add two.
 let savingFinding = false;
@@ -2736,18 +2730,6 @@ narrowWindow.addEventListener("change", () => {
   if (last && drawnUnified !== isUnified()) redrawView();
 });
 filesToggle?.addEventListener("click", toggleFiles);
-// In the capture phase, before the keys of Monaco.
-document.addEventListener(
-  "keydown",
-  (e) => {
-    if (!togglesFiles(e) || document.querySelector("dialog[open]")) return;
-    if (!filesToggle || filesToggle.hidden) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (!e.repeat) toggleFiles();
-  },
-  true,
-);
 explorer?.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || !narrowWindow.matches || !last) return;
   // The first Escape closes the open filter or the open export.
@@ -3793,6 +3775,7 @@ function applySettings(s: Settings, globs: boolean): void {
   setCollapseMode(!s.all_lines, false);
   setContextLines(s.context_lines);
   showLineOptions();
+  showShortcuts();
 }
 
 // The Settings page (A-03): every option of Diffy is in one of its parts. Each field shows
@@ -3922,11 +3905,162 @@ function openSettings(): void {
 }
 
 document.getElementById("settings-open")?.addEventListener("click", openSettings);
-document.addEventListener("keydown", (e) => {
-  if (!opensSettings(e)) return;
-  e.preventDefault();
-  openSettings();
+
+/** Press a button with its keys. It gives false when the button is not there now. */
+function press(id: string): boolean {
+  const button = document.getElementById(id) as HTMLButtonElement | null;
+  // A part of the page that is hidden hides its buttons too, such as the two sides.
+  if (!button || button.hidden || button.disabled || button.closest?.("[hidden]")) return false;
+  button.click();
+  return true;
+}
+
+// What the keys of each action do. It gives false when the page has no use for them now. An
+// open comparison handles the steps between its changes (editor.ts).
+const shortcutActions: Partial<Record<ShortcutId, () => boolean>> = {
+  next_file: () => (stepFile(1), true),
+  previous_file: () => (stepFile(-1), true),
+  mark_reviewed: () => stepReview("mark"),
+  next_to_review: () => stepReview("next"),
+  add_finding: () => stepReview("add"),
+  copy_findings: () => press("copy-findings"),
+  swap_sides: () => press("swap"),
+  one_column: () => {
+    setViewMode(!isUnified());
+    void saveSetting({ view: isUnified() ? "unified" : "side_by_side" });
+    return true;
+  },
+  wrap_lines: () => {
+    setWrap(wrapMode === "never" ? wrapChosen : "never");
+    void saveSetting({ wrap: wrapMode });
+    return true;
+  },
+  file_list: () => press("files-toggle"),
+  new_comparison: () => press("tab-new"),
+  close_comparison: () => {
+    if (!writes()) return press("comparison-close");
+    say("Save or cancel the finding first.", true);
+    return true;
+  },
+  settings: () => (openSettings(), true),
+};
+
+// In the capture phase, before the keys of Monaco.
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (waitingShortcut !== undefined) return;
+    const id = shortcutOf(e);
+    const run = id && shortcutActions[id];
+    // Settings open over another page too.
+    if (!run || (id !== "settings" && document.querySelector("dialog[open]"))) return;
+    const steps = id === "next_file" || id === "previous_file";
+    // A key that is held down acts once, except for the steps.
+    if (!(e.repeat && !steps) && !run()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  },
+  true,
+);
+
+// The keys in Settings: a click on them waits for other ones.
+let waitingShortcut: ShortcutId | undefined;
+const shortcutRows = SHORTCUTS.map(({ id, name }) => {
+  const row = document.createElement("div");
+  row.className = "row";
+  const label = document.createElement("span");
+  label.className = "row-name";
+  label.textContent = name;
+  label.id = `shortcut-${id}-name`;
+  const button = document.createElement("button");
+  button.id = `shortcut-${id}`;
+  button.setAttribute("aria-labelledby", `${label.id} ${button.id}`);
+  button.type = "button";
+  button.className = "shortcut";
+  const error = document.createElement("p");
+  error.className = "row-error";
+  error.id = `shortcut-${id}-error`;
+  error.setAttribute("role", "alert");
+  button.setAttribute("aria-describedby", error.id);
+  button.addEventListener("click", () => {
+    // The wait ends when the focus goes away, so the button must have it.
+    button.focus();
+    waitForKeys(waitingShortcut === id ? undefined : id);
+  });
+  button.addEventListener("blur", () => {
+    if (waitingShortcut === id) waitForKeys(undefined);
+  });
+  button.addEventListener("keydown", (e) => {
+    if (waitingShortcut !== id || isModifier(e.key)) return;
+    // Tab goes on to the next control, and the wait ends with the focus.
+    if (e.key === "Tab") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (e.key === "Escape") {
+      waitForKeys(undefined);
+      return;
+    }
+    const keys = pressedKeys(e);
+    const owner = keys && ownerOf(keys, id);
+    if (!keys || owner) {
+      error.textContent = owner ? `${owner} has these keys.` : "These keys cannot be used.";
+      return;
+    }
+    waitForKeys(undefined);
+    chooseKeys(id, keys);
+  });
+  row.append(label, button, error);
+  return { id, row, button, error };
 });
+document.getElementById("shortcut-rows")?.append(...shortcutRows.map(({ row }) => row));
+
+function waitForKeys(id: ShortcutId | undefined): void {
+  const before = waitingShortcut;
+  waitingShortcut = id;
+  for (const row of shortcutRows) {
+    // The other rows stay as they are: a new cap below the pointer would lose its click.
+    if (row.id !== before && row.id !== id) continue;
+    row.error.textContent = "";
+    drawShortcutRow(row);
+  }
+}
+
+function chooseKeys(id: ShortcutId, keys: string): void {
+  const all = Object.entries({ ...currentSettings.keys, [id]: keys });
+  const other = all.filter(([action, text]) => text !== defaultKeys(action as ShortcutId));
+  void saveSetting({ keys: Object.fromEntries(other) as ShortcutKeys }, sayInSettings).then(
+    showShortcuts,
+  );
+}
+
+function drawShortcutRow({ id, button }: (typeof shortcutRows)[number]): void {
+  const waits = waitingShortcut === id;
+  const keys = keysOf(id);
+  button.dataset["waiting"] = String(waits);
+  // The spaces are for a screen reader, which reads the caps as one text.
+  const caps = keys.split("+").flatMap((key) => {
+    const cap = document.createElement("kbd");
+    cap.textContent = key;
+    return [cap, " "];
+  });
+  button.replaceChildren(...(waits ? ["Press keys"] : caps));
+}
+
+/** Show the keys of each action in the page: in Settings, the menu and the tooltips. */
+function showShortcuts(): void {
+  setShortcuts(currentSettings.keys);
+  for (const button of document.querySelectorAll<HTMLElement>("[data-shortcut]")) {
+    const keys = keysOf(button.dataset["shortcut"] as ShortcutId);
+    button.setAttribute("aria-keyshortcuts", ariaKeys(keys));
+    const shown = button.querySelector(".menu-keys");
+    if (shown) shown.textContent = keys;
+    else button.title = `${button.getAttribute("aria-label") ?? ""} (${keys})`;
+  }
+  shortcutRows.forEach(drawShortcutRow);
+  updateReviewControls();
+}
+
 settingsDialog?.addEventListener("close", disarmSettingsReset);
 settingsDataShow?.addEventListener("click", () => {
   sayInSettings("");
@@ -3964,6 +4098,10 @@ function applyReset(section: Section): void {
     preference = currentSettings.theme;
     applyTheme(preference);
     fillSettings();
+    return;
+  }
+  if (section === "shortcuts") {
+    showShortcuts();
     return;
   }
   forgetFieldErrors();

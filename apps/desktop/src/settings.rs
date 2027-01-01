@@ -14,6 +14,7 @@
 //!
 //! Sessions, reviews and named view profiles stay in the database.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -52,6 +53,8 @@ pub struct Settings {
     pub generated_globs: Vec<String>,
     /// The width of the file list in pixels, 220 to 900.
     pub list_width: u32,
+    /// The keys of each action of `SHORTCUTS` that has other keys than the default.
+    pub keys: BTreeMap<String, String>,
     /// Check for a newer version at start.
     pub check_updates: bool,
     /// `error`, `warn`, `info`, `debug` or `trace`.
@@ -72,6 +75,7 @@ impl Default for Settings {
             ignore_cr: false,
             generated_globs: Vec::new(),
             list_width: 288,
+            keys: BTreeMap::new(),
             check_updates: true,
             log_level: "info".into(),
         }
@@ -115,6 +119,63 @@ const MAX_CONTEXT_LINES: u32 = 50;
 /// The same limits as in `listWidth.ts`.
 const LIST_WIDTHS: std::ops::RangeInclusive<u32> = 220..=900;
 
+/// The actions with keys that a person can change. `keys.ts` has the same ones with their
+/// defaults.
+const SHORTCUTS: [&str; 15] = [
+    "next_change",
+    "previous_change",
+    "next_file",
+    "previous_file",
+    "mark_reviewed",
+    "next_to_review",
+    "add_finding",
+    "copy_findings",
+    "swap_sides",
+    "one_column",
+    "wrap_lines",
+    "file_list",
+    "new_comparison",
+    "close_comparison",
+    "settings",
+];
+
+/// The keys that no action can have, as in `keys.ts`.
+const FIXED_KEYS: &[&str] = &[
+    "Ctrl+F",
+    "Ctrl+G",
+    "F6",
+    "Ctrl+A",
+    "Ctrl+C",
+    "Ctrl+V",
+    "Ctrl+X",
+    "Ctrl+Y",
+    "Ctrl+Shift+Z",
+    "Ctrl+Z",
+    "Alt+F4",
+];
+
+/// Whether `keys` is a shortcut, such as `F3`, `Shift+F3`, `Alt+Page Down` or `Ctrl+,`: a
+/// function key, or Ctrl or Alt with another key. `keys.ts` has the same rule.
+fn is_shortcut(keys: &str) -> bool {
+    if FIXED_KEYS.contains(&keys) {
+        return false;
+    }
+    let held = keys
+        .strip_prefix("Ctrl+")
+        .or_else(|| keys.strip_prefix("Alt+"));
+    let key = held.unwrap_or(keys);
+    let key = key.strip_prefix("Shift+").unwrap_or(key);
+    if (1..=12).any(|n| key == format!("F{n}")) {
+        return true;
+    }
+    let mut chars = key.chars();
+    let character = matches!(
+        (chars.next(), chars.next()),
+        (Some(c), None) if c.is_ascii_graphic() && c != '+' && !c.is_ascii_lowercase()
+    );
+    held.is_some() && (character || key == "Page Up" || key == "Page Down")
+}
+
 /// One setting: its table and key in the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Key {
@@ -131,6 +192,8 @@ enum Key {
     ListWidth,
     CheckUpdates,
     LogLevel,
+    /// The keys of one action of `SHORTCUTS`.
+    Shortcut(&'static str),
 }
 
 impl Key {
@@ -150,6 +213,12 @@ impl Key {
         Key::LogLevel,
     ];
 
+    fn all() -> impl Iterator<Item = Key> {
+        Key::ALL
+            .into_iter()
+            .chain(SHORTCUTS.into_iter().map(Key::Shortcut))
+    }
+
     fn path(self) -> (&'static str, &'static str) {
         match self {
             Key::Theme => ("appearance", "theme"),
@@ -165,6 +234,7 @@ impl Key {
             Key::ListWidth => ("view", "list_width"),
             Key::CheckUpdates => ("app", "check_updates"),
             Key::LogLevel => ("app", "log_level"),
+            Key::Shortcut(action) => ("keys", action),
         }
     }
 
@@ -214,6 +284,11 @@ fn read_value(settings: &mut Settings, key: Key, v: &toml_edit::Value) -> bool {
             .map(|n| settings.list_width = n)
             .is_some(),
         Key::CheckUpdates => v.as_bool().map(|b| settings.check_updates = b).is_some(),
+        Key::Shortcut(action) => v
+            .as_str()
+            .filter(|keys| is_shortcut(keys))
+            .map(|keys| settings.keys.insert(action.to_owned(), keys.to_owned()))
+            .is_some(),
         Key::GeneratedGlobs => v
             .as_array()
             .and_then(|a| {
@@ -226,7 +301,7 @@ fn read_value(settings: &mut Settings, key: Key, v: &toml_edit::Value) -> bool {
     }
 }
 
-/// The value of one setting for the file.
+/// The value of one setting for the file. Keys that are the default have none.
 fn file_value(settings: &Settings, key: Key) -> Item {
     match key {
         Key::Theme => value(settings.theme.as_str()),
@@ -241,6 +316,10 @@ fn file_value(settings: &Settings, key: Key) -> Item {
         Key::ContextLines => value(i64::from(settings.context_lines)),
         Key::ListWidth => value(i64::from(settings.list_width)),
         Key::CheckUpdates => value(settings.check_updates),
+        Key::Shortcut(action) => settings
+            .keys
+            .get(action)
+            .map_or(Item::None, |keys| value(keys.as_str())),
         Key::GeneratedGlobs => {
             let mut a = toml_edit::Array::new();
             for g in &settings.generated_globs {
@@ -269,7 +348,7 @@ fn parse(text: &str) -> (Settings, Option<DocumentMut>, Vec<String>) {
         }
     };
     let mut warnings = Vec::new();
-    for key in Key::ALL {
+    for key in Key::all() {
         let (table, name) = key.path();
         let Some(item) = doc.get(table).and_then(|t| t.get(name)) else {
             continue;
@@ -301,6 +380,7 @@ pub struct Change {
     pub ignore_cr: Option<bool>,
     pub generated_globs: Option<Vec<String>>,
     pub list_width: Option<u32>,
+    pub keys: Option<BTreeMap<String, String>>,
     pub check_updates: Option<bool>,
     pub log_level: Option<String>,
 }
@@ -382,6 +462,18 @@ impl Change {
             }
             next.list_width = v;
             keys.push(Key::ListWidth);
+        }
+        if let Some(v) = self.keys {
+            for (action, shortcut) in &v {
+                if !SHORTCUTS.contains(&action.as_str()) {
+                    return Err(format!("There is no action \"{action}\" with keys."));
+                }
+                if !is_shortcut(shortcut) {
+                    return Err(format!("\"{shortcut}\" cannot be the keys of an action."));
+                }
+            }
+            next.keys = v;
+            keys.extend(SHORTCUTS.into_iter().map(Key::Shortcut));
         }
         if let Some(v) = self.check_updates {
             next.check_updates = v;
@@ -563,6 +655,13 @@ impl Store {
         let doc = self.doc.get_or_insert_with(DocumentMut::new);
         for key in keys {
             let (table, name) = key.path();
+            let item = file_value(&self.settings, *key);
+            if item.is_none() {
+                if let Some(table) = doc.get_mut(table).and_then(Item::as_table_like_mut) {
+                    table.remove(name);
+                }
+                continue;
+            }
             let entry = doc
                 .entry(table)
                 .or_insert_with(|| Item::Table(Table::new()));
@@ -571,7 +670,16 @@ impl Store {
                 *entry = Item::Table(Table::new());
             }
             if let Some(table) = entry.as_table_like_mut() {
-                table.insert(name, file_value(&self.settings, *key));
+                // A value that is there gets the new one in its place, with its comments.
+                match (table.get_mut(name).and_then(Item::as_value_mut), item) {
+                    (Some(old), Item::Value(mut new)) => {
+                        *new.decor_mut() = old.decor().clone();
+                        *old = new;
+                    }
+                    (_, item) => {
+                        table.insert(name, item);
+                    }
+                }
             }
         }
         write_atomic(&path, doc.to_string().as_bytes())
@@ -739,6 +847,9 @@ ignore_cr = true
 generated_globs = ["dist/**", "*.min.js"]
 list_width = 400
 
+[keys]
+next_file = "Ctrl+Page Down"
+
 [app]
 check_updates = false
 log_level = "debug"
@@ -759,6 +870,7 @@ log_level = "debug"
                 ignore_cr: true,
                 generated_globs: vec!["dist/**".into(), "*.min.js".into()],
                 list_width: 400,
+                keys: BTreeMap::from([("next_file".into(), "Ctrl+Page Down".into())]),
                 check_updates: false,
                 log_level: "debug".into(),
             }
@@ -900,6 +1012,99 @@ log_level = "debug"
         }
         assert_eq!(store.settings(), &Settings::default());
         assert!(!dir.path().join(FILE_NAME).exists());
+    }
+
+    #[test]
+    fn the_keys_of_an_action_change_and_go_back() {
+        let (dir, mut store) = load(
+            "# mine\n[keys]\nswap_sides = \"Alt+X\" # other hand\nnext_change = \"J\"\nlater = \"?\"\n",
+        );
+        let keys = |store: &Store| store.settings().keys.clone();
+        let one = |action: &str, keys: &str| BTreeMap::from([(action.into(), keys.into())]);
+        assert_eq!(keys(&store), one("swap_sides", "Alt+X"));
+        assert_eq!(
+            store.warnings(),
+            ["diffy.toml: the value of keys.next_change is not valid. Diffy uses the default."]
+        );
+        let change = |keys| Change {
+            keys: Some(keys),
+            ..Change::default()
+        };
+        store
+            .change(change(one("mark_reviewed", "Ctrl+Shift+M")))
+            .unwrap();
+        assert!(store.warnings().is_empty());
+        // The action that is not in the change has its default again.
+        assert_eq!(
+            read(&dir),
+            "# mine\n[keys]\nlater = \"?\"\nmark_reviewed = \"Ctrl+Shift+M\"\n"
+        );
+        assert_eq!(
+            keys(&Store::load(Some(dir.path()))),
+            one("mark_reviewed", "Ctrl+Shift+M")
+        );
+        for bad in [one("fly", "Alt+X"), one("swap_sides", "X")] {
+            assert!(store.change(change(bad)).is_err());
+        }
+        store.change(change(BTreeMap::new())).unwrap();
+        assert!(!read(&dir).contains("mark_reviewed"));
+    }
+
+    #[test]
+    fn a_change_keeps_the_comments_of_the_other_keys() {
+        let (dir, mut store) = load(
+            "[keys]\n# why\nnext_file = \"Ctrl+Page Down\" # big\nswap_sides = \"Alt+X\" # hand\n",
+        );
+        let mut keys = store.settings().keys.clone();
+        keys.insert("swap_sides".into(), "Alt+Y".into());
+        let change = Change {
+            keys: Some(keys),
+            ..Change::default()
+        };
+        store.change(change).unwrap();
+        assert_eq!(
+            read(&dir),
+            "[keys]\n# why\nnext_file = \"Ctrl+Page Down\" # big\nswap_sides = \"Alt+Y\" # hand\n"
+        );
+    }
+
+    #[test]
+    fn a_reset_of_the_keys_adds_nothing_to_the_file() {
+        let (dir, mut store) = load("[view]\nwrap = \"never\"\n");
+        let change = Change {
+            keys: Some(BTreeMap::new()),
+            ..Change::default()
+        };
+        store.change(change).unwrap();
+        assert_eq!(read(&dir), "[view]\nwrap = \"never\"\n");
+    }
+
+    #[test]
+    fn a_shortcut_is_a_function_key_or_has_ctrl_or_alt() {
+        for good in [
+            "F1",
+            "Shift+F12",
+            "Ctrl+Shift+K",
+            "Alt+.",
+            "Alt+Shift+Page Up",
+        ] {
+            assert!(is_shortcut(good), "{good}");
+        }
+        for bad in [
+            "",
+            "A",
+            "Shift+A",
+            "F13",
+            "F05",
+            "Ctrl+Alt+A",
+            "Ctrl+C",
+            "Ctrl+a",
+            "Ctrl++",
+            "Alt+",
+            "Tab",
+        ] {
+            assert!(!is_shortcut(bad), "{bad}");
+        }
     }
 
     #[test]

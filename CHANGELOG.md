@@ -17,6 +17,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - Close the file list with the button at the start of the bar, or with Ctrl+B.
 - The main actions have icons.
 - **What's new** shows the changes of each version.
+- Shortcuts for more actions. The menu shows them, and you can change them in **Settings**.
 
 ### Changed
 

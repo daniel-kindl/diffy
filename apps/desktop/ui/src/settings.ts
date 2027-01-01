@@ -3,6 +3,7 @@
 
 import { parseGlobs } from "./globs";
 import { parseMode, type IntralineMode } from "./intraline";
+import { isFixed, isShortcut, SHORTCUTS, type ShortcutKeys } from "./keys";
 import { clampWidth } from "./listWidth";
 import { parsePreference, type ThemePreference } from "./theme";
 import { parseWrap, type WrapMode } from "./wrap";
@@ -23,6 +24,8 @@ export interface Settings {
   generated_globs: string[];
   /** The width of the file list in pixels. */
   list_width: number;
+  /** The keys of each action that has other keys than the default. */
+  keys: ShortcutKeys;
   check_updates: boolean;
   log_level: string;
 }
@@ -44,9 +47,20 @@ export const DEFAULT_SETTINGS: Settings = {
   ignore_cr: false,
   generated_globs: [],
   list_width: 288,
+  keys: {},
   check_updates: true,
   log_level: "info",
 };
+
+function readKeys(value: unknown): ShortcutKeys {
+  const all = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const keys: ShortcutKeys = {};
+  for (const { id } of SHORTCUTS) {
+    const chosen = all[id];
+    if (typeof chosen === "string" && isShortcut(chosen) && !isFixed(chosen)) keys[id] = chosen;
+  }
+  return keys;
+}
 
 /** The answer of `get_settings` or `change_settings`. A value that is not
  * valid gets its default, so the page never stops on a bad answer. */
@@ -78,6 +92,7 @@ export function readSettingsView(value: unknown): SettingsView {
         ? s.generated_globs.filter((g): g is string => typeof g === "string")
         : d.generated_globs,
       list_width: typeof s.list_width === "number" ? clampWidth(s.list_width) : d.list_width,
+      keys: readKeys(s.keys),
       check_updates: flag(s.check_updates, d.check_updates),
       log_level: text(s.log_level) ?? d.log_level,
     },

@@ -2,7 +2,7 @@
 
 import { DEFAULT_SETTINGS, type Settings } from "./settings";
 
-export type Section = "comparison" | "files" | "app";
+export type Section = "comparison" | "files" | "shortcuts" | "app";
 
 const SECTION_KEYS: Record<Section, (keyof Settings)[]> = {
   comparison: [
@@ -16,17 +16,19 @@ const SECTION_KEYS: Record<Section, (keyof Settings)[]> = {
     "ignore_cr",
   ],
   files: ["list_width", "generated_globs"],
+  shortcuts: ["keys"],
   app: ["theme", "check_updates", "log_level"],
 };
 
 export const SECTION_NAMES: Record<Section, string> = {
   comparison: "Comparison",
   files: "Files",
+  shortcuts: "Shortcuts",
   app: "App",
 };
 
 export function parseSection(value: string | undefined): Section | undefined {
-  return value === "comparison" || value === "files" || value === "app" ? value : undefined;
+  return value !== undefined && value in SECTION_KEYS ? (value as Section) : undefined;
 }
 
 /** The change that gives each setting of `section` its default. */
