@@ -103,7 +103,14 @@ await new Promise((r) => setTimeout(r, 500));
 await until(() => document.getElementById('notice-text').textContent === 'Select a file', 'no text asks for a file');"""
 # The list of versions of a side.
 PICK = """document.querySelector('#{0}-version summary').click();
-await until(() => document.querySelector('#{0}-versions [aria-selected="true"]'), 'no version shows');"""
+await until(() => document.querySelector('#{0}-versions [aria-selected="true"]'), 'no version shows');
+{{
+  // The stage cuts off what is outside it.
+  const panel = document.querySelector('#{0}-version .menu-panel').getBoundingClientRect();
+  const stage = document.querySelector('.stage').getBoundingClientRect();
+  if (panel.left < stage.left || panel.right > stage.right || panel.bottom > stage.bottom)
+    throw new Error('the list of versions is cut off');
+}}"""
 # The states that are checked: the page as it opens, the page with no file, each menu
 # and panel open, and each dialog open (a modal dialog hides the rest of the page).
 STATES = [
@@ -128,6 +135,9 @@ STATES = [
     ("versions of Before", PICK.format("before")),
     ("versions of After, no file open", NO_FILE + PICK.format("after")),
     ("narrow, versions of After", PICK.format("after")),
+    ("medium, versions of After", PICK.format("after")),
+    ("smallest, versions of Before", PICK.format("before")),
+    ("smallest, versions of After", PICK.format("after")),
     ("two folders", FOLDERS.format("done")),
     ("two folders, file open", OPEN_FILE.format("src/main.rs", "true")),
     ("two folders, notice", OPEN_FILE.format("src/locked.rs", "false")),
@@ -154,7 +164,7 @@ exit_code = [1]  # 1 until the report says otherwise, so a run that stalls fails
 
 def check(theme, state, setup, done):
     win = Gtk.OffscreenWindow()
-    win.set_default_size(700 if state.startswith("narrow") else 1280, 720)
+    win.set_default_size({"narrow": 700, "medium": 1024, "smallest": 480}.get(state.split(",")[0], 1280), 720)
     ucm = WebKit2.UserContentManager()
     ucm.add_script(WebKit2.UserScript(make_stub(theme), WebKit2.UserContentInjectedFrames.ALL_FRAMES, WebKit2.UserScriptInjectionTime.START, None, None))
     view = WebKit2.WebView.new_with_user_content_manager(ucm)

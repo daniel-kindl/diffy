@@ -89,7 +89,10 @@ describe("the list of versions", () => {
   it("takes what the person typed before a newer name that only has it", () => {
     const branches = Array.from({ length: 30 }, (_, i) => head(`main-${String(i)}`));
     branches.push(head("main", NOW - DAY), head("ahead-HEAD"), head(`fix-${B.slice(0, 7)}`));
-    const commits = [...VERSIONS.commits, { id: "c".repeat(40), subject: "Undo HEAD~2" }];
+    const commits = [
+      ...VERSIONS.commits,
+      { id: "c".repeat(40), subject: "Undo HEAD~2 and refs/heads/main and refs/heads/gone" },
+    ];
     const enter = (typed: string) => {
       const rows = groupsOf({ ...VERSIONS, branches, commits }, OPEN, typed, NOW).flatMap(
         (g) => g.rows,
@@ -97,6 +100,8 @@ describe("the list of versions", () => {
       return rows[firstActive(rows, typed)]?.choice;
     };
     expect(enter("main")).toEqual({ kind: "revision", name: "refs/heads/main" });
+    expect(enter("refs/heads/main")).toEqual({ kind: "revision", name: "refs/heads/main" });
+    expect(enter("refs/heads/gone")).toEqual({ kind: "revision", name: "refs/heads/gone" });
     expect(enter("HEAD~2")).toEqual({ kind: "revision", name: "HEAD~2" });
     expect(enter("HEAD")).toEqual({ kind: "revision", name: "HEAD" });
     expect(enter(B.slice(0, 7))).toEqual({ kind: "revision", name: B });

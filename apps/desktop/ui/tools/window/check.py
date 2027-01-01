@@ -432,6 +432,8 @@ def jobs():
         choose_version("After", "HEAD")
         expect(gone("Added, new.txt"), "the working copy still shows")
         expect(wait(lambda: not says("Live")), "the status still says that it is live")
+        click("Close review")
+        expect(gone("Mark reviewed"), "the review does not close")
         choose_version("After", "uncommitted")
         need("Added, new.txt")
         need("Mark reviewed")

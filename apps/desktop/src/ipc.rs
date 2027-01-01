@@ -1062,7 +1062,7 @@ fn status_since(repo: &Repo, base: &str, path: &str, was_there: bool) -> Option<
     let limit = MAX_SIDE_BYTES as u64;
     let module = (
         repo.submodule_commit(base, path).ok().flatten(),
-        repo.submodule_worktree_commit(path).ok().flatten(),
+        repo.submodule_commit_now(path).ok().flatten(),
     );
     let now = repo.read_worktree_file_up_to(path, limit);
     let is_there = module.1.is_some() || !matches!(now, Ok(None));
@@ -1087,9 +1087,27 @@ fn status_since(repo: &Repo, base: &str, path: &str, was_there: bool) -> Option<
                     _ => false,
                 }
             };
+            // The same content can have another mode, such as an executable file.
+            let same = same
+                && (module.0.is_some() || !repo.mode_changed_since(base, path).unwrap_or(true));
             (!same).then_some(Status::Modified)
         }
     }
+}
+
+/// What `git diff` shows for a submodule.
+fn submodule_line(id: &str) -> Vec<u8> {
+    format!("Subproject commit {id}\n").into_bytes()
+}
+
+/// The content of a file, or the commit of a submodule, in a commit. Empty without one.
+fn commit_side(repo: &Repo, rev: &str, path: &str, limit: u64) -> Result<Vec<u8>, String> {
+    if let Some(id) = repo.submodule_commit(rev, path).ok().flatten() {
+        return Ok(submodule_line(&id));
+    }
+    repo.read_file_up_to(rev, path, limit)
+        .map(Option::unwrap_or_default)
+        .map_err(|e| e.to_string())
 }
 
 fn is_lfs(repo: &Repo, path: &str) -> bool {
@@ -1376,14 +1394,8 @@ impl RepoState {
             && let Some(newer) = &r.head
         {
             // Two revisions: both sides come from the commits.
-            let base = repo
-                .read_file_up_to(&r.base, from, limit)
-                .map_err(|e| e.to_string())?
-                .unwrap_or_default();
-            let head = repo
-                .read_file_up_to(newer, path, limit)
-                .map_err(|e| e.to_string())?
-                .unwrap_or_default();
+            let base = commit_side(&repo, &r.base, from, limit)?;
+            let head = commit_side(&repo, newer, path, limit)?;
             return Ok(Session::new(
                 Snapshot::new(
                     diffy_comparison::Source::GitObject(format!("{}:{from}", short(&r.base))),
@@ -1405,18 +1417,16 @@ impl RepoState {
         // that is not a submodule keeps its own content: a submodule that was
         // replaced by a file, or a file by a submodule, shows both as they are.
         let old = repo.submodule_commit(base_rev, path).ok().flatten();
-        let new = repo.submodule_worktree_commit(path).ok().flatten();
+        let new = match &self.revisions {
+            Some(_) => repo.submodule_commit_now(path),
+            None => repo.submodule_worktree_commit(path),
+        }
+        .ok()
+        .flatten();
         if old.is_some() || new.is_some() {
-            let line = |id: &str| format!("Subproject commit {id}\n").into_bytes();
-            let base = match &old {
-                Some(id) => line(id),
-                None => repo
-                    .read_file_up_to(base_rev, path, limit)
-                    .map_err(|e| e.to_string())?
-                    .unwrap_or_default(),
-            };
+            let base = commit_side(&repo, base_rev, path, limit)?;
             let head = match &new {
-                Some(id) => line(id),
+                Some(id) => submodule_line(id),
                 None => repo
                     .read_worktree_file_up_to(path, limit)
                     .map_err(|e| e.to_string())?
@@ -1581,6 +1591,57 @@ mod repo_path_tests {
         assert!(c.head.starts_with("Subproject commit "), "{}", c.head);
         assert_ne!(c.base, c.head);
         assert_eq!(c.hunks.len(), 1);
+
+        // The move is committed: each comparison with the commit before it has it.
+        git(&outer, &["commit", "-q", "-am", "s2"]);
+        let clean = RepoState::open(&outer).unwrap();
+        assert!(clean.files.is_empty());
+        let compared = [
+            clean.compare_since("HEAD~1").unwrap(),
+            clean.compare_revisions("HEAD~1", "HEAD").unwrap(),
+        ];
+        let shown = |state: &RepoState| {
+            let files: Vec<_> = state.files.iter().map(|f| (&*f.path, f.status)).collect();
+            assert_eq!(files, [("sub", super::Status::Modified)]);
+            let c = state.session_for("sub").unwrap().comparison().unwrap();
+            (c.base, c.head)
+        };
+        for state in &compared {
+            assert_eq!(shown(state), (c.base.clone(), c.head.clone()));
+        }
+        // A clone without its submodules has an empty folder in its place.
+        std::fs::remove_dir_all(outer.join("sub")).unwrap();
+        std::fs::create_dir(outer.join("sub")).unwrap();
+        assert_eq!(
+            shown(&clean.compare_since("HEAD~1").unwrap()),
+            (c.base, c.head)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_change_of_the_mode_alone_is_a_change_since_a_commit() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        std::fs::write(p.join("run"), "one\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", "c1"]);
+        std::fs::write(p.join("run"), "two\n").unwrap();
+        let mode = |bits| {
+            std::fs::set_permissions(p.join("run"), std::fs::Permissions::from_mode(bits)).unwrap();
+        };
+        mode(0o755);
+        git(p, &["commit", "-q", "-am", "c2"]);
+        std::fs::write(p.join("run"), "one\n").unwrap();
+        let count = || {
+            let state = RepoState::open(p).unwrap();
+            state.compare_since("HEAD~1").unwrap().files.len()
+        };
+        assert_eq!(count(), 1);
+        mode(0o644);
+        assert_eq!(count(), 0);
     }
 
     #[test]

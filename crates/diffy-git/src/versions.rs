@@ -72,7 +72,7 @@ impl Repo {
 
     /// The worktrees of the repository, as `git worktree list` has them: the main one
     /// first. A folder that is gone, or that belongs to another repository now, is left
-    /// out.
+    /// out. So is one on the network, which is not looked at.
     pub fn worktrees(&self) -> Result<Vec<Worktree>, GitError> {
         let common = self.inner.common_dir().canonicalize().map_err(err)?;
         // A bare repository has no main worktree.
@@ -80,7 +80,10 @@ impl Repo {
             .then(|| common.parent().map(ToOwned::to_owned))
             .flatten();
         let linked = self.inner.worktrees().map_err(err)?;
-        let linked = linked.iter().filter_map(|proxy| proxy.base().ok());
+        let linked = linked
+            .iter()
+            .filter_map(|proxy| proxy.base().ok())
+            .filter(|folder| crate::guard::linked_worktree(&common, folder).is_ok());
         Ok(main
             .into_iter()
             .chain(linked)

@@ -58,8 +58,9 @@ function shortName(name: string): string {
   return name.replace(/^refs\/(?:heads|tags|remotes)\//, "");
 }
 
-/** A text that can only be a revision, such as `HEAD~2`, `@{1}` or an id. */
-const EXPRESSION = /^(?:HEAD|@)$|[~^:]|@\{|^[0-9a-f]{7,40}$/;
+/** A text that can only be a revision, such as `HEAD~2`, `@{1}`, `refs/heads/main`, an id or
+ * the answer of `git describe`. */
+const EXPRESSION = /^(?:HEAD|@)$|[~^:]|@\{|^(?:refs|heads|tags|remotes)\/|(?:^|-g)[0-9a-f]{7,40}$/;
 /** Git takes no shorter id. */
 const SHORTEST_ID = 4;
 
@@ -112,18 +113,20 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
   };
   const named = (name: string): boolean => side.kind === "commit" && side.name === name;
   const revision = (name: string): Choice => ({ kind: "revision", name });
+  const is = ({ name, reference }: Pick<Named, "name" | "reference">): boolean =>
+    name === query || reference === query;
   const refs = (list: Named[]): Row[] =>
     list
-      .filter(({ name }) => fits(name))
+      .filter(({ name, reference }) => fits(name) || reference === query)
       // The name itself is never cut off by newer ones that only have it.
-      .sort((a, b) => Number(b.name === query) - Number(a.name === query))
+      .sort((a, b) => Number(is(b)) - Number(is(a)))
       .slice(0, most)
       .map(({ name, reference, time }) => ({
         text: visibleName(name),
         detail: ageText(time, now),
         choice: revision(reference),
         current: named(reference),
-        exact: name === query,
+        exact: is({ name, reference }),
       }));
 
   const shownHere = side.kind === "working_copy";
@@ -184,7 +187,7 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
     { title: "Commits", rows: commits },
     { title: "Tags", rows: refs(versions.tags) },
   ];
-  const known = [...versions.branches, ...versions.tags].some(({ name }) => name === query);
+  const known = [...versions.branches, ...versions.tags].some(is);
   const listed = versions.commits.some(({ id }) => id === query);
   if (query !== "" && !known && !listed) {
     const row = {

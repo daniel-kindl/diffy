@@ -274,7 +274,8 @@ impl Repo {
         let mut out = Vec::new();
         platform
             .for_each_to_obtain_tree(b, |change| -> gix::Result<_> {
-                let entry = |m: gix::object::tree::EntryMode| m.is_blob() || m.is_link();
+                // A commit is the entry of a submodule.
+                let entry = |m: gix::object::tree::EntryMode| !m.is_tree();
                 match change {
                     TreeChange::Addition {
                         location,
@@ -357,6 +358,10 @@ impl Repo {
         let mut signature = |rev: &str, path: &str| -> Result<Option<LineSignature>, GitError> {
             if cancelled() {
                 return Ok(None);
+            }
+            // A submodule has no content here, so it is never like a file.
+            if self.submodule_commit(rev, path)?.is_some() {
+                return Ok(Some(LineSignature::default()));
             }
             let bytes = match self.read_file_up_to(rev, path, budget) {
                 Ok(bytes) => bytes.unwrap_or_default(),
@@ -723,6 +728,58 @@ impl Repo {
         // The recorded id, also when the repository does not have the commit.
         let head = inner.head().map_err(err)?;
         Ok(head.id().map(|id| id.to_string()))
+    }
+
+    /// The commit of the submodule at `path` in the worktree. A submodule that is not
+    /// checked out has the commit that `HEAD` records, as in Git.
+    pub fn submodule_commit_now(&self, path: &str) -> Result<Option<String>, GitError> {
+        if let Some(id) = self.submodule_worktree_commit(path)? {
+            return Ok(Some(id));
+        }
+        let folder = self.worktree_real_path(path)?.is_some_and(|p| p.is_dir());
+        if !folder || self.has_link(Path::new(path)) || self.head_commit()?.is_none() {
+            return Ok(None);
+        }
+        self.submodule_commit("HEAD", path)
+    }
+
+    /// Is the file at `path` of another kind than in `rev`: executable, plain or a link?
+    /// Without such modes in the file system, the index has them.
+    pub fn mode_changed_since(&self, rev: &str, path: &str) -> Result<bool, GitError> {
+        use gix::object::tree::EntryKind;
+        let tree = self.tree(rev)?;
+        let Some(old) = tree.lookup_entry_by_path(path).map_err(err)? else {
+            return Ok(false);
+        };
+        let old = old.mode().kind();
+        let index = self.inner.index_or_empty().map_err(err)?;
+        let indexed = index
+            .entry_by_path(path.into())
+            .and_then(|entry| entry.mode.to_tree_entry_mode())
+            .map_or(old, |mode| mode.kind());
+        #[cfg(unix)]
+        if let Some(root) = self.workdir()
+            && let Ok(meta) = std::fs::symlink_metadata(root.join(path))
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let options = self.inner.filesystem_options().map_err(err)?;
+            let now = if meta.is_symlink() {
+                EntryKind::Link
+            } else if indexed == EntryKind::Link && !options.symlink {
+                indexed
+            } else if !options.executable_bit {
+                match indexed {
+                    EntryKind::BlobExecutable => indexed,
+                    _ => EntryKind::Blob,
+                }
+            } else if meta.permissions().mode() & 0o100 != 0 {
+                EntryKind::BlobExecutable
+            } else {
+                EntryKind::Blob
+            };
+            return Ok(now != old);
+        }
+        Ok(indexed != old)
     }
 
     /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?

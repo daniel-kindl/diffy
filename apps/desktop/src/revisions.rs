@@ -212,7 +212,7 @@ fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
             .into_iter()
             .map(|w| w.folder)
             // The page names a folder of the list and no other one.
-            .find(|f| f.display().to_string() == *folder)
+            .find(|f| f.to_str() == Some(folder.as_str()))
             .map(Version::Worktree)
             .ok_or_else(|| {
                 format!(
@@ -407,14 +407,22 @@ fn list_in(root: &Path) -> Result<VersionsDto, String> {
     Ok(VersionsDto {
         worktrees: worktrees
             .into_iter()
-            .map(|w| WorktreeDto {
-                name: folder_name(&w.folder),
-                open: w.folder == root,
-                folder: w.folder.display().to_string(),
-                branch: match w.head {
-                    Head::Branch(name) | Head::Unborn(name) => name,
-                    Head::Detached(id) => short(&id),
-                },
+            .filter_map(|w| {
+                // A name that is not Unicode would reach the page as another one, and two
+                // folders could become one. A review could not name it either.
+                let Some(folder) = w.folder.to_str() else {
+                    tracing::warn!("a worktree is not listed: its path is not valid Unicode");
+                    return None;
+                };
+                Some(WorktreeDto {
+                    name: folder_name(&w.folder),
+                    open: w.folder == root,
+                    folder: folder.to_owned(),
+                    branch: match w.head {
+                        Head::Branch(name) | Head::Unborn(name) => name,
+                        Head::Detached(id) => short(&id),
+                    },
+                })
             })
             .collect(),
         branches: named(versions.branches),
@@ -1156,6 +1164,30 @@ mod tests {
         };
         let refused = choose_in(&repository, &open, SideName::After, &stranger, || {});
         assert!(refused.unwrap_err().contains("is not a worktree"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_worktree_whose_path_is_not_unicode_is_neither_listed_nor_chosen() {
+        use std::os::unix::ffi::OsStrExt;
+        let (d, repository, open) = fixture();
+        let others = tempfile::tempdir().unwrap();
+        for name in [b"tree-\xfe", b"tree-\xff"] {
+            let folder = others.path().join(std::ffi::OsStr::from_bytes(name));
+            let added = std::process::Command::new("git")
+                .args(["worktree", "add", "-q", "--detach"])
+                .arg(&folder)
+                .current_dir(d.path())
+                .status()
+                .unwrap();
+            assert!(added.success());
+            let shown = Choice::WorkingCopy {
+                folder: Some(folder.canonicalize().unwrap().display().to_string()),
+            };
+            assert!(choose_in(&repository, &open, SideName::After, &shown, || {}).is_err());
+        }
+        let root = d.path().canonicalize().unwrap();
+        assert_eq!(list_in(&root).unwrap().worktrees.len(), 1);
     }
 
     #[test]

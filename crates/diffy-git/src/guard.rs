@@ -227,6 +227,12 @@ pub(crate) fn no_network_link(root: &Path, rel: &Path) -> Result<(), GitError> {
     refuse_network(rel, root, rel, opened_from_network(root))
 }
 
+/// Refuse the folder of a registered worktree that is on the network, before anything
+/// looks at it.
+pub(crate) fn linked_worktree(common: &Path, folder: &Path) -> Result<(), GitError> {
+    refuse_network(common, common, folder, opened_from_network(common))
+}
+
 /// Look at the worktree: the files with rules, and each nested `.git`, which gix reads to
 /// find out whether it is a repository. A tracked file that is a pipe now is refused,
 /// because gix can open it to compare it. `is_tracked` answers for a file and for a
@@ -522,6 +528,14 @@ fn refused(path: &Path, why: &str) -> GitError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_registered_worktree_on_the_network_is_refused_on_windows() {
+        let d = tempfile::tempdir().unwrap();
+        let share = Path::new(r"\\server\share\tree");
+        assert_eq!(linked_worktree(d.path(), share).is_err(), cfg!(windows));
+        assert!(linked_worktree(d.path(), &d.path().join("tree")).is_ok());
+    }
 
     #[test]
     fn a_network_path_is_known_in_each_spelling() {
