@@ -16,6 +16,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - The worktrees of a repository are in the list, with their branches.
 - A button at the start of the bar, or Ctrl+B, closes and opens the file list.
 - Diffy finds your projects and their worktrees. The start screen lists them with a search.
+- The actions in the menu, the filter, the start screen and a finding have icons.
 - Drop a file or a folder on **Before** or **After** on the start screen, and swap the two before they open.
 
 ### Changed

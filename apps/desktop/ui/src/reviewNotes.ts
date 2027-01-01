@@ -239,7 +239,7 @@ export function findingCard(f: CardFinding, resolve: () => void): HTMLElement {
   facts.append(at);
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = "Resolve";
+  button.append(icon("check"), "Resolve");
   button.dataset["finding"] = String(f.id);
   button.setAttribute("aria-label", `Resolve the finding at ${lines.toLowerCase()}`);
   button.addEventListener("click", resolve);

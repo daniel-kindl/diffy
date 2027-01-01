@@ -3310,6 +3310,8 @@ gotoForm?.addEventListener("submit", (event) => {
 
 // Live review of a repository (L-05). Rust watches the files and refreshes. The
 // button pauses and resumes. The status says live, paused, stale or error.
+const liveLabel = document.getElementById("live-text");
+const liveIcon = document.getElementById("live-icon");
 const liveToggle = document.getElementById("live-toggle") as HTMLButtonElement | null;
 const liveStatus = document.getElementById("live-status");
 let liveState: Live | null = null;
@@ -3318,7 +3320,8 @@ function renderLive(l: Live | null): void {
   liveState = l;
   if (liveToggle) {
     liveToggle.hidden = l === null;
-    if (l) liveToggle.textContent = liveButtonText(l);
+    if (l && liveLabel) liveLabel.textContent = liveButtonText(l);
+    if (l) liveIcon?.setAttribute("href", l.paused ? "#i-play" : "#i-pause");
   }
   if (liveStatus) {
     liveStatus.hidden = l === null;

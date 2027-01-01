@@ -555,7 +555,7 @@ describe("the review of a repository", () => {
   };
   const resolveButton = () => {
     const card = marks?.cards[0]?.node as unknown as FixtureElement;
-    return everyNode(card).find((n) => n.textContent === "Resolve");
+    return everyNode(card).find((n) => n.attributes["aria-label"]?.startsWith("Resolve "));
   };
 
   it("does not say on another file that a finding of the file before is resolved", async () => {

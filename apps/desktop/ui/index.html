@@ -19,14 +19,41 @@
       <symbol id="i-reopen" viewBox="0 0 16 16">
         <path d="M5 2.5L2.5 5 5 7.5M2.5 5H9a4 4 0 0 1 0 8H5" />
       </symbol>
+      <symbol id="i-about" viewBox="0 0 16 16">
+        <path d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 7.5V11M8 5h.01" />
+      </symbol>
+      <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5" /></symbol>
+      <symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></symbol>
+      <symbol id="i-down-change" viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4" /></symbol>
+      <symbol id="i-up-change" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4" /></symbol>
+      <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 4h11M4.5 8h7M6.5 12h3" /></symbol>
+      <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4h4l1.5 2H14v7H2z" /></symbol>
+      <symbol id="i-list" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM6.5 3.5v9" /></symbol>
+      <symbol id="i-menu" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" /></symbol>
+      <symbol id="i-options" viewBox="0 0 16 16">
+        <path d="M2 5h6M12 5h2M2 11h2M8 11h6M10 3v4M6 9v4" />
+      </symbol>
+      <symbol id="i-paste" viewBox="0 0 16 16">
+        <path d="M5.5 3H4v11h8V3h-1.5M5.5 2h5v2.5h-5z" />
+      </symbol>
+      <symbol id="i-pause" viewBox="0 0 16 16"><path d="M6 3.5v9M10 3.5v9" /></symbol>
+      <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3l7 5-7 5z" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></symbol>
+      <symbol id="i-sessions" viewBox="0 0 16 16"><path d="M4 2h8v12l-4-3-4 3z" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 16 16">
+        <path
+          d="M6.9 2h2.2l.4 1.6 1.2.7 1.6-.5 1.1 1.9-1.2 1.1v1.4l1.2 1.1-1.1 1.9-1.6-.5-1.2.7-.4 1.6H6.9l-.4-1.6-1.2-.7-1.6.5-1.1-1.9 1.2-1.1V6.8L2.6 5.7l1.1-1.9 1.6.5 1.2-.7zM8 6a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"
+        />
+      </symbol>
+      <symbol id="i-swap" viewBox="0 0 16 16">
+        <path d="M5 3L2 6l3 3M2 6h9M11 7l3 3-3 3M14 10H5" />
+      </symbol>
     </svg>
     <header class="bar">
       <div id="tabs" class="tabs" hidden>
         <div id="tablist" role="tablist" aria-label="Open comparisons"></div>
         <button id="tab-close" type="button" class="quiet" aria-label="Close tab">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
       </div>
       <button
@@ -40,9 +67,7 @@
         aria-keyshortcuts="Control+B Meta+B"
         hidden
       >
-        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M2.5 3.5h11v9h-11zM6.5 3.5v9" />
-        </svg>
+        <svg class="icon" aria-hidden="true"><use href="#i-list" /></svg>
       </button>
       <h1 id="file-title" class="title">Diffy</h1>
       <p id="file-folder" class="title-folder"></p>
@@ -56,9 +81,7 @@
         title="Previous change (Shift+F3)"
         hidden
       >
-        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M8 13V3M4 7l4-4 4 4" />
-        </svg>
+        <svg class="icon" aria-hidden="true"><use href="#i-up-change" /></svg>
       </button>
       <button
         id="next-change"
@@ -68,9 +91,7 @@
         title="Next change (F3)"
         hidden
       >
-        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M8 3v10M4 9l4 4 4-4" />
-        </svg>
+        <svg class="icon" aria-hidden="true"><use href="#i-down-change" /></svg>
       </button>
       <button
         id="copy-findings"
@@ -85,13 +106,15 @@
       </button>
       <details id="more-menu" class="menu actions">
         <summary id="more-open" aria-label="Menu" title="Menu">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />
-          </svg>
+          <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
         </summary>
         <div class="menu-panel" role="group" aria-label="Menu">
-          <button id="tab-new" type="button">New comparison</button>
-          <button id="comparison-close" type="button" data-needs="input">Close comparison</button>
+          <button id="tab-new" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New comparison
+          </button>
+          <button id="comparison-close" type="button" data-needs="input">
+            <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>Close comparison
+          </button>
           <button
             id="finding-new"
             type="button"
@@ -100,17 +123,26 @@
             hidden
             disabled
           >
-            Add finding
+            <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>Add finding
           </button>
-          <button id="options-open" type="button" data-needs="input">Options</button>
-          <button id="live-toggle" type="button" hidden>Pause live</button>
+          <button id="options-open" type="button" data-needs="input">
+            <svg class="icon" aria-hidden="true"><use href="#i-options" /></svg>Options
+          </button>
+          <button id="live-toggle" type="button" hidden>
+            <svg class="icon" aria-hidden="true"><use id="live-icon" href="#i-pause" /></svg
+            ><span id="live-text">Pause live</span>
+          </button>
           <hr />
-          <button id="sessions-open" type="button">Sessions</button>
+          <button id="sessions-open" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-sessions" /></svg>Sessions
+          </button>
           <hr />
           <button id="settings-open" type="button" aria-keyshortcuts="Control+Comma Meta+Comma">
-            Settings
+            <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>Settings
           </button>
-          <button id="about-open" type="button">About Diffy</button>
+          <button id="about-open" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-about" /></svg>About Diffy
+          </button>
         </div>
       </details>
     </header>
@@ -129,9 +161,7 @@
       <form method="dialog" id="settings-form">
         <div class="page-bar">
           <button type="submit" value="close" id="settings-close" class="quiet" aria-label="Back">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M10 3L5 8l5 5" />
-            </svg>
+            <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
           <h2 id="settings-title">Settings</h2>
           <p id="settings-dialog-status" role="status"></p>
@@ -287,9 +317,7 @@
       <form method="dialog">
         <div class="page-bar">
           <button type="submit" value="close" id="about-close" class="quiet" aria-label="Back">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M10 3L5 8l5 5" />
-            </svg>
+            <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
           <h2 id="about-title">About Diffy</h2>
           <p id="about-status" role="status"></p>
@@ -456,9 +484,7 @@
       <form method="dialog">
         <div class="page-bar">
           <button type="submit" value="close" id="sessions-close" class="quiet" aria-label="Back">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M10 3L5 8l5 5" />
-            </svg>
+            <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
           <h2 id="sessions-title">Sessions</h2>
           <p id="sessions-message" role="status"></p>
@@ -498,9 +524,7 @@
       <form method="dialog" id="paste-form">
         <div class="page-bar">
           <button type="button" id="paste-cancel" class="quiet" aria-label="Back">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M10 3L5 8l5 5" />
-            </svg>
+            <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
           <h2 id="paste-title">Compare text</h2>
           <p id="paste-status" role="status"></p>
@@ -541,7 +565,9 @@
         <div class="find">
           <input id="search" type="search" placeholder="Search files" aria-label="Search files" />
           <details id="filters" class="menu">
-            <summary>Filter</summary>
+            <summary>
+              <svg class="icon" aria-hidden="true"><use href="#i-filter" /></svg>Filter
+            </summary>
             <div class="menu-panel" role="group" aria-label="Filters">
               <label
                 >Status
@@ -639,9 +665,7 @@
               <span id="before-version-text"
                 ><span class="version-name"></span> <span class="version-detail"></span
               ></span>
-              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 6l4 4 4-4" />
-              </svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
             </summary>
             <div class="menu-panel">
               <input
@@ -662,9 +686,7 @@
           <p id="side-before"></p>
         </div>
         <button id="swap" type="button" class="quiet" aria-label="Swap sides" title="Swap sides">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M5 3L2 6l3 3M2 6h9M11 7l3 3-3 3M14 10H5" />
-          </svg>
+          <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
         </button>
         <div class="side">
           <h2 id="after-heading">After</h2>
@@ -673,9 +695,7 @@
               <span id="after-version-text"
                 ><span class="version-name"></span> <span class="version-detail"></span
               ></span>
-              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 6l4 4 4-4" />
-              </svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
             </summary>
             <div class="menu-panel">
               <input
@@ -744,7 +764,9 @@
               autocomplete="off"
               spellcheck="false"
             />
-            <button id="open-project" type="button">Open folder</button>
+            <button id="open-project" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Open folder
+            </button>
           </div>
           <div id="project-list" role="listbox" aria-label="Projects"></div>
           <p id="project-status" role="status"></p>
@@ -754,15 +776,17 @@
           <div class="chosen-line">
             <p id="before-chosen" class="chosen" role="status"></p>
             <button id="before-clear" type="button" class="quiet" aria-label="Clear Before" hidden>
-              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 4l8 8M12 4l-8 8" />
-              </svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
             </button>
           </div>
           <div class="start-choices">
-            <button id="before-file" type="button" aria-label="Before: File">File</button
-            ><button id="before-folder" type="button" aria-label="Before: Folder">Folder</button
-            ><button id="before-paste" type="button" aria-label="Before: Paste">Paste</button>
+            <button id="before-file" type="button" aria-label="Before: File">
+              <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>File</button
+            ><button id="before-folder" type="button" aria-label="Before: Folder">
+              <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Folder</button
+            ><button id="before-paste" type="button" aria-label="Before: Paste">
+              <svg class="icon" aria-hidden="true"><use href="#i-paste" /></svg>Paste
+            </button>
           </div>
         </section>
         <button
@@ -772,24 +796,24 @@
           aria-label="Swap sides"
           title="Swap sides"
         >
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M5 3L2 6l3 3M2 6h9M11 7l3 3-3 3M14 10H5" />
-          </svg>
+          <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
         </button>
         <section id="after-half" class="half" aria-labelledby="after-title">
           <h2 id="after-title">After</h2>
           <div class="chosen-line">
             <p id="after-chosen" class="chosen" role="status"></p>
             <button id="after-clear" type="button" class="quiet" aria-label="Clear After" hidden>
-              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 4l8 8M12 4l-8 8" />
-              </svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
             </button>
           </div>
           <div class="start-choices">
-            <button id="after-file" type="button" aria-label="After: File">File</button
-            ><button id="after-folder" type="button" aria-label="After: Folder">Folder</button
-            ><button id="after-paste" type="button" aria-label="After: Paste">Paste</button>
+            <button id="after-file" type="button" aria-label="After: File">
+              <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>File</button
+            ><button id="after-folder" type="button" aria-label="After: Folder">
+              <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Folder</button
+            ><button id="after-paste" type="button" aria-label="After: Paste">
+              <svg class="icon" aria-hidden="true"><use href="#i-paste" /></svg>Paste
+            </button>
           </div>
         </section>
       </div>
@@ -831,9 +855,7 @@
       <div class="panel-head">
         <h2 id="options-title">Options</h2>
         <button type="button" class="quiet" data-close aria-label="Close options">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
       </div>
       <section aria-labelledby="options-view">
@@ -909,9 +931,7 @@
             <summary class="row">
               <span class="row-name">Encoding</span
               ><span id="encodings-shown" class="row-value">Automatic</span
-              ><svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 6l4 4 4-4" />
-              </svg>
+              ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
             </summary>
             <div class="row">
               <label class="row-name" for="enc-left">Before</label
@@ -926,9 +946,7 @@
             <summary class="row">
               <span class="row-name">Profile</span
               ><span id="profile-shown" class="row-value">Default settings</span
-              ><svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 6l4 4 4-4" />
-              </svg>
+              ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
             </summary>
             <div class="row">
               <select id="profile-select" aria-label="View profile">

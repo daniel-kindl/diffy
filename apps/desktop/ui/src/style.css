@@ -116,13 +116,13 @@ textarea {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
 }
 /* An icon stands before the words of its button. */
-:is(.bar, .explorer, .sides) button:has(> .icon):not([hidden]) {
+:is(.bar, .explorer, .sides, .start, .finding-card) button:has(> .icon):not([hidden]) {
   display: inline-flex;
   gap: var(--space-2);
   align-items: center;
   justify-content: center;
 }
-:is(.bar, .explorer, .sides) button > .icon {
+:is(.bar, .explorer, .sides, .start, .finding-card) button > .icon {
   flex: none;
 }
 /* A quiet button has no box until the pointer is on it. */
@@ -285,6 +285,7 @@ dialog button[aria-disabled="true"] {
 }
 :is(.bar, .explorer) summary {
   display: inline-flex;
+  gap: var(--space-2);
   align-items: center;
   box-sizing: border-box;
   min-height: var(--control-height);
@@ -326,6 +327,7 @@ dialog button[aria-disabled="true"] {
   padding: var(--space-1);
 }
 :is(.bar, .explorer) .actions .menu-panel button {
+  justify-content: start;
   min-height: 2rem;
   padding: 0 var(--space-3);
   text-align: start;
@@ -1409,9 +1411,6 @@ article.finding-card > p {
 #findings-resolved {
   margin-block-start: var(--space-2);
 }
-#findings-resolved summary {
-  gap: var(--space-1);
-}
 #findings-resolved:not([open]) > summary .icon {
   rotate: -90deg;
 }
@@ -1421,9 +1420,6 @@ article.finding-card > p {
   margin-block-start: auto;
   padding-block: var(--space-2) 0;
   background: var(--c-explorer-bg);
-}
-.findings-foot summary {
-  gap: var(--space-2);
 }
 /* Above its button, which is at the bottom of the list. */
 .explorer .findings-foot .menu-panel {
