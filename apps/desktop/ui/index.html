@@ -628,7 +628,7 @@
         hidden
       >
         <p id="findings-outdated" class="findings-note" role="status"></p>
-        <p id="findings-empty" class="findings-note">No findings</p>
+        <p id="findings-empty" class="findings-note" hidden>No findings</p>
         <div id="findings"></div>
         <details id="findings-resolved" hidden>
           <summary>
@@ -714,14 +714,7 @@
             </div>
           </details>
           <p id="side-after"></p>
-          <button
-            id="mark-reviewed"
-            type="button"
-            class="primary"
-            aria-keyshortcuts="Alt+R"
-            hidden
-            disabled
-          >
+          <button id="mark-reviewed" type="button" class="primary" hidden disabled>
             <svg class="icon" aria-hidden="true">
               <use id="mark-reviewed-icon" href="#i-check" />
             </svg>

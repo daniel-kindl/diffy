@@ -976,6 +976,10 @@ article.finding-card > p {
 .explorer {
   grid-row: 2;
   grid-column: 1;
+  /* The tabs, the search and the export stay in place: a control that gets the focus is
+     not below them (WCAG 2.4.11). */
+  scroll-padding-block: calc(var(--tabs-height, 0px) + var(--control-height) + var(--space-3))
+    calc(var(--control-height) + var(--space-3));
   width: 16rem;
   overflow: auto;
   box-sizing: border-box;
