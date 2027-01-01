@@ -14,6 +14,7 @@ v0.1.0 is the first stable release. The versions before it were pre-releases. Th
 - **Review uncommitted work** shows the work that is not committed and opens its review.
 - A branch, a tag or a commit compares with the working copy. The comparison is live, has its own review and can be saved.
 - The worktrees of a repository are in the list, with their branches.
+- A button at the start of the bar, or Ctrl+B, closes and opens the file list.
 
 ### Changed
 

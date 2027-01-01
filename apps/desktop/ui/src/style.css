@@ -1317,13 +1317,12 @@ article.finding-card > p {
 }
 
 /* Half a screen: the list and a panel lie over the comparison. */
-#files-toggle {
-  display: none;
+@media not all and (max-width: 62rem) {
+  .explorer[data-collapsed="true"] {
+    display: none;
+  }
 }
 @media (max-width: 62rem) {
-  #files-toggle {
-    display: block;
-  }
   .explorer,
   .panel {
     grid-column: 1 / -1;
@@ -1343,7 +1342,10 @@ article.finding-card > p {
   }
   .panel {
     justify-self: end;
-    padding: var(--space-2) var(--space-3) var(--space-3);
+    padding: 0 var(--space-3) var(--space-3);
+  }
+  .panel-head {
+    padding-block: var(--space-2);
   }
 }
 

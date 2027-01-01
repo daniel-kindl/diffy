@@ -34,7 +34,7 @@ Diffy does not change a file or a repository. It writes only its own data folder
 
 ## The window
 
-The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Review** in a repository, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. In a narrow window the comparison has one column, and the button **Files** opens the list.
+The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Review** in a repository, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. The button at the start of the bar closes and opens it. In a narrow window the comparison has one column, and the list opens over it.
 
 The menu has the other actions: a new comparison, **Options**, **Sessions**, **Settings** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
@@ -79,6 +79,7 @@ Click **Export as HTML** to save the same report as one HTML page that opens in 
 | Ctrl+F or Cmd+F | Find |
 | Ctrl+G or Cmd+G | Go to line |
 | F6 | Switch the side |
+| Ctrl+B or Cmd+B | Close or open the file list |
 | Alt+Page Down | Next changed file |
 | Alt+Page Up | Previous changed file |
 | Alt+R | Mark the file as reviewed or not |
