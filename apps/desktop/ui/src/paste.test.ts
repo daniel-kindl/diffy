@@ -23,6 +23,7 @@ class FixtureElement extends EventTarget {
   open = false;
   disabled = false;
   dataset = { side: "left" };
+  classList = { add: vi.fn(), toggle: vi.fn() };
   children: FixtureElement[] = [];
   // The file list measures its pane and its rows (#469). The fixture has no
   // layout, so the list draws its first rows.
@@ -50,8 +51,8 @@ class FixtureElement extends EventTarget {
   }
   focus = vi.fn();
   setAttribute() {}
-  append(element: FixtureElement) {
-    this.children.push(element);
+  append(...items: FixtureElement[]) {
+    this.children.push(...items);
   }
   replaceChildren(...children: FixtureElement[]) {
     this.children = children;
@@ -95,7 +96,7 @@ function element(id: (typeof ids)[number]) {
   return entry;
 }
 function file(index: number) {
-  const entry = element("files").children[index]?.children[0];
+  const entry = element("files").children[index]?.lastElementChild;
   if (!entry) throw Error("missing test file");
   return entry;
 }
@@ -131,8 +132,8 @@ beforeEach(async () => {
     querySelectorAll: (query: string) =>
       query === "select[data-side]"
         ? [element("enc-left")]
-        : query === "#files button[data-path]"
-          ? element("files").children.map((row) => row.children[0])
+        : query.startsWith("#files")
+          ? element("files").children.map((row) => row.lastElementChild)
           : [],
     createElement: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn() },
@@ -197,12 +198,6 @@ describe("paste comparison", () => {
     element("finding-form").dispatchEvent(new Event("submit", { cancelable: true }));
     expect(invoke).not.toHaveBeenCalledWith("mark_file_reviewed", expect.anything());
     expect(invoke).not.toHaveBeenCalledWith("add_review_finding", expect.anything());
-
-    file(1).click();
-    await vi.waitFor(() => expect(element("selected").textContent).toBe("Selected: next.rs"));
-    expect(element("mark-reviewed").disabled).toBe(false);
-    element("mark-reviewed").click();
-    expect(invoke).toHaveBeenCalledWith("mark_file_reviewed", { path: "next.rs" });
   });
 
   it("keeps the modal open while comparing, ignores duplicate submissions, and clears inputs when closed", async () => {

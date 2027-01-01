@@ -54,6 +54,10 @@ textarea {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* The symbols that <use> draws. */
+.sprite {
+  display: none;
+}
 #more-open .icon {
   stroke-width: 2.6;
 }
@@ -110,6 +114,16 @@ textarea {
 :is(.panel, .stage, dialog) button[type="submit"]:hover:not(:disabled),
 :is(.stage, dialog) button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
+}
+/* An icon stands before the words of its button. */
+:is(.bar, .explorer, .sides) button:has(> .icon):not([hidden]) {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+}
+:is(.bar, .explorer, .sides) button > .icon {
+  flex: none;
 }
 /* A quiet button has no box until the pointer is on it. */
 :is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
@@ -311,14 +325,14 @@ dialog button[aria-disabled="true"] {
   gap: 0;
   padding: var(--space-1);
 }
-.bar .actions .menu-panel button {
+:is(.bar, .explorer) .actions .menu-panel button {
   min-height: 2rem;
   padding: 0 var(--space-3);
   text-align: start;
   background: transparent;
   border-color: transparent;
 }
-.bar .actions .menu-panel button:hover:not(:disabled) {
+:is(.bar, .explorer) .actions .menu-panel button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
 :is(.menu-panel, .panel) hr {
@@ -428,6 +442,19 @@ dialog [role="status"]:empty {
 .sides h2 {
   margin: 0;
   font-size: var(--t-size-lg);
+}
+/* The next step of a review, at the end of the After side. */
+#mark-reviewed {
+  flex: none;
+  margin-inline-start: auto;
+}
+.sides[data-row="true"] > .side:last-child {
+  flex: 1 1 auto;
+}
+@media (max-width: 62rem) {
+  :is(.bar, .sides) .button-label {
+    display: none;
+  }
 }
 .sides p {
   flex: 1;
@@ -737,7 +764,7 @@ dialog [role="status"]:empty {
   color: var(--c-muted);
 }
 
-/* The review: its bar below the comparison, and a card below the line of each finding. */
+/* The findings of a file without lines, such as an image. At a line, each has its own card. */
 .review {
   grid-row: 3;
   min-width: 0;
@@ -745,33 +772,11 @@ dialog [role="status"]:empty {
   overflow: auto;
   border-top: 1px solid var(--s-separator);
 }
-.review-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  align-items: center;
+#manual-copy {
   padding: var(--space-2);
 }
-.review-bar button {
-  white-space: nowrap;
-}
-.review-bar p {
-  flex: 1 1 8rem;
-  min-width: 0;
-  margin: 0;
-  padding-inline: var(--space-2);
-  color: var(--c-muted);
-  overflow-wrap: anywhere;
-}
-/* With no message only the push to the right is left. */
-.review-bar p:empty {
-  flex-basis: 0;
-  padding: 0;
-}
-#manual-copy {
-  padding: var(--space-2) var(--space-4);
-}
 #manual-copy textarea {
+  box-sizing: border-box;
   display: block;
   inline-size: 100%;
   margin-top: var(--space-1);
@@ -921,7 +926,7 @@ article.finding-card > p {
     pointer-events: none;
   }
   .bar button.tab:not(.active),
-  .bar .actions .menu-panel button {
+  :is(.bar, .explorer) .actions .menu-panel button {
     border-color: Canvas;
   }
   .option[aria-selected="true"] {
@@ -969,6 +974,10 @@ article.finding-card > p {
 .explorer {
   grid-row: 2;
   grid-column: 1;
+  /* The tabs, the search and the export stay in place: a control that gets the focus is
+     not below them (WCAG 2.4.11). */
+  scroll-padding-block: calc(var(--tabs-height, 0px) + var(--control-height) + var(--space-3))
+    calc(var(--control-height) + var(--space-3));
   width: 16rem;
   overflow: auto;
   box-sizing: border-box;
@@ -976,9 +985,34 @@ article.finding-card > p {
   background: var(--c-explorer-bg);
   color: var(--c-explorer-fg);
 }
-.explorer .find {
+/* Files and Findings of a review. They stay above the rows that scroll. */
+.explorer-tabs:not([hidden]) {
   position: sticky;
   top: 0;
+  z-index: 3;
+  display: flex;
+  box-sizing: border-box;
+  block-size: var(--tabs-height);
+  padding: 3px 3px var(--space-2);
+  background: var(--c-explorer-bg);
+}
+.explorer:has(> .explorer-tabs:not([hidden])) {
+  --tabs-height: calc(var(--control-height) + var(--space-3));
+}
+.explorer-tabs button {
+  flex: 1;
+  border-block-end: 3px solid transparent;
+  border-radius: 0;
+  color: var(--c-explorer-muted);
+}
+.explorer-tabs button[aria-selected="true"] {
+  color: var(--c-explorer-fg);
+  font-weight: var(--t-weight-strong);
+  border-block-end-color: var(--c-tab-active);
+}
+.explorer .find {
+  position: sticky;
+  top: var(--tabs-height, 0);
   z-index: 2;
   display: flex;
   gap: var(--space-1);
@@ -1037,7 +1071,12 @@ article.finding-card > p {
    also for a name in a script with taller lines. The row does not clip, so the
    focus outline of its button shows in full. */
 .explorer #files li {
+  display: flex;
+  align-items: center;
   height: 2rem;
+}
+.explorer #files input {
+  margin: 0 var(--space-1) 0 var(--space-2);
 }
 /* The spacers already keep the rows in place, so the browser must not move
    the scroll to keep a row still when rows come and go at the ends. */
@@ -1053,7 +1092,8 @@ article.finding-card > p {
   /* The button fills its row and clips only its own text: a taller glyph
      cannot make it higher than the row. */
   box-sizing: border-box;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 100%;
   min-height: 0;
   padding: 0 var(--space-2);
@@ -1123,14 +1163,6 @@ article.finding-card > p {
 .explorer .reviewed .file-name {
   color: var(--c-explorer-muted);
 }
-.explorer .reviewed::after {
-  /* The text after the slash is the alternative text: empty, so it is not read
-     (the file button says ", reviewed"). */
-  content: "\2713";
-  content: "\2713" / "";
-  flex: none;
-  color: var(--s-success);
-}
 /* The findings and the changed lines, at the end of the row. */
 .explorer .row-facts {
   display: flex;
@@ -1153,7 +1185,7 @@ article.finding-card > p {
 .explorer .row-removed {
   color: var(--c-mark-removed);
 }
-.explorer .row-findings {
+:is(.row-findings, .finding-count) {
   padding-inline: var(--space-2);
   color: var(--s-danger);
   background: var(--s-removed-bg);
@@ -1176,7 +1208,7 @@ article.finding-card > p {
   min-height: 1.5rem;
 }
 
-/* A panel beside the comparison: Options or the findings of a review. */
+/* A panel beside the comparison: Options. */
 .panel {
   grid-row: 2;
   grid-column: 3;
@@ -1325,27 +1357,83 @@ article.finding-card > p {
   white-space: normal;
   padding-block: var(--space-1);
 }
-.panel progress {
-  inline-size: 100%;
-  accent-color: var(--s-accent);
+/* All findings of a review, in the place of the file list. */
+.findings-view:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-block-size: calc(100% - var(--tabs-height));
 }
-#findings {
-  display: grid;
-  gap: var(--space-2);
-  padding: 0;
-  list-style: none;
+.findings-note {
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-2);
+  font-size: var(--t-size-sm);
+  color: var(--c-explorer-muted);
 }
-#findings .finding-head {
-  flex-wrap: wrap;
+.findings-note:empty {
+  display: none;
 }
-#findings .finding-place {
-  max-inline-size: 100%;
-  min-block-size: 1.5rem;
-  padding: 0;
-  color: var(--s-accent);
+.findings-view h2 {
+  margin: var(--space-2) 0 0;
+  padding-inline: var(--space-2);
+  font-size: var(--t-size-sm);
+  overflow-wrap: anywhere;
+}
+.findings-view h2 span {
+  font-weight: normal;
+  color: var(--c-explorer-muted);
+}
+.finding-row {
+  display: flex;
+  gap: var(--space-1);
+  align-items: start;
+}
+.explorer .finding-row .finding-open {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
   text-align: start;
   white-space: normal;
+}
+.finding-row .finding-notes {
+  display: block;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.finding-row .finding-line {
+  color: var(--c-explorer-muted);
+}
+.finding-row strong {
+  color: var(--c-mark-modified);
+}
+.finding-row:is([data-severity="blocker"], [data-severity="major"]) strong {
+  color: var(--c-mark-removed);
+}
+#findings-resolved {
+  margin-block-start: var(--space-2);
+}
+#findings-resolved summary {
+  gap: var(--space-1);
+}
+#findings-resolved:not([open]) > summary .icon {
+  rotate: -90deg;
+}
+.findings-foot {
+  position: sticky;
+  bottom: 0;
+  margin-block-start: auto;
+  padding-block: var(--space-2) 0;
+  background: var(--c-explorer-bg);
+}
+.findings-foot summary {
+  gap: var(--space-2);
+}
+/* Above its button, which is at the bottom of the list. */
+.explorer .findings-foot .menu-panel {
+  inset-block: auto calc(100% + var(--space-1));
+  inset-inline: 0 auto;
+  inline-size: 10rem;
 }
 
 /* Half a screen: the list and a panel lie over the comparison. */

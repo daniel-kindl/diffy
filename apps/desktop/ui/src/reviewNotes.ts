@@ -1,8 +1,8 @@
 // The findings of a review at their lines (#652): which lines a new finding is for, and
 // the card that shows a finding below its last line.
 
-import { describeReviewFinding } from "./findingText";
 import type { Hunk } from "./hunks";
+import { icon } from "./icon";
 import { visibleName } from "./visibleName";
 
 export interface LineRange {
@@ -139,53 +139,84 @@ export function rowBeside(row: number, hunks: readonly Hunk[]): number {
 const capital = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** What a row of the findings list can do. */
-interface FindingActions {
-  open: () => void;
-  toggle: () => void;
-  select: () => void;
+interface FindingActions<F> {
+  open: (finding: F) => void;
+  toggle: (finding: F) => void;
 }
 
-/** A finding in the list of all findings: the same facts as its card, and its file. */
-export function findingRow(
-  f: CardFinding & { path: string; resolved: boolean },
-  checked: boolean,
-  actions: FindingActions,
-): HTMLLIElement {
-  const name = describeReviewFinding(f);
+interface ListedFinding extends CardFinding {
+  path: string;
+  resolved: boolean;
+}
+
+/** The findings under the names of their files, and the buttons of the rows in their order.
+ * `data-row` names a button again after the list is made new. */
+export function findingGroups<F extends ListedFinding>(
+  findings: readonly F[],
+  actions: FindingActions<F>,
+): { groups: HTMLElement[]; buttons: HTMLButtonElement[] } {
+  const files = new Map<string, F[]>();
+  for (const f of findings) files.set(f.path, [...(files.get(f.path) ?? []), f]);
+  const buttons: HTMLButtonElement[] = [];
+  const groups = [...files].map(([path, rows]) => {
+    const cut = path.lastIndexOf("/");
+    const group = document.createElement("section");
+    group.setAttribute("aria-label", visibleName(path));
+    const heading = document.createElement("h2");
+    heading.textContent = visibleName(path.slice(cut + 1));
+    if (cut > 0) {
+      const folder = document.createElement("span");
+      folder.textContent = ` ${visibleName(path.slice(0, cut))}`;
+      heading.append(folder);
+    }
+    const list = document.createElement("ul");
+    list.append(
+      ...[...rows]
+        .sort((a, b) => a.start_line - b.start_line)
+        .map((f) => {
+          const { row, open, toggle } = findingRow(f);
+          open.addEventListener("click", () => actions.open(f));
+          toggle.addEventListener("click", () => actions.toggle(f));
+          buttons.push(open, toggle);
+          return row;
+        }),
+    );
+    group.append(heading, list);
+    return group;
+  });
+  return { groups, buttons };
+}
+
+function findingRow(f: ListedFinding): Record<"open" | "toggle", HTMLButtonElement> & {
+  row: HTMLLIElement;
+} {
+  const lines = linesText({ start: f.start_line, end: f.end_line }).toLowerCase();
   const row = document.createElement("li");
-  row.className = "finding-card";
+  row.className = "finding-row";
   row.dataset["severity"] = f.severity;
-  row.setAttribute("aria-label", name);
-  const head = document.createElement("div");
-  head.className = "finding-head";
-  const checkbox = document.createElement("input");
-  checkbox.type = "checkbox";
-  checkbox.value = String(f.id);
-  checkbox.checked = checked;
-  checkbox.setAttribute("aria-label", `Select ${name}`);
-  checkbox.addEventListener("change", actions.select);
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "quiet finding-open";
+  open.dataset["row"] = `${String(f.id)} open`;
   const severity = document.createElement("strong");
   severity.textContent = capital(f.severity);
-  const facts = document.createElement("span");
-  facts.textContent = f.resolved ? `${capital(f.category)}, resolved` : capital(f.category);
+  const at = document.createElement("span");
+  at.className = "finding-line";
+  at.textContent = ` ${lines}`;
+  const notes = document.createElement("span");
+  notes.className = "finding-notes";
+  notes.textContent = f.notes;
+  open.append(severity, at, notes);
   const toggle = document.createElement("button");
   toggle.type = "button";
-  toggle.textContent = f.resolved ? "Reopen" : "Resolve";
-  const lines = linesText({ start: f.start_line, end: f.end_line }).toLowerCase();
-  const at = `${visibleName(f.path.slice(f.path.lastIndexOf("/") + 1))}, ${lines}`;
-  toggle.setAttribute("aria-label", `${toggle.textContent} the finding at ${at}`);
-  toggle.addEventListener("click", actions.toggle);
-  head.append(checkbox, severity, facts, toggle);
-  const place = document.createElement("button");
-  place.type = "button";
-  place.className = "quiet finding-place";
-  place.textContent = at;
-  place.title = visibleName(f.path);
-  place.addEventListener("click", actions.open);
-  const notes = document.createElement("p");
-  notes.textContent = f.notes;
-  row.append(head, place, notes);
-  return row;
+  toggle.className = "quiet";
+  toggle.dataset["row"] = `${String(f.id)} toggle`;
+  toggle.title = f.resolved ? "Reopen" : "Resolve";
+  const name = visibleName(f.path.slice(f.path.lastIndexOf("/") + 1));
+  toggle.setAttribute("aria-label", `${toggle.title} the finding at ${name}, ${lines}`);
+  toggle.append(icon(f.resolved ? "reopen" : "check"));
+  row.append(open, toggle);
+  return { row, open, toggle };
 }
 
 /** The card of a finding: its severity, its category, its notes and Resolve. */

@@ -35,7 +35,7 @@ Diffy does not change a file or a repository. It writes only its own data folder
 
 ## The window
 
-The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Review** in a repository, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. The button at the start of the bar closes and opens it. In a narrow window the comparison has one column, and the list opens over it.
+The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Copy findings** when a repository has one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. The button at the start of the bar closes and opens it. In a narrow window the comparison has one column, and the list opens over it.
 
 The menu has the other actions: a new comparison, **Options**, **Sessions**, **Settings** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
@@ -53,23 +53,21 @@ Tabs are not saved with a session. The selected file of a tab is not remembered 
 
 ## Review changes
 
-In a repository, select **Review** in the bar. A bar opens below the comparison, and each unresolved finding of the file shows below its line. Select **Review** again to close it.
+A repository always has its review. Each unresolved finding of a file shows below its line, and the list on the left has two tabs: **Files** and **Findings**.
 
-The file list shows how many files are reviewed. Each file has the number of its unresolved findings and its added (`+`) and removed (`−`) lines, as `git diff --numstat` counts them: the whitespace options do not change them. A binary file and a file of more than 1 MiB have no count.
+**Files** shows how many files are reviewed. Each file has a box for its mark, the number of its unresolved findings and its added (`+`) and removed (`−`) lines, as `git diff --numstat` counts them: the whitespace options do not change them. A binary file and a file of more than 1 MiB have no count.
 
-- **Mark reviewed** marks the open file as reviewed. **Mark not reviewed** takes the mark back. A file that changes after the mark loses it.
-- **Next unreviewed** opens the next file of the list that is not reviewed. After the last file it goes on at the start.
-- To add a finding, select its lines on the **After** side and click **Add finding**, or click **+** at a line. After **Swap sides** the new version, and so the findings, are on the **Before** side. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
+- **Reviewed, next file** marks the open file as reviewed and opens the next file of the list that is not. After the last file it goes on at the start. The box of a file marks it too, and takes the mark back. A file that changes after the mark loses it.
+- To add a finding, click **+** at a line, or select the lines on the **After** side and choose **Add finding** in the menu. After **Swap sides** the new version, and so the findings, are on the **Before** side. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
 - **Resolve** on a finding takes it away from the code.
-- **Copy findings** copies all unresolved findings as Markdown. Each one has its file, its lines, the text of the lines (20 at most) and the notes. It says whether the lines are of the working copy or of a commit.
-- **Findings** opens the list of all findings and the progress of the review. Click the file and the lines of a finding to go there. You can also reopen a finding, select findings for **Copy selected as Markdown**, and export the review.
-- **Close review** hides the bar and the findings. They stay saved.
+- **Copy findings** in the bar copies all unresolved findings as Markdown. Each one has its file, its lines, the text of the lines (20 at most) and the notes. It says whether the lines are of the working copy or of a commit.
+- **Findings** has all findings under the names of their files. Click one to go to its lines. The button beside it resolves it. The resolved ones are in a group at the end, where you can reopen them.
 
-If clipboard access is blocked, Diffy shows the Markdown in a selectable field for manual copying.
+If clipboard access is blocked, Diffy shows the Markdown in a field in **Findings**, for copying by hand.
 
-Click **Export as Markdown** in **Findings** to save the whole review as one Markdown file. Choose the file in the save dialog. The report has the repository and what it compares, the export time (UTC), the overview, the review state of each changed file, and each finding with its file, lines, severity, category, state, notes and anchored text. Diffy does not save the report in the repository folder: choose a folder outside it. The copy of findings stays a short list for an agent. The report is the full record, and it puts notes and anchored text in code blocks, so their Markdown is not rendered.
+Select **Export** > **Markdown** in **Findings** to save the whole review as one Markdown file. Choose the file in the save dialog. The report has the repository and what it compares, the export time (UTC), the overview, the review state of each changed file, and each finding with its file, lines, severity, category, state, notes and anchored text. Diffy does not save the report in the repository folder: choose a folder outside it. The copy of findings stays a short list for an agent. The report is the full record, and it puts notes and anchored text in code blocks, so their Markdown is not rendered.
 
-Click **Export as HTML** to save the same report as one HTML page that opens in any browser. The page has no script and loads nothing from the network: its styles are inside the file, and it follows the light or dark theme of the system. Text from files and findings is shown as text, never as HTML.
+Select **Export** > **HTML** to save the same report as one HTML page that opens in any browser. The page has no script and loads nothing from the network: its styles are inside the file, and it follows the light or dark theme of the system. Text from files and findings is shown as text, never as HTML.
 
 ## Keyboard
 
@@ -87,7 +85,7 @@ Click **Export as HTML** to save the same report as one HTML page that opens in 
 | Alt+A | Add a finding at the selected lines |
 | Alt+N | Next file that is not reviewed |
 
-The file keys follow the order of the file list and stop at its ends. They pass over the files of two folders that are identical or equal, and the ones that a filter hides. The review keys work in a repository, and they open the review.
+The file keys follow the order of the file list and stop at its ends. They pass over the files of two folders that are identical or equal, and the ones that a filter hides. The review keys work in a repository.
 
 Tab always moves the focus, so there is no keyboard trap.
 
@@ -120,7 +118,7 @@ These rules apply to the whole comparison:
 
 In a repository, **Before** and **After** are lists of versions. Click one, or press Enter on it, and choose:
 
-- **Review uncommitted work**: the last commit against the working copy, with the review open. A project opens with this comparison.
+- **Review uncommitted work**: the last commit against the working copy. A project opens with this comparison.
 - **Working copy**: the files in the folder now. When the repository has more than one worktree, each one is in the list with its branch, and Diffy finds them itself. Choosing another one shows the files of that folder.
 - **Last commit**.
 - A branch, a commit or a tag, the newest first.

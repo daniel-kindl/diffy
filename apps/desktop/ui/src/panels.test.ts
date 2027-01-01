@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { closePanels, setUpPanels } from "./panels";
+import { closePanel, setUpPanel } from "./panels";
 
 class Part extends EventTarget {
   hidden = false;
@@ -33,25 +33,20 @@ beforeEach(() => {
   parts = {
     "options-open": new Part(),
     "options-panel": panel(),
-    "findings-open": new Part(),
-    "review-panel": panel(),
     "more-open": new Part(),
   };
   doc = { activeElement: null, getElementById: (id) => parts[id] ?? null };
   narrow = false;
   opened.mockClear();
-  setUpPanels({ narrow: () => narrow, opened }, doc as unknown as Document);
+  setUpPanel({ narrow: () => narrow, opened }, doc as unknown as Document);
 });
 const part = (id: string) => parts[id] as Part;
 
 describe("panels", () => {
-  it("shows one panel at a time and focuses its first control", () => {
+  it("shows and focuses its first control", () => {
     press(part("options-open"));
     expect(part("options-panel").hidden).toBe(false);
     expect(part("options-panel").controls[0]?.focus).toHaveBeenCalled();
-    press(part("findings-open"));
-    expect(part("options-panel").hidden).toBe(true);
-    expect(part("review-panel").hidden).toBe(false);
   });
 
   it("closes with its button or Escape, and the focus goes to the menu", () => {
@@ -70,7 +65,7 @@ describe("panels", () => {
 
   it("leaves the focus alone when it is not in the panel", () => {
     press(part("options-open"));
-    closePanels(doc as unknown as Document);
+    closePanel(doc as unknown as Document);
     expect(part("more-open").focus).not.toHaveBeenCalled();
   });
 

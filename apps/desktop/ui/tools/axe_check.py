@@ -85,8 +85,15 @@ await until(() => !document.getElementById('failed').hidden, 'no error shows');"
 # The review of a file: its finding shows below its line.
 REVIEW = """document.querySelector('#files button[data-path="src/main.rs"]').click();
 await new Promise((r) => setTimeout(r, 500));
-""" + CLICK.format("review-open") + """
 await until(() => document.querySelector('.line-card .finding-card'), 'no finding at its line');"""
+# The findings take the place of the files, and the file is still there after it.
+FINDINGS = REVIEW + PANEL.format("findings-tab", "findings-view") + """
+document.getElementById('export-menu').open = true;
+const pane = document.getElementById('explorer');
+const last = document.getElementById('export-review-html').getBoundingClientRect();
+if (pane.scrollWidth > pane.clientWidth) throw new Error('the findings are wider than their place');
+if (last.bottom > pane.getBoundingClientRect().bottom) throw new Error('the menu is cut');
+if (document.getElementById('files').checkVisibility()) throw new Error('the files still show');"""
 # A finding is about the line of the caret, also below folded lines: the first change.
 WRITE = REVIEW + CLICK.format("next-change") + PANEL.format("finding-new", "finding-form") + """
 await until(() => document.getElementById('finding-lines').textContent === 'Line 20', 'the finding is about other lines');"""
@@ -254,7 +261,8 @@ STATES = [
     ("review, finding to write", WRITE),
     ("one column, finding to write", CLICK.format("view-mode") + WRITE),
     ("review, press on a card", PRESS),
-    ("review, findings open", REVIEW + PANEL.format("findings-open", "review-panel")),
+    ("review, findings open", FINDINGS),
+    ("narrow, review, findings open", CLICK.format("files-toggle") + FINDINGS),
     ("narrow, review", WRITE),
     ("one column", CLICK.format("view-mode")),
     ("start screen and two tabs", PANEL.format("tab-new", "start") + FOUND),

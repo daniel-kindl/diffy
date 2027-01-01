@@ -33,13 +33,13 @@ A simple before and after. The code is the one raised surface. The bar, the file
 
 ## Layout
 
-- One bar: the button of the file list, the file name with its folder in a muted color, the number of changes, previous and next, **Review**, the menu. **Review** stays pressed while the review is open.
+- One bar: the button of the file list, the file name with its folder in a muted color, the number of changes, previous and next, **Copy findings** when there is one, the menu.
 - Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
 - In a repository the source of each side is a list of versions, with a search. **Swap sides** is on the line between the two sides. Both show also with no open file.
 - The file list shows for a repository and for two folders. Its button closes and opens it. The tabs show only with more than one comparison. The status line shows only when it has something to say.
-- A repository has a flat list: the status mark, the name, then the folder in a muted color. At the end of a row are the open findings, the added and the removed lines, and a check for a reviewed file. The progress of the review is above the list. Two folders have a tree.
-- A review has a bar below the comparison with its actions. A finding is a card below its line, on the After side. The other side stays level.
-- Options and the list of all findings are panels beside the comparison. Options has groups of rows, each with its name above it. A setting that is on or off is a switch. Encoding and Profile are folded and show their value.
+- A repository has a flat list: the box for a reviewed file, the status mark, the name, then the folder in a muted color. At the end of a row are the open findings, and the added and the removed lines. The progress of the review is above the list. Two folders have a tree.
+- A review has no mode of its own. Its one filled button is at the end of the After side: it marks the file and opens the next one. All findings are in a tab beside the files. A finding is a card below its line, on the After side. The other side stays level.
+- Options is a panel beside the comparison. It has groups of rows, each with its name above it. A setting that is on or off is a switch. Encoding and Profile are folded and show their value.
 - Settings, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
 - The start screen has one list of projects with a search and **Open folder**, and below it a half for each side with **Swap sides** between them. A half takes a dropped file or folder. A side that is chosen shows its name. It has no filled button: the search has the focus.
 
@@ -71,5 +71,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, requested by the owner: a button in the bar closes and opens the file list in a window of every width (#710).
 - 2027-01-01, approved: Options in groups of rows, with **One column** as a switch in it and not in the menu (#712).
 - 2027-01-01, approved: the start screen finds the projects and has a search, and a half takes a dropped file or folder (#715). It replaces **Open project**.
+- 2027-01-01, approved: a review without a mode: a box for each file, one button for the next step, and **Findings** as a tab beside **Files** (#717). It replaces **Review** in the bar, the bar below the comparison and the panel of the findings.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.
