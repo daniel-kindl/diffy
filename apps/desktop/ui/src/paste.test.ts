@@ -96,7 +96,7 @@ function element(id: (typeof ids)[number]) {
   return entry;
 }
 function file(index: number) {
-  const entry = element("files").children[index]?.lastElementChild;
+  const entry = element("files").children[index]?.firstElementChild;
   if (!entry) throw Error("missing test file");
   return entry;
 }
@@ -133,7 +133,7 @@ beforeEach(async () => {
       query === "select[data-side]"
         ? [element("enc-left")]
         : query.startsWith("#files")
-          ? element("files").children.map((row) => row.lastElementChild)
+          ? element("files").children.map((row) => row.firstElementChild)
           : [],
     createElement: () => new FixtureElement(),
     documentElement: { removeAttribute: vi.fn() },

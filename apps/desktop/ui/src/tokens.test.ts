@@ -49,6 +49,7 @@ const NON_TEXT: [string, string, number][] = [
   ["c-button-border", "c-bar-bg", 3],
   ["s-focus", "s-chrome-hover", 3],
   ["c-field-border", "c-explorer-bg", 3],
+  ["c-explorer-muted", "c-chrome-hover", 3],
   ["c-focus-ring", "c-explorer-bg", 3],
 ];
 

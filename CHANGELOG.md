@@ -22,6 +22,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 
 - Review without a mode: findings show at their lines, and one button marks a file and opens the next.
 - **Findings** is a tab beside the files.
+- A ring at the end of a row marks a reviewed file.
 - Long lines wrap by default, so you do not scroll sideways.
 - **Options** has groups and switches.
 - **Swap sides** is between the two sides, and it stays for the next file.
