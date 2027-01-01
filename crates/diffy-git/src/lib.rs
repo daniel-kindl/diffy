@@ -667,6 +667,8 @@ impl Repo {
         path: &str,
     ) -> Result<Option<(gix::ObjectId, gix::index::entry::Mode)>, GitError> {
         use gix::index::entry::{Flags, Mode, Stage};
+        // An index can have any path. Nothing looks at one out of the worktree.
+        inside(Path::new(path))?;
         let index = self.inner.index_or_empty().map_err(err)?;
         let Some(entry) = index
             .entry_by_path_and_stage(path.into(), Stage::Unconflicted)
