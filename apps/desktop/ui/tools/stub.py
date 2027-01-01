@@ -122,10 +122,11 @@ def make_stub(theme=""):
         if (args.ignore) c.hunks = [c.hunks[1]];
         return c;
       }
-      // An install that runs on: window.__update(view) gives the events of Rust.
+      // An install that runs on: window.__update(view) gives the events of Rust
+      // for the first install.
       if (cmd === 'install_update') return new Promise(() => {});
       if (cmd === 'plugin:event|listen' && args.event === 'diffy-update-progress') {
-        window.__update = (payload) => window.__callbacks[args.handler]({ event: args.event, id: 1, payload });
+        window.__update = (payload) => window.__callbacks[args.handler]({ event: args.event, id: 1, payload: { attempt: 1, ...payload } });
         return 1;
       }
       if (cmd === 'save_session') { data.list_sessions.unshift({ id: 3, name: args.input.name }); return 3; }

@@ -105,7 +105,12 @@ await until(() => document.getElementById('notice-text').textContent === 'Select
 CHECKING = PAGE.format("about-open", "about") + """window.__delay = { check_for_update: 60000 };
 document.getElementById('about-update-check').click();
 await until(() => !document.getElementById('about-update-spinner').hidden, 'no spinner shows');"""
-DOWNLOADING = PAGE.format("about-open", "about") + """document.getElementById('update-install').click();
+DOWNLOADING = """if (document.querySelector('.statusbar').getBoundingClientRect().height > 0)
+  throw new Error('the empty status row takes space');
+""" + PAGE.format("about-open", "about") + """document.getElementById('about-update-install').hidden = false;
+document.getElementById('about-update-install').focus();
+document.getElementById('about-update-install').click();
+if (document.activeElement.id !== 'about-update-check') throw new Error('the install button takes the focus with it');
 window.__update({ phase: 'downloading', percent: 42 });
 await until(() => document.getElementById('about-update-percent').textContent === '42 %', 'no percent shows');"""
 # The states that are checked: the page as it opens, the page with no file, each menu

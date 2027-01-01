@@ -36,10 +36,11 @@ const INSTALLING: UpdateView = {
   busy: { kind: "wait" },
 };
 
-/** What to show for the progress that Rust tells, or null for any other value. */
-export function progressView(value: unknown): UpdateView | null {
+/** What to show for the progress of this install, or null for any other value. */
+export function progressView(value: unknown, attempt: number): UpdateView | null {
   if (typeof value !== "object" || value === null) return null;
-  const { phase, percent } = value as Record<string, unknown>;
+  const { attempt: of, phase, percent } = value as Record<string, unknown>;
+  if (of !== attempt) return null;
   if (phase === "installing") return INSTALLING;
   if (phase !== "downloading") return null;
   const known = typeof percent === "number" ? percent : null;

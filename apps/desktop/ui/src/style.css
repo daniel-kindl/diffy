@@ -362,6 +362,7 @@ dialog button[aria-disabled="true"] {
 .sr-only,
 [data-quiet="true"],
 .statusbar > p:empty,
+.statusbar > .update-state:has(> p:empty),
 dialog [role="status"]:empty {
   position: absolute;
   inset: 0 auto auto 0;
@@ -1399,6 +1400,9 @@ dialog .segmented label {
   gap: var(--space-1) var(--space-2);
   align-items: center;
   justify-content: center;
+}
+.statusbar .update-state > p {
+  margin: 0;
 }
 .about-app .update-state {
   min-height: 1.5rem;

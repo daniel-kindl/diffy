@@ -87,18 +87,25 @@ describe("update view", () => {
   });
 
   it("shows a download with its percent, then the install", () => {
-    expect(progressView({ phase: "downloading", percent: 42 })).toEqual({
+    expect(progressView({ attempt: 2, phase: "downloading", percent: 42 }, 2)).toEqual({
       text: "Downloading the update",
       canInstall: false,
       busy: { kind: "download", percent: 42 },
     });
-    expect(progressView({ phase: "downloading", percent: null })?.busy).toEqual({
+    expect(progressView({ attempt: 2, phase: "downloading", percent: null }, 2)?.busy).toEqual({
       kind: "download",
       percent: null,
     });
-    expect(progressView({ phase: "installing" })?.busy).toEqual({ kind: "wait" });
-    for (const other of [null, "downloading", {}, { phase: "done" }]) {
-      expect(progressView(other)).toBeNull();
+    expect(progressView({ attempt: 2, phase: "installing" }, 2)?.busy).toEqual({ kind: "wait" });
+    for (const other of [
+      null,
+      "downloading",
+      {},
+      { attempt: 2, phase: "done" },
+      { attempt: 1, phase: "installing" },
+      { phase: "installing" },
+    ]) {
+      expect(progressView(other, 2)).toBeNull();
     }
   });
 

@@ -335,12 +335,13 @@ pub async fn check_for_update(
 pub async fn install_update(
     app: AppHandle,
     updates: tauri::State<'_, Updates>,
+    attempt: u32,
 ) -> Result<(), String> {
     let update = updates.take_found()?;
     let dir = data_dir(&app).ok_or_else(|| "Diffy has no data folder.".to_string())?;
     install(&dir, &update, |progress| {
         // The page only shows it: an update goes on without it.
-        let _ = tauri::Emitter::emit(&app, "diffy-update-progress", progress);
+        let _ = tauri::Emitter::emit(&app, "diffy-update-progress", Told { attempt, progress });
     })
     .await?;
     app.restart()
@@ -355,6 +356,15 @@ enum Progress {
         percent: Option<u8>,
     },
     Installing,
+}
+
+/// A progress with the number that the page gave the install. An event can arrive after
+/// the install failed, and then it must not count for the next one.
+#[derive(Debug, serde::Serialize)]
+struct Told {
+    attempt: u32,
+    #[serde(flatten)]
+    progress: Progress,
 }
 
 /// Counts the bytes of a download. It gives a progress only when the percent changes,
@@ -412,6 +422,25 @@ async fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_progress_names_its_install() {
+        let told = |progress| {
+            serde_json::to_value(Told {
+                attempt: 2,
+                progress,
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            told(Progress::Downloading { percent: Some(42) }),
+            serde_json::json!({ "attempt": 2, "phase": "downloading", "percent": 42 })
+        );
+        assert_eq!(
+            told(Progress::Installing),
+            serde_json::json!({ "attempt": 2, "phase": "installing" })
+        );
+    }
 
     #[test]
     fn only_the_check_at_start_follows_the_setting() {
