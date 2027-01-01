@@ -1023,7 +1023,7 @@ mod tests {
             std::fs::read_to_string(data.join(PENDING_FILE)).unwrap(),
             "99.0.0"
         );
-        // The new version starts and finds its own version: nothing to report.
+        // The new version starts and finds its own version: the update is installed.
         assert_eq!(
             take_last_update(&data, &v("99.0.0")),
             Some(LastUpdate::Installed)
