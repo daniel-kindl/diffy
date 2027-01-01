@@ -17,6 +17,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::intraline::parse_mode;
+use crate::ipc::{ViewOptions, parse_whitespace, set_start_view};
+
+use diffy_comparison::profile::{Profile, Whitespace};
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -36,6 +40,14 @@ pub struct Settings {
     pub intraline: String,
     /// Whether long lines wrap: in files of prose (`text`), `always` or `never`.
     pub wrap: String,
+    /// Every line shows, also the unchanged ones far from a change.
+    pub all_lines: bool,
+    /// The whitespace that the view ignores: `exact` (none), `trailing`, `amount` or `all`.
+    pub whitespace: String,
+    /// A change of blank lines only is no change.
+    pub ignore_blank_lines: bool,
+    /// A CR at the end of a line is ignored.
+    pub ignore_cr: bool,
     /// The patterns of generated files, one glob each.
     pub generated_globs: Vec<String>,
     /// The width of the file list in pixels, 220 to 900.
@@ -54,6 +66,10 @@ impl Default for Settings {
             context_lines: 3,
             intraline: "word".into(),
             wrap: "always".into(),
+            all_lines: false,
+            whitespace: "exact".into(),
+            ignore_blank_lines: false,
+            ignore_cr: false,
             generated_globs: Vec::new(),
             list_width: 288,
             check_updates: true,
@@ -62,10 +78,38 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// The options that a comparison starts with.
+    pub fn view_options(&self) -> ViewOptions {
+        ViewOptions {
+            // The value was checked when it came in.
+            whitespace: parse_whitespace(&self.whitespace).unwrap_or(Whitespace::Exact),
+            ignore_cr: self.ignore_cr,
+            ignore_blank_lines: self.ignore_blank_lines,
+        }
+    }
+
+    /// The settings of the person in the shape of a view profile.
+    pub fn profile(&self) -> Profile {
+        let view = self.view_options();
+        Profile {
+            whitespace: view.whitespace,
+            ignore_cr_at_eol: view.ignore_cr,
+            ignore_blank_lines: view.ignore_blank_lines,
+            intraline: parse_mode(&self.intraline).unwrap_or(Profile::default().intraline),
+            collapse_unchanged: !self.all_lines,
+            context_lines: self.context_lines,
+            generated_globs: self.generated_globs.clone(),
+            ..Profile::default()
+        }
+    }
+}
+
 const THEMES: &[&str] = &["system", "light", "dark"];
 const VIEWS: &[&str] = &["side_by_side", "unified"];
 const INTRALINE: &[&str] = &["off", "word", "character"];
 const WRAPS: &[&str] = &["text", "always", "never"];
+const WHITESPACE: &[&str] = &["exact", "trailing", "amount", "all"];
 const LOG_LEVELS: &[&str] = &["error", "warn", "info", "debug", "trace"];
 const MAX_CONTEXT_LINES: u32 = 50;
 /// The same limits as in `listWidth.ts`.
@@ -79,6 +123,10 @@ enum Key {
     ContextLines,
     Intraline,
     Wrap,
+    AllLines,
+    Whitespace,
+    IgnoreBlankLines,
+    IgnoreCr,
     GeneratedGlobs,
     ListWidth,
     CheckUpdates,
@@ -86,12 +134,16 @@ enum Key {
 }
 
 impl Key {
-    const ALL: [Key; 9] = [
+    const ALL: [Key; 13] = [
         Key::Theme,
         Key::View,
         Key::ContextLines,
         Key::Intraline,
         Key::Wrap,
+        Key::AllLines,
+        Key::Whitespace,
+        Key::IgnoreBlankLines,
+        Key::IgnoreCr,
         Key::GeneratedGlobs,
         Key::ListWidth,
         Key::CheckUpdates,
@@ -105,6 +157,10 @@ impl Key {
             Key::ContextLines => ("view", "context_lines"),
             Key::Intraline => ("view", "intraline"),
             Key::Wrap => ("view", "wrap"),
+            Key::AllLines => ("view", "all_lines"),
+            Key::Whitespace => ("view", "whitespace"),
+            Key::IgnoreBlankLines => ("view", "ignore_blank_lines"),
+            Key::IgnoreCr => ("view", "ignore_cr"),
             Key::GeneratedGlobs => ("view", "generated_globs"),
             Key::ListWidth => ("view", "list_width"),
             Key::CheckUpdates => ("app", "check_updates"),
@@ -133,6 +189,15 @@ fn read_value(settings: &mut Settings, key: Key, v: &toml_edit::Value) -> bool {
             .map(|s| settings.intraline = s)
             .is_some(),
         Key::Wrap => one_of(v, WRAPS).map(|s| settings.wrap = s).is_some(),
+        Key::Whitespace => one_of(v, WHITESPACE)
+            .map(|s| settings.whitespace = s)
+            .is_some(),
+        Key::AllLines => v.as_bool().map(|b| settings.all_lines = b).is_some(),
+        Key::IgnoreBlankLines => v
+            .as_bool()
+            .map(|b| settings.ignore_blank_lines = b)
+            .is_some(),
+        Key::IgnoreCr => v.as_bool().map(|b| settings.ignore_cr = b).is_some(),
         Key::LogLevel => one_of(v, LOG_LEVELS)
             .map(|s| settings.log_level = s)
             .is_some(),
@@ -168,6 +233,10 @@ fn file_value(settings: &Settings, key: Key) -> Item {
         Key::View => value(settings.view.as_str()),
         Key::Intraline => value(settings.intraline.as_str()),
         Key::Wrap => value(settings.wrap.as_str()),
+        Key::AllLines => value(settings.all_lines),
+        Key::Whitespace => value(settings.whitespace.as_str()),
+        Key::IgnoreBlankLines => value(settings.ignore_blank_lines),
+        Key::IgnoreCr => value(settings.ignore_cr),
         Key::LogLevel => value(settings.log_level.as_str()),
         Key::ContextLines => value(i64::from(settings.context_lines)),
         Key::ListWidth => value(i64::from(settings.list_width)),
@@ -226,6 +295,10 @@ pub struct Change {
     pub context_lines: Option<u32>,
     pub intraline: Option<String>,
     pub wrap: Option<String>,
+    pub all_lines: Option<bool>,
+    pub whitespace: Option<String>,
+    pub ignore_blank_lines: Option<bool>,
+    pub ignore_cr: Option<bool>,
     pub generated_globs: Option<Vec<String>>,
     pub list_width: Option<u32>,
     pub check_updates: Option<bool>,
@@ -267,6 +340,23 @@ impl Change {
             check("The wrap of long lines", &v, WRAPS)?;
             next.wrap = v;
             keys.push(Key::Wrap);
+        }
+        if let Some(v) = self.whitespace {
+            check("The whitespace mode", &v, WHITESPACE)?;
+            next.whitespace = v;
+            keys.push(Key::Whitespace);
+        }
+        if let Some(v) = self.all_lines {
+            next.all_lines = v;
+            keys.push(Key::AllLines);
+        }
+        if let Some(v) = self.ignore_blank_lines {
+            next.ignore_blank_lines = v;
+            keys.push(Key::IgnoreBlankLines);
+        }
+        if let Some(v) = self.ignore_cr {
+            next.ignore_cr = v;
+            keys.push(Key::IgnoreCr);
         }
         if let Some(v) = self.log_level {
             check("The log level", &v, LOG_LEVELS)?;
@@ -541,6 +631,7 @@ pub fn change_settings(
     let result = store.change(change).inspect_err(|e| tracing::warn!("{e}"));
     // A change that is not saved can still apply to this run.
     apply_theme(&app, store.settings());
+    set_start_view(store.settings().view_options());
     result
 }
 
@@ -598,6 +689,33 @@ mod tests {
     }
 
     #[test]
+    fn a_comparison_starts_with_the_settings() {
+        let settings = Settings {
+            whitespace: "amount".into(),
+            ignore_cr: true,
+            all_lines: true,
+            intraline: "character".into(),
+            context_lines: 7,
+            ..Settings::default()
+        };
+        let view = settings.view_options();
+        assert_eq!(
+            (view.whitespace, view.ignore_cr, view.ignore_blank_lines),
+            (Whitespace::Amount, true, false)
+        );
+        let profile = settings.profile();
+        assert_eq!(profile.whitespace, Whitespace::Amount);
+        assert_eq!(
+            (profile.collapse_unchanged, profile.context_lines),
+            (false, 7)
+        );
+        assert_eq!(profile.intraline, parse_mode("character").unwrap());
+        // Without a setting, a comparison is as it was.
+        assert_eq!(Settings::default().view_options(), ViewOptions::default());
+        assert_eq!(Settings::default().profile(), Profile::default());
+    }
+
+    #[test]
     fn a_full_file_is_read() {
         let (_dir, store) = load(
             r#"
@@ -609,6 +727,10 @@ mode = "unified"
 context_lines = 0
 intraline = "character"
 wrap = "never"
+all_lines = true
+whitespace = "all"
+ignore_blank_lines = true
+ignore_cr = true
 generated_globs = ["dist/**", "*.min.js"]
 list_width = 400
 
@@ -626,6 +748,10 @@ log_level = "debug"
                 context_lines: 0,
                 intraline: "character".into(),
                 wrap: "never".into(),
+                all_lines: true,
+                whitespace: "all".into(),
+                ignore_blank_lines: true,
+                ignore_cr: true,
                 generated_globs: vec!["dist/**".into(), "*.min.js".into()],
                 list_width: 400,
                 check_updates: false,
@@ -730,6 +856,10 @@ log_level = "debug"
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::load(Some(dir.path()));
         for bad in [
+            Change {
+                whitespace: Some("some".into()),
+                ..Change::default()
+            },
             Change {
                 list_width: Some(219),
                 ..Change::default()

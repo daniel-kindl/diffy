@@ -142,6 +142,24 @@ impl Default for ViewOptions {
     }
 }
 
+/// The options of a comparison that starts: those of the settings. They are for the
+/// whole run, because a comparison starts in many places.
+static START_VIEW: std::sync::Mutex<Option<ViewOptions>> = std::sync::Mutex::new(None);
+
+pub fn start_view() -> ViewOptions {
+    START_VIEW
+        .lock()
+        .ok()
+        .and_then(|view| *view)
+        .unwrap_or_default()
+}
+
+pub fn set_start_view(view: ViewOptions) {
+    if let Ok(mut start) = START_VIEW.lock() {
+        *start = Some(view);
+    }
+}
+
 impl From<Whitespace> for ViewOptions {
     fn from(whitespace: Whitespace) -> Self {
         Self {
@@ -369,14 +387,15 @@ pub struct Session {
 
 impl Session {
     pub fn new(left: Snapshot, right: Snapshot) -> Self {
+        let view = start_view();
         Self {
             left,
             right,
             left_encoding: None,
             right_encoding: None,
-            whitespace: Whitespace::Exact,
-            ignore_cr: false,
-            ignore_blank_lines: false,
+            whitespace: view.whitespace,
+            ignore_cr: view.ignore_cr,
+            ignore_blank_lines: view.ignore_blank_lines,
             repo_path: None,
             swapped: false,
             folder_path: None,

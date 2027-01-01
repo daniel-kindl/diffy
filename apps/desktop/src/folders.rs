@@ -8,7 +8,7 @@
 
 use crate::ipc::{
     Comparison, FileOpens, ListInput, ListingDto, MAX_SIDE_BYTES, Open, Repository, SUPERSEDED,
-    Session, Side as IpcSide, ViewOptions, equal_in_view, list_files, parse_status,
+    Session, Side as IpcSide, ViewOptions, equal_in_view, list_files, parse_status, start_view,
     store_unless_superseded, whitespace_label,
 };
 use crate::shown::shown;
@@ -152,7 +152,11 @@ impl FolderComparison {
     /// A comparison that has not started. The folders are resolved here, so a
     /// link that moves later does not change what is compared.
     pub fn new(base: &Path, head: &Path) -> Result<Arc<Self>, String> {
-        Self::with(base, head, Options::default(), None)
+        let options = Options {
+            view: start_view(),
+            ..Options::default()
+        };
+        Self::with(base, head, options, None)
     }
 
     /// The same with the options and the open file of a saved session.
@@ -972,7 +976,7 @@ pub fn nothing_selected<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<
     } else {
         SELECT_A_FILE
     };
-    Some(nothing_with(ViewOptions::default(), notice))
+    Some(nothing_with(start_view(), notice))
 }
 
 const SELECT_A_FILE: &str = "Select a file in the list.";

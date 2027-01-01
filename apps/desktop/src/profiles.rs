@@ -128,10 +128,16 @@ pub fn delete_in(db: &Path, name: &str) -> Result<(), String> {
     }
 }
 
-/// Apply a saved profile, or the default one for `None`, to the open comparison.
-pub fn apply_in(open: &Open, db: Option<&Path>, name: Option<&str>) -> Result<Applied, String> {
+/// Apply a saved profile to the open comparison, or the settings of the person (`own`) for
+/// `None`.
+pub fn apply_in(
+    open: &Open,
+    db: Option<&Path>,
+    name: Option<&str>,
+    own: Profile,
+) -> Result<Applied, String> {
     let profile = match name {
-        None => Profile::default(),
+        None => own,
         Some(name) => {
             let db = db.ok_or("the app has no data folder, so profiles cannot be read")?;
             profiles::get(&connect(db)?, name)
@@ -184,13 +190,20 @@ pub fn delete_profile(db: tauri::State<'_, Db>, name: String) -> Result<(), Stri
 pub async fn apply_profile(app: tauri::AppHandle, name: Option<String>) -> Result<Applied, String> {
     crate::ipc::off_main_thread(app, move |app| {
         use tauri::Manager;
-        // The default profile needs no database.
+        // The settings of the person need no database.
         let path = if name.is_some() {
             Some(db_path(&app.state::<Db>())?)
         } else {
             None
         };
-        let applied = apply_in(&app.state::<Open>(), path.as_deref(), name.as_deref())?;
+        let own = app
+            .state::<crate::settings::State>()
+            .0
+            .lock()
+            .map_err(|e| e.to_string())?
+            .settings()
+            .profile();
+        let applied = apply_in(&app.state::<Open>(), path.as_deref(), name.as_deref(), own)?;
         crate::folders::change_view(app, |v| *v = applied.view);
         Ok(applied)
     })
@@ -300,7 +313,7 @@ mod tests {
             .comparison()
             .unwrap();
         assert_eq!(before.hunks.len(), 1);
-        let applied = apply_in(&open, Some(&db), Some("quiet")).unwrap();
+        let applied = apply_in(&open, Some(&db), Some("quiet"), Profile::default()).unwrap();
         let c = applied.comparison.unwrap();
         assert_eq!(
             (c.whitespace, c.ignore_cr, c.hunks.len()),
@@ -308,7 +321,7 @@ mod tests {
         );
         assert_eq!((applied.intraline, applied.collapse), ("character", false));
         // The default profile goes back to the exact view and needs no database.
-        let back = apply_in(&open, None, None).unwrap();
+        let back = apply_in(&open, None, None, Profile::default()).unwrap();
         let c = back.comparison.unwrap();
         assert_eq!(
             (c.whitespace, c.ignore_cr, c.hunks.len()),
@@ -320,7 +333,7 @@ mod tests {
     #[test]
     fn a_named_profile_needs_the_database() {
         let open = open_pair("a\n", "a\n");
-        let e = apply_in(&open, None, Some("quiet")).unwrap_err();
+        let e = apply_in(&open, None, Some("quiet"), Profile::default()).unwrap_err();
         assert!(e.contains("no data folder"), "{e}");
     }
 
@@ -330,10 +343,10 @@ mod tests {
         let db = d.path().join("db");
         save_in(&db, &input("quiet")).unwrap();
         let open = open_pair("a\n", "a\n");
-        assert!(apply_in(&open, Some(&db), Some("missing")).is_err());
+        assert!(apply_in(&open, Some(&db), Some("missing"), Profile::default()).is_err());
         // Nothing is open: the settings still come back, with no comparison.
         let none = Open::default();
-        let applied = apply_in(&none, Some(&db), Some("quiet")).unwrap();
+        let applied = apply_in(&none, Some(&db), Some("quiet"), Profile::default()).unwrap();
         assert!(applied.comparison.is_none());
         assert!(!applied.collapse);
     }
@@ -344,12 +357,12 @@ mod tests {
         let db = d.path().join("db");
         save_in(&db, &input("wide")).unwrap();
         let open = open_pair("a\n", "b\n");
-        let applied = apply_in(&open, Some(&db), Some("wide")).unwrap();
+        let applied = apply_in(&open, Some(&db), Some("wide"), Profile::default()).unwrap();
         assert_eq!(applied.context_lines, 7);
         assert!(applied.show_generated);
         assert_eq!(applied.generated_globs, ["vendor/**", "*.pb.go"]);
         // The default profile is the plan's default: 3 lines, generated files folded.
-        let back = apply_in(&open, None, None).unwrap();
+        let back = apply_in(&open, None, None, Profile::default()).unwrap();
         assert_eq!(back.context_lines, 3);
         assert!(!back.show_generated);
         assert!(back.generated_globs.is_empty());

@@ -64,7 +64,7 @@ textarea {
 
 /* Controls: one vocabulary for the whole window. A control is at least
    --control-height high (24 px or more, WCAG 2.5.8). */
-:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
+:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
   :is(
     button,
     select,
@@ -79,7 +79,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: 0 var(--space-2);
 }
-:is(.explorer, .panel, .review, .line-card, dialog) textarea {
+:is(.explorer, .review, .line-card, dialog) textarea {
   box-sizing: border-box;
   font-family: var(--t-font-mono);
   font-size: var(--t-size-md);
@@ -89,7 +89,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
 }
-:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
+:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
   button {
   color: var(--c-button-fg);
   background: var(--c-button-bg);
@@ -99,19 +99,19 @@ textarea {
   white-space: nowrap;
   transition: background-color var(--duration-fast) ease-out;
 }
-:is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
+:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
   button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
 /* The action that completes a form or a dialog is the primary one. */
-:is(.panel, .stage, dialog) button[type="submit"],
+:is(.stage, dialog) button[type="submit"],
 :is(.stage, dialog) button.primary {
   color: var(--c-button-primary-fg);
   background: var(--c-button-primary-bg);
   border-color: var(--c-button-primary-border);
   font-weight: var(--t-weight-strong);
 }
-:is(.panel, .stage, dialog) button[type="submit"]:hover:not(:disabled),
+:is(.stage, dialog) button[type="submit"]:hover:not(:disabled),
 :is(.stage, dialog) button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
 }
@@ -126,22 +126,22 @@ textarea {
   flex: none;
 }
 /* A quiet button has no box until the pointer is on it. */
-:is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
+:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
   :is(button.quiet, summary) {
   color: var(--c-button-fg);
   background: transparent;
   border-color: transparent;
 }
-:is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
+:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
   button.quiet:has(> .icon) {
   min-inline-size: 2rem;
   padding: 0 var(--space-2);
 }
-:is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
+:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
   button.quiet:hover:not(:disabled) {
   background: var(--c-chrome-hover);
 }
-:is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
+:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
   :is(button, select, input, textarea):disabled,
 dialog button[aria-disabled="true"] {
   cursor: default;
@@ -149,7 +149,7 @@ dialog button[aria-disabled="true"] {
   background: var(--s-surface-raised);
   border-color: var(--s-separator);
 }
-:is(.explorer, .panel, dialog) input[type="checkbox"] {
+:is(.explorer, dialog) input[type="checkbox"] {
   inline-size: 1rem;
   block-size: 1rem;
   flex: none;
@@ -337,7 +337,7 @@ dialog button[aria-disabled="true"] {
 :is(.bar, .explorer) .actions .menu-panel button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
-:is(.menu-panel, .panel) hr {
+.menu-panel hr {
   width: 100%;
   margin: var(--space-1) 0;
   border: 0;
@@ -349,7 +349,7 @@ dialog button[aria-disabled="true"] {
   gap: var(--space-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.bar, .explorer, .panel, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
+  :is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
     button {
     transition: none;
   }
@@ -952,7 +952,7 @@ article.finding-card > p {
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
-  :is(.bar, .explorer, .panel, .start, .review, .line-card, .sides, dialog)
+  :is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
     :is(button, select, input, textarea):disabled,
   dialog button[aria-disabled="true"] {
     color: GrayText;
@@ -1301,14 +1301,14 @@ article.finding-card > p {
 }
 
 /* Labels with their control, in the filter and in the panels. */
-:is(.menu-panel, .panel) label {
+.menu-panel label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1) var(--space-3);
 }
-:is(.menu-panel, .panel, #folder-tools) label.check {
+:is(.menu-panel, #folder-tools) label.check {
   display: flex;
   flex-wrap: nowrap;
   justify-content: flex-start;
@@ -1317,104 +1317,9 @@ article.finding-card > p {
 }
 
 /* A panel beside the comparison: Options. */
-.panel {
-  grid-row: 2;
-  grid-column: 3;
-  display: grid;
-  align-content: start;
-  gap: var(--space-3);
-  box-sizing: border-box;
-  inline-size: 19rem;
-  overflow: auto;
-  padding: 0 var(--space-4) var(--space-4) var(--space-2);
-  background: var(--c-page-bg);
-}
-.panel-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-block: 3px;
-  background: var(--c-page-bg);
-}
-.panel-head h2 {
-  margin: 0;
-  font-size: var(--t-size-lg);
-}
-.panel select {
-  max-inline-size: 100%;
-}
 /* The groups of Options: each has its name above its rows. */
-#options-panel,
-#options-panel section {
-  grid-template-columns: minmax(0, 1fr);
-}
-#options-panel h3 {
-  margin: 0;
-  padding-inline-start: var(--space-1);
-  font-size: var(--t-size-sm);
-  color: var(--c-muted);
-}
-#options-panel .row {
-  min-height: 2.75rem;
-  padding: var(--space-1) var(--space-3);
-}
-#options-panel .row.stack {
-  padding-block: var(--space-2) var(--space-3);
-}
-#options-panel .row:not(.stack) {
-  flex-wrap: nowrap;
-}
-#options-panel .row > select {
-  flex: 0 1 9rem;
-  min-width: 0;
-}
-#options-panel .row > select[data-side] {
-  flex-basis: 12rem;
-}
-#options-panel .segmented label {
-  flex: 1 1 auto;
-}
-#options-panel .segmented span {
-  flex: 1;
-  justify-content: center;
-  padding-inline: var(--space-2);
-}
-#options-panel details + details,
-#options-panel summary + .row {
-  border-top: 1px solid var(--s-separator);
-}
-#options-panel summary {
-  flex-wrap: nowrap;
-  list-style: none;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  user-select: none;
-}
-#options-panel summary::-webkit-details-marker {
-  display: none;
-}
-#options-panel summary:hover {
-  background: var(--c-chrome-hover);
-}
-#options-panel summary .row-name {
-  flex: 1 0 auto;
-}
-#options-panel summary .row-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#options-panel summary .icon {
-  flex: none;
-}
-#options-panel details[open] > summary .icon {
-  rotate: 180deg;
-}
 /* On or off, at once. The knob has another place and another color. */
-:is(.panel, .page) input[role="switch"] {
+.page input[role="switch"] {
   position: relative;
   appearance: none;
   inline-size: 2.25rem;
@@ -1425,7 +1330,7 @@ article.finding-card > p {
   border-radius: 1rem;
   cursor: pointer;
 }
-:is(.panel, .page) input[role="switch"]::before {
+.page input[role="switch"]::before {
   position: absolute;
   inset-block: 3px;
   inset-inline-start: 3px;
@@ -1434,36 +1339,17 @@ article.finding-card > p {
   border-radius: 50%;
   content: "";
 }
-:is(.panel, .page) input[role="switch"]:checked {
+.page input[role="switch"]:checked {
   background: var(--s-accent);
   border-color: var(--s-accent);
 }
-:is(.panel, .page) input[role="switch"]:checked::before {
+.page input[role="switch"]:checked::before {
   inset-inline: auto 3px;
   background: var(--s-on-accent);
 }
-:is(.panel, .page) input[role="switch"]:disabled {
+.page input[role="switch"]:disabled {
   opacity: 0.6;
   cursor: default;
-}
-.panel textarea {
-  display: block;
-  inline-size: 100%;
-}
-.panel section,
-.panel form {
-  display: grid;
-  gap: var(--space-2);
-  justify-items: stretch;
-}
-.panel section :is(p, ul) {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.panel section button {
-  /* A long label wraps in the narrow panel instead of widening it. */
-  white-space: normal;
-  padding-block: var(--space-1);
 }
 /* All findings of a review, in the place of the file list. */
 .findings-view:not([hidden]) {
@@ -1545,8 +1431,7 @@ article.finding-card > p {
   }
 }
 @media (max-width: 62rem) {
-  .explorer,
-  .panel {
+  .explorer {
     grid-column: 1 / -1;
     z-index: 8;
     margin: 0 var(--space-2) var(--space-2);
@@ -1562,13 +1447,6 @@ article.finding-card > p {
   .explorer:not([data-open="true"]),
   .explorer-edge {
     display: none;
-  }
-  .panel {
-    justify-self: end;
-    padding: 0 var(--space-3) var(--space-3);
-  }
-  .panel-head {
-    padding-block: var(--space-2);
   }
 }
 
@@ -1996,23 +1874,23 @@ dialog button[data-armed="true"]:not(:disabled) {
 }
 
 @media (forced-colors: active) {
-  :is(.panel, .page) input[role="switch"],
-  :is(.panel, .page) input[role="switch"]::before {
+  .page input[role="switch"],
+  .page input[role="switch"]::before {
     forced-color-adjust: none;
     background: Canvas;
     border-color: CanvasText;
   }
-  :is(.panel, .page) input[role="switch"]::before {
+  .page input[role="switch"]::before {
     background: CanvasText;
   }
-  :is(.panel, .page) input[role="switch"]:checked {
+  .page input[role="switch"]:checked {
     background: Highlight;
     border-color: Highlight;
   }
-  :is(.panel, .page) input[role="switch"]:checked::before {
+  .page input[role="switch"]:checked::before {
     background: HighlightText;
   }
-  :is(.panel, .page) input[role="switch"]:disabled {
+  .page input[role="switch"]:disabled {
     border-color: GrayText;
   }
   .rows,
