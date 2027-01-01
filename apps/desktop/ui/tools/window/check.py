@@ -476,7 +476,8 @@ def jobs():
         # "Open folder" of the window starts with the same word.
         next(node for node, role, name in nodes() if name == "Open" and role == "push button").do_action(0)
         expect(gone("Choose the project folder"), "the dialog does not close")
-        need("Modified, changed.txt")
+        click("Reviewed, 1 file")
+        need("Modified, changed.txt, reviewed")
 
     @check("the start screen opens a recent project")
     def _():
@@ -492,7 +493,6 @@ def jobs():
     def _():
         menu("Sessions")
         click("Open changed.txt")
-        click("Reviewed, 1 file")
         need("Modified, changed.txt, reviewed")
         need("Finding, lines 30–31")
 

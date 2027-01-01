@@ -76,7 +76,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: an icon for the actions of the bar, the menu, the filter, the start screen and the card of a finding (#719).
 - 2027-01-01, approved: **What's new** as a page with the changes of each version, which opens by itself after an update (#720).
 - 2027-01-01, approved: a ring at the end of the row for a reviewed file. It replaces the box before the name.
-- 2027-01-01, approved: one Settings page with its parts at the side, in place of **Options** and **Settings**, and shortcuts that a person can change.
 - 2027-01-01, approved: the file list with a heading for each folder, the reviewed files folded at the end, the progress in the **Files** tab, the filter in the search and an edge to drag. It replaces the flat list.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.
