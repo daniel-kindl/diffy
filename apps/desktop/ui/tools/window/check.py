@@ -329,8 +329,10 @@ def jobs():
     @check("a finding and a reviewed file are kept")
     def _():
         need("Modified, changed.txt, 1 added, 1 removed")
-        need("0 of")
+        need("Files 0 of", "page tab")
         key("alt+r")
+        # The reviewed files are folded away at first.
+        click("Reviewed, 1 file")
         need("Modified, changed.txt, reviewed")
         # The next change is line 30. The selection has it and line 31.
         key("F3")
@@ -490,6 +492,7 @@ def jobs():
     def _():
         menu("Sessions")
         click("Open changed.txt")
+        click("Reviewed, 1 file")
         need("Modified, changed.txt, reviewed")
         need("Finding, lines 30–31")
 
