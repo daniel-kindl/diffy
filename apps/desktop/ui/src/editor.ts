@@ -54,7 +54,7 @@ import {
   lineLabel,
   unifiedLines,
 } from "./unified";
-import { levels, widest } from "./wrap";
+import { levels, widest, type Space } from "./wrap";
 
 /**
  * The result of a go to line. "hidden" means the line is inside a folded run
@@ -460,16 +460,19 @@ function keepLevel(
   right: monaco.editor.IStandaloneCodeEditor,
   hunks: readonly Hunk[],
   wrap: boolean,
-): { dispose(): void } {
+): { besideWrap(side: "base" | "head", row: number): number; dispose(): void } {
   const none = new Map<number, number>();
   const ids: Record<"base" | "head", string[]> = { base: [], head: [] };
   let shown: string | undefined;
+  let spaces: readonly Space[] = [];
+  const besideWrap = (side: "base" | "head", row: number) =>
+    spaces.find((s) => s.kind === "row" && s.side === side && s.afterLine === row)?.height ?? 0;
   const level = () => {
     const lineHeight = left.getOption(monaco.editor.EditorOption.lineHeight);
     const extra = wrap
       ? { base: wrappedRows(left, lineHeight), head: wrappedRows(right, lineHeight) }
       : { base: none, head: none };
-    const spaces = levels(hunks, extra, lineHeight);
+    spaces = levels(hunks, extra, lineHeight);
     const next = JSON.stringify(spaces);
     if (next === shown) return;
     shown = next;
@@ -497,7 +500,7 @@ function keepLevel(
     }
   };
   level();
-  if (!wrap) return { dispose: () => undefined };
+  if (!wrap) return { besideWrap, dispose: () => undefined };
   // The new width is known here, and the new rows only after the event.
   let frame = 0;
   const later = () => {
@@ -510,6 +513,7 @@ function keepLevel(
     editor.onDidChangeConfiguration(later),
   ]);
   return {
+    besideWrap,
     dispose() {
       cancelAnimationFrame(frame);
       for (const event of events) event.dispose();
@@ -712,6 +716,7 @@ function buildEditors(
           node.dataset["atLine"] = String(rowIsLine(rows, row, line));
           return { row, beside: rowBeside(row, toBeside), node };
         }),
+        (row) => leveling.besideWrap(review.side, row),
       );
       clearReview = () => {
         add.dispose();

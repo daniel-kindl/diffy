@@ -20,8 +20,8 @@ describe("wraps", () => {
       "always",
       "never",
       "text",
-      "text",
-      "text",
+      "always",
+      "always",
     ]);
   });
 });

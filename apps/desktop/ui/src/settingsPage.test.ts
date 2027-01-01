@@ -132,7 +132,7 @@ const SETTINGS = {
     view: "side_by_side",
     context_lines: 3,
     intraline: "word",
-    wrap: "text",
+    wrap: "always",
     generated_globs: ["saved/**"],
     check_updates: true,
     log_level: "info",
@@ -350,7 +350,7 @@ describe("settings dialog", () => {
         view: "side_by_side",
         context_lines: 3,
         intraline: "word",
-        wrap: "text",
+        wrap: "always",
         generated_globs: [],
       },
     });
