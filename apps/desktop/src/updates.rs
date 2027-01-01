@@ -352,9 +352,7 @@ pub async fn install_update(
 #[serde(tag = "phase", rename_all = "snake_case")]
 enum Progress {
     /// `percent` is `None` when the server does not say how large the update is.
-    Downloading {
-        percent: Option<u8>,
-    },
+    Downloading { percent: Option<u8> },
     /// The download is complete: the signature check and then the install.
     Installing,
 }
