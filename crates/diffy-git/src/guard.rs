@@ -471,7 +471,7 @@ fn without_parents(steps: VecDeque<OsString>) -> VecDeque<OsString> {
 }
 
 /// The person chose a repository on the network, so its server is known already.
-fn opened_from_network(path: &Path) -> bool {
+pub(crate) fn opened_from_network(path: &Path) -> bool {
     cfg!(windows) && is_network(&path.to_string_lossy())
 }
 

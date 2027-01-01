@@ -8,6 +8,7 @@
 
 pub mod folder;
 mod guard;
+pub mod projects;
 mod user_settings;
 pub mod versions;
 pub mod watch;
