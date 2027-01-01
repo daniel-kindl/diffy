@@ -1014,6 +1014,56 @@ impl Repo {
         })
     }
 
+    /// The bytes of a worktree file as Git stores them: with its line endings and its
+    /// encoding. No filter driver runs.
+    pub fn stored_form(&self, path: &str, bytes: &[u8]) -> Result<Vec<u8>, GitError> {
+        use gix::filter::{Pipeline, plumbing};
+        use std::io::Read;
+        self.check_attribute_files(&[path.to_owned()])?;
+        let index = self.inner.index_or_empty().map_err(err)?;
+        let mut stack = self
+            .inner
+            .attributes_only(
+                &index,
+                gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+            )
+            .map_err(err)?;
+        let options = plumbing::pipeline::Options {
+            drivers: Vec::new(),
+            crlf_roundtrip_check: plumbing::pipeline::CrlfRoundTripCheck::Skip,
+            ..Pipeline::options(&self.inner).map_err(err)?
+        };
+        let mut pipeline =
+            plumbing::Pipeline::new(Default::default(), self.inner.object_hash(), options);
+        let platform = stack
+            .at_entry(path, Some(gix::index::entry::Mode::FILE))
+            .map_err(err)?;
+        // A file that is stored with CRLF keeps it, so Git looks at the index.
+        let indexed = index
+            .entry_by_path(path.into())
+            .and_then(|entry| self.inner.find_object(entry.id).ok())
+            .map(|object| object.data.clone());
+        let mut converted = Vec::new();
+        pipeline
+            .convert_to_git(
+                bytes,
+                Path::new(path),
+                &mut |_, attributes| {
+                    platform.matching_attributes(attributes);
+                },
+                &mut |buffer| {
+                    Ok(indexed.as_ref().map(|data| {
+                        buffer.clear();
+                        buffer.extend_from_slice(data);
+                    }))
+                },
+            )
+            .map_err(err)?
+            .read_to_end(&mut converted)
+            .map_err(err)?;
+        Ok(converted)
+    }
+
     /// One attribute of each path, read from the attribute files only.
     fn attribute_values<T>(
         &self,

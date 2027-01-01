@@ -61,6 +61,8 @@ function shortName(name: string): string {
 /** A text that can only be a revision, such as `HEAD~2`, `@{1}`, `refs/heads/main`, an id or
  * the answer of `git describe`. */
 const EXPRESSION = /^(?:HEAD|@)$|[~^:]|@\{|^(?:refs|heads|tags|remotes)\/|(?:^|-g)[0-9a-f]{7,40}$/;
+/** A shorter id. With letters or digits alone, it is more likely a word or a number. */
+const SHORT_ID = /^(?=.*\d)(?=.*[a-f])[0-9a-f]{4,6}$/;
 /** Git takes no shorter id. */
 const SHORTEST_ID = 4;
 
@@ -171,14 +173,14 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
     });
   }
   const commits = versions.commits
-    .filter(({ id, subject }) => fits(subject, id))
+    .filter(({ id, subject }) => fits(subject) || id.startsWith(query.toLowerCase()))
     .slice(0, most)
     .map(({ id, subject }) => ({
       text: visibleName(subject) || id.slice(0, ID_LENGTH),
       detail: id.slice(0, ID_LENGTH),
       choice: revision(id),
       current: named(id),
-      exact: query.length >= SHORTEST_ID && id.startsWith(query),
+      exact: query.length >= SHORTEST_ID && id.startsWith(query.toLowerCase()),
     }));
   const groups: Group[] = [
     { title: "", rows: usual.filter(({ text }) => fits(text)) },
@@ -195,7 +197,7 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
       detail: "",
       choice: revision(query),
       current: false,
-      exact: EXPRESSION.test(query),
+      exact: EXPRESSION.test(query) || SHORT_ID.test(query.toLowerCase()),
     };
     groups.push({ title: "Revision", rows: [row] });
   }

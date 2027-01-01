@@ -108,6 +108,22 @@ describe("the list of versions", () => {
     expect(enter("main-")).toEqual({ kind: "revision", name: "refs/heads/main-0" });
     expect(enter("")).toEqual({ kind: "working_copy", folder: null });
   });
+  it("takes a short id for the start of an id and never for a part of one", () => {
+    const other = { id: "051b09f91222a900000000000000000000000000", subject: "Another commit" };
+    const versions = { ...VERSIONS, commits: [other, ...VERSIONS.commits] };
+    const chosen = (typed: string) => {
+      const rows = groupsOf(versions, OPEN, typed, NOW).flatMap((group) => group.rows);
+      return rows[firstActive(rows, typed)]?.choice;
+    };
+    // Git knows more commits than the list has.
+    expect(chosen("1222a9")).toEqual({ kind: "revision", name: "1222a9" });
+    expect(chosen("051b")).toEqual({ kind: "revision", name: other.id });
+    // A word of a subject with the letters of an id is still a word.
+    const named = { ...VERSIONS, commits: [{ id: A, subject: "Say 1222a9 in a subject" }] };
+    const rows = groupsOf(named, OPEN, "1222a9", NOW).flatMap((group) => group.rows);
+    expect(rows[firstActive(rows, "1222a9")]?.choice).toEqual({ kind: "revision", name: "1222a9" });
+  });
+
   it("is short until the person types, and a new repository has no last commit", () => {
     const branches = Array.from({ length: 30 }, (_, i) => head(`b${String(i)}`));
     const many = { ...VERSIONS, branches };

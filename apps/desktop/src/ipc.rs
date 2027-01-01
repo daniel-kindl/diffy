@@ -1089,6 +1089,7 @@ fn status_since(repo: &Repo, base: &str, path: &str, was_there: bool) -> Option<
                 match (repo.read_file_up_to(base, path, limit), now) {
                     (Ok(Some(old)), Ok(Some(new))) => {
                         old == new
+                            || repo.stored_form(path, &new).is_ok_and(|new| old == new)
                             || (is_lfs(repo, path)
                                 && repo.lfs_worktree_unchanged(path, &old).unwrap_or(false))
                     }
@@ -1887,6 +1888,32 @@ mod repo_path_tests {
         git(d.path(), &["rm", "-q", "--cached", "a.txt"]);
         let now = RepoState::open(d.path()).unwrap();
         check(now.compare_since("HEAD~1").unwrap());
+    }
+
+    #[test]
+    fn another_line_ending_alone_is_no_change_since_a_commit() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        git(p, &["config", "core.autocrlf", "true"]);
+        let commit = |text: &str, message: &str| {
+            std::fs::write(p.join("a.txt"), text).unwrap();
+            git(p, &["add", "."]);
+            git(p, &["commit", "-q", "-m", message]);
+        };
+        commit("one\n", "first");
+        commit("two\n", "second");
+        let since = |text: &str| {
+            std::fs::write(p.join("a.txt"), text).unwrap();
+            let state = RepoState::open(p).unwrap();
+            state.compare_since("HEAD~1").unwrap().files.len()
+        };
+        assert_eq!(since("one\r\n"), 0);
+        assert_eq!(since("one\n"), 0);
+        assert_eq!(since("one\r\nmore\r\n"), 1);
+        // Without the setting, the line ending is content.
+        git(p, &["config", "core.autocrlf", "false"]);
+        assert_eq!(since("one\r\n"), 1);
     }
 
     #[test]
