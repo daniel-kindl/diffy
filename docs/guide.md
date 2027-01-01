@@ -71,19 +71,28 @@ Select **Export** > **HTML** to save the same report as one HTML page that opens
 
 ## Keyboard
 
-| Key              | Action                              |
+| Keys             | Action                              |
 | ---------------- | ----------------------------------- |
 | F3, Alt+Down     | Next change                         |
 | Shift+F3, Alt+Up | Previous change                     |
-| Ctrl+F or Cmd+F  | Find                                |
-| Ctrl+G or Cmd+G  | Go to line                          |
-| F6               | Switch the side                     |
-| Ctrl+B or Cmd+B  | Close or open the file list         |
 | Alt+Page Down    | Next changed file                   |
 | Alt+Page Up      | Previous changed file               |
 | Alt+R            | Mark the file as reviewed or not    |
-| Alt+A            | Add a finding at the selected lines |
 | Alt+N            | Next file that is not reviewed      |
+| Alt+A            | Add a finding at the selected lines |
+| Alt+C            | Copy findings                       |
+| Alt+S            | Swap sides                          |
+| Alt+1            | One column or side by side          |
+| Alt+W            | Wrap long lines or not              |
+| Ctrl+B           | Close or open the file list         |
+| Ctrl+T           | New comparison                      |
+| Ctrl+W           | Close comparison                    |
+| Ctrl+,           | Settings                            |
+| Ctrl+F           | Find                                |
+| Ctrl+G           | Go to line                          |
+| F6               | Switch the side                     |
+
+To change the keys of an action, open **Shortcuts** in [Settings](#settings), select the keys and press other ones. Escape keeps the old ones. Keys that another action has are refused. A shortcut is a function key, or Ctrl or Alt with another key. Alt with an arrow, Ctrl+F, Ctrl+G and F6 stay as they are. Cmd works as Ctrl.
 
 The file keys follow the order of the folders and stop at its ends. A reviewed file keeps its place in that order. They pass over the files of two folders that are identical or equal, and the ones that a filter hides. The review keys work in a repository.
 
@@ -205,7 +214,7 @@ Diffy keeps its database (`diffy.db`), which also has the paths of the recent pr
 
 ## Settings
 
-Select **Settings** in the menu, or press Ctrl+, to change the settings. The page has three parts: **Comparison** with the [view options](#view-options), **Files** with the width of the file list and the patterns of generated files, and **App** with the theme, the update check, the log level and the data folder. Each change applies at once and is saved. A value that is not valid shows its error next to the field and is not saved. **Reset** sets the part that shows back to its defaults: press it two times.
+Select **Settings** in the menu, or press Ctrl+, to change the settings. The page has four parts: **Comparison** with the [view options](#view-options), **Files** with the width of the file list and the patterns of generated files, **Shortcuts** with the [keys](#keyboard) of each action, and **App** with the theme, the update check, the log level and the data folder. Each change applies at once and is saved. A value that is not valid shows its error next to the field and is not saved. **Reset** sets the part that shows back to its defaults: press it two times.
 
 Diffy keeps its settings in `diffy.toml` in its data folder. You can also edit the file by hand while Diffy is closed. Diffy reads it at start. A missing file or a missing key means the default.
 
@@ -225,6 +234,9 @@ ignore_cr = false           # ignore a CR at the end of a line
 generated_globs = []        # patterns of generated files, for example ["dist/**"]
 list_width = 288            # 220 to 900: the width of the file list in pixels
 
+[keys]                      # the actions that have other keys than the default
+# swap_sides = "Ctrl+Shift+S"
+
 [app]
 check_updates = true        # check for a newer version at start
 log_level = "info"          # error, warn, info, debug or trace
@@ -234,6 +246,7 @@ log_level = "info"          # error, warn, info, debug or trace
 - A key that Diffy does not know, and each comment, stays in the file.
 - A value that is not valid gets its default, and the status bar names it. A file that is not valid TOML gets the default settings. Diffy does not change the file until you change a setting. Then it keeps the old file as `diffy.toml.invalid` (or `diffy.toml.invalid.2` when that copy exists). A file that Diffy cannot read is never changed: a change then lasts until Diffy closes.
 - A view profile or a restored session does not change the file.
+- The names in `[keys]` are `next_change`, `previous_change`, `next_file`, `previous_file`, `mark_reviewed`, `next_to_review`, `add_finding`, `copy_findings`, `swap_sides`, `one_column`, `wrap_lines`, `file_list`, `new_comparison`, `close_comparison` and `settings`.
 - A new log level applies at the next start. **App** also shows the [data folder](#data-folder).
 - **Check for updates** always runs when you select it, also when `check_updates` is off.
 - Saved sessions, reviews and view profiles stay in the database.

@@ -15,6 +15,7 @@ describe("settings answer", () => {
       ignore_cr: true,
       generated_globs: ["dist/**"],
       list_width: 400,
+      keys: { swap_sides: "Alt+X" },
       check_updates: false,
       log_level: "debug",
     };
@@ -46,6 +47,7 @@ describe("settings answer", () => {
         whitespace: "some",
         ignore_blank_lines: "yes",
         ignore_cr: null,
+        keys: { swap_sides: "X", fly: "Alt+X", next_file: 3 },
         generated_globs: ["a", 1],
         check_updates: "no",
         log_level: 2,

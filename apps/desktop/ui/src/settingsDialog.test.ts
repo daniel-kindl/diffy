@@ -15,6 +15,7 @@ describe("settings dialog", () => {
       ignore_cr: false,
     });
     expect(resetChange("files")).toEqual({ list_width: 288, generated_globs: [] });
+    expect(resetChange("shortcuts")).toEqual({ keys: {} });
     expect(resetChange("app")).toEqual({
       theme: "system",
       check_updates: true,
@@ -23,7 +24,7 @@ describe("settings dialog", () => {
   });
 
   it("gives every setting a part, so each one has a reset", () => {
-    const parts = (["comparison", "files", "app"] as const).map(resetChange);
+    const parts = (["comparison", "files", "shortcuts", "app"] as const).map(resetChange);
     expect(Object.keys(Object.assign({}, ...parts) as object).sort()).toEqual(
       Object.keys(DEFAULT_SETTINGS).sort(),
     );

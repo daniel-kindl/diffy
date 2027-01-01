@@ -68,10 +68,9 @@
         type="button"
         class="quiet"
         aria-label="File list"
-        title="File list (Ctrl+B)"
+        data-shortcut="file_list"
         aria-expanded="true"
         aria-controls="explorer"
-        aria-keyshortcuts="Control+B Meta+B"
         hidden
       >
         <svg class="icon" aria-hidden="true"><use href="#i-list" /></svg>
@@ -85,7 +84,7 @@
         type="button"
         class="quiet"
         aria-label="Previous change"
-        title="Previous change (Shift+F3)"
+        data-shortcut="previous_change"
         hidden
       >
         <svg class="icon" aria-hidden="true"><use href="#i-up-change" /></svg>
@@ -95,7 +94,7 @@
         type="button"
         class="quiet"
         aria-label="Next change"
-        title="Next change (F3)"
+        data-shortcut="next_change"
         hidden
       >
         <svg class="icon" aria-hidden="true"><use href="#i-down-change" /></svg>
@@ -105,7 +104,7 @@
         type="button"
         class="quiet"
         aria-label="Copy findings"
-        title="Copy findings"
+        data-shortcut="copy_findings"
         hidden
       >
         <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
@@ -116,21 +115,28 @@
           <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
         </summary>
         <div class="menu-panel" role="group" aria-label="Menu">
-          <button id="tab-new" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New comparison
-          </button>
-          <button id="comparison-close" type="button" data-needs="input">
-            <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>Close comparison
+          <button id="tab-new" type="button" data-shortcut="new_comparison">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New comparison<span
+              class="menu-keys"
+              aria-hidden="true"
+            ></span>
           </button>
           <button
-            id="finding-new"
+            id="comparison-close"
             type="button"
-            title="Add finding (Alt+A)"
-            aria-keyshortcuts="Alt+A"
-            hidden
-            disabled
+            data-needs="input"
+            data-shortcut="close_comparison"
           >
-            <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>Add finding
+            <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>Close comparison<span
+              class="menu-keys"
+              aria-hidden="true"
+            ></span>
+          </button>
+          <button id="finding-new" type="button" data-shortcut="add_finding" hidden disabled>
+            <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>Add finding<span
+              class="menu-keys"
+              aria-hidden="true"
+            ></span>
           </button>
           <button id="live-toggle" type="button" hidden>
             <svg class="icon" aria-hidden="true"><use id="live-icon" href="#i-pause" /></svg
@@ -141,8 +147,11 @@
             <svg class="icon" aria-hidden="true"><use href="#i-sessions" /></svg>Sessions
           </button>
           <hr />
-          <button id="settings-open" type="button" aria-keyshortcuts="Control+Comma Meta+Comma">
-            <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>Settings
+          <button id="settings-open" type="button" data-shortcut="settings">
+            <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>Settings<span
+              class="menu-keys"
+              aria-hidden="true"
+            ></span>
           </button>
           <button id="news-open" type="button">
             <svg class="icon" aria-hidden="true"><use href="#i-new" /></svg>What's new
@@ -210,6 +219,17 @@
               tabindex="-1"
             >
               Files</button
+            ><button
+              id="settings-tab-shortcuts"
+              type="button"
+              class="quiet"
+              role="tab"
+              data-section="shortcuts"
+              aria-controls="settings-shortcuts"
+              aria-selected="false"
+              tabindex="-1"
+            >
+              Shortcuts</button
             ><button
               id="settings-tab-app"
               type="button"
@@ -325,6 +345,14 @@
                 <p class="row-error" id="globs-error" role="alert"></p>
               </div>
             </div>
+          </div>
+          <div
+            id="settings-shortcuts"
+            role="tabpanel"
+            aria-labelledby="settings-tab-shortcuts"
+            hidden
+          >
+            <div id="shortcut-rows" class="rows"></div>
           </div>
           <div id="settings-app" role="tabpanel" aria-labelledby="settings-tab-app" hidden>
             <div class="rows">
@@ -795,7 +823,13 @@
           ></select
           ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
         </div>
-        <button id="swap" type="button" class="quiet" aria-label="Swap sides" title="Swap sides">
+        <button
+          id="swap"
+          type="button"
+          class="quiet"
+          aria-label="Swap sides"
+          data-shortcut="swap_sides"
+        >
           <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
         </button>
         <div class="side">

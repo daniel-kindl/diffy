@@ -74,6 +74,14 @@ const globs = document.getElementById('globs');
 globs.value = '[';
 globs.dispatchEvent(new Event('input'));
 await until(() => document.getElementById('globs-error').textContent, 'the field has no error');"""
+# The keys of Add finding wait for other ones, and another action has the ones that come.
+TAKEN_KEYS = PART.format("shortcuts") + """
+const keys = document.getElementById('shortcut-add_finding');
+keys.focus();
+keys.click();
+const refusal = () => document.getElementById('shortcut-add_finding-error').textContent;
+keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', altKey: true, bubbles: true, cancelable: true }));
+if (refusal() !== 'Mark as reviewed has these keys.') throw new Error('no conflict: ' + refusal());"""
 ONE_COLUMN = """document.querySelector('input[name="view-mode"][value="unified"]').click();
 await new Promise((r) => setTimeout(r, 500));"""
 # The list of the start screen has the projects that Diffy found.
@@ -294,8 +302,11 @@ STATES = [
     ("filter open", "document.getElementById('filters').open = true;"),
     ("settings, files", PART.format("files")),
     ("settings, app", PART.format("app")),
+    ("settings, shortcuts", PART.format("shortcuts")),
+    ("settings, keys that are taken", TAKEN_KEYS),
     ("settings, pattern that is not valid", REFUSED_PATTERN),
     ("narrow, settings, files", PART.format("files")),
+    ("narrow, settings, shortcuts", PART.format("shortcuts")),
     ("review open", REVIEW),
     ("review, finding to write", WRITE),
     ("one column, finding to write", ONE_COLUMN + WRITE),
