@@ -275,6 +275,18 @@
                   <option value="never">Never</option>
                 </select>
               </div>
+              <div class="row">
+                <label class="row-name" for="settings-list-width">Width of the file list</label>
+                <input
+                  id="settings-list-width"
+                  type="number"
+                  min="220"
+                  max="900"
+                  inputmode="numeric"
+                  aria-describedby="settings-list-width-error"
+                />
+                <p class="row-error" id="settings-list-width-error" role="alert"></p>
+              </div>
               <div class="row stack">
                 <label class="row-name" for="settings-globs">Generated files</label>
                 <textarea
@@ -590,7 +602,7 @@
         </div>
       </form>
     </dialog>
-    <nav class="list-pane" aria-label="Changed files">
+    <nav id="list-pane" class="list-pane" aria-label="Changed files">
       <div id="explorer" class="explorer" hidden>
         <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Review" hidden>
           <button

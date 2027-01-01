@@ -952,6 +952,34 @@ describe("the bar and the list of a review", () => {
     expect(headings()).toHaveLength(1);
   });
 
+  it("opens the reviewed files when the next step goes to one of them", async () => {
+    press("r");
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+    await openFile(1);
+    expect(headings()[1]?.attributes["aria-expanded"]).toBe("false");
+    press("PageUp");
+    await vi.waitFor(() => expect(headings()[1]?.attributes["aria-expanded"]).toBe("true"));
+    await vi.waitFor(() => expect(at("selected").textContent).toBe("Selected: src/a.rs"));
+  });
+
+  it("keeps a focus when the heading that has it goes away", async () => {
+    at("files").querySelectorAll = () =>
+      at("files").children.flatMap((li) => li.children) as FixtureElement[];
+    press("r");
+    await vi.waitFor(() => expect(headings()).toHaveLength(2));
+    headings()[1]?.focus();
+    expect(active?.dataset["folder"]).toBe("//reviewed");
+    press("r");
+    await vi.waitFor(() => expect(headings()).toHaveLength(1));
+    expect(active?.dataset["path"]).toBe("src/b.rs");
+  });
+
+  it("does not lose the focus of the edge when the list closes", () => {
+    at("explorer-edge").focus();
+    at("files-toggle").click();
+    expect(active).toBe(at("files-toggle"));
+  });
+
   it("gives the focus to the next file when the marked one goes away", async () => {
     at("files").querySelectorAll = () =>
       at("files").children.flatMap((li) => li.children) as FixtureElement[];

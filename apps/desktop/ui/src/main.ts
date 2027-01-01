@@ -66,7 +66,7 @@ import {
   type Row,
 } from "./fileRows";
 import { icon } from "./icon";
-import { clampWidth, widthForKey } from "./listWidth";
+import { clampWidth, MAX_WIDTH, MIN_WIDTH, widthForKey } from "./listWidth";
 import { buildTree, type TreeFolder } from "./tree";
 import { isGlobError, parseGlobs } from "./globs";
 import { fileStep, opensSettings, reviewStep, togglesFiles } from "./keys";
@@ -84,7 +84,7 @@ import { drawWhatsNew } from "./whatsNew";
 import {
   SECTION_NAMES,
   dataFolderText,
-  parseContextLines,
+  parseWhole,
   parseSection,
   resetChange,
   type Section,
@@ -461,7 +461,8 @@ listEdge?.addEventListener("dblclick", () => {
 });
 listEdge?.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
-  const width = widthForKey(e.key, listWidth);
+  // The window can be too narrow for the whole width: go on from the one that shows.
+  const width = widthForKey(e.key, explorer?.getBoundingClientRect().width || listWidth);
   if (width === undefined) return;
   e.preventDefault();
   setListWidth(width);
@@ -479,10 +480,16 @@ function labelFilesToggle(): void {
   filesToggle?.setAttribute("aria-expanded", String(filesShown()));
 }
 
+/** The focus is in the list or on its edge, which both go away together. */
+function listHasFocus(): boolean {
+  const active = document.activeElement;
+  return active !== null && (active === listEdge || explorer?.contains?.(active) === true);
+}
+
 function toggleFiles(): void {
   const open = !filesShown();
   // The focus must not go away with the list.
-  if (!open && explorer?.contains?.(document.activeElement)) filesToggle?.focus();
+  if (!open && listHasFocus()) filesToggle?.focus();
   if (!narrowWindow.matches) setFilesCollapsed(!open);
   else {
     setFilesOpen(open);
@@ -1317,6 +1324,8 @@ interface Listing {
 }
 
 const explorer = document.getElementById("explorer");
+// The landmark of the list and its edge.
+const listPane = document.getElementById("list-pane");
 const search = document.getElementById("search") as HTMLInputElement | null;
 const generated = document.getElementById("generated") as HTMLInputElement | null;
 const list = document.getElementById("files");
@@ -1369,7 +1378,7 @@ function renderFolders(info: (Listing & FolderInfo) | null): void {
   folders = info;
   if (folderTools) folderTools.hidden = info === null;
   if (reviewedLabel) reviewedLabel.hidden = info !== null;
-  explorer?.setAttribute("aria-label", info ? "Compared files" : "Changed files");
+  listPane?.setAttribute("aria-label", info ? "Compared files" : "Changed files");
   folderCounts = countByFolder(info?.files ?? []);
   folderNotes = new Map(Object.entries(info?.notes ?? {}));
   emptyFolders = new Map((info?.folders ?? []).map((f) => [f.path, f.status]));
@@ -1461,12 +1470,16 @@ function renderListing(l: Listing): void {
 }
 
 /** The entry that gets the focus in the new rows. A file that the mark moved to or from the
- * reviewed files leaves its place, and the entry below it takes the focus. */
+ * reviewed files leaves its place, and a heading goes away with its last file. The entry
+ * below then takes the focus. */
 function entryAfterMark(focused: FocusedEntry, before: readonly Row<FileEntry>[]): FocusedEntry {
   const keyOf = (r: Row<FileEntry>) =>
     r.kind === "folder" ? r.path : `${r.group}\0${r.item.path}`;
-  const isFocused = (r: Row<FileEntry>) => r.kind === "file" && r.item.path === focused.value;
-  if (focused.attribute === "folder" || listTree) return focused;
+  const isFocused = (r: Row<FileEntry>) =>
+    focused.attribute === "folder"
+      ? r.kind === "folder" && r.path === focused.value
+      : r.kind === "file" && r.item.path === focused.value;
+  if (listTree) return focused;
   const from = before.findIndex(isFocused);
   const old = before[from];
   const now = new Set(listRows.map(keyOf));
@@ -1476,7 +1489,7 @@ function entryAfterMark(focused: FocusedEntry, before: readonly Row<FileEntry>[]
   if (!next) return focused;
   return next.kind === "folder"
     ? { attribute: "folder", value: next.path }
-    : { attribute: focused.attribute, value: next.item.path };
+    : { attribute: focused.attribute === "review" ? "review" : "path", value: next.item.path };
 }
 
 // The listed files as a tree, and as the rows that are open (#469). The page
@@ -1669,12 +1682,15 @@ function folderButton(row: FolderRow): HTMLButtonElement {
       empty === undefined
         ? countsText(folderCounts.get(row.path)).replace(/^(?=.)/, ": ")
         : `, ${statusName(empty).toLowerCase()}`;
-    text.className = "folder-name";
     text.textContent = `${visibleName(row.name)}/ (${files}${detail})`;
     // The counts can be longer than the row.
     button.title = `${visibleName(row.path)}/ (${files}${detail})`;
-    button.append(icon(row.open ? "down" : "right"), text);
+    const mark = document.createElement("span");
+    mark.setAttribute("aria-hidden", "true");
+    mark.textContent = row.open ? "▾ " : "▸ ";
+    button.append(mark, text);
   } else {
+    button.classList.add("heading");
     // The last folder tells the headings apart, so a narrow row cuts the folders before it.
     const name = visibleName(row.name);
     const cut = Math.max(name.lastIndexOf("/"), 0);
@@ -1800,10 +1816,14 @@ function revealFile(path: string): void {
     return;
   }
   let opened = false;
-  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
-    // A tree needs each folder above the file, and a heading is the folder of the file.
-    if (!listTree && path.includes("/", at + 1)) continue;
-    opened = closedFolders.delete(path.slice(0, at)) || opened;
+  if (listTree) {
+    for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
+      opened = closedFolders.delete(path.slice(0, at)) || opened;
+    }
+  } else {
+    // The heading above the file is its folder or the reviewed files.
+    const row = makeRows(new Set()).find((r) => r.kind === "file" && r.item.path === path);
+    opened = row?.kind === "file" && closedFolders.delete(row.group);
   }
   const focused = focusedEntry() ? ({ attribute: "path", value: path } as const) : undefined;
   if (opened) {
@@ -2736,8 +2756,10 @@ viewSwitch?.addEventListener("change", () => {
 narrowWindow.addEventListener("change", () => {
   labelViewMode();
   labelFilesToggle();
-  // The list can go away with the focus: each width has its own state.
-  if (!filesShown() && explorer?.contains?.(document.activeElement)) filesToggle?.focus();
+  // The list can go away with the focus: each width has its own state. A narrow window has
+  // no edge to drag.
+  if (filesShown() ? narrowWindow.matches && document.activeElement === listEdge : listHasFocus())
+    filesToggle?.focus();
   if (last && drawnUnified !== isUnified()) redrawView();
 });
 filesToggle?.addEventListener("click", toggleFiles);
@@ -3792,6 +3814,8 @@ function applySettings(s: Settings, globs: boolean): void {
 const settingsDialog = document.getElementById("settings") as HTMLDialogElement | null;
 const settingsStatus2 = document.getElementById("settings-dialog-status");
 const settingsContext = document.getElementById("settings-context") as HTMLInputElement | null;
+const settingsWidth = document.getElementById("settings-list-width") as HTMLInputElement | null;
+const settingsWidthError = document.getElementById("settings-list-width-error");
 const settingsContextError = document.getElementById("settings-context-error");
 const settingsIntraline = document.getElementById("settings-intraline") as HTMLSelectElement | null;
 const settingsWrap = document.getElementById("settings-wrap") as HTMLSelectElement | null;
@@ -3820,6 +3844,8 @@ function fillSettings(): void {
   for (const radio of radiosOf("settings-layout")) radio.checked = radio.value === s.view;
   if (settingsContext) settingsContext.value = String(s.context_lines);
   setFieldError(settingsContext, settingsContextError, "");
+  if (settingsWidth) settingsWidth.value = String(s.list_width);
+  setFieldError(settingsWidth, settingsWidthError, "");
   if (settingsIntraline) settingsIntraline.value = s.intraline;
   if (settingsWrap) settingsWrap.value = s.wrap;
   if (settingsGlobs) settingsGlobs.value = s.generated_globs.join("\n");
@@ -3897,7 +3923,7 @@ for (const radio of radiosOf("settings-layout")) {
   });
 }
 settingsContext?.addEventListener("change", () => {
-  const parsed = parseContextLines(settingsContext.value);
+  const parsed = parseWhole(settingsContext.value, 0, 50);
   if ("error" in parsed) {
     setFieldError(settingsContext, settingsContextError, parsed.error);
     return;
@@ -3907,6 +3933,17 @@ settingsContext?.addEventListener("change", () => {
   setContextLines(parsed.value);
   void saveSetting({ context_lines: parsed.value }, (e) =>
     setFieldError(settingsContext, settingsContextError, e),
+  );
+});
+// The way to another width of the file list without a drag (WCAG 2.5.7).
+settingsWidth?.addEventListener("change", () => {
+  const parsed = parseWhole(settingsWidth.value, MIN_WIDTH, MAX_WIDTH);
+  const error = "error" in parsed ? parsed.error : "";
+  setFieldError(settingsWidth, settingsWidthError, error);
+  if ("error" in parsed) return;
+  setListWidth(parsed.value);
+  void saveSetting({ list_width: parsed.value }, (e) =>
+    setFieldError(settingsWidth, settingsWidthError, e),
   );
 });
 settingsIntraline?.addEventListener("change", () => {

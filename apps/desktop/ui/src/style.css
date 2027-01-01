@@ -976,6 +976,9 @@ article.finding-card > p {
 .list-pane {
   display: contents;
 }
+.list-pane:has(> .explorer[hidden]) {
+  display: none;
+}
 .explorer {
   grid-row: 2;
   grid-column: 1;
@@ -1159,6 +1162,12 @@ article.finding-card > p {
   .explorer #files input {
     appearance: auto;
   }
+  /* The system takes the backgrounds away, also the ones that are lines. */
+  .explorer-tabs button:has(> .tab-progress)::after,
+  .explorer-edge:is(:hover, :active)::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
   .explorer #files input:checked::before {
     content: none;
   }
@@ -1206,11 +1215,17 @@ article.finding-card > p {
 }
 .explorer #files button.folder {
   gap: 0;
+}
+.explorer #files button.folder:not(.heading) {
+  white-space: pre;
+  overflow: hidden;
+}
+.explorer #files button.heading {
   padding-inline-start: var(--space-1);
   font-size: var(--t-size-sm);
   color: var(--c-explorer-muted);
 }
-.explorer #files button.folder > .icon {
+.explorer #files button.heading > .icon {
   margin-inline-end: var(--space-1);
 }
 .explorer .folder-parents {
@@ -1227,6 +1242,7 @@ article.finding-card > p {
   font-variant-numeric: tabular-nums;
 }
 .explorer .folder-name,
+.explorer #files button.folder:not(.heading) span:last-child,
 .explorer .file-name {
   overflow: hidden;
   text-overflow: ellipsis;
