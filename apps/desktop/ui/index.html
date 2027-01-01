@@ -65,7 +65,6 @@
         <div class="menu-panel" role="group" aria-label="Menu">
           <button id="tab-new" type="button">New comparison</button>
           <button id="comparison-close" type="button" data-needs="input">Close comparison</button>
-          <button id="view-mode" type="button" data-needs="comparison">One column</button>
           <button id="options-open" type="button" data-needs="input">Options</button>
           <button id="live-toggle" type="button" hidden>Pause live</button>
           <hr />
@@ -162,7 +161,7 @@
                 </div>
               </div>
               <div class="row">
-                <label class="row-name" for="settings-context">Context lines</label>
+                <label class="row-name" for="settings-context">Lines around a change</label>
                 <input
                   id="settings-context"
                   type="number"
@@ -729,58 +728,109 @@
           </svg>
         </button>
       </div>
-      <label
-        >Profile
-        <select id="profile-select" aria-label="View profile">
-          <option value="">Default settings</option>
-        </select></label
-      >
-      <div class="menu-row">
-        <button id="profile-save" type="button">Save as profile</button>
-        <button id="profile-delete" type="button" disabled>Delete profile</button>
-      </div>
-      <hr />
-      <label
-        >Whitespace
-        <select id="whitespace-mode">
-          <option value="exact">Exact</option>
-          <option value="trailing">Ignore trailing</option>
-          <option value="amount">Ignore amount</option>
-          <option value="all">Ignore all</option>
-        </select></label
-      >
-      <label class="check"><input id="ignore-cr" type="checkbox" /> Ignore CR at line end</label>
-      <label class="check"><input id="ignore-blank" type="checkbox" /> Ignore blank lines</label>
-      <label
-        >Changes in a line
-        <select id="intraline-mode">
-          <option value="word">Words</option>
-          <option value="character">Characters</option>
-          <option value="off">Off</option>
-        </select></label
-      >
-      <label
-        >Wrap long lines
-        <select id="wrap-mode">
-          <option value="always">Always</option>
-          <option value="text">In text files</option>
-          <option value="never">Never</option>
-        </select></label
-      >
-      <label
-        >Context lines
-        <input id="context-lines" type="number" min="0" max="50" value="3" />
-      </label>
-      <label class="check"><input id="all-lines" type="checkbox" /> Show all lines</label>
-      <hr />
-      <label class="stack"
-        >Encoding before
-        <select id="enc-left" data-side="left"></select
-      ></label>
-      <label class="stack"
-        >Encoding after
-        <select id="enc-right" data-side="right"></select
-      ></label>
+      <section aria-labelledby="options-view">
+        <h3 id="options-view">View</h3>
+        <div class="rows">
+          <div class="row">
+            <label class="row-name" for="view-mode">One column</label
+            ><input id="view-mode" type="checkbox" role="switch" />
+          </div>
+          <div class="row">
+            <label class="row-name" for="wrap-mode">Wrap long lines</label
+            ><select id="wrap-mode">
+              <option value="always">Always</option>
+              <option value="text">In text files</option>
+              <option value="never">Never</option>
+            </select>
+          </div>
+          <div class="row">
+            <label class="row-name" for="all-lines">Show all lines</label
+            ><input id="all-lines" type="checkbox" role="switch" />
+          </div>
+          <div class="row">
+            <label class="row-name" for="context-lines">Lines around a change</label
+            ><input id="context-lines" type="number" min="0" max="50" value="3" />
+          </div>
+        </div>
+      </section>
+      <section aria-labelledby="options-marks">
+        <h3 id="options-marks">Marked changes</h3>
+        <div class="rows">
+          <div class="row stack" role="radiogroup" aria-labelledby="intraline-label">
+            <span id="intraline-label" class="row-name">In a line</span>
+            <div class="segmented">
+              <label
+                ><input type="radio" name="intraline-mode" value="word" /><span>Words</span></label
+              ><label
+                ><input type="radio" name="intraline-mode" value="character" /><span
+                  >Characters</span
+                ></label
+              ><label
+                ><input type="radio" name="intraline-mode" value="off" /><span>Off</span></label
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+      <section aria-labelledby="options-ignore">
+        <h3 id="options-ignore">Ignore</h3>
+        <div class="rows">
+          <div class="row">
+            <label class="row-name" for="whitespace-mode">Whitespace</label
+            ><select id="whitespace-mode">
+              <option value="exact">Nothing</option>
+              <option value="trailing">At line end</option>
+              <option value="amount">Amount</option>
+              <option value="all">All</option>
+            </select>
+          </div>
+          <div class="row">
+            <label class="row-name" for="ignore-blank">Blank lines</label
+            ><input id="ignore-blank" type="checkbox" role="switch" />
+          </div>
+          <div class="row">
+            <label class="row-name" for="ignore-cr">CR at line end</label
+            ><input id="ignore-cr" type="checkbox" role="switch" />
+          </div>
+        </div>
+      </section>
+      <section aria-labelledby="options-more">
+        <h3 id="options-more">More</h3>
+        <div class="rows">
+          <details>
+            <summary class="row">
+              <span class="row-name">Encoding</span
+              ><span id="encodings-shown" class="row-value">Automatic</span
+              ><svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" />
+              </svg>
+            </summary>
+            <div class="row">
+              <label class="row-name" for="enc-left">Before</label
+              ><select id="enc-left" data-side="left"></select>
+            </div>
+            <div class="row">
+              <label class="row-name" for="enc-right">After</label
+              ><select id="enc-right" data-side="right"></select>
+            </div>
+          </details>
+          <details>
+            <summary class="row">
+              <span class="row-name">Profile</span
+              ><span id="profile-shown" class="row-value">Default settings</span
+              ><svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" />
+              </svg>
+            </summary>
+            <div class="row">
+              <select id="profile-select" aria-label="View profile">
+                <option value="">Default settings</option></select
+              ><button id="profile-save" type="button" aria-label="Save as profile">Save</button
+              ><button id="profile-delete" type="button" disabled>Delete</button>
+            </div>
+          </details>
+        </div>
+      </section>
     </aside>
     <aside id="review-panel" class="panel" aria-labelledby="review-title" hidden>
       <div class="panel-head">

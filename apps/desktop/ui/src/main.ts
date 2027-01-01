@@ -13,7 +13,7 @@ import {
 } from "./editor";
 import { parsePreference, resolveTheme, type ThemePreference } from "./theme";
 import { comparedPath } from "./language";
-import { LEGACY_ENCODINGS } from "./encodings";
+import { encodingsText, LEGACY_ENCODINGS } from "./encodings";
 import {
   hunksKey,
   scrollToRestore,
@@ -207,6 +207,7 @@ let collapseMode = true;
 let contextLines = 3;
 const MAX_CONTEXT_LINES = 50;
 const contextInput = document.getElementById("context-lines") as HTMLInputElement | null;
+const viewSwitch = document.getElementById("view-mode") as HTMLInputElement | null;
 const allLines = document.getElementById("all-lines") as HTMLInputElement | null;
 let comparisonChangePending = false;
 let refreshAfterChange = false;
@@ -572,9 +573,13 @@ function saveSetting(
 
 // The marks inside a changed line (C-04). Rust finds them for the open
 // comparison. The mode is a setting (A-02).
-const intralineSelect = document.getElementById("intraline-mode") as HTMLSelectElement | null;
 let intralineMode: IntralineMode = DEFAULT_SETTINGS.intraline;
-if (intralineSelect) intralineSelect.value = intralineMode;
+const intralineRadios = radiosOf("intraline-mode");
+/** Show the mode in Options. */
+function showIntralineMode(): void {
+  for (const radio of intralineRadios) radio.checked = radio.value === intralineMode;
+}
+showIntralineMode();
 let intralineRequest = 0;
 
 function showIntraline(): void {
@@ -595,12 +600,14 @@ function showIntraline(): void {
     });
 }
 
-intralineSelect?.addEventListener("change", () => {
-  markCustom();
-  intralineMode = parseMode(intralineSelect.value);
-  saveSetting({ intraline: intralineMode });
-  showIntraline();
-});
+for (const radio of intralineRadios) {
+  radio.addEventListener("change", () => {
+    markCustom();
+    intralineMode = parseMode(radio.value);
+    saveSetting({ intraline: intralineMode });
+    showIntraline();
+  });
+}
 
 // The wrap of long lines, a setting too.
 const wrapSelect = document.getElementById("wrap-mode") as HTMLSelectElement | null;
@@ -874,6 +881,7 @@ function showFolderOptions(): void {
 }
 
 const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
+const encodingsShown = document.getElementById("encodings-shown");
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
 const projectButton = document.getElementById("open-project") as HTMLButtonElement | null;
@@ -899,6 +907,13 @@ function updateComparisonControls(): void {
     const side = last?.sides[select.dataset["side"] === "left" ? 0 : 1];
     select.disabled = comparisonChangePending || side?.encoding_override == null;
     select.value = side?.encoding_override ?? "";
+  }
+  if (encodingsShown) {
+    const [before, after] = last?.sides ?? [];
+    encodingsShown.textContent = encodingsText(
+      before?.encoding_override ?? "",
+      after?.encoding_override ?? "",
+    );
   }
 }
 
@@ -2455,14 +2470,13 @@ function redrawView(): void {
   if (focused) view?.focus();
 }
 
-/** The button offers the other view. */
+/** The switch in Options says which view shows. */
 function labelViewMode(): void {
-  const button = document.getElementById("view-mode");
-  if (button) button.textContent = isUnified() ? "Side by side" : "One column";
+  if (viewSwitch) viewSwitch.checked = isUnified();
 }
 
-document.getElementById("view-mode")?.addEventListener("click", () => {
-  setViewMode(!isUnified());
+viewSwitch?.addEventListener("change", () => {
+  setViewMode(viewSwitch.checked);
 });
 narrowWindow.addEventListener("change", () => {
   labelViewMode();
@@ -2744,7 +2758,7 @@ function openSession({ id }: SavedEntry): void {
       setViewMode(r.view === "unified", false, false);
       // The profile of the session: the intraline mode and the context collapse.
       intralineMode = parseMode(r.intraline);
-      if (intralineSelect) intralineSelect.value = intralineMode;
+      showIntralineMode();
       setCollapseMode(r.collapse, false);
       setContextLines(r.context_lines, false);
       setGeneratedSettings(r.show_generated, r.generated_globs);
@@ -3160,6 +3174,7 @@ interface Applied {
 const profileSelect = document.getElementById("profile-select") as HTMLSelectElement | null;
 const profileSaveButton = document.getElementById("profile-save") as HTMLButtonElement | null;
 const profileDeleteButton = document.getElementById("profile-delete") as HTMLButtonElement | null;
+const profileShown = document.getElementById("profile-shown");
 const profileDialog = document.getElementById("profile-dialog") as HTMLDialogElement | null;
 const profileForm = document.getElementById("profile-form") as HTMLFormElement | null;
 const profileName = document.getElementById("profile-name") as HTMLInputElement | null;
@@ -3181,9 +3196,11 @@ function updateProfileButtons(): void {
     const isSaved = profileSelect.value !== "" && profileSelect.value !== CUSTOM;
     profileDeleteButton.disabled = !isSaved || comparisonChangePending;
     profileDeleteButton.textContent =
-      profileDeleteConfirm.armedId === undefined ? "Delete profile" : "Click again to delete";
+      profileDeleteConfirm.armedId === undefined ? "Delete" : "Click again to delete";
   }
   if (profileSelect) profileSelect.disabled = comparisonChangePending;
+  const chosen = profileSelect?.selectedOptions?.[0]?.text;
+  if (profileShown && chosen) profileShown.textContent = chosen;
   // The settings that are saved come from the controls: not while one is changing.
   if (profileSaveButton) profileSaveButton.disabled = comparisonChangePending;
 }
@@ -3234,7 +3251,7 @@ profileSelect?.addEventListener("change", () => {
       // The intraline mode of a profile is a setting of that profile: it is not
       // saved in diffy.toml, as for a restored session.
       intralineMode = parseMode(a.intraline);
-      if (intralineSelect) intralineSelect.value = intralineMode;
+      showIntralineMode();
       setCollapseMode(a.collapse, false);
       setContextLines(a.context_lines, false);
       setGeneratedSettings(a.show_generated, a.generated_globs);
@@ -3305,7 +3322,7 @@ profileDeleteButton?.addEventListener("click", () => {
     window.clearTimeout(profileDeleteTimer);
     profileDeleteTimer = window.setTimeout(disarmProfileDelete, 4000);
     updateProfileButtons();
-    saySession(`Press Delete profile again to delete: ${name}`);
+    saySession(`Press Delete again to delete the profile: ${name}`);
     return;
   }
   disarmProfileDelete();
@@ -3413,7 +3430,7 @@ function applySettings(s: Settings, globs: boolean): void {
   preference = s.theme;
   applyTheme(preference);
   intralineMode = s.intraline;
-  if (intralineSelect) intralineSelect.value = intralineMode;
+  showIntralineMode();
   showIntraline();
   if (globsInput && globs) {
     window.clearTimeout(globsTimer);
@@ -3444,7 +3461,7 @@ const settingsResetConfirm = new Confirm();
 let settingsResetTimer: number | undefined;
 const SECTION_IDS: Record<Section, number> = { appearance: 0, view: 1, app: 2 };
 
-function settingsRadios(name: string): HTMLInputElement[] {
+function radiosOf(name: string): HTMLInputElement[] {
   return Array.from(document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`));
 }
 
@@ -3456,8 +3473,8 @@ function setFieldError(field: HTMLElement | null, error: HTMLElement | null, tex
 /** Show the saved settings in the fields of the dialog. */
 function fillSettings(): void {
   const s = currentSettings;
-  for (const radio of settingsRadios("settings-theme")) radio.checked = radio.value === s.theme;
-  for (const radio of settingsRadios("settings-layout")) radio.checked = radio.value === s.view;
+  for (const radio of radiosOf("settings-theme")) radio.checked = radio.value === s.theme;
+  for (const radio of radiosOf("settings-layout")) radio.checked = radio.value === s.view;
   if (settingsContext) settingsContext.value = String(s.context_lines);
   setFieldError(settingsContext, settingsContextError, "");
   if (settingsIntraline) settingsIntraline.value = s.intraline;
@@ -3505,7 +3522,7 @@ function openSettings(): void {
       if (settingsDataShow) settingsDataShow.hidden = path === "";
     });
   settingsDialog.showModal();
-  settingsRadios("settings-theme")
+  radiosOf("settings-theme")
     .find((r) => r.checked)
     ?.focus();
 }
@@ -3522,14 +3539,14 @@ settingsDataShow?.addEventListener("click", () => {
   invoke("open_place", { place: "folder" }).catch((e: unknown) => sayInSettings(String(e)));
 });
 
-for (const radio of settingsRadios("settings-theme")) {
+for (const radio of radiosOf("settings-theme")) {
   radio.addEventListener("change", () => {
     preference = parsePreference(radio.value);
     applyTheme(preference);
     void saveSetting({ theme: preference }, sayInSettings);
   });
 }
-for (const radio of settingsRadios("settings-layout")) {
+for (const radio of radiosOf("settings-layout")) {
   radio.addEventListener("change", () => {
     const view = radio.value === "unified" ? "unified" : "side_by_side";
     setViewMode(view === "unified");
@@ -3552,7 +3569,7 @@ settingsContext?.addEventListener("change", () => {
 settingsIntraline?.addEventListener("change", () => {
   markCustom();
   intralineMode = parseMode(settingsIntraline.value);
-  if (intralineSelect) intralineSelect.value = intralineMode;
+  showIntralineMode();
   showIntraline();
   void saveSetting({ intraline: intralineMode }, sayInSettings);
 });

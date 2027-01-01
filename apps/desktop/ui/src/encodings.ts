@@ -2,7 +2,7 @@
 // heuristic detection: the default is UTF-8, or UTF-16 and UTF-8 by the BOM.
 // The labels are WHATWG labels, which Rust checks again.
 export const LEGACY_ENCODINGS: readonly { label: string; name: string }[] = [
-  { label: "", name: "Default (BOM or UTF-8)" },
+  { label: "", name: "Automatic" },
   { label: "windows-1250", name: "Windows-1250 (Central European)" },
   { label: "windows-1252", name: "Windows-1252 (Western European)" },
   { label: "iso-8859-2", name: "ISO-8859-2 (Central European)" },
@@ -14,3 +14,12 @@ export const LEGACY_ENCODINGS: readonly { label: string; name: string }[] = [
   { label: "big5", name: "Big5" },
   { label: "euc-kr", name: "EUC-KR" },
 ];
+
+/** What the folded group says: the encodings that the person chose for the two sides. */
+export function encodingsText(before: string, after: string): string {
+  const names = [before, after]
+    .filter((label) => label !== "")
+    .map((label) => LEGACY_ENCODINGS.find((e) => e.label === label)?.name ?? label)
+    .map((name) => name.replace(/ \(.*\)$/, ""));
+  return names.length === 0 ? "Automatic" : [...new Set(names)].join(", ");
+}

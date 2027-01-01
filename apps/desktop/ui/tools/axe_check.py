@@ -62,6 +62,11 @@ for (const s of ['#left .monaco-editor', '#right .monaco-editor'])
 CLICK = "document.getElementById('{}').click(); await new Promise((r) => setTimeout(r, 500));"
 PANEL = CLICK + "await until(() => !document.getElementById('{}').hidden, 'the panel does not show');"
 PAGE = CLICK + "await until(() => !(!document.getElementById('{}').open), 'the page does not show');"
+# The folded groups of Options open, and the last one in view.
+GROUPS = """for (const d of document.querySelectorAll('#options-panel details')) d.open = true;
+document.getElementById('profile-delete').scrollIntoView();
+const panel = document.getElementById('options-panel');
+if (panel.scrollWidth > panel.clientWidth) throw new Error('the panel is wider than its place');"""
 # A new input that Rust cannot read: the comparison before must go away.
 FAILS = """window.__fails = 'src/main.rs: Permission denied';
 document.getElementById('tab-new').click();
@@ -212,6 +217,8 @@ STATES = [
     ("menu open", "document.getElementById('more-menu').open = true;"),
     ("filter open", "document.getElementById('filters').open = true;"),
     ("options open", PANEL.format("options-open", "options-panel")),
+    ("options open, all groups", PANEL.format("options-open", "options-panel") + GROUPS),
+    ("narrow, options open, all groups", PANEL.format("options-open", "options-panel") + GROUPS),
     ("review open", REVIEW),
     ("review, finding to write", WRITE),
     ("one column, finding to write", CLICK.format("view-mode") + WRITE),
