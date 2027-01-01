@@ -26,7 +26,7 @@ class FixtureElement extends EventTarget {
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
   children: FixtureElement[] = [];
-  style: Record<string, string> = {};
+  style = Object.assign({} as Record<string, string>, { setProperty: vi.fn() });
   classList = { add: vi.fn(), toggle: vi.fn() };
   scrollTop = 0;
   clientHeight = 0;
@@ -81,6 +81,7 @@ class FixtureElement extends EventTarget {
 
 const ids = [
   "explorer",
+  "list-pane",
   "files",
   "counts",
   "status",
@@ -364,6 +365,7 @@ describe("a comparison of two folders", () => {
     await start();
     await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
     expect(element("explorer").hidden).toBe(false);
+    expect(element("list-pane").attributes["aria-label"]).toBe("Compared files");
     const text = rows().join("\n");
     expect(text).toContain("src/ (3 files: 1 added, 1 modified, 1 equal, bytes differ)");
     expect(text).toContain("void/ (0 files, deleted)");

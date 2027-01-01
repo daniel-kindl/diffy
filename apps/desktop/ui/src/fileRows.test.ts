@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildTree } from "./tree";
-import { flatRows, rowWindow, treeRows } from "./fileRows";
+import { groupedRows, REVIEWED, rowWindow, treeRows } from "./fileRows";
 
 const tree = (xs: string[]) => buildTree(xs, (p) => p);
 const shape = (rows: ReturnType<typeof treeRows<string>>) =>
@@ -44,13 +44,61 @@ describe("treeRows", () => {
   });
 });
 
-describe("flatRows", () => {
-  it("keeps the order of the list and puts the folder after the name", () => {
-    const rows = flatRows(["src/ui/m.ts", "README.md"], (p) => p);
-    expect(rows).toMatchObject([
-      { name: "m.ts", folder: "src/ui", level: 1, posinset: 1, setsize: 2, item: "src/ui/m.ts" },
-      { name: "README.md", folder: "", level: 1, posinset: 2, setsize: 2, item: "README.md" },
+describe("groupedRows", () => {
+  const grouped = (xs: string[], reviewed: string[] = [], closed: string[] = []) =>
+    groupedRows(
+      xs,
+      (p) => p,
+      (p) => reviewed.includes(p),
+      new Set(closed),
+    );
+  const FILES = ["README.md", "src/a.rs", "src/b.rs", "src/ui/m.ts", "src/z.rs"];
+
+  it("has one heading for each folder, and its files below it", () => {
+    expect(shape(grouped(FILES))).toEqual([
+      "README.md 1/3",
+      "src/ open 2/3",
+      "  a.rs 1/3",
+      "  b.rs 2/3",
+      "  z.rs 3/3",
+      "src/ui/ open 3/3",
+      "  m.ts 1/1",
     ]);
+  });
+
+  it("lists a folder before the folders in it, also when its files come later", () => {
+    const names = grouped(["a/b/x", "a/z", "a-b/y"]).flatMap((r) =>
+      r.kind === "folder" ? [r.path] : [],
+    );
+    expect(names).toEqual(["a", "a/b", "a-b"]);
+  });
+
+  it("puts the reviewed files at the end, with their folder", () => {
+    const rows = grouped(FILES, ["README.md", "src/ui/m.ts"]);
+    expect(shape(rows)).toEqual([
+      "src/ open 1/2",
+      "  a.rs 1/3",
+      "  b.rs 2/3",
+      "  z.rs 3/3",
+      "Reviewed/ open 2/2",
+      "  README.md 1/2",
+      "  m.ts 2/2",
+    ]);
+    expect(rows[1]).toMatchObject({ folder: "src", showsFolder: false, group: "src" });
+    expect(rows.at(-1)).toMatchObject({ folder: "src/ui", showsFolder: true, group: REVIEWED });
+  });
+
+  it("leaves out the files of a closed heading, but not those of a folder in it", () => {
+    const rows = grouped(FILES, ["src/z.rs"], ["src", REVIEWED]);
+    expect(shape(rows)).toEqual([
+      "README.md 1/4",
+      "src/ closed 2/4",
+      "src/ui/ open 3/4",
+      "  m.ts 1/1",
+      "Reviewed/ closed 4/4",
+    ]);
+    expect(rows[1]).toMatchObject({ count: 2 });
+    expect(rows[4]).toMatchObject({ count: 1 });
   });
 });
 

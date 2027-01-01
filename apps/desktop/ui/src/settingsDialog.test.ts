@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "./settings";
-import { dataFolderText, parseContextLines, parseSection, resetChange } from "./settingsDialog";
+import { dataFolderText, parseSection, parseWhole, resetChange } from "./settingsDialog";
 
 describe("settings dialog", () => {
   it("resets each section to the defaults of its settings only", () => {
@@ -11,6 +11,7 @@ describe("settings dialog", () => {
       intraline: "word",
       wrap: "always",
       generated_globs: [],
+      list_width: 288,
     });
     expect(resetChange("app")).toEqual({ check_updates: true, log_level: "info" });
   });
@@ -22,10 +23,10 @@ describe("settings dialog", () => {
   });
 
   it("accepts the context lines from 0 to 50 only", () => {
-    expect(parseContextLines("0")).toEqual({ value: 0 });
-    expect(parseContextLines(" 50 ")).toEqual({ value: 50 });
+    expect(parseWhole("0", 0, 50)).toEqual({ value: 0 });
+    expect(parseWhole(" 50 ", 0, 50)).toEqual({ value: 50 });
     for (const bad of ["", "51", "-1", "2.5", "3e1", "abc"]) {
-      expect(parseContextLines(bad)).toEqual({ error: "Enter a whole number from 0 to 50." });
+      expect(parseWhole(bad, 0, 50)).toEqual({ error: "Enter a whole number from 0 to 50." });
     }
   });
 

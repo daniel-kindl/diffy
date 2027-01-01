@@ -84,7 +84,11 @@ document.querySelector('#tablist button').click();
 await new Promise((r) => setTimeout(r, 500));
 await until(() => !document.getElementById('failed').hidden, 'no error shows');"""
 # The review of a file: its finding shows below its line.
-REVIEW = """document.querySelector('#files button[data-path="src/main.rs"]').click();
+# The open file is reviewed, and the reviewed files are folded away at first.
+REVIEWED = """document.querySelector('#files button[data-folder="//reviewed"]').click();
+await until(() => document.querySelector('#files button[data-path="src/main.rs"]'), 'the reviewed files do not open');
+"""
+REVIEW = REVIEWED + """document.querySelector('#files button[data-path="src/main.rs"]').click();
 await new Promise((r) => setTimeout(r, 500));
 await until(() => document.querySelector('.line-card .finding-card'), 'no finding at its line');"""
 # The findings take the place of the files, and the file is still there after it.
@@ -124,7 +128,7 @@ await new Promise((r) => setTimeout(r, 500));
 await until(() => document.getElementById('notice-text').textContent === 'Select a file', 'no text asks for a file');"""
 # The list closes, and the comparison takes its place. The focus in the list goes to the
 # button. The list comes back with its rows, at the open file.
-LIST_CLOSED = """const list = document.getElementById('explorer');
+LIST_CLOSED = REVIEWED + """const list = document.getElementById('explorer');
 const button = document.getElementById('files-toggle');
 const start = () => document.querySelector('.stage').getBoundingClientRect().left;
 const key = () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -137,6 +141,26 @@ key();
 await until(() => document.querySelector('#files button[data-path="src/main.rs"]')?.checkVisibility(), 'the list does not come back');
 if (Math.abs(start() - before) > 1) throw new Error('the list has another width');
 key();"""
+# The edge of the list changes its width with a drag and with the keyboard, and the
+# progress of the review is the line below its tab.
+WIDER = REVIEWED + """const edge = document.getElementById('explorer-edge');
+const width = () => document.getElementById('explorer').getBoundingClientRect().width;
+const from = width();
+edge.setPointerCapture = () => {};
+const point = (type, x) => edge.dispatchEvent(new PointerEvent(type, { clientX: x, button: 0, bubbles: true }));
+point('pointerdown', from);
+point('pointermove', from + 100);
+if (Math.abs(width() - from - 100) > 1) throw new Error('the drag does not change the width');
+point('lostpointercapture', from + 100);
+point('pointermove', from + 200);
+if (Math.abs(width() - from - 100) > 1) throw new Error('the width changes after the drag');
+edge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+if (Math.abs(width() - 220) > 1) throw new Error('Home does not give the smallest width');
+const tabs = document.getElementById('explorer-tabs');
+if (tabs.scrollWidth > tabs.clientWidth) throw new Error('the tabs are wider than the list');
+const line = getComputedStyle(document.getElementById('files-tab'), '::after');
+const tab = document.getElementById('files-tab').clientWidth;
+if (Math.abs(parseFloat(line.width) - tab / 5) > 1) throw new Error('the line does not show 1 of 5');"""
 # A folder that the person closed stays closed when the list comes back.
 CLOSED_FOLDER = OPEN_FILE.format("src/main.rs", "true") + """
 const folder = () => document.querySelector('#files button[data-folder="src"]');
@@ -278,6 +302,7 @@ STATES = [
     ("narrow", "await until(() => !document.getElementById('unified').hidden, 'not one column');"),
     ("narrow, files open", CLICK.format("files-toggle")),
     ("file list closed", LIST_CLOSED),
+    ("file list, smallest width", WIDER),
     ("narrow, options open", PANEL.format("options-open", "options-panel")),
     ("narrow, no file open", NO_FILE),
     ("versions of Before", PICK.format("before")),

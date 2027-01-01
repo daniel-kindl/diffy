@@ -35,7 +35,7 @@ Diffy does not change a file or a repository. It writes only its own data folder
 
 ## The window
 
-The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Copy findings** when a repository has one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. The button at the start of the bar closes and opens it. In a narrow window the comparison has one column, and the list opens over it.
+The bar has the name and the folder of the open file, the number of changes with a button for the previous and the next one, **Copy findings** when a repository has one, and the menu (**⋯**). Below it are the two versions, **Before** and **After**, each with its source: the last commit, the working copy, a revision or the path. In a repository, [choose the version](#choose-the-versions) there. **Swap sides** is the button between them. Removed text is red and marked `-`, and added text is green and marked `+`. The file list of a repository or of two folders is on the left. The button at the start of the bar closes and opens it. Drag its edge to change its width, or select the edge and press the arrow keys. A double click sets the width back. **Settings** has the width too. In a narrow window the comparison has one column, and the list opens over it.
 
 The menu has the other actions: a new comparison, **Options**, **Sessions**, **Settings**, **What's new** and **About Diffy**. **Options** opens a panel beside the comparison. **Sessions**, **Settings**, **What's new** and **About Diffy** open a page over the whole window. Escape closes the menu, the page, and the panel that has the focus. The status line at the bottom shows only when it has something to say, such as the live status, an error or an update.
 
@@ -55,7 +55,7 @@ Tabs are not saved with a session. The selected file of a tab is not remembered 
 
 A repository always has its review. Each unresolved finding of a file shows below its line, and the list on the left has two tabs: **Files** and **Findings**.
 
-**Files** shows how many files are reviewed. Each file has a ring that you fill to mark it as reviewed, the number of its unresolved findings and its added (`+`) and removed (`−`) lines, as `git diff --numstat` counts them: the whitespace options do not change them. A binary file and a file of more than 1 MiB have no count.
+**Files** shows how many files are reviewed, and the line below it fills with them. The files are under a heading for each folder. The reviewed files are under **Reviewed** at the end, which is closed at first. A search also finds them, each in its folder. Each file has a ring that you fill to mark it as reviewed, the number of its unresolved findings and its added (`+`) and removed (`−`) lines, as `git diff --numstat` counts them: the whitespace options do not change them. A binary file and a file of more than 1 MiB have no count.
 
 - **Reviewed, next file** marks the open file as reviewed and opens the next file of the list that is not. After the last file it goes on at the start. The ring of a file marks it too, and takes the mark back. A file that changes after the mark loses it.
 - To add a finding, click **+** at a line, or select the lines on the **After** side and choose **Add finding** in the menu. After **Swap sides** the new version, and so the findings, are on the **Before** side. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
@@ -85,7 +85,7 @@ Select **Export** > **HTML** to save the same report as one HTML page that opens
 | Alt+A | Add a finding at the selected lines |
 | Alt+N | Next file that is not reviewed |
 
-The file keys follow the order of the file list and stop at its ends. They pass over the files of two folders that are identical or equal, and the ones that a filter hides. The review keys work in a repository.
+The file keys follow the order of the folders and stop at its ends. A reviewed file keeps its place in that order. They pass over the files of two folders that are identical or equal, and the ones that a filter hides. The review keys work in a repository.
 
 Tab always moves the focus, so there is no keyboard trap.
 
@@ -220,6 +220,7 @@ context_lines = 3           # 0 to 50: the unchanged lines around a change
 intraline = "word"          # off, word or character: the changes in a line
 wrap = "always"             # always, text or never: the wrap of long lines
 generated_globs = []        # patterns of generated files, for example ["dist/**"]
+list_width = 288            # 220 to 900: the width of the file list in pixels
 
 [app]
 check_updates = true        # check for a newer version at start

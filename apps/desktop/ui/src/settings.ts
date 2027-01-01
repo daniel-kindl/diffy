@@ -3,6 +3,7 @@
 
 import { parseGlobs } from "./globs";
 import { parseMode, type IntralineMode } from "./intraline";
+import { clampWidth } from "./listWidth";
 import { parsePreference, type ThemePreference } from "./theme";
 import { parseWrap, type WrapMode } from "./wrap";
 
@@ -14,6 +15,8 @@ export interface Settings {
   /** Whether long lines wrap: in files of prose, always or never. */
   wrap: WrapMode;
   generated_globs: string[];
+  /** The width of the file list in pixels. */
+  list_width: number;
   check_updates: boolean;
   log_level: string;
 }
@@ -30,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   intraline: "word",
   wrap: "always",
   generated_globs: [],
+  list_width: 288,
   check_updates: true,
   log_level: "info",
 };
@@ -56,6 +60,7 @@ export function readSettingsView(value: unknown): SettingsView {
       generated_globs: Array.isArray(s.generated_globs)
         ? s.generated_globs.filter((g): g is string => typeof g === "string")
         : d.generated_globs,
+      list_width: typeof s.list_width === "number" ? clampWidth(s.list_width) : d.list_width,
       check_updates: typeof s.check_updates === "boolean" ? s.check_updates : d.check_updates,
       log_level: text(s.log_level) ?? d.log_level,
     },

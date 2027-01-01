@@ -38,6 +38,8 @@ pub struct Settings {
     pub wrap: String,
     /// The patterns of generated files, one glob each.
     pub generated_globs: Vec<String>,
+    /// The width of the file list in pixels, 220 to 900.
+    pub list_width: u32,
     /// Check for a newer version at start.
     pub check_updates: bool,
     /// `error`, `warn`, `info`, `debug` or `trace`.
@@ -53,6 +55,7 @@ impl Default for Settings {
             intraline: "word".into(),
             wrap: "always".into(),
             generated_globs: Vec::new(),
+            list_width: 288,
             check_updates: true,
             log_level: "info".into(),
         }
@@ -65,6 +68,8 @@ const INTRALINE: &[&str] = &["off", "word", "character"];
 const WRAPS: &[&str] = &["text", "always", "never"];
 const LOG_LEVELS: &[&str] = &["error", "warn", "info", "debug", "trace"];
 const MAX_CONTEXT_LINES: u32 = 50;
+/// The same limits as in `listWidth.ts`.
+const LIST_WIDTHS: std::ops::RangeInclusive<u32> = 220..=900;
 
 /// One setting: its table and key in the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,18 +80,20 @@ enum Key {
     Intraline,
     Wrap,
     GeneratedGlobs,
+    ListWidth,
     CheckUpdates,
     LogLevel,
 }
 
 impl Key {
-    const ALL: [Key; 8] = [
+    const ALL: [Key; 9] = [
         Key::Theme,
         Key::View,
         Key::ContextLines,
         Key::Intraline,
         Key::Wrap,
         Key::GeneratedGlobs,
+        Key::ListWidth,
         Key::CheckUpdates,
         Key::LogLevel,
     ];
@@ -99,6 +106,7 @@ impl Key {
             Key::Intraline => ("view", "intraline"),
             Key::Wrap => ("view", "wrap"),
             Key::GeneratedGlobs => ("view", "generated_globs"),
+            Key::ListWidth => ("view", "list_width"),
             Key::CheckUpdates => ("app", "check_updates"),
             Key::LogLevel => ("app", "log_level"),
         }
@@ -134,6 +142,12 @@ fn read_value(settings: &mut Settings, key: Key, v: &toml_edit::Value) -> bool {
             .filter(|n| *n <= MAX_CONTEXT_LINES)
             .map(|n| settings.context_lines = n)
             .is_some(),
+        Key::ListWidth => v
+            .as_integer()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| LIST_WIDTHS.contains(n))
+            .map(|n| settings.list_width = n)
+            .is_some(),
         Key::CheckUpdates => v.as_bool().map(|b| settings.check_updates = b).is_some(),
         Key::GeneratedGlobs => v
             .as_array()
@@ -156,6 +170,7 @@ fn file_value(settings: &Settings, key: Key) -> Item {
         Key::Wrap => value(settings.wrap.as_str()),
         Key::LogLevel => value(settings.log_level.as_str()),
         Key::ContextLines => value(i64::from(settings.context_lines)),
+        Key::ListWidth => value(i64::from(settings.list_width)),
         Key::CheckUpdates => value(settings.check_updates),
         Key::GeneratedGlobs => {
             let mut a = toml_edit::Array::new();
@@ -212,6 +227,7 @@ pub struct Change {
     pub intraline: Option<String>,
     pub wrap: Option<String>,
     pub generated_globs: Option<Vec<String>>,
+    pub list_width: Option<u32>,
     pub check_updates: Option<bool>,
     pub log_level: Option<String>,
 }
@@ -265,6 +281,17 @@ impl Change {
             }
             next.context_lines = v;
             keys.push(Key::ContextLines);
+        }
+        if let Some(v) = self.list_width {
+            if !LIST_WIDTHS.contains(&v) {
+                return Err(format!(
+                    "The width of the file list must be {} to {}. It is {v}.",
+                    LIST_WIDTHS.start(),
+                    LIST_WIDTHS.end()
+                ));
+            }
+            next.list_width = v;
+            keys.push(Key::ListWidth);
         }
         if let Some(v) = self.check_updates {
             next.check_updates = v;
@@ -583,6 +610,7 @@ context_lines = 0
 intraline = "character"
 wrap = "never"
 generated_globs = ["dist/**", "*.min.js"]
+list_width = 400
 
 [app]
 check_updates = false
@@ -599,6 +627,7 @@ log_level = "debug"
                 intraline: "character".into(),
                 wrap: "never".into(),
                 generated_globs: vec!["dist/**".into(), "*.min.js".into()],
+                list_width: 400,
                 check_updates: false,
                 log_level: "debug".into(),
             }
@@ -623,7 +652,7 @@ log_level = "debug"
     #[test]
     fn a_value_that_is_not_valid_uses_its_default_and_is_named() {
         let (dir, store) = load(
-            "[appearance]\ntheme = \"blue\"\n[view]\ncontext_lines = 99\nintraline = \"off\"\ngenerated_globs = [1]\n[app]\ncheck_updates = \"yes\"\n",
+            "[appearance]\ntheme = \"blue\"\n[view]\ncontext_lines = 99\nintraline = \"off\"\ngenerated_globs = [1]\nlist_width = 901\n[app]\ncheck_updates = \"yes\"\n",
         );
         let d = Settings::default();
         assert_eq!(store.settings().theme, d.theme);
@@ -637,11 +666,12 @@ log_level = "debug"
             "appearance.theme",
             "view.context_lines",
             "view.generated_globs",
+            "view.list_width",
             "app.check_updates",
         ] {
             assert!(w.contains(name), "{name} in {w}");
         }
-        assert_eq!(store.warnings().len(), 4);
+        assert_eq!(store.warnings().len(), 5);
         // The file is not written.
         assert!(read(&dir).contains("\"blue\""));
     }
@@ -701,6 +731,14 @@ log_level = "debug"
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::load(Some(dir.path()));
         for bad in [
+            Change {
+                list_width: Some(901),
+                ..Change::default()
+            },
+            Change {
+                list_width: Some(219),
+                ..Change::default()
+            },
             Change {
                 theme: Some("dark".into()),
                 view: Some("tabs".into()),

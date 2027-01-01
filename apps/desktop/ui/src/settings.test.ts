@@ -10,6 +10,7 @@ describe("settings answer", () => {
       intraline: "character",
       wrap: "always",
       generated_globs: ["dist/**"],
+      list_width: 400,
       check_updates: false,
       log_level: "debug",
     };

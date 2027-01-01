@@ -972,7 +972,13 @@ article.finding-card > p {
   }
 }
 
-/* The list of the changed files. */
+/* The list of the changed files and its edge are both in the grid of the page. */
+.list-pane {
+  display: contents;
+}
+.list-pane:has(> .explorer[hidden]) {
+  display: none;
+}
 .explorer {
   grid-row: 2;
   grid-column: 1;
@@ -980,7 +986,8 @@ article.finding-card > p {
      not below them (WCAG 2.4.11). */
   scroll-padding-block: calc(var(--tabs-height, 0px) + var(--control-height) + var(--space-3))
     calc(var(--control-height) + var(--space-3));
-  width: 16rem;
+  /* The comparison keeps most of the window. */
+  width: min(var(--list-width, 18rem), 60vw);
   overflow: auto;
   box-sizing: border-box;
   padding: 0 0 var(--space-2) var(--space-2);
@@ -1002,7 +1009,10 @@ article.finding-card > p {
   --tabs-height: calc(var(--control-height) + var(--space-3));
 }
 .explorer-tabs button {
-  flex: 1;
+  position: relative;
+  flex: 1 1 auto;
+  padding-inline: var(--space-1);
+  white-space: nowrap;
   border-block-end: 3px solid transparent;
   border-radius: 0;
   color: var(--c-explorer-muted);
@@ -1011,6 +1021,48 @@ article.finding-card > p {
   color: var(--c-explorer-fg);
   font-weight: var(--t-weight-strong);
   border-block-end-color: var(--c-tab-active);
+}
+/* The line of Files fills with the reviewed files. */
+.explorer-tabs button[aria-selected]:has(> .tab-progress:not([hidden])) {
+  border-block-end-color: var(--s-separator);
+}
+.explorer-tabs button:has(> .tab-progress:not([hidden]))::after {
+  position: absolute;
+  inset: 100% auto auto 0;
+  inline-size: var(--progress, 0%);
+  block-size: 3px;
+  background: var(--c-tab-active);
+  content: "";
+}
+.tab-progress {
+  font-size: var(--t-size-sm);
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--c-explorer-muted);
+}
+/* The edge of the list. A drag changes the width. */
+.explorer-edge {
+  grid-row: 2;
+  grid-column: 1;
+  z-index: 4;
+  justify-self: end;
+  inline-size: var(--space-2);
+  margin-inline-end: calc(-1 * var(--space-2));
+  cursor: col-resize;
+  touch-action: none;
+}
+.explorer-edge::before {
+  display: block;
+  inline-size: 2px;
+  block-size: 100%;
+  margin-inline: auto;
+  content: "";
+}
+.explorer-edge:is(:hover, :active)::before {
+  background: var(--s-accent);
+}
+:is(.explorer[hidden], .explorer[data-collapsed="true"]) + .explorer-edge {
+  display: none;
 }
 .explorer .find {
   position: sticky;
@@ -1022,9 +1074,21 @@ article.finding-card > p {
   padding: 3px 3px var(--space-2);
   background: var(--c-explorer-bg);
 }
+.explorer .find > .icon {
+  position: absolute;
+  inset-inline-start: var(--space-3);
+  color: var(--c-explorer-muted);
+  pointer-events: none;
+}
 .explorer #search {
   flex: 1;
   min-width: 0;
+  padding-inline: calc(var(--space-6) + var(--space-2)) var(--control-height);
+}
+/* The filter is a part of the search. */
+.explorer #filters {
+  position: absolute;
+  inset-inline-end: 3px;
 }
 .explorer .menu-panel {
   width: 14rem;
@@ -1032,19 +1096,6 @@ article.finding-card > p {
 .explorer .menu-panel :is(select, textarea) {
   box-sizing: border-box;
   inline-size: 100%;
-}
-.explorer .review-progress {
-  padding: 0 var(--space-2) var(--space-2);
-  font-size: var(--t-size-sm);
-  color: var(--c-explorer-muted);
-}
-.explorer .review-progress p {
-  margin: 0 0 var(--space-1);
-}
-.explorer .review-progress progress {
-  display: block;
-  inline-size: 100%;
-  accent-color: var(--s-accent);
 }
 .explorer #counts {
   margin: 0 0 var(--space-1);
@@ -1111,6 +1162,12 @@ article.finding-card > p {
   .explorer #files input {
     appearance: auto;
   }
+  /* The system takes the backgrounds away, also the ones that are lines. */
+  .explorer-tabs button:has(> .tab-progress)::after,
+  .explorer-edge:is(:hover, :active)::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
   .explorer #files input:checked::before {
     content: none;
   }
@@ -1158,10 +1215,34 @@ article.finding-card > p {
 }
 .explorer #files button.folder {
   gap: 0;
+}
+.explorer #files button.folder:not(.heading) {
   white-space: pre;
   overflow: hidden;
 }
-.explorer #files button.folder span:last-child,
+.explorer #files button.heading {
+  padding-inline-start: var(--space-1);
+  font-size: var(--t-size-sm);
+  color: var(--c-explorer-muted);
+}
+.explorer #files button.heading > .icon {
+  margin-inline-end: var(--space-1);
+}
+.explorer .folder-parents {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explorer .folder-count {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.explorer .folder-name,
+.explorer #files button.folder:not(.heading) span:last-child,
 .explorer .file-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1217,7 +1298,7 @@ article.finding-card > p {
   font-weight: normal;
   font-variant-numeric: tabular-nums;
 }
-.explorer .row-facts > span::before {
+.explorer :is(.row-facts > span, .folder-count)::before {
   /* No alternative text, as for the status mark. */
   content: attr(data-fact);
   content: attr(data-fact) / "";
@@ -1494,7 +1575,8 @@ article.finding-card > p {
     justify-self: start;
     padding: var(--space-2);
   }
-  .explorer:not([data-open="true"]) {
+  .explorer:not([data-open="true"]),
+  .explorer-edge {
     display: none;
   }
   .panel {

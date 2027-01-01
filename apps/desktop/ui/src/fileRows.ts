@@ -23,11 +23,15 @@ export interface FolderRow extends RowBase {
   open: boolean;
 }
 
-interface FileRow<T> extends RowBase {
+export interface FileRow<T> extends RowBase {
   kind: "file";
   item: T;
-  /** The folder that the row shows after the name. Empty in a tree. */
+  /** The folder of the file, for the name of the row. Empty in a tree. */
   folder: string;
+  /** The row shows the folder after the name: no heading above it says it. */
+  showsFolder: boolean;
+  /** The path of the heading above the row. Empty in a tree and for a file of the root. */
+  group: string;
 }
 
 export type Row<T> = FolderRow | FileRow<T>;
@@ -67,6 +71,8 @@ export function treeRows<T>(root: TreeFolder<T>, closed: ReadonlySet<string>): R
         name: file.name,
         item: file.item,
         folder: "",
+        showsFolder: false,
+        group: "",
       });
     }
   };
@@ -74,21 +80,71 @@ export function treeRows<T>(root: TreeFolder<T>, closed: ReadonlySet<string>): R
   return rows;
 }
 
-/** One row for each item, in the order of the list, with the folder after the name. */
-export function flatRows<T>(items: readonly T[], pathOf: (item: T) => string): Row<T>[] {
-  return items.map((item, i) => {
+/** The path of the heading of the reviewed files. No folder can have it. */
+export const REVIEWED = "//reviewed";
+
+/**
+ * The files of the root, then a heading for each folder that has a file, with its files
+ * below it. A folder comes before the folders in it. The items that are `reviewed` are
+ * under one heading at the end. The rows under a closed heading are left out.
+ */
+export function groupedRows<T>(
+  items: readonly T[],
+  pathOf: (item: T) => string,
+  reviewed: (item: T) => boolean,
+  closed: ReadonlySet<string>,
+): Row<T>[] {
+  interface File {
+    item: T;
+    name: string;
+    folder: string;
+  }
+  const folders = new Map<string, File[]>();
+  const done: File[] = [];
+  for (const item of items) {
     const path = pathOf(item);
     const cut = path.lastIndexOf("/");
-    return {
-      kind: "file",
-      level: 1,
-      posinset: i + 1,
-      setsize: items.length,
-      name: path.slice(cut + 1),
-      folder: path.slice(0, Math.max(cut, 0)),
-      item,
-    };
+    const file = { item, name: path.slice(cut + 1), folder: path.slice(0, Math.max(cut, 0)) };
+    const files = reviewed(item) ? done : folders.get(file.folder);
+    if (files) files.push(file);
+    else folders.set(file.folder, [file]);
+  }
+  const root = folders.get("") ?? [];
+  folders.delete("");
+  // A slash sorts before every other character, so "a/b" comes before "a-b".
+  const key = (path: string) => path.replaceAll("/", "\0");
+  const groups = [...folders]
+    .map(([path, files]) => ({ path, name: path, files, order: key(path) }))
+    .sort((a, b) => (a.order < b.order ? -1 : 1));
+  if (done.length > 0) groups.push({ path: REVIEWED, name: "Reviewed", files: done, order: "" });
+
+  const setsize = root.length + groups.length;
+  const row = (file: File, i: number, level: number, size: number, group: string): FileRow<T> => ({
+    kind: "file",
+    level,
+    posinset: i + 1,
+    setsize: size,
+    ...file,
+    showsFolder: group === REVIEWED && file.folder !== "",
+    group,
   });
+  const rows: Row<T>[] = root.map((file, i) => row(file, i, 1, setsize, ""));
+  groups.forEach(({ path, name, files }, i) => {
+    const open = !closed.has(path);
+    const posinset = root.length + i + 1;
+    rows.push({
+      kind: "folder",
+      level: 1,
+      posinset,
+      setsize,
+      name,
+      path,
+      count: files.length,
+      open,
+    });
+    if (open) files.forEach((file, j) => rows.push(row(file, j, 2, files.length, path)));
+  });
+  return rows;
 }
 
 /** The rows that a pane with no known size draws: a first screen. */
