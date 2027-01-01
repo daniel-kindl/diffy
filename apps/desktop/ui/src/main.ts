@@ -3361,7 +3361,9 @@ function showUpdate(view: UpdateView): void {
 function checkForUpdate(manual: boolean): Promise<void> {
   if (updateBusy) return Promise.resolve();
   if (manual) showUpdate(CHECKING);
-  const shown = new Promise((done) => setTimeout(done, manual ? CHECK_SHOWS_MS : 0));
+  const shown = manual
+    ? new Promise((done) => setTimeout(done, CHECK_SHOWS_MS))
+    : Promise.resolve();
   const answered = invoke<unknown>("check_for_update", { manual }).catch((e: unknown) => ({
     state: "failed",
     message: String(e),
