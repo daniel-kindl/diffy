@@ -195,6 +195,35 @@ async function openFile(index: number) {
   await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
 }
 
+/** Restore two commits with an open file. The search for renames ends with the answer. */
+async function searchRenames(from: string) {
+  let found: (o: object) => void = () => {};
+  const backend = invoke.getMockImplementation();
+  invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+    if (command === "detect_renames")
+      return new Promise((done) => {
+        found = done;
+      });
+    if (command !== "restore_session") return backend?.(command, input) as unknown;
+    open = comparisonOf(from);
+    return {
+      ...{ restored: true, left: "unchanged", right: "unchanged" },
+      ...{ left_path: "/x/repo", right_path: "/x/repo", view: "side", intraline: "word" },
+      ...{ collapse: true, context_lines: 3, show_generated: false, generated_globs: [] },
+      ...{ scroll_line: 0, repository: true, folders: false, search: "", status: null },
+      ...{ revisions: true, selected_file: from, note: null },
+    };
+  });
+  const openButton = () => everyNode(at("sessions")).find((n) => n.textContent === "Open");
+  await vi.waitFor(() => expect(openButton()?.disabled).toBe(false));
+  openButton()?.click();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("detect_renames"));
+  await vi.waitFor(() => expect(at("finding-new").disabled).toBe(false));
+  await new Promise((r) => setTimeout(r, 0));
+  return (...paths: [string, string][]) =>
+    found({ renames: 1, paths, cancelled: false, complete: true, not_applicable: false });
+}
+
 beforeEach(async () => {
   vi.resetModules();
   findings = [
@@ -1003,29 +1032,7 @@ describe("the review of a repository", () => {
     ["has another kind", "src/a.rs", "src/a.rs"],
     ["has another name", "src/a.rs", "src/b.rs"],
   ])("keeps the form and its focus when its file %s now", async (_, from, to) => {
-    let found: (o: object) => void = () => {};
-    const backend = invoke.getMockImplementation();
-    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
-      if (command === "detect_renames")
-        return new Promise((done) => {
-          found = done;
-        });
-      if (command !== "restore_session") return backend?.(command, input) as unknown;
-      open = comparisonOf(from);
-      return {
-        ...{ restored: true, left: "unchanged", right: "unchanged" },
-        ...{ left_path: "/x/repo", right_path: "/x/repo", view: "side", intraline: "word" },
-        ...{ collapse: true, context_lines: 3, show_generated: false, generated_globs: [] },
-        ...{ scroll_line: 0, repository: true, folders: false, search: "", status: null },
-        ...{ revisions: true, selected_file: from, note: null },
-      };
-    });
-    const openButton = () => everyNode(at("sessions")).find((n) => n.textContent === "Open");
-    await vi.waitFor(() => expect(openButton()?.disabled).toBe(false));
-    openButton()?.click();
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("detect_renames"));
-    await vi.waitFor(() => expect(at("finding-new").disabled).toBe(false));
-    await new Promise((r) => setTimeout(r, 0));
+    const finds = await searchRenames(from);
     marks?.addAt({ start: 2, end: 2 });
     at("f-notes").value = "half a thought";
     expect(active).toBe(at("f-notes"));
@@ -1040,8 +1047,7 @@ describe("the review of a repository", () => {
       },
     });
     invoke.mockClear();
-    const paths = [[to === from ? "src/old.rs" : from, to]];
-    found({ renames: 1, paths, cancelled: false, complete: true, not_applicable: false });
+    finds([to === from ? "src/old.rs" : from, to]);
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("open_repository_file", { path: to }),
     );
@@ -1215,6 +1221,112 @@ describe("a saved finding", () => {
     at("f-severity").value = "nit";
     at("f-severity").dispatchEvent(new Event("input"));
     expect(invoke).toHaveBeenLastCalledWith("hold_close", { unsaved: true });
+  });
+
+  /** The button that resolves the first finding, in the list of them. */
+  const resolveInList = () =>
+    everyNode(at("findings"))
+      .find((n) => n.attributes["aria-label"]?.startsWith("Resolve"))
+      ?.click();
+
+  it("leaves the form when it is resolved in the list, but not with a change", async () => {
+    await edit();
+    at("f-notes").value = "changed";
+    resolveInList();
+    expect(called("resolve_finding")).toHaveLength(0);
+    expect(at("review-status").textContent).toBe("Save or cancel the finding first.");
+    at("f-notes").value = "note 1";
+    resolveInList();
+    expect(called("resolve_finding")).toHaveLength(1);
+    expect(at("finding-form").hidden).toBe(true);
+  });
+
+  it("leaves the form when it was resolved before the list says so", async () => {
+    await vi.waitFor(() => expect(lines()).toEqual([3]));
+    const card = marks?.cards[0]?.node as unknown as FixtureElement;
+    resolveInList();
+    card.children[0]?.children[2]?.click();
+    expect(at("finding-form").hidden).toBe(false);
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
+  });
+
+  it("is saved only in the review that it is from", async () => {
+    await edit();
+    at("f-notes").value = "clearer";
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) =>
+      command === "review_findings"
+        ? { review_key: 2, findings }
+        : (backend?.(command, input) as unknown),
+    );
+    at("retry-findings").click();
+    await new Promise((r) => setTimeout(r, 0));
+    submit();
+    expect(invoke).toHaveBeenCalledWith("edit_review_finding", {
+      input: expect.objectContaining({ review_key: 1, notes: "clearer" }) as unknown,
+    });
+  });
+
+  it("closes after its save, although the file got its new name meanwhile", async () => {
+    const finds = await searchRenames("src/a.rs");
+    await edit();
+    at("f-notes").value = "clearer";
+    submit();
+    finds(["src/old.rs", "src/a.rs"]);
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Finding saved."));
+    expect(at("finding-form").hidden).toBe(true);
+  });
+
+  it("keeps its file open for a change, until the form closes", async () => {
+    const finds = await searchRenames("src/a.rs");
+    await edit();
+    at("f-notes").value = "changed";
+    invoke.mockClear();
+    finds(["src/a.rs", "src/b.rs"]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(at("finding-form").hidden).toBe(false);
+    expect(called("open_repository_file")).toHaveLength(0);
+    at("f-cancel").click();
+    await vi.waitFor(() =>
+      expect(called("open_repository_file")).toEqual([
+        ["open_repository_file", { path: "src/b.rs" }],
+      ]),
+    );
+  });
+
+  it("leaves nothing in the form for the next comparison", async () => {
+    at("f-severity").value = "minor";
+    at("finding-new").click();
+    at("f-notes").value = "draft";
+    at("finding-form").dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+    await edit();
+    at("comparison-close").click();
+    await vi.waitFor(() => expect(called("close_tab")).toHaveLength(1));
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
+    expect(at("f-notes").value).toBe("");
+    expect(at("f-severity").value).toBe("minor");
+  });
+
+  it("shows a change on another file before the form is for another finding", async () => {
+    await edit();
+    at("f-notes").value = "changed";
+    await openFile(1);
+    invoke.mockClear();
+    at("finding-new").click();
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
+    expect(called("open_repository_file")).toEqual([
+      ["open_repository_file", { path: "src/a.rs" }],
+    ]);
+    expect(at("f-notes").value).toBe("changed");
+    expect(at("review-status").textContent).toBe("Save or cancel the finding first.");
+  });
+
+  it("gives its place to a new finding when nothing changed", async () => {
+    await edit();
+    at("finding-new").click();
+    expect(at("finding-lines").textContent).toBe("Lines 4–6");
+    expect(at("f-delete").hidden).toBe(true);
+    expect(at("f-notes").value).toBe("");
   });
 });
 
