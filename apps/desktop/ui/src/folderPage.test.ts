@@ -1066,7 +1066,10 @@ describe("a comparison of two folders", () => {
       total: 0,
       hidden: 0,
       generated: 0,
-      sides: { before: { kind: "last_commit" }, after: { kind: "working_copy", folder: null } },
+      sides: {
+        before: { kind: "last_commit" },
+        after: { kind: "working_copy", folder: null, path: "/p/app" },
+      },
     };
     listeners.get("diffy-changed")?.();
     await vi.waitFor(() => expect(element("explorer").hidden).toBe(false));

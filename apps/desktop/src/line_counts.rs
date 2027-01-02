@@ -2,7 +2,6 @@
 //! tens of thousands of them, so the page asks only for the rows that it draws.
 
 use crate::ipc::{RepoState, Repository};
-use diffy_git::Repo;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -17,11 +16,12 @@ const MAX_BYTES: u64 = 1024 * 1024;
 /// The size and the time of a file. `None` for a file that is not there.
 type Stamp = Option<(u64, Option<SystemTime>)>;
 
-/// What the counts of the page are from, for the live refresh.
+/// What the counts of the page are from, for the live refresh. Each file has a stamp for
+/// each worktree that is compared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counted {
     head: Option<String>,
-    files: HashMap<String, Stamp>,
+    files: HashMap<String, [Stamp; 2]>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -32,6 +32,16 @@ pub struct LineCount {
 }
 
 fn stamp(root: &Path, path: &str) -> Stamp {
+    // Git does not look behind a linked folder.
+    // From the root, so that nothing behind a link is looked at.
+    let mut folder = root.to_owned();
+    let mut parts = Path::new(path).parent()?.components();
+    if parts.any(|part| {
+        folder.push(part);
+        folder.is_symlink()
+    }) {
+        return None;
+    }
     let meta = std::fs::symlink_metadata(root.join(path)).ok()?;
     Some((meta.len(), meta.modified().ok()))
 }
@@ -41,13 +51,19 @@ fn stamps<'a>(r: &RepoState, paths: impl Iterator<Item = &'a String>) -> Counted
     if r.frozen_head().is_some() {
         return Counted::default();
     }
-    let Ok(repo) = Repo::discover(&r.root) else {
+    let Ok(repos) = r.repos() else {
         return Counted::default();
     };
+    let repo = repos.after;
     let root = repo.workdir().unwrap_or(&r.root);
     Counted {
         head: repo.head_commit().ok().flatten(),
-        files: paths.map(|p| (p.clone(), stamp(root, p))).collect(),
+        files: paths
+            .map(|p| {
+                let before = r.before_folder().and_then(|b| stamp(b, r.path_before(p)));
+                (p.clone(), [before, stamp(root, p)])
+            })
+            .collect(),
     }
 }
 
@@ -190,5 +206,41 @@ mod tests {
         // The counts of another file after the commit do not hide it.
         asked(&state, &["b.txt"]);
         assert!(differs(&state.0).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_behind_a_linked_folder_has_no_stamp() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("root");
+        std::fs::create_dir_all(root.join("real/deep")).unwrap();
+        std::fs::write(root.join("real/deep/file"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+        assert!(stamp(&root, "real/deep/file").is_some());
+        assert!(stamp(&root, "link").is_some());
+        assert!(stamp(&root, "link/deep/file").is_none());
+    }
+
+    #[test]
+    fn a_counted_file_can_change_in_each_of_two_worktrees() {
+        let d = tempfile::tempdir().unwrap();
+        let (main, topic) = (d.path().join("main"), d.path().join("topic"));
+        std::fs::create_dir(&main).unwrap();
+        init_with_a_txt(&main, "1\n", "first");
+        let at = crate::shown::shown(&topic.display().to_string());
+        git(&main, &["worktree", "add", "-q", "--detach", &at]);
+        std::fs::write(topic.join("a.txt"), "1\n2\n").unwrap();
+        let compared = RepoState::open(&main)
+            .unwrap()
+            .compare_folder(&topic)
+            .unwrap();
+        let state = Repository(Mutex::new(Some(compared)));
+        assert_eq!(asked(&state, &["a.txt"]), [("a.txt".into(), 0, 1)]);
+        for folder in [&topic, &main] {
+            assert!(!differs(&state.0).unwrap());
+            std::fs::write(folder.join("a.txt"), "1\n2\n3\n4\n").unwrap();
+            assert!(differs(&state.0).unwrap());
+            asked(&state, &["a.txt"]);
+        }
     }
 }

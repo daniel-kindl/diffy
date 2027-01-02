@@ -162,7 +162,7 @@ const WORKTREE: &str = "worktree";
 /// The baseline of a repository session: empty for the worktree (against `HEAD`),
 /// or the two commits of a comparison of two revisions, as `base..head` (full ids). For
 /// the worktree against a commit, `head` is the word `worktree`: an older Diffy finds no
-/// such commit and says so.
+/// such commit and says so. Another worktree has its folder in place of `base`.
 fn baseline_of(revisions: Option<&Revisions>) -> String {
     revisions.map_or_else(String::new, |v| {
         format!("{}..{}", v.base, v.head.as_deref().unwrap_or(WORKTREE))
@@ -177,10 +177,13 @@ fn add_note(note: &mut Option<String>, more: String) {
     });
 }
 
-/// The two commits of a saved baseline, if it names two revisions.
+/// The two versions of a saved baseline, if it names them. A worktree is at the end only,
+/// and a folder before it can have `..` in its name.
 fn revisions_of(baseline: &str) -> Option<(&str, &str)> {
     baseline
-        .split_once("..")
+        .strip_suffix(WORKTREE)
+        .and_then(|rest| Some((rest.strip_suffix("..")?, WORKTREE)))
+        .or_else(|| baseline.split_once(".."))
         .filter(|(b, h)| !b.is_empty() && !h.is_empty())
 }
 
@@ -523,7 +526,12 @@ fn restore_any(
     // A baseline of two commits opens that comparison again. If a commit is gone,
     // the worktree shows and the note says so.
     if let Some((base, head)) = revisions_of(&r.session.baseline) {
-        let compared = if head == WORKTREE {
+        let compared = if Path::new(base).is_absolute() {
+            // A repository around the folder of a worktree that is gone is not it.
+            crate::copies::open(&state.root)
+                .and_then(|_| crate::revisions::worktree_named(&state.root, base))
+                .and_then(|folder| state.compare_folder(&folder))
+        } else if head == WORKTREE {
             state.compare_since(base)
         } else {
             state.compare_revisions(base, head)
@@ -623,7 +631,7 @@ fn save_active(
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?
             .as_ref()
-            .map(|r| (r.root.clone(), r.revisions.clone()));
+            .map(|r| (r.review_root().to_owned(), r.revisions.clone()));
         // A swap changes the folders and the open file under this lock.
         let guard = open
             .0
@@ -1156,6 +1164,75 @@ mod tests {
     }
 
     #[test]
+    fn a_comparison_of_two_worktrees_is_restored_while_both_are_there() {
+        let (d, state) = repo_with_two_commits();
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().canonicalize().unwrap().join("v1..v2");
+        let at = crate::shown::shown(&other.display().to_string());
+        let git = |args: &[&str]| crate::testutil::git(d.path(), args);
+        git(&["worktree", "add", "-q", "--detach", &at]);
+        let compared = state.compare_folder(&other).unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let id = save_repo_in(
+            &compared.root,
+            compared.revisions.as_ref(),
+            &compared.session_for("a.txt").unwrap(),
+            &db,
+            &input("two"),
+        )
+        .unwrap();
+        let repository = Mutex::new(None);
+        let restore = || {
+            let open = Open::default();
+            let r = restore_any_in(&open, &repository, &db, id, || {}).unwrap();
+            let guard = repository.lock().unwrap();
+            (r, guard.as_ref().unwrap().revisions.clone())
+        };
+        let (r, revisions) = restore();
+        assert!(r.restored && !r.revisions, "both are live: {r:?}");
+        assert_eq!((r.note, revisions), (None, compared.revisions.clone()));
+        assert_eq!(r.selected_file.as_deref(), Some("a.txt"));
+        git(&["worktree", "remove", "--force", &at]);
+        let (r, revisions) = restore();
+        assert!(revisions.is_none());
+        let note = r.note.unwrap();
+        assert!(note.contains("is not a worktree"), "{note}");
+
+        // The newer side was a worktree in the main one, and its folder is there again.
+        let inside = state.root.join("inside");
+        let at = crate::shown::shown(&inside.display().to_string());
+        git(&["worktree", "add", "-q", "--detach", &at]);
+        let at = crate::shown::shown(&other.display().to_string());
+        git(&["worktree", "add", "-q", "--detach", &at]);
+        std::fs::write(inside.join("a.txt"), "inside\n").unwrap();
+        let compared = crate::ipc::RepoState::open(&inside).unwrap();
+        let compared = compared.compare_folder(&other).unwrap();
+        let id = save_repo_in(
+            compared.review_root(),
+            compared.revisions.as_ref(),
+            &compared.session_for("a.txt").unwrap(),
+            &db,
+            &input("inside"),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&inside).unwrap();
+        std::fs::create_dir(&inside).unwrap();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
+        assert!(r.note.unwrap().contains("is not a worktree"));
+        assert!(
+            repository
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .revisions
+                .is_none()
+        );
+    }
+
+    #[test]
     fn a_session_with_the_working_copy_on_the_left_comes_back_that_way() {
         let (_d, state) = repo_with_two_commits();
         let mut compared = state.compare_since("HEAD~1").unwrap();
@@ -1182,7 +1259,7 @@ mod tests {
     fn a_session_of_two_revisions_whose_commit_is_gone_shows_the_worktree_and_says_so() {
         let (_d, state) = repo_with_two_commits();
         let missing = crate::ipc::Revisions {
-            base: "0".repeat(40),
+            base: crate::ipc::Base::Commit("0".repeat(40)),
             head: Some("1".repeat(40)),
             renamed_from: std::collections::HashMap::new(),
         };
@@ -1227,6 +1304,11 @@ mod tests {
         assert_eq!(revisions_of("..def"), None);
         assert_eq!(revisions_of("abc.."), None);
         assert_eq!(revisions_of("HEAD"), None);
+        assert_eq!(revisions_of("..worktree"), None);
+        assert_eq!(
+            revisions_of("/p/a..b..worktree"),
+            Some(("/p/a..b", "worktree"))
+        );
     }
 
     #[test]

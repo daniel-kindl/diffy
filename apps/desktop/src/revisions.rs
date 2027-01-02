@@ -1,9 +1,9 @@
 //! Choose the two versions that an open repository compares: a commit with another
-//! commit (R-01), or a commit with a worktree. The commits are chosen by name; Rust
-//! resolves them to full ids and lists the changed files. It reads Git only: nothing
-//! in the repository is written.
+//! commit (R-01), or a worktree with a commit or with another worktree. The commits are
+//! chosen by name; Rust resolves them to full ids and lists the changed files. It reads
+//! Git only: nothing in the repository is written.
 
-use crate::ipc::{Open, RepoState, Repository};
+use crate::ipc::{Base, Open, RepoState, Repository, Revisions};
 use diffy_git::{Change, ChangeKind, Head, Repo};
 use diffy_review::explorer::Status;
 use serde::{Deserialize, Serialize};
@@ -80,9 +80,12 @@ fn versions_of(r: &RepoState) -> [Version; 2] {
             Version::Worktree(r.root.clone()),
         ),
         Some(v) => (
-            Version::Commit {
-                name: r.sides.base_name.clone(),
-                id: Some(v.base.clone()),
+            match &v.base {
+                Base::Commit(id) => Version::Commit {
+                    name: r.sides.base_name.clone(),
+                    id: Some(id.clone()),
+                },
+                Base::Folder { before, .. } => Version::Worktree(before.clone()),
             },
             match &v.head {
                 Some(id) => Version::Commit {
@@ -100,25 +103,41 @@ fn versions_of(r: &RepoState) -> [Version; 2] {
     }
 }
 
-/// The versions after the person chose one for a side. Only one side can be a worktree:
-/// when the other side is one, it gets the commit that this side had.
+/// The versions after the person chose one for a side. A worktree is never compared with
+/// itself: when the other side has it, the two sides change places.
 fn chosen(mut sides: [Version; 2], side: usize, version: Version) -> [Version; 2] {
-    let other = 1 - side;
     let replaced = std::mem::replace(&mut sides[side], version);
-    if matches!(sides, [Version::Worktree(_), Version::Worktree(_)]) {
-        sides[other] = match replaced {
-            // Another worktree takes the place of this one: its commit stays.
-            Version::Worktree(_) => return sides,
-            commit @ Version::Commit { .. } => commit,
-        };
+    if matches!(&sides, [Version::Worktree(a), Version::Worktree(b)] if a == b) {
+        sides[1 - side] = replaced;
     }
     sides
 }
 
-/// The state that compares the two versions. The worktree is always the newer one of
-/// the comparison, so a review and the marks of the list mean the same on both sides.
+/// Is the worktree that is newer in the comparison on the left? With two of them it is
+/// the one on the right, unless these two are compared already and only change places:
+/// their review stays then.
+fn is_flipped(r: &RepoState, sides: &[Version; 2]) -> bool {
+    match sides {
+        [Version::Worktree(left), Version::Worktree(right)] => {
+            r.root == *left && r.before_folder() == Some(right)
+        }
+        [left, _] => matches!(left, Version::Worktree(_)),
+    }
+}
+
+/// The state that compares the two versions. A worktree is always the newer one of a
+/// comparison with a commit, so a review and the marks of the list mean the same on both
+/// sides.
 fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
-    let flipped = matches!(sides[0], Version::Worktree(_));
+    // A repository around the folder of a worktree that is gone is not taken for it.
+    if let Some([before, after]) = r.two_folders() {
+        for (side, folder) in [(before, before), (&r.root, after)] {
+            if sides.contains(&Version::Worktree(side.to_owned())) {
+                crate::copies::open(folder)?;
+            }
+        }
+    }
+    let flipped = is_flipped(r, &sides);
     let [left, right] = sides;
     let (base, head) = if flipped {
         (right, left)
@@ -128,7 +147,9 @@ fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
     let mut state = match &head {
         Version::Worktree(folder) => {
             let of_folder = probe(r, folder);
-            if base.name() == "HEAD" {
+            if let Version::Worktree(before) = &base {
+                of_folder.compare_folder(before)?
+            } else if base.name() == "HEAD" {
                 of_folder.back_to_worktree()?
             } else {
                 of_folder.compare_since(base.revision())?
@@ -216,25 +237,51 @@ pub enum SideName {
     After,
 }
 
+/// The worktree of the repository at `root` that has this name in the list. No other folder
+/// can be named.
+pub(crate) fn worktree_named(root: &Path, folder: &str) -> Result<PathBuf, String> {
+    Repo::discover(root)
+        .and_then(|repo| repo.worktrees())
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|w| w.folder)
+        .find(|f| f.to_str() == Some(folder))
+        .ok_or_else(|| {
+            format!(
+                "{} is not a worktree of this repository",
+                crate::shown::shown(folder)
+            )
+        })
+}
+
+/// The folder of the worktree that `folder` is in.
+fn worktree_root(folder: &Path) -> PathBuf {
+    Repo::discover(folder)
+        .ok()
+        .and_then(|repo| crate::copies::root_of(&repo))
+        .unwrap_or_else(|| folder.to_owned())
+}
+
+/// The folder of the worktree that is open. For two worktrees it is known: when it is gone,
+/// a search could find a repository around it.
+fn open_worktree(r: &RepoState) -> PathBuf {
+    match r.two_folders() {
+        Some([_, after]) => after.to_owned(),
+        None => worktree_root(&r.root),
+    }
+}
+
 fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
     match choice {
         Choice::WorkingCopy { folder: None } => Ok(Version::Worktree(r.root.clone())),
         Choice::WorkingCopy {
             folder: Some(folder),
-        } => Repo::discover(&r.root)
-            .and_then(|repo| repo.worktrees())
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|w| w.folder)
-            // The page names a folder of the list and no other one.
-            .find(|f| f.to_str() == Some(folder.as_str()))
-            .map(Version::Worktree)
-            .ok_or_else(|| {
-                format!(
-                    "{} is not a worktree of this repository",
-                    crate::shown::shown(folder)
-                )
-            }),
+        } => {
+            let found = worktree_named(&r.root, folder)?;
+            // Diffy can have a subfolder of the worktree open.
+            let own = found == open_worktree(r);
+            Ok(Version::Worktree(if own { r.root.clone() } else { found }))
+        }
         Choice::Revision { name } if name.trim().is_empty() => {
             Err("name a branch, a tag or a commit".to_owned())
         }
@@ -272,7 +319,12 @@ pub fn worktree_in(
     replace_with(
         repository,
         open,
-        RepoState::back_to_worktree,
+        |r| {
+            if let Some([_, after]) = r.two_folders() {
+                crate::copies::open(after)?;
+            }
+            r.back_to_worktree()
+        },
         before_replace,
     )
 }
@@ -328,8 +380,12 @@ pub fn compare_in(
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SideDto {
-    /// `folder` has the name of a linked worktree.
-    WorkingCopy { folder: Option<String> },
+    /// `folder` has the name of a linked worktree, or of each one when two are compared.
+    /// `path` is the folder as `WorktreeDto` has it.
+    WorkingCopy {
+        folder: Option<String>,
+        path: String,
+    },
     /// The commit of `HEAD`, also after the next commit.
     LastCommit,
     /// `name` is empty when only the id is known.
@@ -347,11 +403,22 @@ pub struct SidesDto {
 
 impl SidesDto {
     pub fn of(r: &RepoState) -> Self {
+        let two = r.before_folder().is_some();
         let [before, after] = versions_of(r).map(|version| match version {
-            // A linked worktree has a `.git` file in place of the folder.
-            Version::Worktree(root) => SideDto::WorkingCopy {
-                folder: root.join(".git").is_file().then(|| folder_name(&root)),
-            },
+            Version::Worktree(root) => {
+                // Without two of them, the only worktree is the one that is open.
+                let path = if root == r.root {
+                    open_worktree(r)
+                } else {
+                    root.clone()
+                };
+                // A linked worktree has a `.git` file in place of the folder.
+                let named = two || root.join(".git").is_file();
+                SideDto::WorkingCopy {
+                    folder: named.then(|| folder_name(&path)),
+                    path: path.display().to_string(),
+                }
+            }
             Version::Commit { id: None, .. } => SideDto::LastCommit,
             Version::Commit { name, id: Some(id) } => SideDto::Commit {
                 name,
@@ -359,7 +426,7 @@ impl SidesDto {
             },
         });
         Self {
-            project: folder_name(&r.root),
+            project: folder_name(r.review_root()),
             branch: r.branch.clone(),
             before,
             after,
@@ -367,7 +434,7 @@ impl SidesDto {
     }
 }
 
-fn folder_name(folder: &Path) -> String {
+pub(crate) fn folder_name(folder: &Path) -> String {
     folder.file_name().map_or_else(
         || crate::shown::shown(&folder.display().to_string()),
         |n| n.to_string_lossy().into_owned(),
@@ -397,8 +464,6 @@ pub struct WorktreeDto {
     pub name: String,
     /// The branch, or the id of the commit without one.
     pub branch: String,
-    /// The one that is open.
-    pub open: bool,
 }
 
 /// What a side can be.
@@ -439,7 +504,6 @@ fn list_in(root: &Path) -> Result<VersionsDto, String> {
                 };
                 Some(WorktreeDto {
                     name: folder_name(&w.folder),
-                    open: w.folder == root,
                     folder: folder.to_owned(),
                     branch: head_name(w.head),
                 })
@@ -532,7 +596,12 @@ pub fn detect_in(
         let Some(state) = guard.as_ref() else {
             return Ok(none(false, true));
         };
-        let Some((revisions, head)) = state.revisions.as_ref().zip(state.frozen_head()) else {
+        let Some(Revisions {
+            base: Base::Commit(base),
+            head: Some(head),
+            ..
+        }) = &state.revisions
+        else {
             return Ok(none(false, true));
         };
         let changes: Vec<Change> = state
@@ -553,8 +622,8 @@ pub fn detect_in(
         (
             state.root.clone(),
             state.review_key,
-            revisions.base.clone(),
-            head.to_owned(),
+            base.clone(),
+            head.clone(),
             changes,
         )
     };
@@ -971,7 +1040,10 @@ mod tests {
         }
     }
 
-    const OPEN: SideDto = SideDto::WorkingCopy { folder: None };
+    /// The worktree that is open, with no name.
+    fn is_open(side: &SideDto) -> bool {
+        matches!(side, SideDto::WorkingCopy { folder: None, .. })
+    }
 
     /// Each kind of path: changed in a commit, in the worktree or in both, back to what
     /// it was, renamed in a commit, and a staged rename.
@@ -1060,7 +1132,7 @@ mod tests {
         git(d.path(), &["branch", "topic", "HEAD~2"]);
         let sides = choose(SideName::Before, &revision("topic")).unwrap();
         assert_eq!(sides.before, commit("topic", &id("topic")));
-        assert_eq!(sides.after, OPEN);
+        assert!(is_open(&sides.after));
         assert_eq!(paths(&repository).len(), 3, "the commits and the worktree");
 
         let sides = choose(SideName::After, &revision(" HEAD~1 ")).unwrap();
@@ -1087,7 +1159,7 @@ mod tests {
     fn the_worktree_on_the_left_shows_the_newer_version_there() {
         let (_d, repository, open) = fixture();
         let sides = choose_in(&repository, &open, SideName::Before, &WORKING_COPY, || {}).unwrap();
-        assert_eq!((sides.before, sides.after), (OPEN, SideDto::LastCommit));
+        assert!(is_open(&sides.before) && sides.after == SideDto::LastCommit);
         let guard = repository.lock().unwrap();
         let c = guard.as_ref().unwrap().session_for("a.txt").unwrap();
         let c = c.comparison().unwrap();
@@ -1096,7 +1168,7 @@ mod tests {
         drop(guard);
         // The worktree moves back to the right, and the commit takes its place.
         let sides = choose_in(&repository, &open, SideName::After, &WORKING_COPY, || {}).unwrap();
-        assert_eq!((sides.before, sides.after), (SideDto::LastCommit, OPEN));
+        assert!(sides.before == SideDto::LastCommit && is_open(&sides.after));
     }
 
     #[test]
@@ -1184,15 +1256,18 @@ mod tests {
         let root = repository.lock().unwrap().as_ref().unwrap().root.clone();
 
         let found = list_in(&root).unwrap().worktrees;
-        let facts: Vec<(&str, bool)> = found.iter().map(|w| (w.branch.as_str(), w.open)).collect();
-        assert_eq!(facts, [("main", true), ("topic", false)]);
+        let facts: Vec<&str> = found.iter().map(|w| w.branch.as_str()).collect();
+        assert_eq!(facts, ["main", "topic"]);
         let there = Choice::WorkingCopy {
             folder: Some(found[1].folder.clone()),
         };
         let sides = choose_in(&repository, &open, SideName::After, &there, || {}).unwrap();
         assert_eq!(sides.before, SideDto::LastCommit);
-        let name = Some("topic-tree".to_owned());
-        assert_eq!(sides.after, SideDto::WorkingCopy { folder: name });
+        let chosen = SideDto::WorkingCopy {
+            folder: Some("topic-tree".to_owned()),
+            path: found[1].folder.clone(),
+        };
+        assert_eq!(sides.after, chosen);
         assert_eq!(paths(&repository), [("b.txt".into(), "Modified".into())]);
 
         // From there the other ones are still listed, and a folder that is not one is refused.

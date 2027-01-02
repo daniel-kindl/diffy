@@ -12,6 +12,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 
 - Review the work that is not committed yet in one click.
 - Choose any branch, commit, tag or worktree for **Before** and **After**.
+- Compare the working copies of two worktrees, and Diffy follows both.
 - Diffy finds your projects and their worktrees.
 - Drop a file or a folder on **Before** or **After**, and swap the two.
 - Close the file list with the button beside the name of the project, or with Ctrl+B.

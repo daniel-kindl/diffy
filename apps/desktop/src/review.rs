@@ -2,7 +2,7 @@
 //! saved in the SQLite store (R-03 to R-05, R-08). The frontend names a file
 //! only by a path that Rust checks, and sends text that Rust validates.
 
-use crate::ipc::{MAX_SIDE_BYTES, RepoState, Repository};
+use crate::ipc::{Base, MAX_SIDE_BYTES, RepoState, Repository};
 use diffy_comparison::{ContentId, Snapshot, Source};
 use diffy_git::Repo;
 use diffy_review::{
@@ -105,9 +105,9 @@ fn head_commit(r: &RepoState) -> Result<String, String> {
     if let Some(head) = r.frozen_head() {
         return Ok(head.to_owned());
     }
-    let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     // An unborn branch has no commit: the revision is empty then.
-    Ok(repo
+    Ok(r.repos()?
+        .after
         .head_commit()
         .map_err(|e| e.to_string())?
         .unwrap_or_default())
@@ -115,14 +115,14 @@ fn head_commit(r: &RepoState) -> Result<String, String> {
 
 /// The canonical path of the repository folder, as review IDs have it.
 pub(crate) fn root_key(r: &RepoState) -> String {
-    r.root
-        .canonicalize()
-        .unwrap_or_else(|_| r.root.clone())
+    let root = r.review_root();
+    root.canonicalize()
+        .unwrap_or_else(|_| root.to_owned())
         .display()
         .to_string()
 }
 
-/// Two commits that a review is made between.
+/// Two versions that a review is made between.
 struct Pair {
     base: String,
     head: String,
@@ -142,7 +142,7 @@ fn repository_id(r: &RepoState) -> RepositoryId {
         Some(v) => review_id(
             &root,
             &Pair {
-                base: v.base.clone(),
+                base: v.base.to_string(),
                 head: v.head.clone().unwrap_or_else(|| "worktree".to_owned()),
             },
         ),
@@ -153,11 +153,12 @@ fn repository_id(r: &RepoState) -> RepositoryId {
 /// The content identity of a worktree file now. A missing file has the identity
 /// of empty content, so a deleted file can be reviewed.
 fn content_id(r: &RepoState, path: &str) -> Result<ContentId, String> {
-    let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
+    let repos = r.repos()?;
     let bytes = r
-        .current_bytes(&repo, path)?
+        .current_bytes(&repos.after, path)?
         .ok_or_else(|| format!("{path} is larger than {MAX_SIDE_BYTES} bytes"))?;
-    Ok(r.identity(&repo, path, bytes))
+    r.identity(&repos, path, bytes)
+        .ok_or_else(|| format!("{path} cannot be read in the other worktree"))
 }
 
 fn changed(r: &RepoState, path: &str) -> Result<(), String> {
@@ -201,14 +202,14 @@ pub fn reviewed_paths(r: &RepoState) -> Result<HashSet<String>, String> {
     if marked.is_empty() {
         return Ok(HashSet::new());
     }
-    let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
+    let repos = r.repos()?;
     let mut out = HashSet::new();
     for (path, saved) in marked {
         // A file that is too large to open is not the one that was reviewed.
-        let Some(bytes) = r.current_bytes(&repo, path)? else {
+        let Some(bytes) = r.current_bytes(&repos.after, path)? else {
             continue;
         };
-        if r.identity(&repo, path, bytes) == saved {
+        if r.identity(&repos, path, bytes) == Some(saved) {
             out.insert(path.to_owned());
         }
     }
@@ -255,9 +256,10 @@ pub fn add_finding(r: &RepoState, input: &AddFindingInput) -> Result<u64, String
     let lines = (input.start_line - 1)..input.end_line;
     // Keep the text of the lines, so the overview can tell a moved anchor from one
     // that is gone. A file that cannot be read keeps none: the finding is still added.
-    let text = Repo::discover(&r.root)
+    let text = r
+        .repos()
         .ok()
-        .and_then(|repo| r.current_bytes(&repo, &input.path).ok().flatten())
+        .and_then(|repos| r.current_bytes(&repos.after, &input.path).ok().flatten())
         .and_then(|bytes| Anchor::text_of(&bytes, &lines));
     let id = session.add_finding(
         Anchor {
@@ -496,7 +498,7 @@ fn judge(r: &RepoState) -> Result<Judged, String> {
     // A file with no reviewed mark needs review whatever its content, so its
     // identity is never compared: the identity of no content stands in for it.
     let unread = Snapshot::new(Source::Text(String::new()), Vec::new()).id();
-    let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
+    let repos = r.repos()?;
     let mut current = std::collections::BTreeMap::new();
     // The length of the files whose anchors can be checked. A deleted file has no
     // worktree lines (a finding on it refers to the lines it had), and a binary
@@ -510,7 +512,7 @@ fn judge(r: &RepoState) -> Result<Judged, String> {
             current.insert(f.path.clone(), unread);
             continue;
         }
-        let Some(bytes) = r.current_bytes(&repo, &f.path)? else {
+        let Some(bytes) = r.current_bytes(&repos.after, &f.path)? else {
             // Its findings are not judged, as for a binary file.
             current.insert(f.path.clone(), not_the_reviewed(&session, &f.path));
             continue;
@@ -531,7 +533,10 @@ fn judge(r: &RepoState) -> Result<Judged, String> {
                 text_fits.insert(finding.id, fits);
             }
         }
-        current.insert(f.path.clone(), r.identity(&repo, &f.path, bytes));
+        let id = r
+            .identity(&repos, &f.path, bytes)
+            .unwrap_or_else(|| not_the_reviewed(&session, &f.path));
+        current.insert(f.path.clone(), id);
     }
     let is_outdated = |f: &diffy_review::Finding| {
         if !current.contains_key(&f.anchor.path) {
@@ -581,13 +586,14 @@ pub fn overview_of(r: &RepoState) -> Result<OverviewDto, String> {
 pub fn report_of(r: &RepoState, exported_at: String) -> Result<report::Report, String> {
     let j = judge(r)?;
     let compared = match &r.revisions {
-        Some(v) => match &v.head {
-            Some(head) => report::Compared::Revisions {
-                base: v.base.clone(),
+        Some(v) => match (&v.head, &v.base) {
+            (Some(head), base) => report::Compared::Revisions {
+                base: base.to_string(),
                 head: head.clone(),
             },
-            None => report::Compared::WorktreeSince {
-                base: v.base.clone(),
+            (None, Base::Commit(base)) => report::Compared::WorktreeSince { base: base.clone() },
+            (None, Base::Folder { before, .. }) => report::Compared::Worktrees {
+                base: crate::shown::shown(&before.display().to_string()),
             },
         },
         None => report::Compared::Worktree {
@@ -665,7 +671,11 @@ fn repository_folders(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// the repository (spec section 02), so a file in the repository is refused: it
 /// would also show up as a changed file of the review. The place is judged
 /// after links are followed, so a link into the repository is refused too.
-fn write_report(root: &std::path::Path, path: &std::path::Path, text: &str) -> Result<(), String> {
+fn write_report(
+    roots: &[&std::path::Path],
+    path: &std::path::Path,
+    text: &str,
+) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -686,8 +696,9 @@ fn write_report(root: &std::path::Path, path: &std::path::Path, text: &str) -> R
         }
         Err(_) => folder.join(path.file_name().unwrap_or_default()),
     };
-    if repository_folders(root)
+    if roots
         .iter()
+        .flat_map(|root| repository_folders(root))
         .any(|f| target.starts_with(f))
     {
         return Err(
@@ -830,8 +841,8 @@ pub async fn export_review(
         let Some(path) = pick_save(&app, format) else {
             return Ok(Exported::Cancelled);
         };
-        let root = open.as_ref().map(|r| r.root.clone()).unwrap_or_default();
-        write_report(&root, &path, &text)?;
+        let roots: Vec<&std::path::Path> = open.iter().flat_map(RepoState::folders).collect();
+        write_report(&roots, &path, &text)?;
         Ok(Exported::Saved)
     })
     .await
@@ -1434,7 +1445,7 @@ mod tests {
     fn the_report_of_two_revisions_names_both_commits() {
         let (_d, _db, mut state) = fixture();
         state.revisions = Some(crate::ipc::Revisions {
-            base: "aaa".into(),
+            base: Base::Commit("aaa".into()),
             head: Some("bbb".into()),
             renamed_from: Default::default(),
         });
@@ -1446,6 +1457,23 @@ mod tests {
                 head: "bbb".into()
             }
         );
+    }
+
+    #[test]
+    fn the_report_of_two_worktrees_names_the_other_one_and_is_written_to_neither() {
+        let (d, _db, state) = fixture();
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().canonicalize().unwrap().join("topic");
+        let at = crate::shown::shown(&other.display().to_string());
+        crate::testutil::git(d.path(), &["worktree", "add", "-q", "--detach", &at]);
+        let state = state.compare_folder(&other).unwrap();
+        let report = report_of(&state, "T".into()).unwrap();
+        assert_eq!(report.compared, report::Compared::Worktrees { base: at });
+        let roots: Vec<&std::path::Path> = state.folders().collect();
+        for inside in roots.iter().map(|root| root.join("review.md")) {
+            write_report(&roots, &inside, "x").unwrap_err();
+        }
+        write_report(&roots, &folder.path().join("review.md"), "x").unwrap();
     }
 
     #[test]
@@ -1479,21 +1507,21 @@ mod tests {
         let (d, _db, _state) = fixture();
         let out = tempfile::tempdir().unwrap();
         let path = out.path().join("review.md");
-        write_report(d.path(), &path, "# report\n").unwrap();
+        write_report(&[d.path()], &path, "# report\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "# report\n");
         // A file in the repository folder, or in a folder below it, is refused.
         for inside in [
             d.path().join("review.md"),
             d.path().join(".git").join("x.md"),
         ] {
-            let err = write_report(d.path(), &inside, "x").unwrap_err();
+            let err = write_report(&[d.path()], &inside, "x").unwrap_err();
             assert!(err.contains("does not write to the repository"), "{err}");
             assert!(!inside.exists());
         }
         // Diffy opened a subfolder: the rest of the worktree is still refused.
         let sub = d.path().join("sub");
         fs::create_dir(&sub).unwrap();
-        let err = write_report(&sub, &d.path().join("review.md"), "x").unwrap_err();
+        let err = write_report(&[&sub], &d.path().join("review.md"), "x").unwrap_err();
         assert!(err.contains("does not write to the repository"), "{err}");
         assert!(!d.path().join("review.md").exists());
         // A link outside the repository that points into it is refused.
@@ -1503,17 +1531,17 @@ mod tests {
             fs::write(&inside, "keep").unwrap();
             let link = out.path().join("link.md");
             std::os::unix::fs::symlink(&inside, &link).unwrap();
-            assert!(write_report(d.path(), &link, "x").is_err());
+            assert!(write_report(&[d.path()], &link, "x").is_err());
             assert_eq!(fs::read_to_string(&inside).unwrap(), "keep");
             // A link to a file that does not exist yet is refused too.
             let dangling = out.path().join("dangling.md");
             std::os::unix::fs::symlink(d.path().join("new.md"), &dangling).unwrap();
-            assert!(write_report(d.path(), &dangling, "x").is_err());
+            assert!(write_report(&[d.path()], &dangling, "x").is_err());
             assert!(!d.path().join("new.md").exists());
         }
         // A folder that does not exist is an error, not a new folder.
         let missing = out.path().join("missing").join("r.md");
-        assert!(write_report(d.path(), &missing, "x").is_err());
+        assert!(write_report(&[d.path()], &missing, "x").is_err());
         assert!(!out.path().join("missing").exists());
     }
 

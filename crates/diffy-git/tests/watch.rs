@@ -290,3 +290,31 @@ fn a_change_behind_a_link_in_a_repository_is_not_seen() {
     fs::write(repo.join("seen.txt"), "1").unwrap();
     assert!(wait_for(&w, "seen.txt"));
 }
+
+#[test]
+fn two_worktrees_are_watched_with_the_rules_of_each() {
+    let d = tempfile::tempdir().unwrap();
+    let top = d.path().canonicalize().unwrap();
+    let (main, beside) = (top.join("main"), top.join("beside"));
+    // A worktree in an ignored folder of the main one is seen all the same.
+    let inside = main.join("trees/topic");
+    for folder in [&beside, &inside] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(main.join(".gitignore"), "trees\n").unwrap();
+    fs::write(beside.join(".gitignore"), "skipped.txt\n").unwrap();
+    let w = LiveWatcher::worktrees(&[&main, &beside], 1000).unwrap();
+    fs::write(beside.join("skipped.txt"), "x").unwrap();
+    fs::write(inside.join("skipped.txt"), "x").unwrap();
+    fs::write(beside.join("seen.txt"), "x").unwrap();
+    let mut seen = Vec::new();
+    while !seen.iter().any(|p: &PathBuf| p.ends_with("seen.txt")) {
+        let batch = w.queue.take(Duration::from_secs(5));
+        assert!(!batch.paths.is_empty(), "no event came");
+        seen.extend(batch.paths);
+    }
+    assert!(!seen.iter().any(|p| p.ends_with("skipped.txt")), "{seen:?}");
+    let w = LiveWatcher::worktrees(&[&main, &inside], 1000).unwrap();
+    fs::write(inside.join("topic.txt"), "x").unwrap();
+    assert!(wait_for(&w, "topic.txt"));
+}

@@ -7,7 +7,7 @@
 //! a switch swaps them. Opening a source that already has a tab selects that tab.
 
 use crate::folders::FolderComparison;
-use crate::ipc::{Open, RepoState, Repository, Session};
+use crate::ipc::{Base, Open, RepoState, Repository, Revisions, Session};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -68,9 +68,21 @@ fn title_of(
             |n| n.to_string_lossy().into_owned(),
         );
         return match &r.revisions {
-            Some(v) => format!(
+            Some(Revisions {
+                base: Base::Folder { before, after },
+                ..
+            }) => {
+                let name = crate::revisions::folder_name;
+                format!("{} \u{2194} {}", name(before), name(after))
+            }
+            Some(
+                v @ Revisions {
+                    base: Base::Commit(base),
+                    ..
+                },
+            ) => format!(
                 "{folder}: {}..{}",
-                crate::revisions::short(&v.base),
+                crate::revisions::short(base),
                 v.head
                     .as_deref()
                     .map_or_else(|| "working copy".to_owned(), crate::revisions::short)
@@ -108,7 +120,7 @@ fn key_of(
         return Some(match &r.revisions {
             Some(v) => format!(
                 "repo:{}@{}..{}",
-                r.root.display(),
+                r.review_root().display(),
                 v.base,
                 v.head.as_deref().unwrap_or("worktree")
             ),
@@ -803,6 +815,19 @@ mod tests {
             titles[1].0.starts_with("project: ") && titles[1].0.contains(".."),
             "{titles:?}"
         );
+        // So are two worktrees of it.
+        let folder = tempfile::tempdir().unwrap();
+        let topic = folder.path().join("topic");
+        let at = crate::shown::shown(&topic.display().to_string());
+        crate::testutil::git(&root, &["worktree", "add", "-q", "--detach", &at]);
+        let opened = || {
+            let two = probe.compare_folder(&topic).unwrap();
+            f.tabs
+                .open_in_tab(&f.repository, &f.open, None, Some(two))
+                .unwrap()
+        };
+        assert!(opened() && !opened());
+        assert_eq!(f.titles()[2].0, "topic \u{2194} project");
     }
 
     #[test]

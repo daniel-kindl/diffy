@@ -132,6 +132,9 @@ pub fn html(report: &Report) -> String {
         Compared::WorktreeSince { base } => {
             format!("the worktree against commit {}", code(base))
         }
+        Compared::Worktrees { base } => {
+            format!("the worktree against the worktree {}", code(base))
+        }
     };
     out.push_str(&format!("<dt>Compared</dt><dd>{compared}</dd>\n"));
     out.push_str(&format!(

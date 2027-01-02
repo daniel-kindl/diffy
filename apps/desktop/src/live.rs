@@ -5,7 +5,7 @@
 //! meanwhile are only counted as waiting. A resume reads the current state at
 //! once.
 
-use crate::ipc::{Open, RepoState, Repository, Scan, scan_files, scan_since};
+use crate::ipc::{Base, Open, RepoState, Repository, Scan, scan_files, scan_since};
 use diffy_git::watch::LiveWatcher;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -150,7 +150,8 @@ pub fn refresh_repository(
     };
     // Step 1: the scan reads Git with no lock held.
     let scan = match &base {
-        Some(base) => scan_since(&root, base)?,
+        Some(Base::Commit(base)) => scan_since(&root, base)?,
+        Some(Base::Folder { before, after }) => crate::copies::scan(before, after)?,
         None => Scan {
             files: scan_files(&root)?,
             ..Scan::default()
@@ -298,14 +299,14 @@ pub fn watch_active<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
         return false;
     }
     let repository = app.state::<Repository>();
-    let root = repository.0.lock().ok().and_then(|g| {
+    let roots = repository.0.lock().ok().and_then(|g| {
         g.as_ref()
             .filter(|r| r.frozen_head().is_none())
-            .map(|r| r.root.clone())
+            .map(|r| r.folders().map(ToOwned::to_owned).collect())
     });
-    match root {
-        Some(root) => {
-            start(app, root);
+    match roots {
+        Some(roots) => {
+            watch(app, Watched::Worktrees(roots));
             true
         }
         None => {
@@ -316,21 +317,25 @@ pub fn watch_active<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 }
 
 /// Watch the repository at `root`, and stop watching what an earlier call watched.
+#[cfg(test)]
 pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, root: PathBuf) {
-    watch(app, Watched::Repository(root));
+    watch(app, Watched::Worktrees(vec![root]));
 }
 
 /// What a watcher thread watches.
 enum Watched {
-    Repository(PathBuf),
+    Worktrees(Vec<PathBuf>),
     Folders(std::sync::Arc<crate::folders::FolderComparison>),
 }
 
 impl Watched {
     fn watcher(&self) -> Result<LiveWatcher, String> {
         match self {
-            Self::Repository(root) => LiveWatcher::repository(root, 4096)
-                .map_err(|e| format!("cannot watch the repository: {e}")),
+            Self::Worktrees(roots) => {
+                let roots: Vec<&std::path::Path> = roots.iter().map(PathBuf::as_path).collect();
+                LiveWatcher::worktrees(&roots, 4096)
+                    .map_err(|e| format!("cannot watch the repository: {e}"))
+            }
             Self::Folders(folder) => {
                 let (base, head) = folder.roots();
                 LiveWatcher::folders(&base, &head, 4096)
@@ -344,7 +349,7 @@ impl Watched {
     /// size, so a refresh that takes long comes less often.
     fn pace(&self) -> [Duration; 3] {
         match self {
-            Self::Repository(_) => PACE,
+            Self::Worktrees(_) => PACE,
             Self::Folders(folder) => slowed(folder.refresh_took()),
         }
     }
