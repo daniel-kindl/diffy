@@ -255,6 +255,18 @@ mod tests {
     }
 
     #[test]
+    fn a_text_that_is_renamed_into_a_folder_of_lfs_shows_its_changes() {
+        let d = tempfile::tempdir().unwrap();
+        init_with_a_txt(d.path(), "1\n2\n3\n4\n", "first");
+        std::fs::create_dir(d.path().join("big")).unwrap();
+        git(d.path(), &["mv", "a.txt", "big/a.txt"]);
+        std::fs::write(d.path().join("big/a.txt"), "1\ntwo\n3\n4\n").unwrap();
+        std::fs::write(d.path().join(".gitattributes"), "big/* filter=lfs\n").unwrap();
+        let state = repository(d.path());
+        assert_eq!(asked(&state, &["big/a.txt"]), [("big/a.txt".into(), 1, 1)]);
+    }
+
+    #[test]
     fn no_option_of_the_view_changes_the_counts() {
         let d = tempfile::tempdir().unwrap();
         init_with_a_txt(d.path(), "1\n2\n", "first");

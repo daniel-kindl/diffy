@@ -1302,8 +1302,8 @@ pub(crate) fn lfs_file_is_unchanged(
 
 /// The limitation of a file that a filter driver changes when Git reads it: the
 /// content diff is not shown (Q63). `None` for a file without a filter. `base` is the
-/// revision on the other side, if there is one.
-fn filter_limitation(repo: &Repo, base: Option<&str>, path: &str) -> Option<String> {
+/// revision on the other side, if there is one, and the path that the file has there.
+fn filter_limitation(repo: &Repo, base: Option<(&str, &str)>, path: &str) -> Option<String> {
     let filters = match repo.filter_attribute(&[path.to_owned()]) {
         Ok(filters) => filters,
         Err(e) => {
@@ -1316,8 +1316,8 @@ fn filter_limitation(repo: &Repo, base: Option<&str>, path: &str) -> Option<Stri
         // A file that was committed before LFS tracking has a real blob in
         // `base`, so a content diff is still possible. An error means that it is
         // larger than a pointer or cannot be read: the open then says why.
-        let stored = base.map_or(Ok(None), |base| {
-            repo.read_file_up_to(base, path, diffy_git::MAX_LFS_POINTER_BYTES)
+        let stored = base.map_or(Ok(None), |(base, from)| {
+            repo.read_file_up_to(base, from, diffy_git::MAX_LFS_POINTER_BYTES)
         });
         match stored {
             Ok(None) => {}
@@ -1798,7 +1798,8 @@ impl RepoState {
             )
             .with_repo_path(path));
         }
-        if let Some(limitation) = filter_limitation(&repo, base_rev, path) {
+        if let Some(limitation) = filter_limitation(&repo, base_rev.map(|base| (base, from)), path)
+        {
             return Err(limitation);
         }
         let base = commit_side(&repo, base_rev, from, limit)?;
