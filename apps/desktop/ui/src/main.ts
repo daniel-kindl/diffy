@@ -871,7 +871,7 @@ function tabChanged(reply: TabsReply): void {
 
 function switchTab(id: number): void {
   // The tab that is active already: nothing to read again, and the selection stays.
-  if (id === activeTab) return;
+  if (id === activeTab || (editing && !mayLeaveForm())) return;
   changeComparison(() => invoke<TabsReply>("select_tab", { id }), tabChanged);
 }
 function closeTab(id: number): void {
@@ -886,6 +886,7 @@ function closeTab(id: number): void {
   );
 }
 function newTab(): void {
+  if (editing && !mayLeaveForm()) return;
   changeComparison(
     () => invoke<TabsReply>("new_tab"),
     (reply) => {
@@ -2984,6 +2985,9 @@ let savingFinding = false;
 /** Save or delete the finding of the form, and close it. */
 function sendFinding(done: string, send: () => Promise<unknown>, edited?: Finding): void {
   savingFinding = true;
+  // A finding that goes away takes no text any more.
+  const deletes = editing !== undefined && !edited;
+  for (const field of findingFields) if (field) field.disabled = deletes;
   const sent = composing;
   const path = sent?.path ?? "";
   send()
@@ -3001,6 +3005,7 @@ function sendFinding(done: string, send: () => Promise<unknown>, edited?: Findin
     .catch((e: unknown) => sayFailure(path, e))
     .finally(() => {
       savingFinding = false;
+      for (const field of findingFields) if (field) field.disabled = false;
       openRenamedFile();
     });
 }
