@@ -1145,6 +1145,11 @@ describe("a saved finding", () => {
     const card = marks?.cards[0]?.node as unknown as FixtureElement;
     card.children[0]?.children[2]?.click();
   };
+  /** Press Edit in the first card that is not the form. */
+  const pressEdit = () => {
+    const card = marks?.cards.find((c) => !isForm(c.node))?.node as unknown as FixtureElement;
+    card.children[0]?.children[2]?.click();
+  };
   const fields = () => ["f-notes", "f-severity", "f-category"].map((id) => at(id).value);
 
   it("opens in the form, in the place of its card, and saves its new text", async () => {
@@ -1319,6 +1324,31 @@ describe("a saved finding", () => {
     expect(at("f-notes").value).toBe("changed");
     submit();
     await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
+  });
+
+  it.each([
+    ["saved", pressEdit],
+    ["new", () => marks?.addAt({ start: 9, end: 9 })],
+  ])("finds the text of a %s finding again that came after the new name", async (_, next) => {
+    findings = [finding(1, "src/a.rs", 3), finding(2, "src/a.rs", 6)];
+    const finds = await searchRenames("src/a.rs");
+    await vi.waitFor(() => expect(lines()).toEqual([4, 7]));
+    pressEdit();
+    at("f-notes").value = "changed";
+    finds(["src/a.rs", "src/c.rs"]);
+    await new Promise((r) => setTimeout(r, 10));
+    at("f-notes").value = "note 1";
+    next();
+    expect(at("f-notes").value).not.toBe("note 1");
+    at("f-notes").value = "another";
+    await openFile(1);
+    invoke.mockClear();
+    at("comparison-close").click();
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
+    expect(called("open_repository_file")).toEqual([
+      ["open_repository_file", { path: "src/c.rs" }],
+    ]);
+    expect(at("f-notes").value).toBe("another");
   });
 
   it("finds a change again when the search ends while another file is open", async () => {
