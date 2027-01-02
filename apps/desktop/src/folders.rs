@@ -999,6 +999,7 @@ fn nothing_with(view: ViewOptions, notice: &str) -> Comparison {
         images: None,
         swapped: false,
         path: None,
+        only_line_endings: false,
     }
 }
 

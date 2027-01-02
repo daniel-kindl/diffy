@@ -5,7 +5,7 @@
 //! meanwhile are only counted as waiting. A resume reads the current state at
 //! once.
 
-use crate::ipc::{Base, Open, RepoState, Repository, Scan, scan_files, scan_since};
+use crate::ipc::{Base, Open, RepoState, Repository, scan_files, scan_since};
 use diffy_git::watch::LiveWatcher;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -141,7 +141,7 @@ pub fn refresh_repository(
             // Two commits do not change with the worktree: nothing to read again.
             Some(state) if state.frozen_head().is_some() => return Ok(Some(Refreshed::default())),
             Some(state) => (
-                state.root.clone(),
+                state.review_root().to_owned(),
                 state.review_key,
                 state.revisions.as_ref().map(|r| r.base.clone()),
             ),
@@ -151,11 +151,15 @@ pub fn refresh_repository(
     // Step 1: the scan reads Git with no lock held.
     let scan = match &base {
         Some(Base::Commit(base)) => scan_since(&root, base)?,
-        Some(Base::Folder { before, after }) => crate::copies::scan(before, after)?,
-        None => Scan {
-            files: scan_files(&root)?,
-            ..Scan::default()
-        },
+        Some(Base::Folder {
+            before,
+            after,
+            common,
+        }) => {
+            let open = |folder| crate::copies::open_in(folder, common);
+            crate::copies::scan([open(before)?, open(after)?])?
+        }
+        None => scan_files(&root)?,
     };
     let branch = crate::revisions::branch_of(&root);
     if cancelled() {
@@ -173,13 +177,10 @@ pub fn refresh_repository(
         if state.review_key != key || cancelled() {
             return Ok(None);
         }
-        let mut changed = state.replace_files(scan.files);
+        let mut changed = state.replace_files(scan);
         // Another branch can be on the same commit, with the same files.
         changed |= state.branch != branch;
         state.branch = branch;
-        if let Some(revisions) = state.revisions.as_mut() {
-            revisions.renamed_from = scan.renamed_from;
-        }
         let path = open
             .0
             .lock()
@@ -216,9 +217,10 @@ pub fn refresh_repository(
         if let Some(old) = guard.as_ref() {
             // The rebuilt session takes the side order, the whitespace mode and
             // the encodings of the one on screen before the contents are
-            // compared, so a swap is not undone and not counted as a change.
+            // compared, so a swap is not undone and not counted as a change. The
+            // label changes alone when a staged rename is committed.
             new.keep_choices_of(old);
-            if old.content_ids() != new.content_ids() {
+            if !old.same_inputs(&new) {
                 *guard = Some(new);
                 changed = true;
             }

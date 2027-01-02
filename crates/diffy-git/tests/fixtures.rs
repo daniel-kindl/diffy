@@ -542,6 +542,9 @@ fn staged_deletes_and_renames_show_in_the_worktree_status() {
         .find(|e| e.path == "moved.txt")
         .expect("moved.txt");
     assert!(matches!(moved.staged, Some(Renamed | Added)));
+    // The old path is known, so the file is compared with it.
+    let from = (moved.staged == Some(Renamed)).then_some("new.txt");
+    assert_eq!(moved.renamed_from.as_deref(), from);
 }
 
 #[test]
@@ -1317,6 +1320,72 @@ fn the_stored_form_has_the_line_endings_of_git_and_runs_no_filter() {
     let fixed = repo.stored_form("crlf.txt", b"two\r\n", 4);
     assert_eq!(fixed.unwrap(), b"two\n");
     assert!(!p.join("ran").exists());
+}
+
+#[test]
+fn a_staged_copy_is_an_added_file() {
+    let d = fixture();
+    let p = d.path();
+    git(p, &["config", "status.renames", "copies"]);
+    let text: String = (0..20).map(|n| format!("line {n}\n")).collect();
+    fs::write(p.join("long.txt"), &text).unwrap();
+    git(p, &["add", "long.txt"]);
+    git(p, &["commit", "-q", "-m", "long"]);
+    fs::write(p.join("copy.txt"), &text).unwrap();
+    fs::write(p.join("long.txt"), text + "more\n").unwrap();
+    git(p, &["add", "copy.txt", "long.txt"]);
+    let status = Repo::discover(p).unwrap().worktree_status().unwrap();
+    let copy = status.iter().find(|e| e.path == "copy.txt").unwrap();
+    assert_eq!(copy.staged, Some(diffy_git::WorktreeKind::Added));
+    assert_eq!(copy.renamed_from, None);
+}
+
+#[test]
+fn only_the_line_endings_of_text_are_converted() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(
+        p.join(".gitattributes"),
+        "* text\n*.id text ident\n*.old text eol=crlf working-tree-encoding=WINDOWS-1252\n*.wide text eol=crlf working-tree-encoding=UTF-16\n*.raw -text ident\n",
+    )
+    .unwrap();
+    let repo = Repo::discover(p).unwrap();
+    let read = |path: &str, bytes: &[u8]| repo.stored_line_endings(path, bytes.to_vec(), 99);
+    assert_eq!(read("a.txt", b"a\r\nb\n\r\n"), b"a\nb\n\n");
+    assert_eq!(read("a.id", b"$Id: 12 $\r\nb\r\n"), b"$Id: 12 $\nb\n");
+    // The page decodes the encoding.
+    assert_eq!(read("a.old", b"\xe9\r\nb\r\n"), b"\xe9\nb\n");
+    let wide = |text: &str, to: fn(u16) -> [u8; 2]| {
+        let units = std::iter::once(0xfeff).chain(text.encode_utf16());
+        units.flat_map(to).collect::<Vec<u8>>()
+    };
+    for to in [u16::to_le_bytes, u16::to_be_bytes] {
+        let crlf = wide("\u{e9}\r\nb\r\n", to);
+        assert_eq!(read("a.wide", &crlf), wide("\u{e9}\nb\n", to));
+        // Without the encoding, Git stores it as it is.
+        assert_eq!(read("a.txt", &crlf), crlf);
+    }
+    assert_eq!(read("a.raw", b"$Id: a\rb $\r\n"), b"$Id: a\rb $\r\n");
+    let image = b"\x89PNG\r\n\x1a\n\0";
+    assert_eq!(read("a.png", image), image);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("a\r\nb", p.join("link")).unwrap();
+        assert_eq!(read("link", b"a\r\nb"), b"a\r\nb");
+        assert_eq!(repo.stored_form("link", b"a\r\nb", 99).unwrap(), b"a\r\nb");
+        // A link that is a file here, as on Windows, and one that is not checked out.
+        git(p, &["add", "link"]);
+        git(p, &["update-index", "--skip-worktree", "link"]);
+        fs::remove_file(p.join("link")).unwrap();
+        assert_eq!(read("link", b"a\r\nb"), b"a\r\nb");
+        git(p, &["update-index", "--no-skip-worktree", "link"]);
+        git(p, &["config", "core.symlinks", "false"]);
+        fs::write(p.join("link"), "a\r\nb").unwrap();
+        let repo = Repo::discover(p).unwrap();
+        let text = repo.stored_line_endings("link", b"a\r\nb".to_vec(), 99);
+        assert_eq!(text, b"a\r\nb");
+    }
 }
 
 /// The folder of Git files can be anywhere: with `--separate-git-dir`, and for a submodule.

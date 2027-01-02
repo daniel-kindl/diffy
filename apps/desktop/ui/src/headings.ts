@@ -90,7 +90,8 @@ export function noteText(sides: readonly SideSource[], git: boolean, text: boole
 }
 
 /** `at` is the index of the change at the caret, or null before the first one. */
-export function changeText(at: number | null, total: number): string {
+export function changeText(at: number | null, total: number, onlyLineEndings = false): string {
+  if (onlyLineEndings) return "Only line endings";
   if (total === 0) return "No changes";
   if (at !== null) return `${String(at + 1)} of ${String(total)}`;
   return total === 1 ? "1 change" : `${String(total)} changes`;

@@ -520,17 +520,40 @@ fn restore_any(
             ..base
         });
     }
+    // Another repository can be around, or in, the folder of a worktree that is gone, so
+    // nothing of it is opened.
+    let pair = revisions_of(&r.session.baseline).filter(|(base, _)| Path::new(base).is_absolute());
+    if let Some((before, _)) = pair
+        && crate::copies::open_pair(Path::new(before), Path::new(&root)).is_err()
+    {
+        let [before, after] = [before, &root].map(crate::shown::shown);
+        return Ok(Restore {
+            note: Some(format!(
+                "{before} and {after} are not two worktrees of one repository any more"
+            )),
+            ..base
+        });
+    }
     let mut state = crate::ipc::RepoState::open(Path::new(&root))?;
     state.db = Some(db.to_path_buf());
     let mut note = None;
+    let mut is_reversed = false;
     // A baseline of two commits opens that comparison again. If a commit is gone,
     // the worktree shows and the note says so.
     if let Some((base, head)) = revisions_of(&r.session.baseline) {
         let compared = if Path::new(base).is_absolute() {
-            // A repository around the folder of a worktree that is gone is not it.
-            crate::copies::open(&state.root)
-                .and_then(|_| crate::revisions::worktree_named(&state.root, base))
-                .and_then(|folder| state.compare_folder(&folder))
+            // It is a worktree of the repository: both were opened above.
+            let folder = Path::new(base);
+            // The pair can have got its review in the other order since then.
+            is_reversed = crate::revisions::is_saved_reversed(&state, folder, &state.root);
+            if is_reversed {
+                crate::ipc::RepoState::open(folder).and_then(|mut other| {
+                    other.db = state.db.clone();
+                    other.compare_folder(&state.root)
+                })
+            } else {
+                state.compare_folder(folder)
+            }
         } else if head == WORKTREE {
             state.compare_since(base)
         } else {
@@ -539,6 +562,7 @@ fn restore_any(
         match compared {
             Ok(compared) => state = compared,
             Err(e) => {
+                is_reversed = false;
                 note = Some(format!(
                     "The versions of this session could not be opened ({e}): the worktree is shown"
                 ));
@@ -546,13 +570,17 @@ fn restore_any(
         }
     }
     // Before the file opens: its encodings are the ones of the left and the right side.
-    state.sides.flipped = nav.swapped;
+    state.sides.flipped = nav.swapped != is_reversed;
     // The open comparison belongs to the repository: build the new one first,
     // then replace both at once. With no file to open there is no comparison,
     // so the file list of this repository is never shown with a file of another.
     let mut selected_file = None;
     let mut new_open = None;
-    if let Some(file) = &nav.selected_file {
+    if let Some(saved) = &nav.selected_file {
+        // In the other order, a renamed file is listed with its other name.
+        let mut renames = state.renamed_from.iter().filter(|_| is_reversed);
+        let other_name = renames.find_map(|(to, from)| (from == saved).then(|| to.clone()));
+        let file = other_name.as_ref().unwrap_or(saved);
         if state.files.iter().any(|f| f.path == *file) {
             match state.session_for(file) {
                 Ok(mut session) => {
@@ -1193,11 +1221,36 @@ mod tests {
         assert!(r.restored && !r.revisions, "both are live: {r:?}");
         assert_eq!((r.note, revisions), (None, compared.revisions.clone()));
         assert_eq!(r.selected_file.as_deref(), Some("a.txt"));
+
+        // The pair got its review in the other order: the session shows it, with each
+        // version on the side that it had.
+        let shown = |repository: &Mutex<Option<crate::ipc::RepoState>>| {
+            let guard = repository.lock().unwrap();
+            let state = guard.as_ref().unwrap();
+            let c = state.session_for("a.txt").unwrap().comparison().unwrap();
+            let reviewed = crate::review::reviewed_paths(state).unwrap().len();
+            (c.base, c.head, reviewed)
+        };
+        std::fs::write(d.path().join("a.txt"), "other\n").unwrap();
+        restore();
+        let (base, head, _) = shown(&repository);
+        let mut reversed = crate::ipc::RepoState::open(&other)
+            .unwrap()
+            .compare_folder(&state.root)
+            .unwrap();
+        reversed.db = Some(db.clone());
+        crate::review::mark_reviewed(&reversed, "a.txt").unwrap();
+        let (r, _) = restore();
+        assert_eq!(r.note, None);
+        assert_eq!(shown(&repository), (base, head, 1));
         git(&["worktree", "remove", "--force", &at]);
-        let (r, revisions) = restore();
-        assert!(revisions.is_none());
-        let note = r.note.unwrap();
-        assert!(note.contains("is not a worktree"), "{note}");
+        let is_refused = || {
+            let (r, revisions) = restore();
+            let note = r.note.unwrap();
+            assert!(note.contains("are not two worktrees"), "{note}");
+            assert!(!r.restored && revisions.is_some(), "the open one stays");
+        };
+        is_refused();
 
         // The newer side was a worktree in the main one, and its folder is there again.
         let inside = state.root.join("inside");
@@ -1220,16 +1273,73 @@ mod tests {
         std::fs::create_dir(&inside).unwrap();
         let repository = Mutex::new(None);
         let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
-        assert!(r.note.unwrap().contains("is not a worktree"));
-        assert!(
-            repository
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .revisions
-                .is_none()
-        );
+        assert!(!r.restored && r.note.unwrap().contains("are not two worktrees"));
+        assert!(repository.lock().unwrap().is_none(), "nothing is opened");
+        // Or another repository is in the folder.
+        crate::testutil::git(&inside, &["init", "-q"]);
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
+        assert!(!r.restored && r.note.unwrap().contains("are not two worktrees"));
+        assert!(repository.lock().unwrap().is_none(), "nothing is opened");
+    }
+
+    /// The list of the linked worktree does not have the main one then.
+    #[test]
+    fn a_pair_with_its_git_folder_elsewhere_is_restored() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (main, linked) = (root.join("main"), root.join("linked"));
+        std::fs::create_dir(&main).unwrap();
+        let git = |args: &[&str]| crate::testutil::git(&main, args);
+        let shown = |name: &str| crate::shown::shown(&root.join(name).display().to_string());
+        git(&["init", "-q", "--separate-git-dir", &shown("store")]);
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        git(&["worktree", "add", "-q", "--detach", &shown("linked")]);
+        std::fs::write(linked.join("a.txt"), "two\n").unwrap();
+        let compared = crate::ipc::RepoState::open(&linked).unwrap();
+        let compared = compared.compare_folder(&main).unwrap();
+        let session = compared.session_for("a.txt").unwrap();
+        let (revisions, db) = (compared.revisions.as_ref(), root.join("db"));
+        let id = save_repo_in(&linked, revisions, &session, &db, &input("apart")).unwrap();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
+        assert_eq!((r.restored, r.note), (true, None));
+        let guard = repository.lock().unwrap();
+        assert_eq!(guard.as_ref().unwrap().revisions, compared.revisions);
+    }
+
+    #[test]
+    fn a_renamed_file_comes_back_when_the_pair_has_its_review_in_the_other_order() {
+        let (d, state) = repo_with_two_commits();
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().canonicalize().unwrap().join("other");
+        let at = crate::shown::shown(&other.display().to_string());
+        crate::testutil::git(d.path(), &["worktree", "add", "-q", "--detach", &at]);
+        // Only a committed rename is found.
+        crate::testutil::git(d.path(), &["checkout", "-q", "a.txt"]);
+        crate::testutil::git(&other, &["mv", "a.txt", "b.txt"]);
+        crate::testutil::git(&other, &["commit", "-q", "-m", "rename"]);
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let compared = crate::ipc::RepoState::open(&other).unwrap();
+        let compared = compared.compare_folder(&state.root).unwrap();
+        let session = compared.session_for("b.txt").unwrap();
+        let revisions = compared.revisions.as_ref();
+        let id = save_repo_in(
+            compared.review_root(),
+            revisions,
+            &session,
+            &db,
+            &input("renamed"),
+        )
+        .unwrap();
+        let mut reversed = state.compare_folder(&other).unwrap();
+        reversed.db = Some(db.clone());
+        crate::review::mark_reviewed(&reversed, "a.txt").unwrap();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
+        assert_eq!((r.note, r.selected_file.as_deref()), (None, Some("a.txt")));
     }
 
     #[test]
@@ -1261,7 +1371,6 @@ mod tests {
         let missing = crate::ipc::Revisions {
             base: crate::ipc::Base::Commit("0".repeat(40)),
             head: Some("1".repeat(40)),
-            renamed_from: std::collections::HashMap::new(),
         };
         let db_dir = tempfile::tempdir().unwrap();
         let db = db_dir.path().join("db");

@@ -128,7 +128,7 @@ These rules apply to the whole comparison:
 
 In a repository, **Before** and **After** are lists of versions. Click one, or press Enter on it, and choose:
 
-- **Review uncommitted work**: the last commit against the working copy. A project opens with this comparison.
+- **Review uncommitted work**: the last commit against the working copy. A project opens with this comparison. A file whose rename is staged shows against its old path, also with some edits.
 - **Working copy**: the files in the folder now. When the repository has more than one worktree, each one is in the list with its branch, and Diffy finds them itself. Choosing another one shows the files of that folder.
 - **Last commit**.
 - A branch, a commit or a tag, the newest first.
@@ -141,11 +141,11 @@ Diffy resolves a name to a commit when you choose it, and shows its id beside th
 
 **A commit and the working copy** show the commits since then together with the work that is not committed. The comparison is live. A file that a commit renamed without an edit, and that did not change after it, shows as renamed. Each other rename, also one that is only staged, shows as a deleted and an added file.
 
-**Two working copies** show how the files of two worktrees differ now, committed or not. A file that a side ignores is no part of that side. Diffy follows both folders. Findings are on the lines of **After**. When the two change places, the findings and the review stay with their folder. A reviewed file needs a new review when it changes in either folder. When one of the two worktrees is removed, Diffy says so.
+**Two working copies** show how the files of two worktrees differ now, committed or not. A file that a side ignores is no part of that side. Diffy follows both folders. Findings are on the lines of **After**. When the two change places, the findings and the review stay with their folder. The two have one review, also when you choose them in the other order another time. A reviewed file needs a new review when it changes in either folder. When one of the two worktrees is removed, Diffy says so, and you can choose another version in its place.
 
 **Two commits** have no live status, because they do not change. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. The search reads 256 MiB at most: it leaves out a file that does not fit, and says that it may have missed some. A search of more than 1,000,000 file pairs is skipped.
 
-Each pair of versions has its own review. A saved session keeps its versions, and a restore opens them again. If a commit or a worktree is gone, the uncommitted work shows and a note says so.
+Each pair of versions has its own review. A saved session keeps its versions, and a restore opens them again. If a commit is gone, the uncommitted work shows and a note says so. If a worktree is gone, nothing opens and a note says so.
 
 ## View options
 
@@ -158,7 +158,7 @@ Each pair of versions has its own review. A saved session keeps its versions, an
 - **Lines around a change**: how many unchanged lines stay around a change (0 to 50, 3 by default). Click the folded lines, or press Enter on them, to show 20 lines more at each change.
 - **Changes in a line**: words, characters or off. A line with less than half of its text in common has no marks.
 - **Whitespace**: show its changes, ignore it at the end of a line, ignore the amount or ignore it.
-- **Ignore blank lines** and **Ignore CR at the end of a line**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
+- **Ignore blank lines** and **Ignore CR at the end of a line**. A line ending that Git converts itself, such as with `core.autocrlf`, never shows as a change. When only the line endings of a file differ, the count of its changes says so. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
 - **Profile**: save the settings under a name, apply them later and delete them. **None** goes back to your settings. A profile changes the open comparison only. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
 
 ## Sessions

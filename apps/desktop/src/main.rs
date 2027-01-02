@@ -474,6 +474,7 @@ mod tests {
             files: Vec::new(),
             db: None,
             revisions: None,
+            renamed_from: Default::default(),
             sides: revisions::Sides::default(),
             told: review::Told::default(),
             counted: line_counts::Counted::default(),
