@@ -1145,11 +1145,6 @@ describe("a saved finding", () => {
     const card = marks?.cards[0]?.node as unknown as FixtureElement;
     card.children[0]?.children[2]?.click();
   };
-  /** Press Edit in the first card that is not the form. */
-  const pressEdit = () => {
-    const card = marks?.cards.find((c) => !isForm(c.node))?.node as unknown as FixtureElement;
-    card.children[0]?.children[2]?.click();
-  };
   const fields = () => ["f-notes", "f-severity", "f-category"].map((id) => at(id).value);
 
   it("opens in the form, in the place of its card, and saves its new text", async () => {
@@ -1290,21 +1285,22 @@ describe("a saved finding", () => {
     expect(at("finding-form").hidden).toBe(true);
   });
 
-  it("keeps its file open for a change, until the form closes", async () => {
+  it("moves a change to the new name of its file at once", async () => {
     const finds = await searchRenames("src/a.rs");
     await edit();
     at("f-notes").value = "changed";
     invoke.mockClear();
-    finds(["src/a.rs", "src/b.rs"]);
-    await new Promise((r) => setTimeout(r, 10));
+    finds(["src/a.rs", "src/c.rs"]);
+    await vi.waitFor(() => expect(called("open_repository_file")).toHaveLength(1));
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
+    expect(called("open_repository_file")[0]?.[1]).toEqual({ path: "src/c.rs" });
     expect(at("finding-form").hidden).toBe(false);
-    expect(called("open_repository_file")).toHaveLength(0);
-    at("f-cancel").click();
-    await vi.waitFor(() =>
-      expect(called("open_repository_file")).toEqual([
-        ["open_repository_file", { path: "src/b.rs" }],
-      ]),
-    );
+    expect(at("f-notes").value).toBe("changed");
+    submit();
+    expect(called("edit_review_finding").map(([, a]) => a)).toEqual([
+      { input: expect.objectContaining({ id: 1, notes: "changed" }) as unknown },
+    ]);
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
   });
 
   it("finds a change again under the new name of its file", async () => {
@@ -1326,29 +1322,47 @@ describe("a saved finding", () => {
     await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
   });
 
-  it.each([
-    ["saved", pressEdit],
-    ["new", () => marks?.addAt({ start: 9, end: 9 })],
-  ])("finds the text of a %s finding again that came after the new name", async (_, next) => {
-    findings = [finding(1, "src/a.rs", 3), finding(2, "src/a.rs", 6)];
+  it("finds a text again that came while another finding was on its way", async () => {
     const finds = await searchRenames("src/a.rs");
-    await vi.waitFor(() => expect(lines()).toEqual([4, 7]));
-    pressEdit();
-    at("f-notes").value = "changed";
+    const backend = invoke.getMockImplementation();
+    let answer = () => {};
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "add_review_finding") await new Promise<void>((done) => (answer = done));
+      return backend?.(command, input) as unknown;
+    });
+    marks?.addAt({ start: 9, end: 9 });
+    at("f-notes").value = "first";
+    submit();
     finds(["src/a.rs", "src/c.rs"]);
     await new Promise((r) => setTimeout(r, 10));
-    at("f-notes").value = "note 1";
-    next();
-    expect(at("f-notes").value).not.toBe("note 1");
-    at("f-notes").value = "another";
+    marks?.addAt({ start: 12, end: 12 });
+    at("f-notes").value = "second";
     await openFile(1);
+    answer();
+    await new Promise((r) => setTimeout(r, 10));
     invoke.mockClear();
     at("comparison-close").click();
     await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
     expect(called("open_repository_file")).toEqual([
       ["open_repository_file", { path: "src/c.rs" }],
     ]);
-    expect(at("f-notes").value).toBe("another");
+    expect(at("f-notes").value).toBe("second");
+  });
+
+  it("saves a new finding under the new name after a change was undone", async () => {
+    const finds = await searchRenames("src/a.rs");
+    await edit();
+    at("f-notes").value = "changed";
+    finds(["src/a.rs", "src/c.rs"]);
+    await new Promise((r) => setTimeout(r, 10));
+    at("f-notes").value = "note 1";
+    marks?.addAt({ start: 9, end: 9 });
+    at("f-notes").value = "another";
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
+    submit();
+    expect(called("add_review_finding").map(([, a]) => a)).toEqual([
+      { input: expect.objectContaining({ path: "src/c.rs", notes: "another" }) as unknown },
+    ]);
   });
 
   it("finds a change again when the search ends while another file is open", async () => {

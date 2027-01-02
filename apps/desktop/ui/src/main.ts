@@ -1583,16 +1583,16 @@ function openRenamedFile(): void {
   if (fileOpen !== 0 && fileOpenPath === renamedFile) return;
   const path = renamedFile;
   const moves = composing !== undefined && writes() && composing.path !== path;
-  // A saved finding stays at the old path. Its form closes first, and so does one that is
-  // on its way to Rust.
-  if (moves && (savingFinding || (editing && unsavedFinding()))) return;
+  // A finding that is on its way to Rust keeps its path.
+  if (moves && savingFinding) return;
   renamedFile = undefined;
   renamedShown = path;
-  if (moves && editing) {
+  // A saved finding stays at the old path, and so does a form without a change.
+  if (moves && editing && !unsavedFinding()) {
     if (typeof reviewFocus() === "object") focusNext = true;
     leaveForm();
   }
-  // The text of a new finding moves to the new path.
+  // A text that is not saved moves to the new path.
   if (moves && composing) {
     composing = { ...composing, path };
     selectFile(path);
@@ -2550,7 +2550,7 @@ function editFinding(finding: Finding): void {
   editing = { finding, key: reviewKey, before: formValues() };
   fillForm([finding.notes, finding.severity, finding.category]);
   const lines = { start: finding.start_line, end: finding.end_line };
-  composing = { path: finding.path, lines, text: reviewText(), renamed: renamedFile };
+  composing = { path: finding.path, lines, text: reviewText() };
   openForm();
 }
 
