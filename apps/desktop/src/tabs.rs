@@ -818,7 +818,7 @@ mod tests {
         // So are two worktrees of it.
         let folder = tempfile::tempdir().unwrap();
         let topic = folder.path().join("topic");
-        let at = topic.display().to_string();
+        let at = crate::shown::shown(&topic.display().to_string());
         crate::testutil::git(&root, &["worktree", "add", "-q", "--detach", &at]);
         let opened = || {
             let two = probe.compare_folder(&topic).unwrap();

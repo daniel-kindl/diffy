@@ -204,7 +204,7 @@ mod tests {
         let (main, topic) = (d.path().join("main"), d.path().join("topic"));
         std::fs::create_dir(&main).unwrap();
         init_with_a_txt(&main, "1\n", "first");
-        let at = topic.display().to_string();
+        let at = crate::shown::shown(&topic.display().to_string());
         git(&main, &["worktree", "add", "-q", "--detach", &at]);
         std::fs::write(topic.join("a.txt"), "1\n2\n").unwrap();
         let compared = RepoState::open(&main)

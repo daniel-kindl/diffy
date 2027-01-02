@@ -278,7 +278,7 @@ mod tests {
             write(&main, path, &format!("{path}\none\n"));
         }
         commit(&main);
-        let at = topic.display().to_string();
+        let at = crate::shown::shown(&topic.display().to_string());
         git(&main, &["worktree", "add", "-q", "-b", "topic", &at]);
         let mut state = RepoState::open(&main).unwrap();
         state.db = Some(root.join("review.db"));
@@ -527,7 +527,7 @@ mod tests {
         assert_eq!(shown(), "topic again\n");
 
         // The folder is gone: the page is told, and no other repository is compared.
-        let at = c.topic.display().to_string();
+        let at = crate::shown::shown(&c.topic.display().to_string());
         git(&c.main, &["worktree", "remove", "--force", &at]);
         let gone = refresh_in(&c.state, &c.open, &|| false).unwrap_err();
         assert!(gone.ends_with("is not a worktree any more"), "{gone}");
@@ -537,7 +537,7 @@ mod tests {
     fn a_worktree_in_the_other_one_is_not_taken_for_it_when_it_is_gone() {
         let c = copies(&["a"]);
         let inside = c.main.join("trees");
-        let at = inside.display().to_string();
+        let at = crate::shown::shown(&inside.display().to_string());
         git(&c.main, &["worktree", "add", "-q", "--detach", &at]);
         write(&inside, "a", "inside\n");
         write(&c.topic, "a", "topic\n");

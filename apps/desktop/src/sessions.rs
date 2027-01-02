@@ -1166,7 +1166,7 @@ mod tests {
         let (d, state) = repo_with_two_commits();
         let folder = tempfile::tempdir().unwrap();
         let other = folder.path().canonicalize().unwrap().join("v1..v2");
-        let at = other.display().to_string();
+        let at = crate::shown::shown(&other.display().to_string());
         let git = |args: &[&str]| crate::testutil::git(d.path(), args);
         git(&["worktree", "add", "-q", "--detach", &at]);
         let compared = state.compare_folder(&other).unwrap();

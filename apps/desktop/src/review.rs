@@ -1464,7 +1464,7 @@ mod tests {
         let (d, _db, state) = fixture();
         let folder = tempfile::tempdir().unwrap();
         let other = folder.path().canonicalize().unwrap().join("topic");
-        let at = other.display().to_string();
+        let at = crate::shown::shown(&other.display().to_string());
         crate::testutil::git(d.path(), &["worktree", "add", "-q", "--detach", &at]);
         let state = state.compare_folder(&other).unwrap();
         let report = report_of(&state, "T".into()).unwrap();
