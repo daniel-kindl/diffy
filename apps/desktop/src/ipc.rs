@@ -1266,6 +1266,7 @@ fn worktree_files(repo: &Repo, entries: Vec<diffy_git::WorktreeEntry>) -> Vec<Ch
                         Some(WorktreeKind::Renamed) => Status::Renamed,
                         Some(WorktreeKind::Conflict) => Status::Conflict,
                         // Also with an edit that is not staged.
+                        _ if e.staged == Some(WorktreeKind::Added) => Status::Added,
                         _ if e.renamed_from.is_some() => Status::Renamed,
                         _ => Status::Modified,
                     }

@@ -1109,7 +1109,10 @@ impl Repo {
         let Ok(stored) = self.stored_form(path, &bytes, limit) else {
             return bytes;
         };
-        if stored == bytes {
+        // Nothing but the line endings removes a CR. The `ident` attribute and the encoding
+        // can change the stored form too.
+        let carriage_returns = |text: &[u8]| text.iter().filter(|b| **b == b'\r').count();
+        if carriage_returns(&stored) == carriage_returns(&bytes) {
             return bytes;
         }
         let mut converted = Vec::with_capacity(bytes.len());
@@ -1122,15 +1125,7 @@ impl Repo {
                 None => converted.extend(line),
             }
         }
-        // The `ident` attribute changes the stored form too.
-        let mut without_ident = Vec::new();
-        let has_ident =
-            gix::filter::plumbing::ident::undo(&converted, &mut without_ident).unwrap_or(false);
-        if stored == converted || (has_ident && stored == without_ident) {
-            converted
-        } else {
-            bytes
-        }
+        converted
     }
 
     /// The bytes of a worktree file as Git stores them: with its line endings and its

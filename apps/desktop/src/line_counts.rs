@@ -267,6 +267,19 @@ mod tests {
     }
 
     #[test]
+    fn a_staged_new_file_stays_new_with_an_edit_that_is_not_staged() {
+        let d = tempfile::tempdir().unwrap();
+        init_with_a_txt(d.path(), "1\n", "first");
+        std::fs::write(d.path().join("b.txt"), "1\n").unwrap();
+        git(d.path(), &["add", "b.txt"]);
+        std::fs::write(d.path().join("b.txt"), "1\n2\n").unwrap();
+        let state = repository(d.path());
+        let status = state.0.lock().unwrap().as_ref().unwrap().files[0].status;
+        assert_eq!(status, diffy_review::explorer::Status::Added);
+        assert_eq!(asked(&state, &["b.txt"]), [("b.txt".into(), 2, 0)]);
+    }
+
+    #[test]
     fn no_option_of_the_view_changes_the_counts() {
         let d = tempfile::tempdir().unwrap();
         init_with_a_txt(d.path(), "1\n2\n", "first");

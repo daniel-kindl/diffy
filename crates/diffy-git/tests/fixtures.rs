@@ -1324,11 +1324,17 @@ fn only_the_line_endings_of_text_are_converted() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
     git(p, &["init", "-q", "-b", "main"]);
-    fs::write(p.join(".gitattributes"), "* text\n*.id text ident\n").unwrap();
+    fs::write(
+        p.join(".gitattributes"),
+        "* text\n*.id text ident\n*.old text eol=crlf working-tree-encoding=WINDOWS-1252\n",
+    )
+    .unwrap();
     let repo = Repo::discover(p).unwrap();
     let read = |path: &str, bytes: &[u8]| repo.stored_line_endings(path, bytes.to_vec(), 99);
     assert_eq!(read("a.txt", b"a\r\nb\n\r\n"), b"a\nb\n\n");
     assert_eq!(read("a.id", b"$Id: 12 $\r\nb\r\n"), b"$Id: 12 $\nb\n");
+    // The page decodes the encoding.
+    assert_eq!(read("a.old", b"\xe9\r\nb\r\n"), b"\xe9\nb\n");
     let image = b"\x89PNG\r\n\x1a\n\0";
     assert_eq!(read("a.png", image), image);
     #[cfg(unix)]
