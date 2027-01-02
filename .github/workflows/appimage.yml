@@ -91,11 +91,14 @@ jobs:
       # file changes upstream fails this step: the hash is then changed on purpose.
       # The AppImage plugin comes from a release with a fixed tag. Its release
       # "continuous" gets a new file each month, also with no change of its code.
+      # The runtime is the code that starts an AppImage. Without LDAI_RUNTIME_FILE
+      # the plugin downloads it from such a release at each build.
       - name: Put the bundler tools in its cache, checked by SHA-256
         env:
           APPRUN_SHA256: f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
           LINUXDEPLOY_SHA256: 36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
           APPIMAGE_PLUGIN_SHA256: 992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3
+          RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
         run: |
           # The folders are the ones of tauri-bundler 2.13 (bundle/linux/appimage/linuxdeploy.rs).
           CACHE="$HOME/.cache/tauri"
@@ -108,6 +111,8 @@ jobs:
           fetch "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64" "$CACHE/AppRun-x86_64" "$APPRUN_SHA256"
           fetch "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage" "$CACHE/linuxdeploy-plugin-appimage-x86_64/linuxdeploy-plugin-appimage.AppImage" "$APPIMAGE_PLUGIN_SHA256"
           fetch "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage" "$CACHE/linuxdeploy-07333c6-x86_64/linuxdeploy-07333c6-x86_64.AppImage" "$LINUXDEPLOY_SHA256"
+          fetch "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64" "$CACHE/type2-runtime-x86_64" "$RUNTIME_SHA256"
+          echo "LDAI_RUNTIME_FILE=$CACHE/type2-runtime-x86_64" >> "$GITHUB_ENV"
 
       # The Tauri CLI finds tauri.conf.json in the folder it runs in and below, so
       # it runs in apps/desktop. Its beforeBuildCommand would run `npm run build`
@@ -136,6 +141,16 @@ jobs:
             exit 1
           fi
           sha256sum --check --strict "$RUNNER_TEMP/bundler-tools.sha256"
+          # The AppImage starts with the runtime. Only the 16 bytes of the MD5 that
+          # appimagetool writes into it can differ.
+          for image in target/release/bundle/appimage/*.AppImage; do
+            test -s "$image"
+            different="$({ cmp -l -n "$(stat -c %s "$LDAI_RUNTIME_FILE")" "$LDAI_RUNTIME_FILE" "$image" || true; } | wc -l)"
+            if [ "$different" -gt 16 ]; then
+              echo "::error::$image does not start with the pinned runtime."
+              exit 1
+            fi
+          done
 
       - name: List the AppImage
         run: ls -l target/release/bundle/appimage/
