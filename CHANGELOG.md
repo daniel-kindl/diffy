@@ -6,6 +6,8 @@ Write one short sentence for each change, about what a person sees. Keep the hea
 
 ## [Unreleased]
 
+## [1.3.0] - 2027-01-02
+
 Review uncommitted work in one click, compare any two versions, and find your projects without typing a path.
 
 ### Added
@@ -33,7 +35,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - A ring at the end of a row marks a reviewed file.
 - The file list has a heading for each folder, folds reviewed files away, and can be wider.
 - Long lines wrap by default and keep their indent, so you do not scroll sideways.
-- **Settings** has every option in one page, and **Options** is gone. The encoding shows only when it is not UTF-8.
+- **Settings** has every option in one page, and **Options** is gone. The encoding shows only when it is not valid UTF-8.
 - **Swap sides** is between the two sides, and it stays for the next file.
 - A check, a download and an install of an update show their progress.
 - The search for renamed files is faster, most of all in a large repository.
@@ -41,7 +43,6 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 ### Fixed
 
 - A tab that you select again has its file selected, so you can mark it as reviewed.
-- Ctrl+W closes an empty tab.
 - A path that does not exist gives an error in a Diffy that runs already.
 - A worktree in the folder of another one is not in the list of changed files.
 - A file with Windows line endings shows only its edited lines when Git converts the line endings.
@@ -55,15 +56,12 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - A deleted file shows as deleted when an ignored file is in its place.
 - The links of **About Diffy** are in the center, and **Show** is at the end of each row, also in **Settings**.
 - A finding at a wrapped line comes fully into view.
-- The scroll bar does not cover the rings of the file list, and the list does not jump when you mark a file.
 - **Find** shows its icons, and the two sides stay level while it is open.
 - Long line numbers in one column are not cut.
 - The window stays smooth while you change its size with a very long file open.
 - One column fits the window again after you make it narrower.
-- An unknown version gives a short, clear message, and **No match** stands below the search of the projects.
+- An unknown version gives a short, clear message.
 - A file that is only in one of two folders does not show the folder of the other side beside its name.
-- The names of the two versions show in full in a narrow window.
-- One column has no line in front of **After**.
 - **Close comparison** and the close of the window ask for a second press when a finding is not saved.
 
 ### Removed

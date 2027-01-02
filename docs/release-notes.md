@@ -13,7 +13,7 @@ These are known and accepted.
 - **A console window on Windows 11 before 24H2 (#624).** A console window opens next to the app window. After an update it can cover the app.
 - In a contrast theme, a changed line has no background. The gutter marks and the underline of the changed words show the change.
 - In a white contrast theme on Windows, the strip of the minimap stays white.
-- Nobody has listened to the app with a screen reader. The names, the roles and the focus were checked through the accessibility interfaces of Windows and Linux. In the Linux AppImage of v1.0.0, the closed **Options**, **Sessions** and **Profile** buttons have a name but no role.
+- Nobody has listened to the app with a screen reader. The names, the roles and the focus were checked through the accessibility interfaces of Windows and Linux. In the Linux AppImage of v1.0.0, a button that opens a menu had a name but no role while it was closed.
 
 ### Single features
 
@@ -21,12 +21,12 @@ These are known and accepted.
 - The AppImage is about 90 MB and is not signed. A build from source has the version of its commit, which is a release version on `main`. So a Windows build or an AppImage built from `main` checks the channel of that version at the start, unless `check_updates` is off, and a Linux build that is not an AppImage does not check. Only a build with version 0.0.0 skips the check as a developer build.
 - Diffy opens a file of 64 MiB at most, both on disk and as UTF-8 text. For a larger file it shows an error with the limit. In a review, a file that grows over the limit shows as not reviewed.
 - The first check of a large LFS file in the worktree reads the whole file and cannot be cancelled. The result is kept while the file does not change.
-- The search for renamed files uses its own similarity measure. It agrees with Git on the tests, and it can differ on files with few or very long lines. It looks for renames only between two revisions, not in the worktree. Copies are not detected.
+- The search for renamed files uses its own similarity measure. It agrees with Git on the tests, and it can differ on files with few or very long lines. It looks for edited renames only between two revisions. A rename that is not committed shows only when it is staged and the other side is the last commit. Copies are not detected.
 - The canonical diff matches `git diff --histogram`. On a large file with many scattered changes this algorithm is slow. See [the benchmarks](benchmarks.md).
 
 ## Not checked
 
-Nobody made these checks for v1.2.0. They are best effort and do not block a release. The [release gate of v1.0.0](release-gate-v1.0.md) has what was checked for that version.
+Nobody made these checks for v1.3.0. They are best effort and do not block a release. The [release gate of v1.0.0](release-gate-v1.0.md) has what was checked for that version.
 
 - The speech of Orca, Narrator and NVDA.
 - Typing with fcitx5 on Fedora.
