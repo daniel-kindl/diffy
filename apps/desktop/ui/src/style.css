@@ -173,15 +173,22 @@ dialog button[aria-disabled="true"] {
   /* Above the comparison, so an open menu covers it. */
   position: relative;
   z-index: 10;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  align-content: center;
   box-sizing: border-box;
   min-height: 3rem;
   padding: var(--space-2) var(--space-3);
   color: var(--c-bar-fg);
   background: var(--c-bar-bg);
+}
+/* Long names are cut: a line that wraps would push the versions and the menu down. */
+.bar-line {
+  display: flex;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  min-width: 0;
 }
 .title,
 .title-folder,
@@ -200,12 +207,12 @@ dialog button[aria-disabled="true"] {
 }
 /* The name of the project gives way before the versions do. */
 .bar .title {
-  flex: 0 100 auto;
+  flex: 0 100000 auto;
   min-width: 3rem;
 }
 .branch {
   display: flex;
-  flex: 0 1000 auto;
+  flex: 0 10000000 auto;
   gap: var(--space-1);
   align-items: center;
   min-width: 4rem;
@@ -239,7 +246,6 @@ dialog button[aria-disabled="true"] {
    with a thick underline, so it does not rely on color alone. */
 .tabs {
   display: flex;
-  flex: 1 0 100%;
   gap: var(--space-1);
   align-items: center;
   min-width: 0;
@@ -454,6 +460,12 @@ dialog [role="status"]:empty {
 }
 /* In a narrow window the versions have a row of their own. */
 @media (max-width: 40rem) {
+  .bar-line {
+    flex-wrap: wrap;
+  }
+  .bar .title {
+    flex: 1 1 0;
+  }
   .sides {
     order: 1;
     flex: 1 0 100%;
@@ -484,11 +496,10 @@ dialog [role="status"]:empty {
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-4);
   align-items: center;
-  padding-block-start: var(--space-1);
   color: var(--c-muted);
 }
-.file-facts:not(:has(> .encoding:not([hidden]), > .file-note:not(:empty))) {
-  display: none;
+.file-facts > * {
+  margin-block-start: var(--space-1);
 }
 .file-bar .title {
   flex: 0 1 auto;
@@ -499,7 +510,7 @@ dialog [role="status"]:empty {
 }
 .file-note {
   min-width: 0;
-  margin: 0;
+  margin-block-end: 0;
   overflow-wrap: anywhere;
 }
 .file-note:empty {
@@ -542,6 +553,10 @@ dialog [role="status"]:empty {
 #mark-reviewed {
   flex: none;
   min-inline-size: 10.5rem;
+}
+/* An image has no changes to step through. */
+.changes[hidden] ~ #mark-reviewed {
+  margin-inline-start: auto;
 }
 @container (max-width: 42rem) {
   .file-bar .button-label {
@@ -1553,6 +1568,7 @@ article.finding-card > p {
   grid-area: 1 / 2;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Resolve is in the corner beside it. */
 .finding-row .finding-line {
@@ -1565,6 +1581,11 @@ article.finding-card > p {
   inset-inline-end: var(--space-1);
   min-height: 1.75rem;
 }
+@media (forced-colors: active) {
+  .finding-row {
+    border: 1px solid CanvasText;
+  }
+}
 #findings-resolved {
   margin-block-start: var(--space-2);
 }
@@ -1575,6 +1596,7 @@ article.finding-card > p {
   position: sticky;
   bottom: 0;
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-block-start: auto;
   padding-block: var(--space-2) 0;
@@ -1582,8 +1604,11 @@ article.finding-card > p {
 }
 /* Above its button, which is at the bottom of the list. */
 #copy-findings {
-  flex: 1;
+  flex: 1000 0 auto;
   font-weight: var(--t-weight-strong);
+}
+#export-menu {
+  flex: 1 0 auto;
 }
 .findings-foot summary {
   border: 1px solid var(--c-button-border);

@@ -166,6 +166,36 @@ for (const [font, widths] of [
     check(`${width} px, ${font}: each button is there`, seen.cut.length === 0, seen);
   }
 }
+// Long names are cut. They do not push the versions or the menu to another line.
+for (const width of [660, 800, 1000, 1280]) {
+  await bar.send("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 400,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const boxes = await bar
+    .evaluate(
+      `(async () => {
+        document.getElementById('project-name').textContent = 'a-long-name-of-a-project'.repeat(3);
+        document.getElementById('branch-name').textContent = 'feat/a-long-name-of-a-branch'.repeat(3);
+        for (const part of document.querySelectorAll('.version-detail')) part.textContent = 'a long subject '.repeat(8);
+        await new Promise((r) => setTimeout(r, 300));
+        return JSON.stringify(['#files-toggle', '#project-name', '#swap', '#more-open'].map((part) => {
+          const box = document.querySelector(part).getBoundingClientRect();
+          return { part, middle: (box.top + box.bottom) / 2, right: box.right, width: box.width };
+        }));
+      })()`,
+    )
+    .then(JSON.parse);
+  check(
+    `${width} px: the bar is one line with long names`,
+    boxes.every(
+      (box) => box.width > 0 && box.right <= width && Math.abs(box.middle - boxes[0].middle) < 4,
+    ),
+    boxes,
+  );
+}
 // The button of the next step stays below the pointer when its words change.
 const place = () =>
   bar

@@ -974,8 +974,7 @@ function chooseVersion(side: "before" | "after", choice: Choice): void {
       picker?.close();
       stopRenameSearch();
       sayRevisions("");
-      sides = next;
-      inputChanged();
+      inputChanged(next);
       if (isFrozen(next)) startRenameSearch();
     },
     (e) => picker?.refuse(String(e)),
@@ -2254,7 +2253,9 @@ systemDark.addEventListener("change", () => applyTheme(preference));
 
 // A new input (from a second diffy, or a restored repository) replaces what is
 // shown: the selection, the review and the findings start again.
-function inputChanged(): void {
+function inputChanged(versions: Sides | null = null): void {
+  // The project of the input before is not the one of this input.
+  sides = versions;
   fileOpenPath = "";
   openAgain = false;
   // The list of the input before says nothing about this one.
@@ -2289,7 +2290,7 @@ revCancel?.addEventListener("click", () => {
 });
 // A second `diffy` forwards its input to this window. Rust reads it into a
 // snapshot first, so the event only says "look again".
-listen("diffy-changed", inputChanged).catch(fail);
+listen("diffy-changed", () => inputChanged()).catch(fail);
 // Two folders were compared further: the counts, or the result.
 listen("diffy-folder-changed", () => refreshListing(false)).catch(fail);
 
@@ -3175,6 +3176,7 @@ function openSession({ id }: SavedEntry): void {
       } else {
         pendingScrollLine = r.scroll_line;
         awaitingInput = true;
+        sides = null;
         refreshComparison();
         // The files replace two folders or a repository, as pasted text does.
         endReview();
@@ -3509,6 +3511,7 @@ document.getElementById("paste-form")?.addEventListener("submit", (event) => {
       }),
     (c) => {
       selectFile(undefined);
+      sides = null;
       showIfPresent(c);
       // The texts replace two folders: their list goes away, also when it is
       // still on its way, and the options are those of the texts again.

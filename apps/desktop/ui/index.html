@@ -66,140 +66,140 @@
           <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
       </div>
-      <button
-        id="files-toggle"
-        type="button"
-        class="quiet"
-        aria-label="File list"
-        data-shortcut="file_list"
-        aria-expanded="true"
-        aria-controls="explorer"
-        hidden
-      >
-        <svg class="icon" aria-hidden="true"><use href="#i-list" /></svg>
-      </button>
-      <h1 id="project-name" class="title">Diffy</h1>
-      <p id="project-branch" class="branch" hidden>
-        <svg class="icon" aria-hidden="true"><use href="#i-branch" /></svg>
-        <span id="branch-name"></span>
-      </p>
-      <div id="sides" class="sides" role="group" aria-label="Versions" hidden>
-        <div class="side">
-          <h2 id="before-heading">Before</h2>
-          <details id="before-version" class="menu version" hidden>
-            <summary aria-labelledby="before-heading before-version-text">
-              <span id="before-version-text"
-                ><span class="version-name"></span> <span class="version-detail"></span
-              ></span>
-              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-            </summary>
-            <div class="menu-panel">
-              <input
-                type="text"
-                role="combobox"
-                aria-label="Before: branch, tag or commit"
-                aria-expanded="true"
-                aria-autocomplete="list"
-                aria-controls="before-versions"
-                placeholder="Branch, tag or commit"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <p class="error" role="alert"></p>
-              <div id="before-versions" role="listbox" aria-label="Before: versions"></div>
-            </div>
-          </details>
-          <p id="side-before"></p>
-        </div>
+      <div class="bar-line">
         <button
-          id="swap"
+          id="files-toggle"
           type="button"
           class="quiet"
-          aria-label="Swap sides"
-          data-shortcut="swap_sides"
+          aria-label="File list"
+          data-shortcut="file_list"
+          aria-expanded="true"
+          aria-controls="explorer"
+          hidden
         >
-          <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
+          <svg class="icon" aria-hidden="true"><use href="#i-list" /></svg>
         </button>
-        <div class="side">
-          <h2 id="after-heading">After</h2>
-          <details id="after-version" class="menu version" hidden>
-            <summary aria-labelledby="after-heading after-version-text">
-              <span id="after-version-text"
-                ><span class="version-name"></span> <span class="version-detail"></span
-              ></span>
-              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-            </summary>
-            <div class="menu-panel">
-              <input
-                type="text"
-                role="combobox"
-                aria-label="After: branch, tag or commit"
-                aria-expanded="true"
-                aria-autocomplete="list"
-                aria-controls="after-versions"
-                placeholder="Branch, tag or commit"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <p class="error" role="alert"></p>
-              <div id="after-versions" role="listbox" aria-label="After: versions"></div>
-            </div>
-          </details>
-          <p id="side-after"></p>
-        </div>
-      </div>
-      <p id="busy" class="change-count" aria-hidden="true" hidden>Comparing…</p>
-      <details id="more-menu" class="menu actions">
-        <summary id="more-open" aria-label="Menu" title="Menu">
-          <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
-        </summary>
-        <div class="menu-panel" role="group" aria-label="Menu">
-          <button id="tab-new" type="button" data-shortcut="new_comparison">
-            <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New comparison<span
-              class="menu-keys"
-              aria-hidden="true"
-            ></span>
-          </button>
+        <h1 id="project-name" class="title">Diffy</h1>
+        <p id="project-branch" class="branch" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-branch" /></svg>
+          <span id="branch-name"></span>
+        </p>
+        <div id="sides" class="sides" role="group" aria-label="Versions" hidden>
+          <div class="side">
+            <h2 id="before-heading">Before</h2>
+            <details id="before-version" class="menu version" hidden>
+              <summary aria-labelledby="before-heading before-version-text">
+                <span id="before-version-text"
+                  ><span class="version-name"></span> <span class="version-detail"></span
+                ></span>
+                <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+              </summary>
+              <div class="menu-panel">
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-label="Before: branch, tag or commit"
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  aria-controls="before-versions"
+                  placeholder="Branch, tag or commit"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <p class="error" role="alert"></p>
+                <div id="before-versions" role="listbox" aria-label="Before: versions"></div>
+              </div>
+            </details>
+            <p id="side-before"></p>
+          </div>
           <button
-            id="comparison-close"
+            id="swap"
             type="button"
-            data-needs="input"
-            data-shortcut="close_comparison"
+            class="quiet"
+            aria-label="Swap sides"
+            data-shortcut="swap_sides"
           >
-            <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>Close comparison<span
-              class="menu-keys"
-              aria-hidden="true"
-            ></span>
+            <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
           </button>
-          <button id="finding-new" type="button" data-shortcut="add_finding" hidden disabled>
-            <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>Add finding<span
-              class="menu-keys"
-              aria-hidden="true"
-            ></span>
-          </button>
-          <button id="live-toggle" type="button" hidden>
-            <svg class="icon" aria-hidden="true"><use id="live-icon" href="#i-pause" /></svg
-            ><span id="live-text">Pause live</span>
-          </button>
-          <hr />
-          <button id="sessions-open" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-sessions" /></svg>Sessions
-          </button>
-          <hr />
-          <button id="settings-open" type="button" data-shortcut="settings">
-            <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>Settings<span
-              class="menu-keys"
-              aria-hidden="true"
-            ></span>
-          </button>
-          <button id="news-open" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-new" /></svg>What's new
-          </button>
-          <button id="about-open" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-about" /></svg>About Diffy
-          </button>
+          <div class="side">
+            <h2 id="after-heading">After</h2>
+            <details id="after-version" class="menu version" hidden>
+              <summary aria-labelledby="after-heading after-version-text">
+                <span id="after-version-text"
+                  ><span class="version-name"></span> <span class="version-detail"></span
+                ></span>
+                <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+              </summary>
+              <div class="menu-panel">
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-label="After: branch, tag or commit"
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  aria-controls="after-versions"
+                  placeholder="Branch, tag or commit"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <p class="error" role="alert"></p>
+                <div id="after-versions" role="listbox" aria-label="After: versions"></div>
+              </div>
+            </details>
+            <p id="side-after"></p>
+          </div>
         </div>
-      </details>
+        <p id="busy" class="change-count" aria-hidden="true" hidden>Comparing…</p>
+        <details id="more-menu" class="menu actions">
+          <summary id="more-open" aria-label="Menu" title="Menu">
+            <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
+          </summary>
+          <div class="menu-panel" role="group" aria-label="Menu">
+            <button id="tab-new" type="button" data-shortcut="new_comparison">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New comparison<span
+                class="menu-keys"
+                aria-hidden="true"
+              ></span>
+            </button>
+            <button
+              id="comparison-close"
+              type="button"
+              data-needs="input"
+              data-shortcut="close_comparison"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>Close
+              comparison<span class="menu-keys" aria-hidden="true"></span>
+            </button>
+            <button id="finding-new" type="button" data-shortcut="add_finding" hidden disabled>
+              <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>Add finding<span
+                class="menu-keys"
+                aria-hidden="true"
+              ></span>
+            </button>
+            <button id="live-toggle" type="button" hidden>
+              <svg class="icon" aria-hidden="true"><use id="live-icon" href="#i-pause" /></svg
+              ><span id="live-text">Pause live</span>
+            </button>
+            <hr />
+            <button id="sessions-open" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-sessions" /></svg>Sessions
+            </button>
+            <hr />
+            <button id="settings-open" type="button" data-shortcut="settings">
+              <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>Settings<span
+                class="menu-keys"
+                aria-hidden="true"
+              ></span>
+            </button>
+            <button id="news-open" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-new" /></svg>What's new
+            </button>
+            <button id="about-open" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-about" /></svg>About Diffy
+            </button>
+          </div>
+        </details>
+      </div>
     </header>
     <dialog id="profile-dialog" aria-labelledby="profile-title">
       <form method="dialog" id="profile-form">
