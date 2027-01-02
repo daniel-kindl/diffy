@@ -1321,6 +1321,30 @@ describe("a saved finding", () => {
     expect(at("review-status").textContent).toBe("Save or cancel the finding first.");
   });
 
+  it("loses neither text when another comparison comes", async () => {
+    at("finding-new").click();
+    at("f-notes").value = "draft";
+    at("finding-form").dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+    await edit();
+    at("f-notes").value = "changed";
+    changeInput();
+    expect(at("f-notes").value).toBe("draft\n\nchanged");
+  });
+
+  it("keeps what the person writes while the save is on its way", async () => {
+    await edit();
+    at("f-notes").value = "clearer";
+    submit();
+    at("f-notes").value = "clearer, and more";
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Finding saved."));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(at("finding-form").hidden).toBe(false);
+    expect(at("f-notes").value).toBe("clearer, and more");
+    submit();
+    await vi.waitFor(() => expect(called("edit_review_finding")).toHaveLength(2));
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
+  });
+
   it("gives its place to a new finding when nothing changed", async () => {
     await edit();
     at("finding-new").click();
