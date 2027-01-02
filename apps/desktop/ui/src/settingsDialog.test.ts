@@ -7,6 +7,7 @@ describe("settings dialog", () => {
     expect(resetChange("comparison")).toEqual({
       view: DEFAULT_SETTINGS.view,
       wrap: "always",
+      wrap_indent: true,
       all_lines: false,
       context_lines: 3,
       intraline: "word",

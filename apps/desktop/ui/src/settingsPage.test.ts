@@ -191,6 +191,7 @@ async function start(stored: Record<string, string>, kept: boolean) {
     "ignore-cr",
     "all-lines",
     "wrap-mode",
+    "wrap-indent",
   ])
     element(id);
   for (const id of [
@@ -422,6 +423,7 @@ describe("settings dialog", () => {
       change: {
         view: "side_by_side",
         wrap: "always",
+        wrap_indent: true,
         all_lines: false,
         context_lines: 3,
         intraline: "word",
@@ -511,6 +513,27 @@ describe("settings dialog", () => {
     element("all-lines").checked = true;
     element("all-lines").dispatchEvent(new Event("change"));
     expect(invoke).toHaveBeenCalledWith("change_settings", { change: { all_lines: true } });
+    element("wrap-indent").checked = false;
+    element("wrap-indent").dispatchEvent(new Event("change"));
+    expect(invoke).toHaveBeenCalledWith("change_settings", { change: { wrap_indent: false } });
+    element("wrap-mode").value = "never";
+    element("wrap-mode").dispatchEvent(new Event("change"));
+    expect(element("wrap-indent").disabled).toBe(true);
+  });
+
+  it("indents wrapped lines again after a reset", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    element("wrap-indent").checked = false;
+    element("wrap-indent").dispatchEvent(new Event("change"));
+    const now = vi.spyOn(performance, "now");
+    for (const time of [1000, 2000]) {
+      now.mockReturnValue(time);
+      element("settings-reset").click();
+    }
+    await vi.waitFor(() => expect(element("settings-reset").dataset["armed"]).toBe("false"));
+    await vi.waitFor(() => expect(element("wrap-indent").checked).toBe(true));
+    now.mockRestore();
   });
 
   it("shows the defaults of the whitespace after a reset with nothing open", async () => {

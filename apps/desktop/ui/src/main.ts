@@ -216,6 +216,7 @@ let last: Comparison | undefined;
 let unifiedMode = false;
 let viewChosen = false;
 let wrapMode: WrapMode = DEFAULT_SETTINGS.wrap;
+let wrapIndent = DEFAULT_SETTINGS.wrap_indent;
 const narrowWindow = window.matchMedia("(max-width: 62rem)");
 // The view that the page has drawn.
 let drawnUnified = false;
@@ -598,7 +599,17 @@ function show(c: Comparison): void {
   if (isUnified() && unified && app) {
     app.hidden = true;
     unified.hidden = false;
-    view = showUnified(unified, c.base, c.head, c.hunks, path, collapseMode, contextLines, wrap);
+    view = showUnified(
+      unified,
+      c.base,
+      c.head,
+      c.hunks,
+      path,
+      collapseMode,
+      contextLines,
+      wrap,
+      wrapIndent,
+    );
   } else {
     if (unified) unified.hidden = true;
     if (app) app.hidden = false;
@@ -613,6 +624,7 @@ function show(c: Comparison): void {
       restore.expanded,
       contextLines,
       wrap,
+      wrapIndent,
     );
   }
   if (restore.cursor) view.setCursor(restore.cursor);
@@ -744,12 +756,23 @@ wrapSelect?.addEventListener("change", () => {
   void saveSetting({ wrap: wrapMode }, sayInSettings);
 });
 
+const wrapIndentBox = document.getElementById("wrap-indent") as HTMLInputElement | null;
+wrapIndentBox?.addEventListener("change", () => {
+  setWrap(wrapMode, wrapIndentBox.checked);
+  void saveSetting({ wrap_indent: wrapIndent }, sayInSettings);
+});
+
 /** Show the open file again with the new wrap, at the same line. */
-function setWrap(mode: WrapMode): void {
+function setWrap(mode: WrapMode, indent = wrapIndent): void {
   if (wrapSelect) wrapSelect.value = mode;
+  if (wrapIndentBox) {
+    wrapIndentBox.checked = indent;
+    wrapIndentBox.disabled = mode === "never";
+  }
   if (mode !== "never") wrapChosen = mode;
-  if (mode === wrapMode) return;
+  if (mode === wrapMode && indent === wrapIndent) return;
   wrapMode = mode;
+  wrapIndent = indent;
   redrawView();
 }
 
@@ -4013,7 +4036,7 @@ function applySettings(s: Settings, globs: boolean): void {
     refreshListing(false);
   }
   setListWidth(s.list_width);
-  setWrap(s.wrap);
+  setWrap(s.wrap, s.wrap_indent);
   setViewMode(s.view === "unified", true, false);
   setCollapseMode(!s.all_lines, false);
   setContextLines(s.context_lines);
@@ -4356,7 +4379,7 @@ function applyReset(section: Section): void {
     setGeneratedSettings(generated?.checked ?? false, currentSettings.generated_globs);
     return;
   }
-  setWrap(currentSettings.wrap);
+  setWrap(currentSettings.wrap, currentSettings.wrap_indent);
   // A narrow window goes back to one column.
   setViewMode(currentSettings.view === "unified", true, false);
   applyProfile(null);

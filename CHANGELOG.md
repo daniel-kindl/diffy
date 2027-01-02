@@ -28,7 +28,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - The start screen is in the center, with the name, the folder and the branch of each project.
 - A ring at the end of a row marks a reviewed file.
 - The file list has a heading for each folder, folds reviewed files away, and can be wider.
-- Long lines wrap by default, so you do not scroll sideways.
+- Long lines wrap by default and keep their indent, so you do not scroll sideways.
 - **Settings** has every option in one page, and **Options** is gone. The encoding shows only when it is not UTF-8.
 - **Swap sides** is between the two sides, and it stays for the next file.
 - A check, a download and an install of an update show their progress.

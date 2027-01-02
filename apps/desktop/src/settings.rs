@@ -41,6 +41,8 @@ pub struct Settings {
     pub intraline: String,
     /// Whether long lines wrap: in files of prose (`text`), `always` or `never`.
     pub wrap: String,
+    /// The next rows of a wrapped line start at its indent.
+    pub wrap_indent: bool,
     /// Every line shows, also the unchanged ones far from a change.
     pub all_lines: bool,
     /// The whitespace that the view ignores: `exact` (none), `trailing`, `amount` or `all`.
@@ -69,6 +71,7 @@ impl Default for Settings {
             context_lines: 3,
             intraline: "word".into(),
             wrap: "always".into(),
+            wrap_indent: true,
             all_lines: false,
             whitespace: "exact".into(),
             ignore_blank_lines: false,
@@ -184,6 +187,7 @@ enum Key {
     ContextLines,
     Intraline,
     Wrap,
+    WrapIndent,
     AllLines,
     Whitespace,
     IgnoreBlankLines,
@@ -197,12 +201,13 @@ enum Key {
 }
 
 impl Key {
-    const ALL: [Key; 13] = [
+    const ALL: [Key; 14] = [
         Key::Theme,
         Key::View,
         Key::ContextLines,
         Key::Intraline,
         Key::Wrap,
+        Key::WrapIndent,
         Key::AllLines,
         Key::Whitespace,
         Key::IgnoreBlankLines,
@@ -226,6 +231,7 @@ impl Key {
             Key::ContextLines => ("view", "context_lines"),
             Key::Intraline => ("view", "intraline"),
             Key::Wrap => ("view", "wrap"),
+            Key::WrapIndent => ("view", "wrap_indent"),
             Key::AllLines => ("view", "all_lines"),
             Key::Whitespace => ("view", "whitespace"),
             Key::IgnoreBlankLines => ("view", "ignore_blank_lines"),
@@ -262,6 +268,7 @@ fn read_value(settings: &mut Settings, key: Key, v: &toml_edit::Value) -> bool {
         Key::Whitespace => one_of(v, WHITESPACE)
             .map(|s| settings.whitespace = s)
             .is_some(),
+        Key::WrapIndent => v.as_bool().map(|b| settings.wrap_indent = b).is_some(),
         Key::AllLines => v.as_bool().map(|b| settings.all_lines = b).is_some(),
         Key::IgnoreBlankLines => v
             .as_bool()
@@ -308,6 +315,7 @@ fn file_value(settings: &Settings, key: Key) -> Item {
         Key::View => value(settings.view.as_str()),
         Key::Intraline => value(settings.intraline.as_str()),
         Key::Wrap => value(settings.wrap.as_str()),
+        Key::WrapIndent => value(settings.wrap_indent),
         Key::AllLines => value(settings.all_lines),
         Key::Whitespace => value(settings.whitespace.as_str()),
         Key::IgnoreBlankLines => value(settings.ignore_blank_lines),
@@ -374,6 +382,7 @@ pub struct Change {
     pub context_lines: Option<u32>,
     pub intraline: Option<String>,
     pub wrap: Option<String>,
+    pub wrap_indent: Option<bool>,
     pub all_lines: Option<bool>,
     pub whitespace: Option<String>,
     pub ignore_blank_lines: Option<bool>,
@@ -420,6 +429,10 @@ impl Change {
             check("The wrap of long lines", &v, WRAPS)?;
             next.wrap = v;
             keys.push(Key::Wrap);
+        }
+        if let Some(v) = self.wrap_indent {
+            next.wrap_indent = v;
+            keys.push(Key::WrapIndent);
         }
         if let Some(v) = self.whitespace {
             check("The whitespace mode", &v, WHITESPACE)?;
@@ -840,6 +853,7 @@ mode = "unified"
 context_lines = 0
 intraline = "character"
 wrap = "never"
+wrap_indent = false
 all_lines = true
 whitespace = "all"
 ignore_blank_lines = true
@@ -864,6 +878,7 @@ log_level = "debug"
                 context_lines: 0,
                 intraline: "character".into(),
                 wrap: "never".into(),
+                wrap_indent: false,
                 all_lines: true,
                 whitespace: "all".into(),
                 ignore_blank_lines: true,
