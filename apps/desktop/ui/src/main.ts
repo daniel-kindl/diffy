@@ -861,7 +861,7 @@ tabNew?.addEventListener("click", () => {
 const dropFindingConfirm = new Confirm();
 const DROP_FINDING = "The finding is not saved. Close again to drop it.";
 
-/** The person goes on with the finding: the next close asks again. */
+/** The question of the first close is over: the next close asks again. */
 function keepFinding(): void {
   dropFindingConfirm.disarm();
   if (reviewStatus?.textContent === DROP_FINDING) say("");
@@ -2381,6 +2381,7 @@ function writeFinding(lines: LineRange): void {
 
 function closeFinding(keepText = false): void {
   composing = undefined;
+  keepFinding();
   if (findingNotes && !keepText) findingNotes.value = "";
   showReview();
   updateReviewControls();

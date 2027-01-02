@@ -588,7 +588,7 @@ describe("the review of a repository", () => {
       now += 1000;
       close();
       await vi.waitFor(() => expect(called("close_tab")).toHaveLength(1));
-      await vi.waitFor(() => expect(at("comparison-close").disabled).toBe(false));
+      await vi.waitFor(() => expect(at("status").textContent).toContain("no"));
       expect(at("f-notes").value).toBe("Not clear.");
     });
 
@@ -600,6 +600,13 @@ describe("the review of a repository", () => {
       expect(at("f-notes").value).toBe("Not clear.");
       close();
       await vi.waitFor(() => expect(at("f-notes").value).toBe(""));
+    });
+
+    it("takes the question away with the form", () => {
+      write("Not clear.");
+      close();
+      at("f-cancel").click();
+      expect(at("review-status").textContent).toBe("");
     });
 
     it("scrolls to the finding", async () => {
