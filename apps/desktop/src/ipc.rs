@@ -980,9 +980,9 @@ fn generated_attributes(
 /// The full id of the commit that a person typed a name for.
 fn commit_of(repo: &Repo, name: &str) -> Result<String, String> {
     let name = name.trim();
-    repo.resolve_commit(name).map_err(|e| {
-        tracing::debug!("a version is not a commit: {e}");
-        format!("No single commit matches {name}")
+    repo.resolve_commit(name).map_err(|e| match e {
+        diffy_git::GitError::UnknownRevision(_) => format!("No single commit matches {name}"),
+        e => format!("{name}: {e}"),
     })
 }
 

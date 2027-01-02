@@ -110,12 +110,14 @@ fn read_stable_with(
 pub enum GitError {
     /// The file has more bytes than the caller accepts. It was not read.
     TooLarge(String),
+    /// No commit has the name, or more than one object has the short id.
+    UnknownRevision(String),
     Other(String),
 }
 
 impl std::fmt::Display for GitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::TooLarge(text) | Self::Other(text)) = self;
+        let (Self::TooLarge(text) | Self::UnknownRevision(text) | Self::Other(text)) = self;
         f.write_str(text)
     }
 }
@@ -124,6 +126,17 @@ impl std::error::Error for GitError {}
 
 fn err(e: impl std::fmt::Display) -> GitError {
     GitError::Other(e.to_string())
+}
+
+/// A name that Git does not know is not a repository that cannot be read.
+fn revision_err(e: gix::Error) -> GitError {
+    if e.iter_errors()
+        .any(|cause| cause.is::<gix::revision::spec::parse::Error>())
+    {
+        GitError::UnknownRevision(e.to_string())
+    } else {
+        err(e)
+    }
 }
 
 /// Where HEAD points.
@@ -236,7 +249,7 @@ impl Repo {
     /// abbreviated id or an expression such as `HEAD~2`). A name that is not a
     /// commit, or that does not exist, is an error.
     pub fn resolve_commit(&self, rev: &str) -> Result<String, GitError> {
-        let id = self.inner.rev_parse_single(rev).map_err(err)?;
+        let id = self.inner.rev_parse_single(rev).map_err(revision_err)?;
         let commit = id.object().map_err(err)?.peel_to_commit().map_err(err)?;
         Ok(commit.id().to_string())
     }
