@@ -105,6 +105,35 @@ check(
   card.card[0] >= card.editor[0] - 1 && card.card[1] <= card.editor[1] + 1,
   card,
 );
-clearTimeout(guard);
 code.close();
+
+// The name of a version is more important than the encoding and the text of the button. An
+// open file that is not reviewed gives the button its longest text.
+const bar = await startPage();
+for (const width of [900, 1000, 1100, 1240, 1270, 1300, 1370]) {
+  await bar.load(width, 400);
+  await bar.evaluate(`document.querySelector('#files [data-path="README.md"]').click()`);
+  await sleep(300);
+  const label = await bar.evaluate(
+    `document.querySelector('#mark-reviewed .button-label').textContent`,
+  );
+  check(`${width} px: the button has the longest text`, label === "Reviewed, next file", label);
+  const names = await bar
+    .evaluate(
+      `JSON.stringify(['before', 'after'].map((side) => {
+        const box = document.getElementById(side + '-version-text');
+        const text = document.createRange();
+        text.selectNodeContents(box.querySelector('.version-name'));
+        return { needs: text.getBoundingClientRect().width, has: box.getBoundingClientRect().width };
+      }))`,
+    )
+    .then(JSON.parse);
+  check(
+    `${width} px: the names of the versions show in full`,
+    names.every(({ needs, has }) => needs > 0 && needs <= has),
+    names,
+  );
+}
+clearTimeout(guard);
+bar.close();
 process.exit(failed === 0 ? 0 : 1);

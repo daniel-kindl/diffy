@@ -46,6 +46,8 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - The window stays smooth while you change its size with a very long file open.
 - One column fits the window again after you make it narrower.
 - A file that is only in one of two folders does not show the folder of the other side beside its name.
+- The names of the two versions show in full in a narrow window.
+- One column has no line in front of **After**.
 - **Close comparison** and the close of the window ask for a second press when a finding is not saved.
 
 ### Removed
