@@ -88,7 +88,7 @@ class FixtureElement extends EventTarget {
 const IDS =
   `status left right app unified sides side-before side-after file-bar changes file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
-  tab-new before-version failed failed-reason try-again view-mode counts more-open review
+  tab-new tab-close before-version failed failed-reason try-again view-mode counts more-open review
   review-cards review-status retry-findings live-toggle live-text live-icon finding-form finding-lines finding-new explorer-tabs files-tab
   findings-tab files-view findings-view findings-count findings-empty findings-resolved
   resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel f-delete
@@ -141,7 +141,7 @@ let marks: ReviewMarks | undefined;
 let reviewed: Set<string>;
 let counts: { path: string; added: number; removed: number }[];
 let live: () => void;
-let open: ReturnType<typeof comparisonOf>;
+let open: ReturnType<typeof comparisonOf> & { path?: string };
 const view = {
   dispose: vi.fn(),
   focus: vi.fn(),
@@ -1465,6 +1465,32 @@ describe("a saved finding", () => {
     at("f-cancel").click();
     at("tab-new").click();
     expect(called("new_tab")).toHaveLength(1);
+  });
+
+  it("selects the open file again when its tab is selected again", async () => {
+    at("tab-new").click();
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(true));
+    open = { ...comparisonOf("src/b.rs"), path: "src/b.rs" };
+    changeInput();
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
+    press("r");
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("mark_file_reviewed", { path: "src/b.rs" }),
+    );
+  });
+
+  it("closes an empty tab with the keys", async () => {
+    at("comparison-close").hidden = true;
+    press("w", { altKey: false, ctrlKey: true });
+    await vi.waitFor(() => expect(called("close_tab")).toHaveLength(1));
+  });
+
+  it("says why the input of a second diffy did not open", () => {
+    for (const [event, run] of listen.mock.calls)
+      if (event === "diffy-refused")
+        (run as unknown as (e: object) => void)({ payload: "/x does not exist" });
+    expect(at("status").textContent).toContain("/x does not exist");
+    expect(at("mark-reviewed").disabled).toBe(false);
   });
 
   it("keeps its comparison for a change that is not saved", async () => {

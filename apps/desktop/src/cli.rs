@@ -26,6 +26,8 @@ pub enum Launch {
     Repository(PathBuf),
     Help,
     Version,
+    /// The arguments are wrong, and the window of a Diffy that runs says so.
+    Refused(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]

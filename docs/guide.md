@@ -45,11 +45,11 @@ When Diffy cannot compare the input of a tab, the tab gives the reason. **Try ag
 
 The window has one tab for each comparison or review. The tabs show when there is more than one. **New comparison** opens an empty tab. **Close comparison** closes the active one, and the last tab is emptied instead of removed. With a finding that is not saved, the first press shows the finding, and the second one closes the comparison without it. The close of the window does the same.
 
-A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected. A project, two files or two folders from the start screen open in the same way.
+A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected. If it does not open, the status line says why. A project, two files or two folders from the start screen open in the same way.
 
 What you open from inside the window replaces what the active tab shows. That means pasted text, a restored session and a revision comparison. A tab in the background keeps its comparison and its review. Diffy watches the repository or the two folders of the active tab only, and reads it again when you select the tab.
 
-Tabs are not saved with a session. The selected file of a tab is not remembered when you switch.
+Tabs are not saved with a session.
 
 ## Review changes
 

@@ -61,6 +61,8 @@ pub struct Comparison {
     pub images: Option<[Option<ImageDto>; 2]>,
     /// The person swapped the sides: the new version is the base here.
     pub swapped: bool,
+    /// The file of the list that is open. `None` for two files or texts.
+    pub path: Option<String>,
 }
 
 /// One version of an image.
@@ -360,6 +362,7 @@ pub fn compare_view(
         })
         .collect();
     Ok(Comparison {
+        path: None,
         base: input.base,
         head: input.head,
         hunks,
@@ -611,6 +614,7 @@ impl Session {
         comparison.notice = notice;
         comparison.images = images;
         comparison.swapped = self.swapped;
+        comparison.path = self.repo_path().or(self.folder_path()).map(str::to_owned);
         Ok(comparison)
     }
 

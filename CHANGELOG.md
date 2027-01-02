@@ -40,6 +40,10 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 
 ### Fixed
 
+- A tab that you select again has its file selected, so you can mark it as reviewed.
+- Ctrl+W closes an empty tab.
+- A path that does not exist gives an error in a Diffy that runs already.
+- A worktree in the folder of another one is not in the list of changed files.
 - A symbolic link shows where it leads, and not the file behind it.
 - A file that took the place of a folder opens.
 - A submodule that is not checked out shows the staged commit.

@@ -45,6 +45,7 @@ fn startup_for(launch: cli::Launch) -> Result<Startup, String> {
             folder: Some(folders::FolderComparison::new(&left, &right)?),
             ..Startup::default()
         }),
+        cli::Launch::Refused(error) => Err(error),
         _ => Ok(Startup::default()),
     }
 }
@@ -144,6 +145,10 @@ fn main() {
         Ok(launch) => run_app(launch),
         Err(e) => {
             eprintln!("diffy: {e}");
+            // The app on Windows has no console, so a Diffy that runs must show the error.
+            if cfg!(windows) {
+                run_app(cli::Launch::Refused(e.to_string()));
+            }
             std::process::exit(2);
         }
     }
@@ -179,7 +184,7 @@ fn set_session_db<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 /// A second `diffy` forwards its arguments and its working folder here. The
 /// inputs are read into snapshots before this returns, because on Windows a
 /// second instance loses its input after 10 s (Q74, Q75). The helper cannot
-/// report an error, so a failure goes to the log of this instance.
+/// report an error, so this instance shows a failure and logs it.
 fn forward(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     use tauri::Manager;
     let db = review_db(app);
@@ -199,20 +204,14 @@ fn forward_in<R: tauri::Runtime>(
     db: Option<&std::path::Path>,
 ) {
     let args: Vec<String> = argv.into_iter().skip(1).collect();
-    let launch = match cli::parse(&args, std::path::Path::new(cwd)) {
-        Ok(l) => l,
-        Err(e) => {
-            tracing::error!("the input of a second diffy was refused: {e}");
-            return;
-        }
-    };
-    match startup_for(launch) {
-        Ok(start) => {
-            if let Err(e) = open_start(app, start, db) {
-                tracing::error!("the input of a second diffy did not open: {e}");
-            }
-        }
-        Err(e) => tracing::error!("the input of a second diffy did not open: {e}"),
+    let opened = cli::parse(&args, std::path::Path::new(cwd))
+        .map_err(|e| e.to_string())
+        .and_then(startup_for)
+        .and_then(|start| open_start(app, start, db));
+    if let Err(e) = opened {
+        use tauri::Emitter;
+        tracing::error!("the input of a second diffy did not open: {e}");
+        let _ = app.emit("diffy-refused", shown::shown(&e));
     }
 }
 
@@ -652,6 +651,21 @@ mod tests {
                 c.fetch_add(1, Ordering::SeqCst);
             });
             n
+        }
+
+        #[test]
+        fn a_forwarded_input_that_does_not_open_is_told_to_the_page() {
+            let d = tempfile::tempdir().unwrap();
+            let app = mock_app();
+            let (refused, changed) = (
+                counter(&app, "diffy-refused"),
+                counter(&app, "diffy-changed"),
+            );
+            forward_args(&app, d.path(), &["gone", "gone-too"], None);
+            // A folder with no repository.
+            forward_args(&app, d.path(), &["."], None);
+            assert_eq!(refused.load(Ordering::SeqCst), 2);
+            assert_eq!(changed.load(Ordering::SeqCst), 0);
         }
 
         #[test]
