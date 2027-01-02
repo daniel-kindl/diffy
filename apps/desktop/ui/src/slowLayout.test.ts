@@ -61,6 +61,14 @@ describe("the layout of a long wrapped file", () => {
     expect(sizes).toEqual([{ width: 700, height: 600 }]);
   });
 
+  it("keeps the size while the pane is hidden", () => {
+    resize(0, 0);
+    vi.runAllTimers();
+    expect(sizes).toEqual([]);
+    resize(800);
+    expect(sizes).toEqual([{ width: 800, height: 600 }]);
+  });
+
   it("gives no size after the stop", () => {
     resize(790);
     stop();

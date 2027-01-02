@@ -44,6 +44,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - **Find** shows its icons, and the two sides stay level while it is open.
 - Long line numbers in one column are not cut.
 - The window stays smooth while you change its size with a very long file open.
+- One column fits the window again after you make it narrower.
 - **Close comparison** asks for a second press when a finding is not saved.
 
 ### Removed

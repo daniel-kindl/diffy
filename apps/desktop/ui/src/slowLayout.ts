@@ -23,6 +23,8 @@ export function layoutWhenAtRest(
   };
   const observer = new Observer(() => {
     clearTimeout(timer);
+    // Nobody sees a pane without a width, and its text must not wrap to it.
+    if (pane.clientWidth === 0) return;
     // A pane that was hidden shows now: it has no older width to keep.
     if (width === 0) width = pane.clientWidth;
     apply();

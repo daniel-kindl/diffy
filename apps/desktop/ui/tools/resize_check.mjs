@@ -53,7 +53,6 @@ const shown = () =>
   page
     .evaluate(
       `JSON.stringify(['left', 'right'].map((id) => {
-        const number = (n) => document.querySelectorAll('#' + id + ' .margin-view-overlays .line-numbers')[n];
         const tops = [...document.querySelectorAll('#' + id + ' .margin-view-overlays .line-numbers')]
           .filter((n) => n.textContent.trim() !== '')
           .map((n) => [Number(n.textContent), Math.round(n.getBoundingClientRect().top)])
@@ -80,6 +79,19 @@ const after = await shown();
 const rest = await tasks();
 const level = after[0].rows === after[1].rows;
 const wraps = level && after[0].rows > before[0].rows && after.every((side) => side.fits);
+// One column has one editor, and its width comes from the card around it.
+await page.evaluate(
+  "(() => { const r = document.querySelector('input[name=view-mode][value=unified]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); })()",
+);
+await sleep(3000);
+await size(1000, 780);
+await sleep(3000);
+const [column, card] = await page
+  .evaluate(
+    "JSON.stringify(['#unified .monaco-editor', '.stage'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().width)))",
+  )
+  .then(JSON.parse);
+const columnFits = Math.abs(column - card) <= 2;
 clearTimeout(guard);
 console.log(
   JSON.stringify({
@@ -90,7 +102,8 @@ console.log(
     rows_before: before.map((side) => side.rows),
     rows_after: after.map((side) => side.rows),
     fits: after.map((side) => side.fits),
+    one_column: { editor: column, card },
   }),
 );
 page.close();
-process.exit(Math.max(0, ...drag) <= 200 && wraps ? 0 : 1);
+process.exit(Math.max(0, ...drag) <= 200 && wraps && columnFits ? 0 : 1);
