@@ -1261,6 +1261,9 @@ function openFile(path: string, restoredLine?: number, opened?: () => void): voi
   if (fileRowsOff()) return;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
+  // A file that the person chooses now is newer than what the search for renames found.
+  if (path !== renamedFile) renamedFile = undefined;
+  if (path !== renamedShown) renamedShown = undefined;
   const token = ++fileOpenTokens;
   fileOpenPath = path;
   fileOpenReplaced = fileOpen !== 0;
