@@ -607,7 +607,7 @@ dialog [role="status"]:empty {
 .option[aria-selected="true"] {
   background: var(--s-selection);
 }
-.sides > .side ~ .side,
+.sides:not([data-row="true"]) > .side ~ .side,
 .app > section + section {
   border-inline-start: 1px solid var(--s-separator);
 }
