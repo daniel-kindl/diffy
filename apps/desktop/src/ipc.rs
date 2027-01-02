@@ -1457,10 +1457,13 @@ impl RepoState {
     /// The repositories to read the two sides from, opened once for many files.
     pub fn repos(&self) -> Result<Repos, String> {
         Ok(match self.two_folders() {
-            Some([before, after]) => Repos {
-                after: crate::copies::open(after)?,
-                before: Some(crate::copies::open(before)?),
-            },
+            Some([before, after]) => {
+                let [before, after] = crate::copies::open_pair(before, after)?;
+                Repos {
+                    after,
+                    before: Some(before),
+                }
+            }
             None => Repos {
                 after: Repo::discover(&self.root).map_err(|e| e.to_string())?,
                 before: None,
@@ -1524,6 +1527,12 @@ impl RepoState {
             .any(|f| f.path == path && f.status == Status::Deleted)
     }
 
+    /// With two worktrees, an ignored file is no part of its side. The list can be older
+    /// than the rules.
+    fn is_ignored_now(&self, repo: &Repo, path: &str) -> Result<bool, diffy_git::GitError> {
+        Ok(self.two_folders().is_some() && !repo.lists(path)?)
+    }
+
     /// The file on the head side, or `None` when it does not exist there.
     fn read_current(
         &self,
@@ -1531,7 +1540,7 @@ impl RepoState {
         path: &str,
         limit: u64,
     ) -> Result<Option<Vec<u8>>, diffy_git::GitError> {
-        if self.is_deleted(path) {
+        if self.is_deleted(path) || self.is_ignored_now(repo, path)? {
             return Ok(None);
         }
         match self.frozen_head() {
@@ -1541,7 +1550,7 @@ impl RepoState {
     }
 
     fn current_submodule(&self, repo: &Repo, path: &str) -> Option<String> {
-        if self.is_deleted(path) {
+        if self.is_deleted(path) || self.is_ignored_now(repo, path).unwrap_or(true) {
             return None;
         }
         match self.frozen_head() {

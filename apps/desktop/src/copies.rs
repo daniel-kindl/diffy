@@ -21,6 +21,21 @@ pub(crate) fn open(folder: &Path) -> Result<Repo, String> {
         })
 }
 
+/// The repositories of two worktrees that are compared. Another repository can be in the
+/// folder of a worktree that is gone: it is not compared.
+pub(crate) fn open_pair(before: &Path, after: &Path) -> Result<[Repo; 2], String> {
+    let pair = [open(before)?, open(after)?];
+    let [old, new] = pair.each_ref().map(|repo| {
+        let [_, common] = repo.git_dirs();
+        common.canonicalize().ok()
+    });
+    if old.is_none() || old != new {
+        let folder = crate::shown::shown(&before.display().to_string());
+        return Err(format!("{folder} is not a worktree of this repository"));
+    }
+    Ok(pair)
+}
+
 /// The canonical folder of a worktree.
 pub(crate) fn root_of(repo: &Repo) -> Option<PathBuf> {
     repo.workdir()?.canonicalize().ok()
@@ -83,7 +98,8 @@ impl Copy {
 /// that is as in `HEAD` on both sides differs when the two commits do. Each other one is
 /// read on both sides. A rename is found only when it is exact and committed.
 pub(crate) fn scan(before: &Path, after: &Path) -> Result<Scan, String> {
-    let (before, after) = (Copy::of(open(before)?)?, Copy::of(open(after)?)?);
+    let [before, after] = open_pair(before, after)?;
+    let (before, after) = (Copy::of(before)?, Copy::of(after)?);
     let Scan {
         files: committed,
         mut renamed_from,
@@ -596,6 +612,36 @@ mod tests {
         let file = fs::File::create(c.main.join("data")).unwrap();
         file.set_len(MAX_SIDE_BYTES as u64 + 1).unwrap();
         c.with(|r| r.reread_session("data").map(|_| ())).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_ignored_since_the_last_refresh_is_not_read() {
+        let c = copies(&["a"]);
+        write(&c.main, "data", "main\n");
+        write(&c.topic, "data", "topic\n");
+        c.choose(SideName::Before, &c.topic);
+        c.with(|r| mark_reviewed(r, "data").unwrap());
+        write(&c.main, ".gitignore", "data\n");
+        assert_eq!(c.texts("data"), ("topic\n".to_owned(), String::new()));
+        assert!(c.with(|r| reviewed_paths(r).unwrap().is_empty()));
+        write(&c.topic, ".gitignore", "data\n");
+        assert_eq!(c.texts("data"), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn another_repository_in_the_folder_of_a_worktree_is_not_compared() {
+        let c = copies(&["a"]);
+        write(&c.topic, "a", "topic\n");
+        c.choose(SideName::Before, &c.topic);
+        fs::remove_dir_all(&c.topic).unwrap();
+        fs::create_dir(&c.topic).unwrap();
+        git(&c.topic, &["init", "-q", "-b", "main"]);
+        write(&c.topic, "a", "another\n");
+        commit(&c.topic);
+        let error = refresh_in(&c.state, &c.open, &|| false).unwrap_err();
+        assert!(error.contains("is not a worktree"), "{error}");
+        assert!(c.with(|r| r.session_for("a").is_err()));
+        assert!(c.with(|r| mark_reviewed(r, "a").is_err()));
     }
 
     #[test]
