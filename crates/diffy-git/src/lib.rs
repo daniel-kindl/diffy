@@ -1112,7 +1112,10 @@ impl Repo {
         let mut converted = Vec::with_capacity(bytes.len());
         for line in bytes.split_inclusive(|b| *b == b'\n') {
             match line.strip_suffix(b"\r\n") {
-                Some(text) => converted.extend([text, b"\n"].concat()),
+                Some(text) => {
+                    converted.extend(text);
+                    converted.push(b'\n');
+                }
                 None => converted.extend(line),
             }
         }
@@ -1133,7 +1136,9 @@ impl Repo {
     pub fn stored_form(&self, path: &str, bytes: &[u8], limit: u64) -> Result<Vec<u8>, GitError> {
         use gix::filter::{Pipeline, plumbing};
         use std::io::Read;
-        if self.has_link(Path::new(path)) {
+        // Without support for links, or when it is not checked out, only the index tells it.
+        let kind = self.kind_now(path, gix::object::tree::EntryKind::Blob)?;
+        if kind == gix::object::tree::EntryKind::Link || self.has_link(Path::new(path)) {
             return Ok(bytes.to_vec());
         }
         self.check_attribute_files(&[path.to_owned()])?;

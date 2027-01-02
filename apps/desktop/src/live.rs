@@ -210,9 +210,10 @@ pub fn refresh_repository(
         if let Some(old) = guard.as_ref() {
             // The rebuilt session takes the side order, the whitespace mode and
             // the encodings of the one on screen before the contents are
-            // compared, so a swap is not undone and not counted as a change.
+            // compared, so a swap is not undone and not counted as a change. The
+            // label changes alone when a staged rename is committed.
             new.keep_choices_of(old);
-            if old.content_ids() != new.content_ids() {
+            if !old.same_inputs(&new) {
                 *guard = Some(new);
                 changed = true;
             }

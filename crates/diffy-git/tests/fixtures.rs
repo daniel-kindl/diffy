@@ -1302,6 +1302,24 @@ fn the_stored_form_has_the_line_endings_of_git_and_runs_no_filter() {
 }
 
 #[test]
+fn a_staged_copy_is_an_added_file() {
+    let d = fixture();
+    let p = d.path();
+    git(p, &["config", "status.renames", "copies"]);
+    let text: String = (0..20).map(|n| format!("line {n}\n")).collect();
+    fs::write(p.join("long.txt"), &text).unwrap();
+    git(p, &["add", "long.txt"]);
+    git(p, &["commit", "-q", "-m", "long"]);
+    fs::write(p.join("copy.txt"), &text).unwrap();
+    fs::write(p.join("long.txt"), text + "more\n").unwrap();
+    git(p, &["add", "copy.txt", "long.txt"]);
+    let status = Repo::discover(p).unwrap().worktree_status().unwrap();
+    let copy = status.iter().find(|e| e.path == "copy.txt").unwrap();
+    assert_eq!(copy.staged, Some(diffy_git::WorktreeKind::Added));
+    assert_eq!(copy.renamed_from, None);
+}
+
+#[test]
 fn only_the_line_endings_of_text_are_converted() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
@@ -1318,6 +1336,17 @@ fn only_the_line_endings_of_text_are_converted() {
         std::os::unix::fs::symlink("a\r\nb", p.join("link")).unwrap();
         assert_eq!(read("link", b"a\r\nb"), b"a\r\nb");
         assert_eq!(repo.stored_form("link", b"a\r\nb", 99).unwrap(), b"a\r\nb");
+        // A link that is a file here, as on Windows, and one that is not checked out.
+        git(p, &["add", "link"]);
+        git(p, &["update-index", "--skip-worktree", "link"]);
+        fs::remove_file(p.join("link")).unwrap();
+        assert_eq!(read("link", b"a\r\nb"), b"a\r\nb");
+        git(p, &["update-index", "--no-skip-worktree", "link"]);
+        git(p, &["config", "core.symlinks", "false"]);
+        fs::write(p.join("link"), "a\r\nb").unwrap();
+        let repo = Repo::discover(p).unwrap();
+        let text = repo.stored_line_endings("link", b"a\r\nb".to_vec(), 99);
+        assert_eq!(text, b"a\r\nb");
     }
 }
 

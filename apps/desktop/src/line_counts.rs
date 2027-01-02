@@ -233,8 +233,20 @@ mod tests {
         assert_eq!(files(), renamed);
         assert_eq!(asked(&state, &["moved.txt"]), [("moved.txt".into(), 1, 1)]);
         // The next commit has the new path, so nothing is renamed any more.
+        let open = crate::ipc::Open::default();
+        let label = || open.0.lock().unwrap().as_ref().unwrap().labels().0;
+        let session = state
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .session_for("moved.txt");
+        *open.0.lock().unwrap() = Some(session.unwrap());
+        assert_eq!(label(), "HEAD:a.txt");
         git(d.path(), &["commit", "-q", "-m", "second"]);
-        crate::live::refresh_in(&state.0, &Default::default(), &|| false).unwrap();
+        crate::live::refresh_in(&state.0, &open, &|| false).unwrap();
+        assert_eq!(label(), "HEAD:moved.txt");
         assert_eq!(files(), [("moved.txt".to_owned(), Status::Modified)]);
         assert_eq!(asked(&state, &["moved.txt"]), [("moved.txt".into(), 1, 1)]);
     }
