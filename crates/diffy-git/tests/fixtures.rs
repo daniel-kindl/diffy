@@ -437,6 +437,12 @@ fn a_worktree_in_the_folder_of_another_one_is_no_change() {
         .map(|e| e.path.trim_end_matches('/'))
         .collect();
     assert_eq!(paths, ["other"], "another repository is still one");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("trees/one", p.join("link")).unwrap();
+        let status = Repo::discover(p).unwrap().worktree_status().unwrap();
+        assert!(status.iter().any(|e| e.path == "link"), "a link is a file");
+    }
 }
 
 #[test]

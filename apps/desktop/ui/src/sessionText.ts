@@ -36,18 +36,15 @@ export function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-/** A default name for a saved session: the two file or folder names and the time. */
-export function sessionName(left: string, right: string, now: Date): string {
-  // A version of a file of a repository: HEAD:<path>, <commit>:<path> or worktree:<path>.
-  const version = /^(?:HEAD|worktree|[0-9a-f]{7,40}):/;
-  const repo = version.test(left) || version.test(right);
-  const file = version.test(right) && !version.test(left) ? left : right;
+/** A default name for a saved session: the two file or folder names and the time. `file` is
+ * the open file of a repository. */
+export function sessionName(left: string, right: string, now: Date, file?: string | null): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const when = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   // Rust accepts 100 characters: shorten a long file name, never the time.
   const short = (name: string) => (name.length > 30 ? `${name.slice(0, 29)}…` : name);
+  if (file) return `${short(baseName(file))} in a repository (${when})`;
   if (right === "") return `${short(left)} (${when})`;
-  if (repo) return `${short(baseName(file.replace(version, "")))} in a repository (${when})`;
   // A new or a deleted file has a name on one side only.
   if (left === "/dev/null") return `${short(baseName(right))} (${when})`;
   if (right === "/dev/null") return `${short(baseName(left))} (${when})`;

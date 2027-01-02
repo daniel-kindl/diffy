@@ -538,7 +538,8 @@ impl Repo {
                         Some(Summary::Added) => {
                             // Git lists each other worktree in this one, and it is no change.
                             let folder = self.workdir().map(|root| root.join(&path));
-                            if let Some(folder) = folder.filter(|f| f.join(".git").is_file())
+                            if let Some(folder) =
+                                folder.filter(|f| !f.is_symlink() && f.join(".git").is_file())
                                 && let Ok(folder) = folder.canonicalize()
                                 && worktrees
                                     .get_or_insert_with(|| self.worktrees().unwrap_or_default())

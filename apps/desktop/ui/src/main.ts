@@ -3451,7 +3451,8 @@ saveSessionButton?.addEventListener("click", () => {
   const [from, to] = folders ? [folders.base, folders.head] : [base?.label, head?.label];
   // A repository can have no open file: its session has the name of the tab.
   const tab = tabList?.querySelector?.<HTMLElement>(".active")?.textContent ?? "";
-  const name = sessionName(from ?? (tab || "Repository"), to ?? "", new Date());
+  const file = folders ? null : last?.path;
+  const name = sessionName(from ?? (tab || "Repository"), to ?? "", new Date(), file);
   invoke<number>("save_session", {
     input: {
       name,
