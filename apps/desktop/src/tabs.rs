@@ -69,12 +69,12 @@ fn title_of(
         );
         return match &r.revisions {
             Some(Revisions {
-                base: Base::Folder { before, .. },
+                base: Base::Folder { before, after },
                 ..
-            }) => format!(
-                "{} \u{2194} {folder}",
-                crate::revisions::folder_name(before)
-            ),
+            }) => {
+                let name = crate::revisions::folder_name;
+                format!("{} \u{2194} {}", name(before), name(after))
+            }
             Some(
                 v @ Revisions {
                     base: Base::Commit(base),

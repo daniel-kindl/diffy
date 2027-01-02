@@ -262,6 +262,15 @@ fn worktree_root(folder: &Path) -> PathBuf {
         .unwrap_or_else(|| folder.to_owned())
 }
 
+/// The folder of the worktree that is open. For two worktrees it is known: when it is gone,
+/// a search could find a repository around it.
+fn open_worktree(r: &RepoState) -> PathBuf {
+    match r.two_folders() {
+        Some([_, after]) => after.to_owned(),
+        None => worktree_root(&r.root),
+    }
+}
+
 fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
     match choice {
         Choice::WorkingCopy { folder: None } => Ok(Version::Worktree(r.root.clone())),
@@ -270,7 +279,7 @@ fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
         } => {
             let found = worktree_named(&r.root, folder)?;
             // Diffy can have a subfolder of the worktree open.
-            let own = found == worktree_root(&r.root);
+            let own = found == open_worktree(r);
             Ok(Version::Worktree(if own { r.root.clone() } else { found }))
         }
         Choice::Revision { name } if name.trim().is_empty() => {
@@ -310,7 +319,12 @@ pub fn worktree_in(
     replace_with(
         repository,
         open,
-        RepoState::back_to_worktree,
+        |r| {
+            if let Some([_, after]) = r.two_folders() {
+                crate::copies::open(after)?;
+            }
+            r.back_to_worktree()
+        },
         before_replace,
     )
 }
@@ -392,7 +406,12 @@ impl SidesDto {
         let two = r.before_folder().is_some();
         let [before, after] = versions_of(r).map(|version| match version {
             Version::Worktree(root) => {
-                let path = worktree_root(&root);
+                // Without two of them, the only worktree is the one that is open.
+                let path = if root == r.root {
+                    open_worktree(r)
+                } else {
+                    root.clone()
+                };
                 // A linked worktree has a `.git` file in place of the folder.
                 let named = two || root.join(".git").is_file();
                 SideDto::WorkingCopy {
@@ -407,7 +426,7 @@ impl SidesDto {
             },
         });
         Self {
-            project: folder_name(&r.root),
+            project: folder_name(r.review_root()),
             branch: r.branch.clone(),
             before,
             after,

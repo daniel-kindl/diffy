@@ -555,17 +555,23 @@ mod tests {
             assert!(c.with(|r| r.session_for("a").is_err()));
             assert!(c.with(|r| mark_reviewed(r, "a").is_err()));
             assert!(c.with(|r| add_finding(r, &finding("a")).is_err()));
+            let main = Choice::WorkingCopy {
+                folder: Some(c.main.to_str().unwrap().to_owned()),
+            };
             if matches!(side, SideName::After) {
                 // `main` is around the folder that is gone.
-                let main = Choice::WorkingCopy {
-                    folder: Some(c.main.to_str().unwrap().to_owned()),
-                };
                 choose_in(&c.state, &c.open, other, &main, || {}).unwrap_err();
+                crate::revisions::worktree_in(&c.state, &c.open, || {}).unwrap_err();
+                let sides = c.with(SidesDto::of);
+                assert_eq!(names(&sides), ["shop-topic", "trees"]);
             }
             let head = Choice::Revision {
                 name: "HEAD".into(),
             };
             choose_in(&c.state, &c.open, other, &head, || {}).unwrap_err();
+            // Another worktree takes the place of the one that is gone.
+            let sides = choose_in(&c.state, &c.open, side, &main, || {}).unwrap();
+            assert!(names(&sides).contains(&"shop"));
             fs::remove_dir(&inside).unwrap();
             fs::rename(c.main.join("away"), &inside).unwrap();
         }

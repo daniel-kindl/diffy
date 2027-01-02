@@ -33,8 +33,13 @@ pub struct LineCount {
 
 fn stamp(root: &Path, path: &str) -> Stamp {
     // Git does not look behind a linked folder.
-    let mut folders = Path::new(path).ancestors().skip(1);
-    if folders.any(|folder| !folder.as_os_str().is_empty() && root.join(folder).is_symlink()) {
+    // From the root, so that nothing behind a link is looked at.
+    let mut folder = root.to_owned();
+    let mut parts = Path::new(path).parent()?.components();
+    if parts.any(|part| {
+        folder.push(part);
+        folder.is_symlink()
+    }) {
         return None;
     }
     let meta = std::fs::symlink_metadata(root.join(path)).ok()?;
