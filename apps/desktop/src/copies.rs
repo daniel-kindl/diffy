@@ -21,19 +21,28 @@ pub(crate) fn open(folder: &Path) -> Result<Repo, String> {
         })
 }
 
+/// The Git folder that all worktrees of a repository share.
+pub(crate) fn common_dir(repo: &Repo) -> Option<PathBuf> {
+    let [_, common] = repo.git_dirs();
+    common.canonicalize().ok()
+}
+
+/// The same as `open` for a worktree of the repository with this common Git folder.
+pub(crate) fn open_in(folder: &Path, common: &Path) -> Result<Repo, String> {
+    let repo = open(folder)?;
+    if common_dir(&repo).as_deref() == Some(common) {
+        return Ok(repo);
+    }
+    let folder = crate::shown::shown(&folder.display().to_string());
+    Err(format!("{folder} is not a worktree of this repository"))
+}
+
 /// The repositories of two worktrees that are compared. Another repository can be in the
 /// folder of a worktree that is gone: it is not compared.
 pub(crate) fn open_pair(before: &Path, after: &Path) -> Result<[Repo; 2], String> {
-    let pair = [open(before)?, open(after)?];
-    let [old, new] = pair.each_ref().map(|repo| {
-        let [_, common] = repo.git_dirs();
-        common.canonicalize().ok()
-    });
-    if old.is_none() || old != new {
-        let folder = crate::shown::shown(&before.display().to_string());
-        return Err(format!("{folder} is not a worktree of this repository"));
-    }
-    Ok(pair)
+    let after = open(after)?;
+    let common = common_dir(&after).ok_or("the Git folder cannot be read")?;
+    Ok([open_in(before, &common)?, after])
 }
 
 /// The canonical folder of a worktree.
@@ -97,8 +106,7 @@ impl Copy {
 /// The files that differ between the worktree `before` and the worktree `after`. A path
 /// that is as in `HEAD` on both sides differs when the two commits do. Each other one is
 /// read on both sides. A rename is found only when it is exact and committed.
-pub(crate) fn scan(before: &Path, after: &Path) -> Result<Scan, String> {
-    let [before, after] = open_pair(before, after)?;
+pub(crate) fn scan([before, after]: [Repo; 2]) -> Result<Scan, String> {
     let (before, after) = (Copy::of(before)?, Copy::of(after)?);
     let Scan {
         files: committed,
@@ -257,6 +265,10 @@ fn large_is_same(before: &Repo, after: &Repo, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scan(before: &Path, after: &Path) -> Result<Scan, String> {
+        super::scan(open_pair(before, after)?)
+    }
     use crate::ipc::{Open, RepoState};
     use crate::live::refresh_in;
     use crate::review::{AddFindingInput, add_finding, findings, mark_reviewed, reviewed_paths};
@@ -512,6 +524,95 @@ mod tests {
         assert_eq!(has_review(), (false, 0));
     }
 
+    /// The review is for the pair, also after Diffy forgot how it was compared.
+    #[test]
+    fn a_pair_keeps_its_review_when_it_is_chosen_in_the_other_order() {
+        let c = copies(&["a"]);
+        write(&c.topic, "a", "topic\n");
+        c.choose(SideName::Before, &c.main);
+        let sides = c.choose(SideName::After, &c.topic);
+        assert_eq!(names(&sides), ["shop", "shop-topic"]);
+        c.with(|r| add_finding(r, &finding("a")).unwrap());
+        let db = c.with(|r| r.db.clone());
+        let reopen = || {
+            let mut opened = RepoState::open(&c.main).unwrap();
+            opened.db = db.clone();
+            *c.state.lock().unwrap() = Some(opened);
+        };
+        reopen();
+        let sides = c.choose(SideName::Before, &c.topic);
+        assert_eq!(names(&sides), ["shop-topic", "shop"]);
+        assert_eq!(c.with(|r| findings(r).unwrap().len()), 1);
+        // Only the view is mirrored: the left text is the one of the left name.
+        let c_a = c.texts("a");
+        assert_eq!(c_a, ("topic\n".to_owned(), "a\none\n".to_owned()));
+
+        // Each order can have a review of its own from before. The chosen one shows.
+        let mut other = RepoState::open(&c.main).unwrap();
+        other = other.compare_folder(&c.topic).unwrap();
+        other.db = db.clone();
+        add_finding(&other, &finding("a")).unwrap();
+        add_finding(&other, &finding("a")).unwrap();
+        reopen();
+        c.choose(SideName::Before, &c.topic);
+        assert_eq!(c.with(|r| findings(r).unwrap().len()), 2);
+        reopen();
+        c.choose(SideName::Before, &c.main);
+        let sides = c.choose(SideName::After, &c.topic);
+        assert_eq!(names(&sides), ["shop", "shop-topic"]);
+        assert_eq!(c.with(|r| findings(r).unwrap().len()), 1);
+    }
+
+    #[test]
+    fn another_version_can_be_chosen_after_the_newer_worktree_is_gone() {
+        let c = copies(&["a"]);
+        write(&c.main, "a", "main\n");
+        let at = crate::shown::shown(&c.topic.display().to_string());
+        for chosen in ["topic", "named", "working copy", "uncommitted"] {
+            c.choose(SideName::Before, &c.main);
+            c.choose(SideName::After, &c.topic);
+            git(&c.main, &["worktree", "remove", "--force", &at]);
+            refresh_in(&c.state, &c.open, &|| false).unwrap_err();
+            let versions = c.with(crate::revisions::versions_in).unwrap();
+            assert!(versions.branches.iter().any(|b| b.name == "topic"));
+            let choose = |choice| choose_in(&c.state, &c.open, SideName::After, &choice, || {});
+            let sides = match chosen {
+                "topic" => choose(Choice::Revision {
+                    name: chosen.into(),
+                }),
+                "named" => choose(Choice::WorkingCopy {
+                    folder: Some(c.main.to_str().unwrap().to_owned()),
+                }),
+                // The list has no names when one working copy is left.
+                "working copy" => choose(Choice::WorkingCopy { folder: None }),
+                _ => crate::revisions::worktree_in(&c.state, &c.open, || {}),
+            }
+            .unwrap();
+            let expected = match chosen {
+                "topic" => ["-", "commit"],
+                // It was on the other side, and the last commit takes its place there.
+                _ => ["commit", "-"],
+            };
+            assert_eq!(names(&sides), expected);
+            assert_eq!(c.files(), [("a".to_owned(), Status::Modified)]);
+            git(&c.main, &["worktree", "add", "-q", &at, "topic"]);
+        }
+    }
+
+    #[test]
+    fn a_repository_around_both_folders_shows_no_versions() {
+        let c = copies(&["a"]);
+        c.choose(SideName::Before, &c.main);
+        c.choose(SideName::After, &c.topic);
+        for folder in [&c.topic, &c.main] {
+            std::fs::remove_dir_all(folder).unwrap();
+            std::fs::create_dir(folder).unwrap();
+        }
+        git(c.main.parent().unwrap(), &["init", "-q"]);
+        c.with(crate::revisions::versions_in).unwrap_err();
+        crate::revisions::worktree_in(&c.state, &c.open, || {}).unwrap_err();
+    }
+
     #[test]
     fn a_change_in_either_folder_refreshes_the_list_the_file_and_the_marks() {
         let c = copies(&["a", "b"]);
@@ -577,7 +678,6 @@ mod tests {
             if matches!(side, SideName::After) {
                 // `main` is around the folder that is gone.
                 choose_in(&c.state, &c.open, other, &main, || {}).unwrap_err();
-                crate::revisions::worktree_in(&c.state, &c.open, || {}).unwrap_err();
                 let sides = c.with(SidesDto::of);
                 assert_eq!(names(&sides), ["shop-topic", "trees"]);
             }
@@ -642,6 +742,31 @@ mod tests {
         assert!(error.contains("is not a worktree"), "{error}");
         assert!(c.with(|r| r.session_for("a").is_err()));
         assert!(c.with(|r| mark_reviewed(r, "a").is_err()));
+        let head = Choice::Revision {
+            name: "HEAD".into(),
+        };
+        // The clone is not reviewed in place of the worktree.
+        choose_in(&c.state, &c.open, SideName::After, &head, || {}).unwrap_err();
+
+        // The same on the newer side: the versions are the ones of the worktree that is left.
+        let c = copies(&["a"]);
+        c.choose(SideName::Before, &c.main);
+        c.choose(SideName::After, &c.topic);
+        fs::remove_dir_all(&c.topic).unwrap();
+        fs::create_dir(&c.topic).unwrap();
+        git(&c.topic, &["init", "-q", "-b", "strange"]);
+        commit_empty(&c.topic);
+        let versions = c.with(crate::revisions::versions_in).unwrap();
+        let branches: Vec<&str> = versions.branches.iter().map(|b| b.name.as_str()).collect();
+        assert!(branches.contains(&"main") && !branches.contains(&"strange"));
+        choose_in(&c.state, &c.open, SideName::Before, &head, || {}).unwrap_err();
+        let sides = c.choose(SideName::After, &c.main);
+        assert_eq!(names(&sides), ["commit", "-"]);
+        assert_eq!(c.with(|r| r.root.clone()), c.main);
+    }
+
+    fn commit_empty(folder: &Path) {
+        git(folder, &["commit", "-q", "--allow-empty", "-m", "one"]);
     }
 
     #[test]
@@ -704,6 +829,62 @@ mod tests {
             panic!("a commit");
         };
         assert_eq!(path, c.main.display().to_string());
+
+        // Another repository in the subfolder is not the one of the pair.
+        git(&sub, &["init", "-q"]);
+        let versions = c.with(crate::revisions::versions_in).unwrap();
+        assert!(versions.branches.iter().any(|b| b.name == "topic"));
+        let head = Choice::Revision {
+            name: "HEAD".into(),
+        };
+        choose_in(&c.state, &c.open, SideName::After, &head, || {}).unwrap();
+        assert_eq!(c.with(|r| r.root.clone()), c.main);
+        assert_eq!(c.files(), [("sub".to_owned(), Status::Added)]);
+        *c.state.lock().unwrap() = None;
+        fs::remove_dir_all(sub.join(".git")).unwrap();
+        let opened = RepoState::open(&sub).unwrap();
+        *c.state.lock().unwrap() = Some(opened);
+        c.choose(SideName::Before, &c.topic);
+        git(&sub, &["init", "-q"]);
+        crate::revisions::worktree_in(&c.state, &c.open, || {}).unwrap();
+        assert_eq!(c.with(|r| r.root.clone()), c.main);
+    }
+
+    #[test]
+    fn a_new_worktree_in_the_subfolder_that_is_open_can_be_chosen() {
+        let c = copies(&["a"]);
+        let sub = c.main.join("sub");
+        fs::create_dir(&sub).unwrap();
+        *c.state.lock().unwrap() = Some(RepoState::open(&sub).unwrap());
+        c.choose(SideName::Before, &c.topic);
+        let at = crate::shown::shown(&sub.display().to_string());
+        git(&c.main, &["worktree", "add", "-q", "--detach", &at]);
+        write(&sub, "a", "sub\n");
+        let sides = c.choose(SideName::After, &sub);
+        assert_eq!(names(&sides), ["shop-topic", "sub"]);
+        assert_eq!(c.texts("a").1, "sub\n");
+    }
+
+    #[test]
+    fn two_worktrees_of_another_repository_in_the_folders_are_not_compared() {
+        let c = copies(&["a"]);
+        let third = c.main.with_file_name("third");
+        let at = [&c.topic, &third].map(|f| crate::shown::shown(&f.display().to_string()));
+        git(&c.main, &["worktree", "add", "-q", "--detach", &at[1]]);
+        write(&third, "a", "third\n");
+        c.choose(SideName::Before, &c.topic);
+        c.choose(SideName::After, &third);
+        let other = c.main.with_file_name("other");
+        fs::create_dir(&other).unwrap();
+        git(&other, &["init", "-q"]);
+        write(&other, "a", "other\n");
+        commit(&other);
+        for folder in &at {
+            git(&c.main, &["worktree", "remove", "--force", folder]);
+            git(&other, &["worktree", "add", "-q", "--detach", folder]);
+        }
+        refresh_in(&c.state, &c.open, &|| false).unwrap_err();
+        assert!(c.with(|r| r.session_for("a").is_err()));
     }
 
     #[test]

@@ -161,7 +161,8 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
       text: "Working copy",
       detail: "",
       choice: { kind: "working_copy", folder: null },
-      current: shownHere,
+      // The side can have one that is gone.
+      current: shownHere && versions.worktrees.every(({ folder }) => folder === side.path),
       exact: false,
     });
   }
