@@ -4,6 +4,11 @@
 declare module "monaco-editor/editor/editor.api.js" {
   export * from "monaco-editor";
 }
+declare module "monaco-editor/editor/common/config/editorOptions.js" {
+  export const EditorOptions: {
+    wrappingIndent: { compute: (env: unknown, options: unknown, value: number) => number };
+  };
+}
 declare module "monaco-editor/editor/contrib/*";
 declare module "monaco-editor/editor/standalone/browser/quickAccess/*";
 declare module "monaco-editor/languages/definitions/*";

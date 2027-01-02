@@ -150,6 +150,7 @@ Each pair of versions has its own review. A saved session keeps its versions, an
 
 - **Layout**: the two sides side by side, or **One column** with the removed and the added lines. A narrow window starts with one column.
 - **Wrap long lines**: always (the default), in text files or never. A text file is Markdown, plain text, reStructuredText, AsciiDoc, Org or TeX, or a file such as `README`.
+- **Indent wrapped lines**: on by default. The next rows of a wrapped line start at the indent of the line. Turn it off if a screen reader reads the wrong rows of a wrapped line.
 - **Show all lines**: the unchanged lines are not folded.
 - **Lines around a change**: how many unchanged lines stay around a change (0 to 50, 3 by default). Click the folded lines, or press Enter on them, to show 20 lines more at each change.
 - **Changes in a line**: words, characters or off. A line with less than half of its text in common has no marks.
@@ -227,6 +228,7 @@ mode = "side_by_side"       # side_by_side or unified: the view at start
 context_lines = 3           # 0 to 50: the unchanged lines around a change
 intraline = "word"          # off, word or character: the changes in a line
 wrap = "always"             # always, text or never: the wrap of long lines
+wrap_indent = true          # false: the next rows of a wrapped line start at the left
 all_lines = false           # true: the unchanged lines are not folded
 whitespace = "exact"        # exact, trailing, amount or all: the whitespace to ignore
 ignore_blank_lines = false  # ignore a change of blank lines only

@@ -8,6 +8,7 @@ const SECTION_KEYS: Record<Section, (keyof Settings)[]> = {
   comparison: [
     "view",
     "wrap",
+    "wrap_indent",
     "all_lines",
     "context_lines",
     "intraline",

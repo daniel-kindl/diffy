@@ -39,8 +39,8 @@ def make_stub(theme=""):
     // The data folder of the run (A-01).
     data_folder: { mode: 'app_data', path: '/home/a/.local/share/dev.diffy.app' },
     // The settings of diffy.toml (A-02).
-    get_settings: { settings: { theme: '""" + (theme or "system") + """', view: 'side_by_side', context_lines: 3, intraline: 'word', wrap: 'always', all_lines: false, whitespace: 'exact', ignore_blank_lines: false, ignore_cr: false, generated_globs: [], list_width: 288, keys: {}, check_updates: true, log_level: 'info' }, warnings: [] },
-    change_settings: { settings: { theme: 'system', view: 'side_by_side', context_lines: 3, intraline: 'word', wrap: 'always', all_lines: false, whitespace: 'exact', ignore_blank_lines: false, ignore_cr: false, generated_globs: [], list_width: 288, keys: {}, check_updates: true, log_level: 'info' }, warnings: [] },
+    get_settings: { settings: { theme: '""" + (theme or "system") + """', view: 'side_by_side', context_lines: 3, intraline: 'word', wrap: 'always', wrap_indent: true, all_lines: false, whitespace: 'exact', ignore_blank_lines: false, ignore_cr: false, generated_globs: [], list_width: 288, keys: {}, check_updates: true, log_level: 'info' }, warnings: [] },
+    change_settings: { settings: { theme: 'system', view: 'side_by_side', context_lines: 3, intraline: 'word', wrap: 'always', wrap_indent: true, all_lines: false, whitespace: 'exact', ignore_blank_lines: false, ignore_cr: false, generated_globs: [], list_width: 288, keys: {}, check_updates: true, log_level: 'info' }, warnings: [] },
     import_browser_settings: true,
     // The About page (A-04).
     about: { build: { version: '0.1.0', commit: '0123456789abcdef0123456789abcdef01234567', date: '2026-12-10', kind: 'local' }, os: 'linux', arch: 'x86_64', channel: 'prerelease', channel_note: null, data: { Ok: { mode: 'app_data', folder: '/home/a/.local/share/dev.diffy.app', database: '/home/a/.local/share/dev.diffy.app/diffy.db', settings: '/home/a/.local/share/dev.diffy.app/diffy.toml', log: '/home/a/.local/share/dev.diffy.app/diffy.log' } } },

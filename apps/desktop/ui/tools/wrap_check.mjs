@@ -105,6 +105,47 @@ check(
   card.card[0] >= card.editor[0] - 1 && card.card[1] <= card.editor[1] + 1,
   card,
 );
+// The next rows of a wrapped line start at its indent, until the person turns that off. The
+// text for a screen reader is there in both cases.
+const rows = () =>
+  code
+    .evaluate(
+      `(async () => {
+        await new Promise((r) => setTimeout(r, 700));
+        const lines = [...document.querySelectorAll('#right .view-line')]
+          .filter((l) => l.textContent.includes('word'))
+          .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+        const input = document.querySelector('#right :is(.native-edit-context, textarea)');
+        input.focus();
+        await new Promise((r) => setTimeout(r, 300));
+        return JSON.stringify({
+          indents: lines.map((l) => /^[ \u00a0]*/.exec(l.textContent)[0].length),
+          label: input.getAttribute('aria-label'),
+          reads: (input.value ?? input.textContent).includes('value_'),
+        });
+      })()`,
+    )
+    .then(JSON.parse);
+const indented = await rows();
+check(
+  "a wrapped line keeps its indent",
+  new Set(indented.indents).size === 1 && indented.indents[0] > 0,
+  indented,
+);
+await code.evaluate("document.getElementById('wrap-indent').click()");
+const flat = await rows();
+check(
+  "a wrapped line has no indent when that is off",
+  flat.indents.slice(1).every((n) => n === 0),
+  flat,
+);
+for (const [name, seen] of Object.entries({ indented, flat })) {
+  check(
+    `a screen reader gets the text, ${name}`,
+    seen.label.startsWith("After") && seen.reads,
+    seen,
+  );
+}
 code.close();
 
 // The names of the versions and the button of a review show in full, also when the letters of

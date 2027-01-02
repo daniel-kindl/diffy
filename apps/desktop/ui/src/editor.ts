@@ -3,6 +3,7 @@
 // go to line, clipboard, context menu and the read-only message. There is no
 // editing feature, folding, hover or link feature.
 import * as monaco from "monaco-editor/editor/editor.api.js";
+import { EditorOptions } from "monaco-editor/editor/common/config/editorOptions.js";
 import "monaco-editor/features/codicon/register.js";
 import "monaco-editor/editor/contrib/find/browser/findController.js";
 import "monaco-editor/editor/contrib/toggleTabFocusMode/browser/toggleTabFocusMode.js";
@@ -118,6 +119,11 @@ const MARKER_END = 1000;
  * drag: about 160 ms with 3,000 lines and 860 ms with 20,000. */
 const SLOW_ROWS = 1000;
 
+// Monaco takes the indent of wrapped lines away with `accessibilitySupport: "on"`, so that the
+// text for a screen reader breaks at the same places. The person decides that in Settings, and
+// the other ways to turn it off leave a screen reader without text.
+EditorOptions.wrappingIndent.compute = (_env, _options, value) => value;
+
 const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
 
 function create(
@@ -126,6 +132,7 @@ function create(
   label: string,
   path: string,
   wrap: boolean,
+  indent: boolean,
 ): monaco.editor.IStandaloneCodeEditor {
   const slow = wrap && text.split("\n", SLOW_ROWS + 1).length > SLOW_ROWS;
   const editor = monaco.editor.create(el, {
@@ -146,7 +153,7 @@ function create(
     // A space above the lines of one side only would move the two sides apart.
     find: { addExtraSpaceOnTop: false },
     wordWrap: wrap ? "on" : "off",
-    wrappingIndent: "same",
+    wrappingIndent: indent ? "same" : "none",
     renderLineHighlight: "none",
     accessibilitySupport: "on",
     ariaLabel: label,
@@ -342,6 +349,7 @@ export function showComparison(
   initialExpanded: Expanded = [],
   context = DEFAULT_CONTEXT,
   wrap = false,
+  indent = true,
 ): ComparisonView {
   const expanded = new Map(initialExpanded);
   let marks: readonly LineMarks[] = [];
@@ -404,6 +412,7 @@ export function showComparison(
       hunks,
       { base: splitLines(base).length, head: splitLines(head).length },
       wrap,
+      indent,
     );
     view.setIntraline(marks);
     return view;
@@ -550,9 +559,10 @@ function buildEditors(
   // The lines of the two files. The texts here have one row for a fold.
   totals: { base: number; head: number },
   wrap: boolean,
+  indent: boolean,
 ): ComparisonView {
-  const left = create(leftEl, base, "Before", path, wrap);
-  const right = create(rightEl, head, "After", path, wrap);
+  const left = create(leftEl, base, "Before", path, wrap, indent);
+  const right = create(rightEl, head, "After", path, wrap, indent);
   if (collapsed) {
     const label = (numbers: (number | null)[]) => (n: number) => numbers[n - 1]?.toString() ?? "";
     left.updateOptions({ lineNumbers: label(collapsed.baseNumbers) });
@@ -866,11 +876,19 @@ export function showUnified(
   collapse = true,
   context = DEFAULT_CONTEXT,
   wrap = false,
+  indent = true,
 ): UnifiedView {
   const all = unifiedLines(base, head, hunks);
   // Unchanged runs collapse to a marker line by default (Q82). A change is never hidden.
   const lines = collapse ? collapseUnchanged(all, context) : all;
-  const editor = create(el, lines.map((l) => l.text).join("\n"), "Unified comparison", path, wrap);
+  const editor = create(
+    el,
+    lines.map((l) => l.text).join("\n"),
+    "Unified comparison",
+    path,
+    wrap,
+    indent,
+  );
   editor.updateOptions({
     // The number column shows the base and the head number of each line.
     lineNumbers: (n: number) => lineLabel(lines[n - 1]),

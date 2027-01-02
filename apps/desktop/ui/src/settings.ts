@@ -15,6 +15,8 @@ export interface Settings {
   intraline: IntralineMode;
   /** Whether long lines wrap: in files of prose, always or never. */
   wrap: WrapMode;
+  /** The next rows of a wrapped line start at its indent. */
+  wrap_indent: boolean;
   /** Every line shows, also the ones far from a change. */
   all_lines: boolean;
   /** The whitespace that the view ignores: exact (none), trailing, amount or all. */
@@ -41,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
   context_lines: 3,
   intraline: "word",
   wrap: "always",
+  wrap_indent: true,
   all_lines: false,
   whitespace: "exact",
   ignore_blank_lines: false,
@@ -82,6 +85,7 @@ export function readSettingsView(value: unknown): SettingsView {
         Number.isInteger(context) && context >= 0 && context <= 50 ? context : d.context_lines,
       intraline: parseMode(text(s.intraline)),
       wrap: parseWrap(text(s.wrap)),
+      wrap_indent: flag(s.wrap_indent, d.wrap_indent),
       all_lines: flag(s.all_lines, d.all_lines),
       whitespace: ["exact", "trailing", "amount", "all"].includes(String(s.whitespace))
         ? String(s.whitespace)

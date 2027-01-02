@@ -9,6 +9,7 @@ describe("settings answer", () => {
       context_lines: 0,
       intraline: "character",
       wrap: "always",
+      wrap_indent: false,
       all_lines: true,
       whitespace: "trailing",
       ignore_blank_lines: true,
