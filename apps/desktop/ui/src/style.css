@@ -517,9 +517,8 @@ dialog [role="status"]:empty {
 /* One column has no sides, so the versions are beside each other. */
 .sides {
   position: relative;
-  /* Above the comparison, so an open picker covers it, and below the file list of a narrow
-     window. */
-  z-index: 7;
+  /* An open picker covers the comparison, and the file list of a narrow window. */
+  z-index: 9;
   display: flex;
   gap: var(--space-1);
   align-items: center;
@@ -1876,6 +1875,10 @@ article.finding-card > p {
   .explorer:not([data-open="true"]),
   .explorer-edge {
     display: none;
+  }
+  /* The list starts below the versions: it opens by itself when no file is open. */
+  .list-pane:has(~ .main .sides:not([hidden])) > .explorer {
+    margin-block-start: calc(var(--control-height) + 2 * var(--space-1) + 1px);
   }
 }
 
