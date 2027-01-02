@@ -19,6 +19,14 @@ const { invoke, listen, editor } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("./editor", () => editor);
+// What the picker of a version gives to the page.
+const picker = { choose: (_: object) => {}, close: vi.fn(), show: vi.fn(), refuse: vi.fn() };
+vi.mock("./versionPicker", () => ({
+  setUpVersionPicker: (_: unknown, { choose }: typeof picker) => {
+    picker.choose = choose;
+    return picker;
+  },
+}));
 
 class FixtureElement extends EventTarget {
   value = "";
@@ -80,7 +88,7 @@ class FixtureElement extends EventTarget {
 const IDS =
   `status left right app unified sides side-before side-after file-bar changes file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
-  tab-new failed failed-reason try-again view-mode counts more-open review
+  tab-new before-version failed failed-reason try-again view-mode counts more-open review
   review-cards review-status retry-findings live-toggle live-text live-icon finding-form finding-lines finding-new explorer-tabs files-tab
   findings-tab files-view findings-view findings-count findings-empty findings-resolved
   resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel f-delete
@@ -1356,6 +1364,23 @@ describe("a saved finding", () => {
     expect(called("new_tab")).toHaveLength(1);
   });
 
+  it("keeps its comparison for a change that is not saved", async () => {
+    await edit();
+    at("f-severity").value = "nit";
+    picker.choose({ kind: "uncommitted" });
+    expect(called("compare_worktree")).toHaveLength(0);
+    expect(picker.close).toHaveBeenCalled();
+    expect(at("review-status").textContent).toBe("Save or cancel the finding first.");
+    everyNode(at("sessions"))
+      .find((n) => n.textContent === "Open")
+      ?.click();
+    expect(called("restore_session")).toHaveLength(0);
+    expect(at("f-severity").value).toBe("nit");
+    at("f-cancel").click();
+    picker.choose({ kind: "uncommitted" });
+    expect(called("compare_worktree")).toHaveLength(1);
+  });
+
   it("takes no text while its delete is on its way", async () => {
     const now = vi.spyOn(performance, "now").mockReturnValue(1000);
     await edit();
@@ -1363,6 +1388,8 @@ describe("a saved finding", () => {
     now.mockReturnValue(2000);
     at("f-delete").click();
     expect(at("f-notes").disabled).toBe(true);
+    at("f-cancel").click();
+    expect(at("finding-form").hidden).toBe(false);
     await vi.waitFor(() => expect(at("f-notes").disabled).toBe(false));
     expect(at("finding-form").hidden).toBe(true);
     now.mockRestore();
