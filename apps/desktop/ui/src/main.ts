@@ -1059,6 +1059,7 @@ function startRenameSearch(): void {
         // An open of the old path fails when Rust has the new list already.
         const open = selectedPath ?? fileOpenPath;
         renamedFile = o.paths.find((paths) => paths.includes(open))?.[1];
+        renamedPaths = new Map(o.paths);
         openRenamedFile();
         refreshListing();
       }
@@ -1236,11 +1237,13 @@ function comparisonHasFocus(): boolean {
  * when the file shows. */
 function openFile(path: string, restoredLine?: number, opened?: () => void): void {
   if (fileRowsOff()) return;
+  const renamed = renamedPaths.get(path);
+  path = renamed ?? path;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
   // A file that the person chooses now is newer than what the search for renames found.
   if (path !== renamedFile) renamedFile = undefined;
-  if (path !== renamedShown) renamedShown = undefined;
+  if (path !== renamedShown) renamedShown = renamed;
   const token = ++fileOpenTokens;
   fileOpenPath = path;
   fileOpenReplaced = fileOpen !== 0;
@@ -1531,6 +1534,8 @@ function openFirstFile(): void {
 let renamedFile: string | undefined;
 // The list with the new path is on its way, and shows its row.
 let renamedShown: string | undefined;
+// The new paths by the old ones, while the list on the page still has the old ones.
+let renamedPaths = new Map<string, string>();
 
 /** Show the open file again as the renamed file that it is now. */
 function openRenamedFile(): void {
@@ -2225,6 +2230,7 @@ function refreshListing(overview = true): void {
       }
       listing = l;
       sides = l?.sides ?? null;
+      renamedPaths.clear();
       if (l) renderListing(l);
       // The active tab has no list: the one of another tab must not stay.
       else if (explorer) explorer.hidden = true;
@@ -2331,6 +2337,7 @@ function inputChanged(versions: Sides | null = null): void {
   firstFileWaits = true;
   renamedFile = undefined;
   renamedShown = undefined;
+  renamedPaths.clear();
   openAgain = false;
   // The list of the input before says nothing about this one.
   listing = undefined;
