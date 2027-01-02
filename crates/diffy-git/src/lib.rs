@@ -1098,12 +1098,44 @@ impl Repo {
         })
     }
 
+    /// A worktree file with the line endings that Git stores, as `git diff` compares it: with
+    /// `core.autocrlf`, each line of a file on Windows ends with a CR that is no change. Only
+    /// the line endings are converted, so a file in another encoding stays as it is. A
+    /// binary file does too, so that it still opens.
+    pub fn stored_line_endings(&self, path: &str, bytes: Vec<u8>, limit: u64) -> Vec<u8> {
+        if bytes.contains(&0) || !bytes.windows(2).any(|w| w == b"\r\n") {
+            return bytes;
+        }
+        let Ok(stored) = self.stored_form(path, &bytes, limit) else {
+            return bytes;
+        };
+        let mut converted = Vec::with_capacity(bytes.len());
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
+            match line.strip_suffix(b"\r\n") {
+                Some(text) => converted.extend([text, b"\n"].concat()),
+                None => converted.extend(line),
+            }
+        }
+        // The `ident` attribute changes the stored form too.
+        let mut without_ident = Vec::new();
+        let has_ident =
+            gix::filter::plumbing::ident::undo(&converted, &mut without_ident).unwrap_or(false);
+        if stored == converted || (has_ident && stored == without_ident) {
+            converted
+        } else {
+            bytes
+        }
+    }
+
     /// The bytes of a worktree file as Git stores them: with its line endings and its
-    /// encoding. No filter driver runs. A file of more than `limit` bytes in the index is
+    /// encoding. The target of a link is stored as it is. No filter driver runs. A file of more than `limit` bytes in the index is
     /// not read, and an error when the line endings depend on it.
     pub fn stored_form(&self, path: &str, bytes: &[u8], limit: u64) -> Result<Vec<u8>, GitError> {
         use gix::filter::{Pipeline, plumbing};
         use std::io::Read;
+        if self.has_link(Path::new(path)) {
+            return Ok(bytes.to_vec());
+        }
         self.check_attribute_files(&[path.to_owned()])?;
         let index = self.inner.index_or_empty().map_err(err)?;
         let mut stack = self

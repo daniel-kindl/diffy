@@ -1301,6 +1301,26 @@ fn the_stored_form_has_the_line_endings_of_git_and_runs_no_filter() {
     assert!(!p.join("ran").exists());
 }
 
+#[test]
+fn only_the_line_endings_of_text_are_converted() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    fs::write(p.join(".gitattributes"), "* text\n*.id text ident\n").unwrap();
+    let repo = Repo::discover(p).unwrap();
+    let read = |path: &str, bytes: &[u8]| repo.stored_line_endings(path, bytes.to_vec(), 99);
+    assert_eq!(read("a.txt", b"a\r\nb\n\r\n"), b"a\nb\n\n");
+    assert_eq!(read("a.id", b"$Id: 12 $\r\nb\r\n"), b"$Id: 12 $\nb\n");
+    let image = b"\x89PNG\r\n\x1a\n\0";
+    assert_eq!(read("a.png", image), image);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("a\r\nb", p.join("link")).unwrap();
+        assert_eq!(read("link", b"a\r\nb"), b"a\r\nb");
+        assert_eq!(repo.stored_form("link", b"a\r\nb", 99).unwrap(), b"a\r\nb");
+    }
+}
+
 /// The folder of Git files can be anywhere: with `--separate-git-dir`, and for a submodule.
 #[test]
 fn a_worktree_with_its_git_files_elsewhere_is_in_the_list() {

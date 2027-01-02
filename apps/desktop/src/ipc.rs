@@ -1199,34 +1199,6 @@ fn status_since(repo: &Repo, base: &str, path: &str, was_there: bool) -> Option<
     }
 }
 
-/// A worktree file with the line endings that Git stores, as `git diff` compares it: with
-/// `core.autocrlf`, each line of a file on Windows ends with a CR that is no change. Only
-/// the line endings are converted, so a file in another encoding stays as it is.
-fn with_stored_line_endings(repo: &Repo, path: &str, bytes: Vec<u8>, limit: u64) -> Vec<u8> {
-    if !bytes.windows(2).any(|w| w == b"\r\n") {
-        return bytes;
-    }
-    let Ok(stored) = repo.stored_form(path, &bytes, limit) else {
-        return bytes;
-    };
-    let mut lines = bytes.split_inclusive(|b| *b == b'\n');
-    let mut rest = stored.as_slice();
-    let is_only_endings = lines.all(|line| {
-        let line = match line.strip_suffix(b"\r\n") {
-            Some(text) => [text, b"\n"].concat(),
-            None => line.to_vec(),
-        };
-        rest.strip_prefix(line.as_slice())
-            .map(|after| rest = after)
-            .is_some()
-    });
-    if is_only_endings && rest.is_empty() {
-        stored
-    } else {
-        bytes
-    }
-}
-
 /// What `git diff` shows for a submodule.
 fn submodule_line(id: &str) -> Vec<u8> {
     format!("Subproject commit {id}\n").into_bytes()
@@ -1734,13 +1706,13 @@ impl RepoState {
             return Ok(sides(Vec::new(), Vec::new()));
         }
         let old = self.read_before(before, path, limit).map_err(error)?;
-        let old = old.map(|old| with_stored_line_endings(before, from, old, limit));
+        let old = old.map(|old| before.stored_line_endings(from, old, limit));
         let new = match self.current_submodule(after, path) {
             Some(id) => Some(submodule_line(&id)),
             None => self
                 .read_current(after, path, limit)
                 .map_err(error)?
-                .map(|new| with_stored_line_endings(after, path, new, limit)),
+                .map(|new| after.stored_line_endings(path, new, limit)),
         };
         if is_listed {
             return Ok(sides(old.unwrap_or_default(), new.unwrap_or_default()));
@@ -1833,7 +1805,7 @@ impl RepoState {
             .read_current(&repo, path, limit)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
-        let head = with_stored_line_endings(&repo, path, head, limit);
+        let head = repo.stored_line_endings(path, head, limit);
         Ok(Session::new(
             Snapshot::new(base_label, base),
             Snapshot::new(diffy_comparison::Source::File(path.to_owned()), head),
