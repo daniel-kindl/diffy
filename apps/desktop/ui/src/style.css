@@ -612,6 +612,10 @@ dialog [role="status"]:empty {
 .app > section {
   min-width: 0;
 }
+/* A long file keeps its width until the drag of the window rests (slowLayout.ts). */
+[data-waits="true"] {
+  overflow: hidden;
+}
 .app,
 .unified,
 .notice,
