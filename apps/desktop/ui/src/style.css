@@ -13,15 +13,15 @@ body {
   color: var(--s-text);
 }
 /* The text size goes on body, not on html: rem stays the size that the system
-   sets, so every rem token scales with it. The bar is at the top, then the file
-   list and the comparison side by side, then the messages. */
+   sets, so every rem token scales with it. The tabs are at the top, then the project
+   above the file list, and the bar of the file above the comparison, then the messages. */
 body {
   font-family: var(--t-font-ui);
   font-size: var(--t-size-md);
   line-height: var(--t-line);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 ::selection {
   background: var(--s-selection);
@@ -64,7 +64,19 @@ textarea {
 
 /* Controls: one vocabulary for the whole window. A control is at least
    --control-height high (24 px or more, WCAG 2.5.8). */
-:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .file-bar, dialog)
+:is(
+    .bar,
+    .project,
+    .sides,
+    .explorer,
+    .start,
+    .failed,
+    .review,
+    .line-card,
+    .statusbar,
+    .file-bar,
+    dialog
+  )
   :is(
     button,
     select,
@@ -89,7 +101,20 @@ textarea {
   border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
 }
-:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .file-bar, dialog) button {
+:is(
+    .bar,
+    .project,
+    .sides,
+    .explorer,
+    .start,
+    .failed,
+    .review,
+    .line-card,
+    .statusbar,
+    .file-bar,
+    dialog
+  )
+  button {
   color: var(--c-button-fg);
   background: var(--c-button-bg);
   border-color: var(--c-button-border);
@@ -98,47 +123,62 @@ textarea {
   white-space: nowrap;
   transition: background-color var(--duration-fast) ease-out;
 }
-:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .file-bar, dialog)
+:is(
+    .bar,
+    .project,
+    .sides,
+    .explorer,
+    .start,
+    .failed,
+    .review,
+    .line-card,
+    .statusbar,
+    .file-bar,
+    dialog
+  )
   button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
 /* The action that completes a form or a dialog is the primary one. */
-:is(.stage, dialog) button[type="submit"],
-:is(.stage, dialog) button.primary {
+:is(.stage, .file-bar, dialog) button[type="submit"],
+:is(.stage, .file-bar, dialog) button.primary {
   color: var(--c-button-primary-fg);
   background: var(--c-button-primary-bg);
   border-color: var(--c-button-primary-border);
   font-weight: var(--t-weight-strong);
 }
-:is(.stage, dialog) button[type="submit"]:hover:not(:disabled),
-:is(.stage, dialog) button.primary:hover:not(:disabled) {
+:is(.stage, .file-bar, dialog) button[type="submit"]:hover:not(:disabled),
+:is(.stage, .file-bar, dialog) button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
 }
 /* An icon stands before the words of its button. */
-:is(.bar, .explorer, .file-bar, .start, .finding-card) button:has(> .icon):not([hidden]) {
+:is(.bar, .project, .sides, .explorer, .file-bar, .start, .finding-card)
+  button:has(> .icon):not([hidden]) {
   display: inline-flex;
   gap: var(--space-2);
   align-items: center;
   justify-content: center;
 }
-:is(.bar, .explorer, .file-bar, .start, .finding-card) button > .icon {
+:is(.bar, .project, .sides, .explorer, .file-bar, .start, .finding-card) button > .icon {
   flex: none;
 }
 /* A quiet button has no box until the pointer is on it. */
-:is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog) :is(button.quiet, summary) {
+:is(.bar, .project, .sides, .explorer, .start, .review, .line-card, .file-bar, dialog)
+  :is(button.quiet, summary) {
   color: var(--c-button-fg);
   background: transparent;
   border-color: transparent;
 }
-:is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog) button.quiet:has(> .icon) {
+:is(.bar, .project, .sides, .explorer, .start, .review, .line-card, .file-bar, dialog)
+  button.quiet:has(> .icon) {
   min-inline-size: 2rem;
   padding: 0 var(--space-2);
 }
-:is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog)
+:is(.bar, .project, .sides, .explorer, .start, .review, .line-card, .file-bar, dialog)
   button.quiet:hover:not(:disabled) {
   background: var(--c-chrome-hover);
 }
-:is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog)
+:is(.bar, .project, .sides, .explorer, .start, .review, .line-card, .file-bar, dialog)
   :is(button, select, input, textarea):disabled,
 dialog button[aria-disabled="true"] {
   cursor: default;
@@ -168,27 +208,61 @@ dialog button[aria-disabled="true"] {
 }
 
 /* The bar: the project, its two versions and the menu. */
+/* The tabs show only with more than one comparison, so the bar is mostly empty. */
 .bar {
+  grid-row: 1;
   grid-column: 1 / -1;
-  /* Above the comparison, so an open menu covers it. */
-  position: relative;
-  z-index: 10;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
-  align-content: center;
-  box-sizing: border-box;
-  min-height: 3rem;
-  padding: var(--space-2) var(--space-3);
+  min-width: 0;
   color: var(--c-bar-fg);
   background: var(--c-bar-bg);
 }
-/* Long names are cut: a line that wraps would push the versions and the menu down. */
-.bar-line {
+.bar:has(> .tabs:not([hidden])) {
+  padding: var(--space-2) var(--space-3) 0;
+}
+/* The project is above the file list. Without the list it is before the name of the file,
+   on the same surface. */
+.project {
+  grid-row: 2;
+  grid-column: 1;
   display: flex;
-  gap: var(--space-1) var(--space-2);
-  align-items: center;
+  gap: var(--space-1);
+  /* On the line of the name of the file, also when its bar has a second row. */
+  align-items: start;
+  box-sizing: border-box;
+  /* A long name does not make the list wider. */
+  inline-size: 0;
+  min-inline-size: 100%;
+  padding: var(--space-4) var(--space-2) var(--space-1);
+  color: var(--c-explorer-fg);
+}
+.project > button {
+  flex: none;
+  margin-block: calc((2rem - var(--control-height)) / 2);
+}
+.project-head {
+  display: grid;
+  /* The branch stands out of the line: the two names are not cut at the bottom. */
+  grid-auto-rows: max-content;
+  align-content: center;
+  block-size: 2rem;
   min-width: 0;
+  line-height: 1.3;
+}
+.list-pane[data-list="closed"] > .project {
+  inline-size: auto;
+  min-inline-size: 0;
+  max-inline-size: min(24rem, 30vw);
+  margin: var(--space-2) 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
+  background: var(--s-surface);
+  border-block-end: 1px solid var(--s-separator);
+  border-inline-end: 1px solid var(--s-separator);
+  border-start-start-radius: var(--radius-lg);
+}
+.list-pane[data-list="closed"] > .project > .project-head {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
 }
 .title,
 .title-folder,
@@ -205,31 +279,26 @@ dialog button[aria-disabled="true"] {
 .title-folder {
   color: var(--c-muted);
 }
-/* The name of the project gives way before the versions do. */
-.bar .title {
-  flex: 0 100000 auto;
-  min-width: 3rem;
-}
 .branch {
   display: flex;
-  flex: 0 10000000 auto;
   gap: var(--space-1);
   align-items: center;
-  min-width: 4rem;
-  max-inline-size: 16rem;
+  min-width: 0;
+  font-size: var(--t-size-sm);
   margin: 0;
   color: var(--c-muted);
 }
 .branch > .icon {
   flex: none;
 }
-#more-menu {
-  margin-inline-start: auto;
-}
 @media (max-width: 62rem) {
   .branch {
     display: none;
   }
+}
+#more-menu {
+  flex: none;
+  margin-inline-start: auto;
 }
 .bar button[aria-pressed="true"],
 .bar button[aria-pressed="true"]:hover:not(:disabled) {
@@ -284,7 +353,7 @@ dialog button[aria-disabled="true"] {
 .menu {
   position: relative;
 }
-:is(.bar, .explorer) summary {
+:is(.file-bar, .explorer) summary {
   display: inline-flex;
   gap: var(--space-2);
   align-items: center;
@@ -297,11 +366,11 @@ dialog button[aria-disabled="true"] {
   user-select: none;
   white-space: nowrap;
 }
-:is(.bar, .explorer) summary::-webkit-details-marker {
+:is(.file-bar, .explorer) summary::-webkit-details-marker {
   display: none;
 }
-:is(.bar, .explorer) summary:hover,
-:is(.bar, .explorer) details[open] > summary {
+:is(.file-bar, .explorer) summary:hover,
+:is(.file-bar, .explorer) details[open] > summary {
   background: var(--c-chrome-hover);
 }
 .menu-panel {
@@ -327,7 +396,7 @@ dialog button[aria-disabled="true"] {
   gap: 0;
   padding: var(--space-1);
 }
-:is(.bar, .explorer) .actions .menu-panel button {
+:is(.file-bar, .explorer) .actions .menu-panel button {
   justify-content: start;
   min-height: 2rem;
   padding: 0 var(--space-3);
@@ -335,7 +404,7 @@ dialog button[aria-disabled="true"] {
   background: transparent;
   border-color: transparent;
 }
-:is(.bar, .explorer) .actions .menu-panel button:hover:not(:disabled) {
+:is(.file-bar, .explorer) .actions .menu-panel button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
 /* The keys of an action, at the end of its row. */
@@ -357,7 +426,20 @@ dialog button[aria-disabled="true"] {
   gap: var(--space-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .file-bar, dialog) button {
+  :is(
+      .bar,
+      .project,
+      .sides,
+      .explorer,
+      .start,
+      .failed,
+      .review,
+      .line-card,
+      .statusbar,
+      .file-bar,
+      dialog
+    )
+    button {
     transition: none;
   }
 }
@@ -365,7 +447,7 @@ dialog button[aria-disabled="true"] {
 /* The messages at the bottom of the window. With nothing to say the row has no
    height, and its live regions stay in the accessibility tree. */
 .statusbar {
-  grid-row: 3;
+  grid-row: 4;
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
@@ -405,8 +487,11 @@ dialog [role="status"]:empty {
 }
 
 /* The comparison is the one raised surface of the window. */
+.main {
+  display: contents;
+}
 .stage {
-  grid-row: 2;
+  grid-row: 3;
   grid-column: 2;
   display: grid;
   /* An editor has a fixed width. An automatic column would keep it in a narrower window. */
@@ -417,8 +502,11 @@ dialog [role="status"]:empty {
   margin: 0 var(--space-2) var(--space-2);
   overflow: hidden;
   background: var(--s-surface);
-  border-radius: var(--radius-lg);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   box-shadow: var(--shadow-card);
+}
+.list-pane[data-list="closed"] ~ .main > .stage {
+  grid-column: 1 / -1;
 }
 .app {
   display: grid;
@@ -427,20 +515,27 @@ dialog [role="status"]:empty {
      window gets shorter, and push the status bar out of the window (#609). */
   grid-template-rows: minmax(0, 1fr);
 }
-/* The two versions, with the swap between them. */
+/* Each version is above its side, with the swap on the line between them. */
 .sides {
-  display: flex;
-  flex: 0 1 auto;
-  gap: var(--space-2);
-  align-items: center;
-  min-width: 0;
-  margin-inline-start: var(--space-4);
+  position: relative;
+  /* Above the comparison, so an open picker covers it, and below the file list of a narrow
+     window. */
+  z-index: 7;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-block-end: 1px solid var(--s-separator);
 }
 .sides > .side {
   display: flex;
-  gap: var(--space-2);
+  gap: var(--space-1);
   align-items: center;
   min-width: 0;
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-6) var(--space-1) var(--space-4);
+}
+.sides > .side:last-child {
+  padding-inline: var(--space-6) var(--space-2);
+  border-inline-start: 1px solid var(--s-separator);
 }
 .sides h2 {
   margin: 0;
@@ -451,27 +546,42 @@ dialog [role="status"]:empty {
 .sides p {
   min-width: 0;
   margin: 0;
+  padding-inline: var(--space-2);
   overflow: hidden;
+  font-weight: var(--t-weight-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#swap {
+.sides #swap {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  inline-size: var(--control-height);
+  padding: 0;
   flex: none;
+  background: var(--s-surface);
+  border-color: var(--s-separator);
+  border-radius: 50%;
+  translate: -50% -50%;
 }
-/* In a narrow window the versions have a row of their own. */
+/* One column has no sides, so the versions are beside each other. */
+.stage:has(> .unified:not([hidden])) > .sides {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding-inline: var(--space-4) var(--space-2);
+}
+.stage:has(> .unified:not([hidden])) > .sides > .side {
+  flex: 0 1 auto;
+  padding-inline: 0;
+  border: 0;
+}
+.stage:has(> .unified:not([hidden])) > .sides > #swap {
+  position: static;
+  border-color: transparent;
+  translate: none;
+}
+/* The place in the row says which side it is. */
 @media (max-width: 40rem) {
-  .bar-line {
-    flex-wrap: wrap;
-  }
-  .bar .title {
-    flex: 1 1 0;
-  }
-  .sides {
-    order: 1;
-    flex: 1 0 100%;
-    margin: 0;
-  }
-  /* The place in the row says which side it is. */
   .sides h2 {
     position: absolute;
     inset: 0 auto auto 0;
@@ -484,9 +594,32 @@ dialog [role="status"]:empty {
 
 /* The bar of the open file: its name, its changes and the next step of the review. */
 .file-bar {
+  grid-row: 2;
+  grid-column: 2;
+  /* Above the comparison, so the open menu covers it. */
+  position: relative;
+  z-index: 10;
   container-type: inline-size;
+  min-width: 0;
+  margin: var(--space-2) var(--space-2) 0;
+  background: var(--s-surface);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   border-block-end: 1px solid var(--s-separator);
+}
+.list-pane[data-list="closed"] ~ .main > .file-bar {
+  margin-inline-start: 0;
+  border-start-start-radius: 0;
+}
+/* With no open file, the bar has only the menu. */
+.file-parts {
+  display: contents;
+}
+.file-parts:not([hidden]) ~ #more-menu {
+  margin-inline-start: 0;
+}
+.file-line:has(> .file-parts[hidden]) + .file-facts {
+  display: none;
 }
 .file-line {
   display: flex;
@@ -574,6 +707,9 @@ dialog [role="status"]:empty {
   .file-bar .title-folder {
     display: none;
   }
+  .file-bar .title {
+    flex: 1 1 0;
+  }
 }
 /* The picker of a version: a button with the name, and the list below it. */
 .version {
@@ -588,7 +724,6 @@ dialog [role="status"]:empty {
   min-height: var(--control-height);
   padding: 0 var(--space-2);
   list-style: none;
-  border: 1px solid var(--c-field-border);
   border-radius: var(--radius-md);
   cursor: pointer;
   user-select: none;
@@ -596,8 +731,9 @@ dialog [role="status"]:empty {
 .version summary::-webkit-details-marker {
   display: none;
 }
-.bar .version summary {
-  border-color: var(--c-field-border);
+.version summary:hover,
+.version[open] > summary {
+  background: var(--c-chrome-hover);
 }
 .version summary > span {
   overflow: hidden;
@@ -738,9 +874,10 @@ dialog [role="status"]:empty {
   box-shadow: var(--shadow-card);
 }
 /* The halves are the surfaces then, not the box around them. */
-.stage:has(> .start:not([hidden])) {
+.main:has(> .stage > .start:not([hidden])) > * {
   overflow: visible;
   background: none;
+  border-color: transparent;
   box-shadow: none;
 }
 /* One column in the center. */
@@ -1059,7 +1196,7 @@ article.finding-card > p {
     pointer-events: none;
   }
   .bar button.tab:not(.active),
-  :is(.bar, .explorer) .actions .menu-panel button {
+  :is(.file-bar, .explorer) .actions .menu-panel button {
     border-color: Canvas;
   }
   .option[aria-selected="true"] {
@@ -1078,7 +1215,8 @@ article.finding-card > p {
     background: Highlight;
     border-color: Highlight;
   }
-  .stage {
+  .stage,
+  .file-bar {
     border: 1px solid CanvasText;
   }
   .part-tabs button[aria-selected="true"] {
@@ -1087,7 +1225,7 @@ article.finding-card > p {
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
-  :is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog)
+  :is(.bar, .project, .sides, .explorer, .start, .review, .line-card, .file-bar, dialog)
     :is(button, select, input, textarea):disabled,
   dialog button[aria-disabled="true"] {
     color: GrayText;
@@ -1115,7 +1253,7 @@ article.finding-card > p {
   display: none;
 }
 .explorer {
-  grid-row: 2;
+  grid-row: 3;
   grid-column: 1;
   /* The tabs, the search and the export stay in place: a control that gets the focus is
      not below them (WCAG 2.4.11). */
@@ -1218,7 +1356,7 @@ article.finding-card > p {
 }
 /* The edge of the list. A drag changes the width. */
 .explorer-edge {
-  grid-row: 2;
+  grid-row: 2 / 4;
   grid-column: 1;
   z-index: 4;
   justify-self: end;

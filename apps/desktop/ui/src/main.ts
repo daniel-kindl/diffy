@@ -245,8 +245,9 @@ let comparingTimer: ReturnType<typeof setTimeout> | undefined;
 let statusBeforeComparing = { text: "", quiet: false };
 let pasteBusy = false;
 
-// The parts of the window around the comparison. The bar has the project and its two
-// versions, and the bar of the file has its name, its changes and the next step.
+// The parts of the window around the comparison. The project is above the file list, each
+// version is above its side, and the bar of the file has its name, its changes, the next
+// step and the menu.
 const projectName = document.getElementById("project-name");
 const projectBranch = document.getElementById("project-branch");
 const branchName = document.getElementById("branch-name");
@@ -265,6 +266,8 @@ const changesBox = document.getElementById("changes");
 const startBox = document.getElementById("start");
 const moreOpen = document.getElementById("more-open");
 const filesToggle = document.getElementById("files-toggle");
+// The landmark of the project, the list and its edge.
+const listPane = document.getElementById("list-pane");
 // The list of the active tab: undefined until Rust has answered, null when it has none.
 let listing: Listing | null | undefined;
 const failedBox = document.getElementById("failed");
@@ -503,6 +506,10 @@ function filesShown(): boolean {
 
 function labelFilesToggle(): void {
   filesToggle?.setAttribute("aria-expanded", String(filesShown()));
+  // The project stands above the list. Without the list beside the comparison, it stands
+  // before the name of the file.
+  const beside = filesShown() && !narrowWindow.matches;
+  if (listPane) listPane.dataset["list"] = beside ? "open" : "closed";
 }
 
 /** The focus is in the list or on its edge, which both go away together. */
@@ -1457,8 +1464,6 @@ interface Listing {
 }
 
 const explorer = document.getElementById("explorer");
-// The landmark of the list and its edge.
-const listPane = document.getElementById("list-pane");
 const search = document.getElementById("search") as HTMLInputElement | null;
 const generated = document.getElementById("generated") as HTMLInputElement | null;
 const list = document.getElementById("files");

@@ -219,23 +219,33 @@ for (const width of [660, 800, 1000, 1280]) {
     .evaluate(
       `(async () => {
         document.getElementById('project-name').textContent = 'a-long-name-of-a-project'.repeat(3);
+        document.getElementById('file-title').textContent = 'a_long_name_of_a_file'.repeat(5);
         document.getElementById('branch-name').textContent = 'feat/a-long-name-of-a-branch'.repeat(3);
         for (const part of document.querySelectorAll('.version-detail')) part.textContent = 'a long subject '.repeat(8);
         await new Promise((r) => setTimeout(r, 300));
-        return JSON.stringify(['#files-toggle', '#project-name', '#swap', '#more-open'].map((part) => {
+        return JSON.stringify(['#files-toggle', '#file-title', '#mark-reviewed', '#more-open', '#before-version', '#swap', '#after-version', '#project-name'].map((part) => {
           const box = document.querySelector(part).getBoundingClientRect();
-          return { part, middle: (box.top + box.bottom) / 2, right: box.right, width: box.width };
+          return { part, middle: (box.top + box.bottom) / 2, left: box.left, right: box.right, width: box.width };
         }));
       })()`,
     )
     .then(JSON.parse);
-  check(
-    `${width} px: the bar is one line with long names`,
-    boxes.every(
-      (box) => box.width > 0 && box.right <= width && Math.abs(box.middle - boxes[0].middle) < 4,
-    ),
-    boxes,
-  );
+  // The bar of the file and the versions. The first part of each gives the line.
+  for (const line of [boxes.slice(0, 4), boxes.slice(4, 7)]) {
+    check(
+      `${width} px: one line from ${line[0].part} with long names`,
+      line.every(
+        (box, i) =>
+          box.width > 0 &&
+          box.right <= width &&
+          Math.abs(box.middle - line[0].middle) < 4 &&
+          (i === 0 || box.left >= line[i - 1].right - 1),
+      ),
+      line,
+    );
+  }
+  const name = boxes[7];
+  check(`${width} px: the name of the project is there`, name.width > 20, name);
 }
 // The button of the next step stays below the pointer when its words change.
 const place = () =>
