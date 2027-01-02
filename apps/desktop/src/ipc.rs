@@ -955,9 +955,12 @@ pub struct RepoState {
 pub enum Base {
     /// The full id of a commit.
     Commit(String),
-    /// The folder of another worktree of the repository. It is live, as the one of the
-    /// newer side.
-    Folder(std::path::PathBuf),
+    /// Another worktree of the repository. It is live, as the one of the newer side.
+    Folder {
+        before: std::path::PathBuf,
+        /// The worktree of the newer side. Diffy can have a subfolder of it open.
+        after: std::path::PathBuf,
+    },
 }
 
 /// As the saved reviews and sessions name it.
@@ -965,7 +968,7 @@ impl std::fmt::Display for Base {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Commit(id) => f.write_str(id),
-            Self::Folder(folder) => write!(f, "{}", folder.display()),
+            Self::Folder { before, .. } => write!(f, "{}", before.display()),
         }
     }
 }
@@ -1354,9 +1357,13 @@ impl RepoState {
     /// The comparison of another worktree of the repository with the one of this state.
     pub fn compare_folder(&self, before: &std::path::Path) -> Result<Self, String> {
         let other = Repo::discover(before).map_err(|e| e.to_string())?;
-        let before = crate::copies::root_of(&other).unwrap_or_else(|| before.to_owned());
-        let scan = crate::copies::scan(&before, &self.root)?;
-        Ok(self.with_revisions(Base::Folder(before), None, scan))
+        let own = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        let root = |repo: &Repo, folder: &std::path::Path| {
+            crate::copies::root_of(repo).unwrap_or_else(|| folder.to_owned())
+        };
+        let (before, after) = (root(&other, before), root(&own, &self.root));
+        let scan = crate::copies::scan(&before, &after)?;
+        Ok(self.with_revisions(Base::Folder { before, after }, None, scan))
     }
 
     fn with_revisions(&self, base: Base, head: Option<String>, scan: Scan) -> Self {
@@ -1422,8 +1429,12 @@ impl RepoState {
 
     /// The other worktree, when two are compared.
     pub fn before_folder(&self) -> Option<&std::path::Path> {
+        self.two_folders().map(|[before, _]| before)
+    }
+
+    fn two_folders(&self) -> Option<[&std::path::Path; 2]> {
         match &self.revisions.as_ref()?.base {
-            Base::Folder(folder) => Some(folder),
+            Base::Folder { before, after } => Some([before, after]),
             Base::Commit(_) => None,
         }
     }
@@ -1435,9 +1446,15 @@ impl RepoState {
 
     /// The repositories to read the two sides from, opened once for many files.
     pub fn repos(&self) -> Result<Repos, String> {
-        Ok(Repos {
-            after: Repo::discover(&self.root).map_err(|e| e.to_string())?,
-            before: self.before_folder().map(crate::copies::open).transpose()?,
+        Ok(match self.two_folders() {
+            Some([before, after]) => Repos {
+                after: crate::copies::open(after)?,
+                before: Some(crate::copies::open(before)?),
+            },
+            None => Repos {
+                after: Repo::discover(&self.root).map_err(|e| e.to_string())?,
+                before: None,
+            },
         })
     }
 
@@ -1527,8 +1544,8 @@ impl RepoState {
     }
 
     /// What a review mark is for: the `current_bytes` of a file and what it is. With two
-    /// worktrees, also the file of the other one, which can change too. `None` when that
-    /// one cannot be read. A missing file and a file with text have the identity that the
+    /// worktrees, also the file of the other one, which can change too, and whether each is
+    /// executable, because the list tells that. `None` when that one cannot be read. A missing file and a file with text have the identity that the
     /// saved marks have.
     pub fn identity(&self, repos: &Repos, path: &str, bytes: Vec<u8>) -> Option<ContentId> {
         let now = self.identity_now(&repos.after, path, bytes);
@@ -1543,9 +1560,13 @@ impl RepoState {
             Some(_) if before.is_link(None, from).unwrap_or(false) => b"link",
             Some(_) => b"file",
         };
+        let runs = [
+            old.is_some() && before.is_executable(from).ok()?,
+            !self.is_deleted(path) && repos.after.is_executable(path).ok()?,
+        ];
         let old = [kind, b"\0", &old.unwrap_or_default()].concat();
         let id = |bytes| Snapshot::new(Source::File(path.to_owned()), bytes).id();
-        let pair = format!("pair\0{}\0{}", id(old).to_hex(), now.to_hex());
+        let pair = format!("pair\0{runs:?}\0{}\0{}", id(old).to_hex(), now.to_hex());
         Some(id(pair.into_bytes()))
     }
 
@@ -1640,9 +1661,11 @@ impl RepoState {
         let (old, new) = if self.listed(path).is_ok() {
             (old.unwrap_or_default(), new.unwrap_or_default())
         } else {
-            // The file is the same on both sides, or on no side: an ignored file can be
-            // on one of them.
-            let same = old.zip(new).map_or_else(Vec::new, |(old, _)| old);
+            // The file is the same on both sides, or on no side: an ignored file is on none.
+            let there = before.lists(path).map_err(|e| e.to_string())?
+                && after.lists(path).map_err(|e| e.to_string())?;
+            let same = old.zip(new).filter(|_| there);
+            let same = same.map_or_else(Vec::new, |(old, _)| old);
             (same.clone(), same)
         };
         let from = self.path_before(path);

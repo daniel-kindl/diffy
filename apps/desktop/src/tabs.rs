@@ -69,7 +69,7 @@ fn title_of(
         );
         return match &r.revisions {
             Some(Revisions {
-                base: Base::Folder(before),
+                base: Base::Folder { before, .. },
                 ..
             }) => format!(
                 "{} \u{2194} {folder}",

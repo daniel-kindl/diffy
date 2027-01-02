@@ -85,7 +85,7 @@ fn versions_of(r: &RepoState) -> [Version; 2] {
                     name: r.sides.base_name.clone(),
                     id: Some(id.clone()),
                 },
-                Base::Folder(folder) => Version::Worktree(folder.clone()),
+                Base::Folder { before, .. } => Version::Worktree(before.clone()),
             },
             match &v.head {
                 Some(id) => Version::Commit {

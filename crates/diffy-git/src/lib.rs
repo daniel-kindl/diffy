@@ -886,6 +886,30 @@ impl Repo {
         Ok(self.kind_now(path, plain)? == other.kind_now(path, plain)?)
     }
 
+    /// Is the file at `path` in the worktree executable?
+    pub fn is_executable(&self, path: &str) -> Result<bool, GitError> {
+        use gix::object::tree::EntryKind;
+        Ok(self.kind_now(path, EntryKind::Blob)? == EntryKind::BlobExecutable)
+    }
+
+    /// Does Git look at `path` in the worktree? It is in the index, or nothing ignores it.
+    pub fn lists(&self, path: &str) -> Result<bool, GitError> {
+        let index = self.inner.index_or_empty().map_err(err)?;
+        if index.entry_by_path(path.into()).is_some() {
+            return Ok(true);
+        }
+        let mut stack = self
+            .inner
+            .excludes(
+                &index,
+                None,
+                gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+            )
+            .map_err(err)?;
+        let found = stack.at_entry(path, Some(gix::index::entry::Mode::FILE));
+        Ok(!found.map_err(err)?.is_excluded())
+    }
+
     /// The kind of the file in the worktree. `unknown` is the one of a file that is not in
     /// the index, where the file system cannot tell.
     fn kind_now(

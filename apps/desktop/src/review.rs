@@ -591,8 +591,8 @@ pub fn report_of(r: &RepoState, exported_at: String) -> Result<report::Report, S
                 head: head.clone(),
             },
             (None, Base::Commit(base)) => report::Compared::WorktreeSince { base: base.clone() },
-            (None, Base::Folder(folder)) => report::Compared::Worktrees {
-                base: crate::shown::shown(&folder.display().to_string()),
+            (None, Base::Folder { before, .. }) => report::Compared::Worktrees {
+                base: crate::shown::shown(&before.display().to_string()),
             },
         },
         None => report::Compared::Worktree {

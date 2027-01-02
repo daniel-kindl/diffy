@@ -79,12 +79,11 @@ impl Copy {
     }
 }
 
-/// The files that differ between the worktree `before` and the one of `root`. A path
+/// The files that differ between the worktree `before` and the worktree `after`. A path
 /// that is as in `HEAD` on both sides differs when the two commits do. Each other one is
 /// read on both sides. A rename is found only when it is exact and committed.
-pub(crate) fn scan(before: &Path, root: &Path) -> Result<Scan, String> {
-    let after = Repo::discover(root).map_err(|e| e.to_string())?;
-    let (before, after) = (Copy::of(open(before)?)?, Copy::of(after)?);
+pub(crate) fn scan(before: &Path, after: &Path) -> Result<Scan, String> {
+    let (before, after) = (Copy::of(open(before)?)?, Copy::of(open(after)?)?);
     let Scan {
         files: committed,
         mut renamed_from,
@@ -527,11 +526,56 @@ mod tests {
         let at = inside.display().to_string();
         git(&c.main, &["worktree", "add", "-q", "--detach", &at]);
         write(&inside, "a", "inside\n");
-        c.choose(SideName::Before, &inside);
-        assert!(c.files().contains(&("a".to_owned(), Status::Modified)));
-        git(&c.main, &["worktree", "remove", "--force", &at]);
-        fs::create_dir(&inside).unwrap();
-        refresh_in(&c.state, &c.open, &|| false).unwrap_err();
+        write(&c.topic, "a", "topic\n");
+        for side in [SideName::Before, SideName::After] {
+            c.choose(side, &inside);
+            let other = match side {
+                SideName::Before => SideName::After,
+                SideName::After => SideName::Before,
+            };
+            c.choose(other, &c.topic);
+            assert!(c.files().contains(&("a".to_owned(), Status::Modified)));
+            fs::rename(&inside, c.main.join("away")).unwrap();
+            fs::create_dir(&inside).unwrap();
+            refresh_in(&c.state, &c.open, &|| false).unwrap_err();
+            assert!(c.with(|r| r.session_for("a").is_err()));
+            assert!(c.with(|r| mark_reviewed(r, "a").is_err()));
+            fs::remove_dir(&inside).unwrap();
+            fs::rename(c.main.join("away"), &inside).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_open_file_that_both_sides_ignore_now_is_on_no_side() {
+        let c = copies(&["a"]);
+        write(&c.main, "data", "main\n");
+        write(&c.topic, "data", "topic\n");
+        c.choose(SideName::Before, &c.topic);
+        *c.open.0.lock().unwrap() = Some(c.with(|r| r.session_for("data").unwrap()));
+        for folder in [&c.main, &c.topic] {
+            write(folder, ".gitignore", "data\n");
+        }
+        assert_eq!(c.refresh(), Some(true));
+        assert!(c.files().is_empty());
+        let shown = c.open.0.lock().unwrap().as_ref().unwrap().comparison();
+        let shown = shown.unwrap();
+        assert_eq!((shown.base.as_str(), shown.head.as_str()), ("", ""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reviewed_file_needs_review_when_its_mode_changes_on_a_side() {
+        use std::os::unix::fs::PermissionsExt;
+        let c = copies(&["a"]);
+        write(&c.topic, "a", "topic\n");
+        c.choose(SideName::Before, &c.topic);
+        for folder in [&c.topic, &c.main] {
+            c.with(|r| mark_reviewed(r, "a").unwrap());
+            assert!(c.with(|r| reviewed_paths(r).unwrap().contains("a")));
+            let executable = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(folder.join("a"), executable).unwrap();
+            assert!(c.with(|r| reviewed_paths(r).unwrap().is_empty()));
+        }
     }
 
     #[test]
