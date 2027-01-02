@@ -130,10 +130,12 @@ fn is_flipped(r: &RepoState, sides: &[Version; 2]) -> bool {
 /// sides.
 fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
     // A repository around the folder of a worktree that is gone is not taken for it.
-    if let Some([_, after]) = r.two_folders()
-        && sides.contains(&Version::Worktree(r.root.clone()))
-    {
-        crate::copies::open(after)?;
+    if let Some([before, after]) = r.two_folders() {
+        for (side, folder) in [(before, before), (&r.root, after)] {
+            if sides.contains(&Version::Worktree(side.to_owned())) {
+                crate::copies::open(folder)?;
+            }
+        }
     }
     let flipped = is_flipped(r, &sides);
     let [left, right] = sides;

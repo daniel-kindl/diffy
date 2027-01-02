@@ -32,6 +32,11 @@ pub struct LineCount {
 }
 
 fn stamp(root: &Path, path: &str) -> Stamp {
+    // Git does not look behind a linked folder.
+    let mut folders = Path::new(path).ancestors().skip(1);
+    if folders.any(|folder| !folder.as_os_str().is_empty() && root.join(folder).is_symlink()) {
+        return None;
+    }
     let meta = std::fs::symlink_metadata(root.join(path)).ok()?;
     Some((meta.len(), meta.modified().ok()))
 }
@@ -196,6 +201,19 @@ mod tests {
         // The counts of another file after the commit do not hide it.
         asked(&state, &["b.txt"]);
         assert!(differs(&state.0).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_behind_a_linked_folder_has_no_stamp() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("root");
+        std::fs::create_dir_all(root.join("real/deep")).unwrap();
+        std::fs::write(root.join("real/deep/file"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+        assert!(stamp(&root, "real/deep/file").is_some());
+        assert!(stamp(&root, "link").is_some());
+        assert!(stamp(&root, "link/deep/file").is_none());
     }
 
     #[test]

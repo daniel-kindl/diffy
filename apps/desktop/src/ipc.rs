@@ -1445,8 +1445,13 @@ impl RepoState {
 
     /// The worktrees that are compared, the newer side first.
     pub fn folders(&self) -> impl Iterator<Item = &std::path::Path> {
-        let after = self.two_folders().map_or(&*self.root, |[_, after]| after);
-        std::iter::once(after).chain(self.before_folder())
+        std::iter::once(self.review_root()).chain(self.before_folder())
+    }
+
+    /// The folder that reviews and sessions are saved with. Two worktrees are one pair,
+    /// also when Diffy has a subfolder open. Each other comparison keeps the open folder.
+    pub fn review_root(&self) -> &std::path::Path {
+        self.two_folders().map_or(&*self.root, |[_, after]| after)
     }
 
     /// The repositories to read the two sides from, opened once for many files.

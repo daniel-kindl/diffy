@@ -120,7 +120,7 @@ fn key_of(
         return Some(match &r.revisions {
             Some(v) => format!(
                 "repo:{}@{}..{}",
-                r.root.display(),
+                r.review_root().display(),
                 v.base,
                 v.head.as_deref().unwrap_or("worktree")
             ),

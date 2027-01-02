@@ -115,9 +115,9 @@ fn head_commit(r: &RepoState) -> Result<String, String> {
 
 /// The canonical path of the repository folder, as review IDs have it.
 pub(crate) fn root_key(r: &RepoState) -> String {
-    r.root
-        .canonicalize()
-        .unwrap_or_else(|_| r.root.clone())
+    let root = r.review_root();
+    root.canonicalize()
+        .unwrap_or_else(|_| root.to_owned())
         .display()
         .to_string()
 }

@@ -562,6 +562,10 @@ mod tests {
                 };
                 choose_in(&c.state, &c.open, other, &main, || {}).unwrap_err();
             }
+            let head = Choice::Revision {
+                name: "HEAD".into(),
+            };
+            choose_in(&c.state, &c.open, other, &head, || {}).unwrap_err();
             fs::remove_dir(&inside).unwrap();
             fs::rename(c.main.join("away"), &inside).unwrap();
         }
@@ -628,9 +632,16 @@ mod tests {
         let c = copies(&["a"]);
         let sub = c.main.join("sub");
         fs::create_dir(&sub).unwrap();
-        *c.state.lock().unwrap() = Some(RepoState::open(&sub).unwrap());
         write(&c.topic, "a", "topic\n");
         c.choose(SideName::Before, &c.topic);
+        c.with(|r| add_finding(r, &finding("a")).unwrap());
+        let db = c.with(|r| r.db.clone());
+        let mut opened = RepoState::open(&sub).unwrap();
+        opened.db = db;
+        *c.state.lock().unwrap() = Some(opened);
+        c.choose(SideName::Before, &c.topic);
+        // It is the same pair, so it has the same review.
+        assert_eq!(c.with(|r| findings(r).unwrap().len()), 1);
         assert_eq!(c.files(), [("a".to_owned(), Status::Modified)]);
         // The whole worktree is watched, as the list has its files.
         assert!(c.with(|r| r.folders().eq([&*c.main, &*c.topic])));

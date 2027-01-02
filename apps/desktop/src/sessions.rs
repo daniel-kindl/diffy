@@ -527,7 +527,9 @@ fn restore_any(
     // the worktree shows and the note says so.
     if let Some((base, head)) = revisions_of(&r.session.baseline) {
         let compared = if Path::new(base).is_absolute() {
-            crate::revisions::worktree_named(&state.root, base)
+            // A repository around the folder of a worktree that is gone is not it.
+            crate::copies::open(&state.root)
+                .and_then(|_| crate::revisions::worktree_named(&state.root, base))
                 .and_then(|folder| state.compare_folder(&folder))
         } else if head == WORKTREE {
             state.compare_since(base)
@@ -629,7 +631,7 @@ fn save_active(
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?
             .as_ref()
-            .map(|r| (r.root.clone(), r.revisions.clone()));
+            .map(|r| (r.review_root().to_owned(), r.revisions.clone()));
         // A swap changes the folders and the open file under this lock.
         let guard = open
             .0
@@ -1196,6 +1198,38 @@ mod tests {
         assert!(revisions.is_none());
         let note = r.note.unwrap();
         assert!(note.contains("is not a worktree"), "{note}");
+
+        // The newer side was a worktree in the main one, and its folder is there again.
+        let inside = state.root.join("inside");
+        let at = crate::shown::shown(&inside.display().to_string());
+        git(&["worktree", "add", "-q", "--detach", &at]);
+        let at = crate::shown::shown(&other.display().to_string());
+        git(&["worktree", "add", "-q", "--detach", &at]);
+        std::fs::write(inside.join("a.txt"), "inside\n").unwrap();
+        let compared = crate::ipc::RepoState::open(&inside).unwrap();
+        let compared = compared.compare_folder(&other).unwrap();
+        let id = save_repo_in(
+            compared.review_root(),
+            compared.revisions.as_ref(),
+            &compared.session_for("a.txt").unwrap(),
+            &db,
+            &input("inside"),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&inside).unwrap();
+        std::fs::create_dir(&inside).unwrap();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
+        assert!(r.note.unwrap().contains("is not a worktree"));
+        assert!(
+            repository
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .revisions
+                .is_none()
+        );
     }
 
     #[test]
