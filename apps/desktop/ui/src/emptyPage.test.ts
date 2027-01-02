@@ -486,6 +486,29 @@ describe("a window with no open file", () => {
     expect(at("status").textContent).not.toContain("not in the list");
   });
 
+  it("keeps a file that the person chose after the renames were found", async () => {
+    const { open, restore, finds } = await beforeRenames("added");
+    let show: (c: unknown) => void = () => {};
+    open.answer = () =>
+      new Promise((done) => {
+        show = done;
+      });
+    restore();
+    await vi.waitFor(() => expect(opened()).toHaveLength(2));
+    finds("src/ui/a.rs");
+    const row = () =>
+      at("files")
+        .children.flatMap((li) => li.children)
+        .find((b) => b.dataset["path"] === "README.md");
+    await vi.waitFor(() => expect(row()).toBeDefined());
+    open.answer = () => Promise.resolve(COMPARISON);
+    row()?.click();
+    show(COMPARISON);
+    await vi.waitFor(() => expect(shown("file-bar")).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(opened().slice(2)).toEqual(["README.md"]);
+  });
+
   it("gives the focus to the first file of a project that opens", async () => {
     let comparison: unknown = null;
     let files: object[] | null = null;
