@@ -490,11 +490,14 @@ dialog [role="status"]:empty {
     display: none;
   }
 }
-@container (max-width: 58rem) {
+/* The names of the versions stay whole: the space goes first, then the text of the button. */
+@container (max-width: 66rem) {
   .sides > .side {
     gap: var(--space-1);
     padding-inline: var(--space-4);
   }
+}
+@container (max-width: 60rem) {
   .sides .button-label {
     display: none;
   }

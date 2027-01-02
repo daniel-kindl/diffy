@@ -107,10 +107,17 @@ check(
 );
 code.close();
 
-// The name of a version is more important than the encoding and the text of the button.
+// The name of a version is more important than the encoding and the text of the button. An
+// open file that is not reviewed gives the button its longest text.
 const bar = await startPage();
-for (const width of [1000, 1100, 1300]) {
+for (const width of [900, 1000, 1100, 1240, 1270, 1300, 1370]) {
   await bar.load(width, 400);
+  await bar.evaluate(`document.querySelector('#files [data-path="README.md"]').click()`);
+  await sleep(300);
+  const label = await bar.evaluate(
+    `document.querySelector('#mark-reviewed .button-label').textContent`,
+  );
+  check(`${width} px: the button has the longest text`, label === "Reviewed, next file", label);
   const names = await bar
     .evaluate(
       `JSON.stringify(['before', 'after'].map((side) => {
