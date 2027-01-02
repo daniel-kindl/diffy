@@ -31,6 +31,7 @@ for argument in "$@"; do
     -o | --output | --output-lib) take=1 ;;
     --output=* | --output-lib=*) : >"${argument#*=}" ;;
     -o?*) : >"${argument#-o}" ;;
+    -*) ;;
     *.a | *.lib) [ -e "$argument" ] || : >"$argument" ;;
   esac
 done
