@@ -2493,11 +2493,13 @@ function unsavedFinding(): boolean {
 }
 
 /** The form is for a new finding again. It gets the text back that waited there. A change
- * that is not saved waits in its place, unless the person drops it. */
+ * of the notes that is not saved waits there too, unless the person drops it. */
 function endEdit(drop = false): void {
   if (!editing) return;
-  const { before } = editing;
-  if (drop || before[0] || !unsavedFinding()) fillForm(before);
+  const { before, finding } = editing;
+  const notes = findingNotes?.value ?? "";
+  if (drop || notes === finding.notes || !notes) fillForm(before);
+  else if (before[0]) fillForm([`${before[0]}\n\n${notes}`, ...before.slice(1)]);
   editing = undefined;
   disarmDeleteFinding();
 }
@@ -2980,14 +2982,19 @@ function stepReview(step: "mark" | "add" | "next"): boolean {
 let savingFinding = false;
 
 /** Save or delete the finding of the form, and close it. */
-function sendFinding(done: string, send: () => Promise<unknown>): void {
+function sendFinding(done: string, send: () => Promise<unknown>, edited?: Finding): void {
   savingFinding = true;
   const sent = composing;
   const path = sent?.path ?? "";
   send()
     .then(() => {
       // Another file or another finding can be open by now: its text stays.
-      if (composing === sent) closeFinding();
+      if (composing === sent) {
+        // What the person wrote after the save stays too.
+        if (editing && edited) editing = { ...editing, finding: edited };
+        if (edited && unsavedFinding()) keepFinding();
+        else closeFinding();
+      }
       if (path === selectedPath) say(done);
       refreshFindings();
     })
@@ -3002,12 +3009,14 @@ findingForm?.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!selectedPath || !composing || composing.lost || !writes()) return;
   if (comparisonChangePending || savingFinding) return;
-  const [notes, severity, category] = formValues();
+  const [notes = "", severity = "", category = ""] = formValues();
   const text = { severity, category, notes };
   if (editing) {
     const { finding, key } = editing;
-    sendFinding("Finding saved.", () =>
-      invoke("edit_review_finding", { input: { review_key: key, id: finding.id, ...text } }),
+    sendFinding(
+      "Finding saved.",
+      () => invoke("edit_review_finding", { input: { review_key: key, id: finding.id, ...text } }),
+      { ...finding, ...text },
     );
     return;
   }
