@@ -156,6 +156,7 @@ pub fn refresh_repository(
             ..Scan::default()
         },
     };
+    let branch = crate::revisions::branch_of(&root);
     if cancelled() {
         return Ok(None);
     }
@@ -171,7 +172,10 @@ pub fn refresh_repository(
         if state.review_key != key || cancelled() {
             return Ok(None);
         }
-        let changed = state.replace_files(scan.files);
+        let mut changed = state.replace_files(scan.files);
+        // Another branch can be on the same commit, with the same files.
+        changed |= state.branch != branch;
+        state.branch = branch;
         if let Some(revisions) = state.revisions.as_mut() {
             revisions.renamed_from = scan.renamed_from;
         }
@@ -713,6 +717,23 @@ mod tests {
         assert!(refresh(&repository.0, &Open::default()));
         assert_eq!(page_reads(&app), (false, 1));
         assert!(!refresh(&repository.0, &Open::default()));
+    }
+
+    #[test]
+    fn a_refresh_shows_another_branch_on_the_same_commit() {
+        let d = repo_with_a_change();
+        let repo = Mutex::new(Some(RepoState::open(d.path()).unwrap()));
+        let open = Open::default();
+        crate::testutil::git(d.path(), &["checkout", "-qb", "feat/work"]);
+        assert!(refresh(&repo, &open));
+        assert!(!refresh(&repo, &open));
+        let guard = repo.lock().unwrap();
+        let sides = crate::revisions::SidesDto::of(guard.as_ref().unwrap());
+        assert_eq!(sides.branch.as_deref(), Some("feat/work"));
+        assert_eq!(
+            Some(sides.project.as_str()),
+            d.path().file_name().and_then(|name| name.to_str())
+        );
     }
 
     #[test]

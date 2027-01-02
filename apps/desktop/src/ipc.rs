@@ -935,6 +935,8 @@ pub struct RepoState {
     /// The path to reopen. A gix repository is not `Send`, so each command
     /// opens it again, isolated.
     pub root: std::path::PathBuf,
+    /// What `HEAD` of the folder is on, as `revisions::branch_of` gives it.
+    pub branch: Option<String>,
     pub files: Vec<ChangedFile>,
     /// The database of the review state. `None` until the app sets it.
     pub db: Option<std::path::PathBuf>,
@@ -1284,6 +1286,7 @@ impl RepoState {
         let files = scan_files(&root)?;
         Ok(Self {
             review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
+            branch: crate::revisions::branch_of(&root),
             root,
             files,
             db: None,
@@ -1318,6 +1321,7 @@ impl RepoState {
         Self {
             review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
             root: self.root.clone(),
+            branch: self.branch.clone(),
             files: scan.files,
             db: self.db.clone(),
             revisions: Some(Revisions {

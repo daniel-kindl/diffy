@@ -329,7 +329,7 @@ def jobs():
     @check("a finding and a reviewed file are kept")
     def _():
         need("Modified, changed.txt, 1 added, 1 removed")
-        need("Files 0 of", "page tab")
+        expect(wait(lambda: says("0 of ")), "the progress does not show")
         key("alt+r")
         # The reviewed files are folded away at first.
         click("Reviewed, 1 file")
@@ -350,22 +350,24 @@ def jobs():
     def _():
         key("alt+r")
         expect(gone("Modified, changed.txt, reviewed"), "the mark stays")
-        click("Reviewed, next file")
+        click("Mark reviewed")
         need("Modified, changed.txt, reviewed")
         expect(wait(lambda: not says("another line")), "no other file opens")
 
     @check("a finding in the list leads to its lines")
     def _():
         click("Findings", "page tab")
-        click("Major lines 30–31")
+        click("Major Lines 30–31")
         expect(wait(lambda: says("another line")), "the file of the finding does not open")
         need("Finding, lines 30–31")
         click("Files", "page tab")
 
     @check("the findings reach the clipboard")
     def _():
+        click("Findings", "page tab")
         click("Copy findings")
         expect(wait(lambda: says("Copied to the clipboard.")), "the page does not say that it copied")
+        click("Files", "page tab")
         # The clipboard of the display, not the one that a test stands in for.
         focus("Search")
         key("ctrl+v")

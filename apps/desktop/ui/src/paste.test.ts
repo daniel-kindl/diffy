@@ -22,6 +22,7 @@ class FixtureElement extends EventTarget {
   textContent = "";
   open = false;
   disabled = false;
+  parentElement: FixtureElement | null = null;
   dataset = { side: "left" };
   classList = { add: vi.fn(), toggle: vi.fn() };
   children: FixtureElement[] = [];
@@ -117,6 +118,7 @@ function comparison(label: string) {
 beforeEach(async () => {
   vi.resetModules();
   for (const id of ids) elements.set(id, new FixtureElement());
+  element("enc-left").parentElement = new FixtureElement();
   element("mark-reviewed").disabled = true;
   element("f-add").disabled = true;
   vi.stubGlobal("window", {
@@ -500,7 +502,6 @@ describe("comparison ordering", () => {
   it("blocks a paste while an earlier encoding change is still pending", async () => {
     const input = element("enc-left");
     expect(input.disabled).toBe(false);
-    expect(input.hidden).toBe(false);
     const finishEncoding = deferComparison("select_encoding");
     input.value = "windows-1252";
     input.dispatchEvent(new Event("change"));
@@ -517,7 +518,27 @@ describe("comparison ordering", () => {
     element("before-paste").click();
     submitPaste();
     await vi.waitFor(() => expect(element("status").textContent).toContain("pasted"));
-    expect(input.hidden, "pasted text has no encoding to choose").toBe(true);
+  });
+
+  it("offers the encoding only when it is not the usual one", async () => {
+    const shows = async (changes: object): Promise<boolean> => {
+      const c = comparison("a.rs");
+      const answer = { ...c, sides: c.sides.map((side) => ({ ...side, ...changes })), ...changes };
+      const backend = invoke.getMockImplementation();
+      invoke.mockImplementation(async (command: string) =>
+        command === "swap_sides" ? answer : ((await backend?.(command)) as unknown),
+      );
+      element("swap").click();
+      await vi.waitFor(() => expect(element("swap").disabled).toBe(false));
+      return element("enc-left").parentElement?.hidden === false;
+    };
+    expect(await shows({})).toBe(false);
+    expect(await shows({ encoding: "UTF-16LE" })).toBe(true);
+    expect(await shows({ encoding_override: "windows-1252" })).toBe(true);
+    expect(await shows({ first_error: 3 })).toBe(true);
+    expect(await shows({ notice: "This is a binary file." })).toBe(true);
+    expect(await shows({ notice: "This is an image.", images: [null, null] })).toBe(false);
+    expect(await shows({ encoding_override: null })).toBe(false);
   });
 
   it("does not show a late forwarded snapshot over a new paste", async () => {

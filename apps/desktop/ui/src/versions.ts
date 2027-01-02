@@ -8,6 +8,10 @@ export type Side =
   | { kind: "commit"; name: string; id: string };
 
 export interface Sides {
+  /** The name of the folder. */
+  project: string;
+  /** The branch of the folder, or its commit without one. */
+  branch: string | null;
   before: Side;
   after: Side;
 }
@@ -83,7 +87,7 @@ export function sideText(side: Side): { name: string; detail: string } {
 }
 
 /** Two commits never change, and a working copy does. */
-export function isFrozen({ before, after }: Sides): boolean {
+export function isFrozen({ before, after }: Pick<Sides, "before" | "after">): boolean {
   return before.kind !== "working_copy" && after.kind !== "working_copy";
 }
 

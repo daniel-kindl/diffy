@@ -55,7 +55,7 @@ def make_stub(theme=""):
       branches: [{ name: 'main', reference: 'refs/heads/main', time: Date.now() / 1000 }, { name: 'feat/side-pickers', reference: 'refs/heads/feat/side-pickers', time: Date.now() / 1000 - 90000 }, { name: 'origin/main', reference: 'refs/remotes/origin/main', time: Date.now() / 1000 - 90000 }],
       commits: [{ id: '188a8507d66c28820b25659927dd440fbb08dd3c', subject: 'chore(deps): update toml_edit to v0.25.22 (#704)' }, { id: '83358a7000000000000000000000000000000000', subject: 'ci: make the required checks faster (#703)' }],
       tags: [{ name: 'v1.2.0', reference: 'refs/tags/v1.2.0', time: Date.now() / 1000 - 260000 }] },
-    repository_files: { sides: { before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } }, files: [
+    repository_files: { sides: { project: 'diffy', branch: 'feat/work', before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } }, files: [
       { path: "README.md", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/live.rs", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/tabs.rs", status: "added", generated: false, reviewed: false },
@@ -155,8 +155,8 @@ def make_stub(theme=""):
       }
       if (cmd === 'choose_version' || cmd === 'compare_worktree' || (cmd === 'swap_sides' && !window.__folders)) {
         const { sides } = data.repository_files;
-        if (cmd === 'swap_sides') data.repository_files.sides = { before: sides.after, after: sides.before };
-        else if (cmd === 'compare_worktree') data.repository_files.sides = { before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } };
+        if (cmd === 'swap_sides') data.repository_files.sides = { ...sides, before: sides.after, after: sides.before };
+        else if (cmd === 'compare_worktree') data.repository_files.sides = { ...sides, before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } };
         else if (args.choice.name === 'bad') return Promise.reject('bad: not found');
         else sides[args.side] = args.choice.kind === 'revision' ? { kind: 'commit', name: args.choice.name, id: '188a850' } : { kind: 'working_copy', folder: null };
         if (cmd !== 'swap_sides') return data.repository_files.sides;

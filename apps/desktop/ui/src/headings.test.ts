@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { besideVersion, changeText, sourceText, folderText, titleText } from "./headings";
+import { changeText, folderText, noteText, sourceText, titleText } from "./headings";
 
 describe("titleText", () => {
   it.each([
@@ -26,14 +26,6 @@ describe("titleText", () => {
 });
 
 describe("sourceText", () => {
-  const side = { label: "/a/x.txt", encoding: "UTF-8", first_error: null };
-  it("leaves out the usual encoding", () => {
-    expect(sourceText(side)).toBe("/a/x.txt");
-  });
-  it("says another encoding and invalid bytes", () => {
-    expect(sourceText({ ...side, encoding: "UTF-16LE" })).toBe("/a/x.txt (UTF-16LE)");
-    expect(sourceText({ ...side, first_error: 7 })).toBe("/a/x.txt (invalid bytes from offset 7)");
-  });
   it.each([
     ["HEAD:src/a.ts", "src/a.ts", "Last commit"],
     ["src/a.ts", "HEAD:src/a.ts", "Working copy"],
@@ -50,24 +42,36 @@ describe("sourceText", () => {
     ["No file: /b/x.txt", "/a/x.txt", "No file: /b/x.txt"],
     ["/a/x.txt", "No file: /b/x.txt", "/a/x.txt"],
   ])("says where %s beside %s comes from", (label, other, text) => {
-    expect(sourceText({ ...side, label }, other)).toBe(text);
+    expect(sourceText(label, other)).toBe(text);
   });
   it("is empty for pasted text and for no side", () => {
-    expect(sourceText({ ...side, label: "Pasted text (before)" })).toBe("");
+    expect(sourceText("Pasted text (before)")).toBe("");
     expect(sourceText(undefined)).toBe("");
   });
 });
 
-describe("what stands beside the version of a side", () => {
-  const side = { label: "HEAD:src/a.ts", encoding: "UTF-8", first_error: null };
-  it("is the path only when the file had another name", () => {
-    expect(besideVersion(side, "src/a.ts")).toBe("");
-    expect(besideVersion(side, "src/b.ts")).toBe("src/a.ts");
-    expect(besideVersion(undefined)).toBe("");
+describe("the note beside the name of the file", () => {
+  const sides = (base: string, head: string, error: number | null = null) => [
+    { label: base, first_error: null },
+    { label: head, first_error: error },
+  ];
+  it.each([
+    [["HEAD:src/a.ts", "src/a.ts"], ""],
+    [["HEAD:src/a.ts", "src/b.ts"], "Before: src/a.ts"],
+    [["src/b.ts", "HEAD:src/a.ts"], "Before: src/b.ts"],
+    [["/dev/null", "src/b.ts"], ""],
+    [["HEAD:src/a.ts", "/dev/null"], ""],
+  ] as const)("of %j in a repository is %s", ([base, head], note) => {
+    expect(noteText(sides(base, head), true, true)).toBe(note);
   });
-  it("is the encoding and the invalid bytes", () => {
-    const other = { ...side, encoding: "UTF-16LE", first_error: 7 };
-    expect(besideVersion(other, "src/a.ts")).toBe("UTF-16LE, invalid bytes from offset 7");
+  it("has no path for two files, because the bar has both", () => {
+    expect(noteText(sides("/x/a.ts", "/x/b.ts"), false, true)).toBe("");
+  });
+  it("names the side with invalid bytes, but not in a binary file", () => {
+    const wrong = sides("HEAD:a.ts", "a.ts", 7);
+    expect(noteText(wrong, true, true)).toBe("After: invalid bytes from offset 7");
+    expect(noteText(wrong, true, false)).toBe("");
+    expect(noteText([], true, true)).toBe("");
   });
 });
 

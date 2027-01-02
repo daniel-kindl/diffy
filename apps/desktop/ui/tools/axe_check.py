@@ -113,9 +113,18 @@ await until(() => document.querySelector('.line-card .finding-card'), 'no findin
 FINDINGS = REVIEW + PANEL.format("findings-tab", "findings-view") + """
 document.getElementById('export-menu').open = true;
 const pane = document.getElementById('explorer');
-const last = document.getElementById('export-review-html').getBoundingClientRect();
-if (pane.scrollWidth > pane.clientWidth) throw new Error('the findings are wider than their place');
-if (last.bottom > pane.getBoundingClientRect().bottom) throw new Error('the menu is cut');
+const edges = (id) => document.getElementById(id).getBoundingClientRect();
+for (const size of ['220px', '']) {
+  pane.style.inlineSize = size;
+  if (pane.scrollWidth > pane.clientWidth) throw new Error(`the findings are wider than their place ${size}`);
+  if (edges('export-review-html').bottom > edges('explorer').bottom) throw new Error('the menu is cut');
+  if (edges('export-review-html').left < edges('explorer').left) throw new Error('the menu is cut at its side');
+}
+document.getElementById('copy-findings').hidden = true;
+const open = document.querySelector('#export-menu summary').getBoundingClientRect();
+const menu = document.querySelector('#export-menu .menu-panel').getBoundingClientRect();
+if (open.left > menu.left || open.right < menu.right - 1) throw new Error('the menu is not at its button');
+document.getElementById('copy-findings').hidden = false;
 if (document.getElementById('files').checkVisibility()) throw new Error('the files still show');"""
 # A finding is about the line of the caret, also below folded lines: the first change.
 WRITE = REVIEW + CLICK.format("next-change") + PANEL.format("finding-new", "finding-form") + """
@@ -176,9 +185,8 @@ edge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, ca
 if (Math.abs(width() - 220) > 1) throw new Error('Home does not give the smallest width');
 const tabs = document.getElementById('explorer-tabs');
 if (tabs.scrollWidth > tabs.clientWidth) throw new Error('the tabs are wider than the list');
-const line = getComputedStyle(document.getElementById('files-tab'), '::after');
-const tab = document.getElementById('files-tab').clientWidth;
-if (Math.abs(parseFloat(line.width) - tab / 5) > 1) throw new Error('the line does not show 1 of 5');"""
+const line = getComputedStyle(document.getElementById('progress'), '::before');
+if (!line.backgroundSize.startsWith('20%') || parseFloat(line.width) < 40) throw new Error('the line does not show 1 of 5');"""
 # A folder that the person closed stays closed when the list comes back.
 CLOSED_FOLDER = OPEN_FILE.format("src/main.rs", "true") + """
 const folder = () => document.querySelector('#files button[data-folder="src"]');
@@ -191,10 +199,8 @@ if (folder().getAttribute('aria-expanded') !== 'false') throw new Error('the fol
 PICK = """document.querySelector('#{0}-version summary').click();
 await until(() => document.querySelector('#{0}-versions [aria-selected="true"]'), 'no version shows');
 {{
-  // The stage cuts off what is outside it.
   const panel = document.querySelector('#{0}-version .menu-panel').getBoundingClientRect();
-  const stage = document.querySelector('.stage').getBoundingClientRect();
-  if (panel.left < stage.left || panel.right > stage.right || panel.bottom > stage.bottom)
+  if (panel.left < 0 || panel.right > innerWidth || panel.bottom > innerHeight)
     throw new Error('the list of versions is cut off');
 }}"""
 # A pattern that is not valid keeps the list. The versions follow the comparison.
@@ -215,6 +221,22 @@ document.querySelector('#before-versions [role=option]').click();
 await until(() => calls('compare_worktree') === 1 && calls('repository_files') > lists, 'no version is chosen');
 await new Promise((r) => setTimeout(r, 300));
 await until(named('before', 'Last commit'), 'the versions are gone');"""
+# A file with two things to know: an encoding that is not UTF-8, and wrong bytes.
+ENCODING = """const { invoke } = window.__TAURI_INTERNALS__;
+window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+  const c = structuredClone(await invoke(cmd, args));
+  if (cmd !== 'open_repository_file') return c;
+  c.sides[0] = { ...c.sides[0], encoding: 'windows-1252', encoding_override: 'windows-1252' };
+  c.sides[1].first_error = 7;
+  return c;
+};
+if (document.getElementById('enc-left').offsetWidth) throw new Error('the usual encoding shows');
+if (!document.getElementById('files').offsetWidth) document.getElementById('files-toggle').click();
+document.querySelector('#files [data-path="README.md"]').click();
+await until(() => document.getElementById('enc-left').offsetWidth, 'the encoding does not show');
+await until(() => document.getElementById('file-note').textContent.includes('invalid bytes'), 'the note does not show');
+const button = document.getElementById('mark-reviewed').getBoundingClientRect();
+if (button.right > innerWidth) throw new Error('the button is cut off');"""
 # A long list of versions above a visible status row: its last row can be reached.
 LONG_PICK = """const { invoke } = window.__TAURI_INTERNALS__;
 const named = (kind) => Array.from({ length: 30 }, (_, i) => ({ name: 'b' + i, reference: 'refs/' + kind + '/b' + i, time: 0 }));
@@ -230,7 +252,7 @@ const list = document.getElementById('before-versions');
 if (list.scrollHeight <= list.clientHeight) throw new Error('the list is not long enough for this check');
 list.scrollTop = list.scrollHeight;
 const end = (part) => part.getBoundingClientRect().bottom;
-if (end([...list.querySelectorAll('[role=option]')].at(-1)) > end(document.querySelector('.stage')))
+if (end([...list.querySelectorAll('[role=option]')].at(-1)) > innerHeight)
   throw new Error('the last version is cut off');"""
 # An update on the About page. The check waits, and the install goes on in the stub.
 SPINS = """
@@ -331,6 +353,8 @@ STATES = [
     ("versions of After, no file open", NO_FILE + PICK.format("after")),
     ("narrow, versions of After", PICK.format("after")),
     ("long list of versions", LONG_PICK),
+    ("another encoding", ENCODING),
+    ("narrow, another encoding", ENCODING),
     ("versions, pattern that is not valid", BAD_PATTERN),
     ("medium, versions of After", PICK.format("after")),
     ("smallest, versions of Before", PICK.format("before")),

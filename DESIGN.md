@@ -33,13 +33,13 @@ A simple before and after. The code is the one raised surface. The bar, the file
 
 ## Layout
 
-- One bar: the button of the file list, the file name with its folder in a muted color, the number of changes, previous and next, **Copy findings** when there is one, the menu.
-- Before is on the left, After is on the right, each with its source. In a narrow window there is one column, and the file list opens over it.
-- In a repository the source of each side is a list of versions, with a search. **Swap sides** is on the line between the two sides. Both show also with no open file.
+- The bar is for the project: the button of the file list, its name and its branch, the two versions with **Swap sides** between them, the menu. In a repository each version is a list with a search. They show also with no open file.
+- A bar above the comparison is for the open file: its name with its folder in a muted color, previous and next with the number of changes, and the next step of the review. What is unusual about the file has a second row: its name before, wrong bytes, and an encoding that is not UTF-8.
+- Before is on the left, After is on the right. In a narrow window there is one column, and the file list opens over it.
 - The file list shows for a repository and for two folders. Its button closes and opens it. The tabs show only with more than one comparison. The status line shows only when it has something to say.
-- A repository has a heading for each folder with its full path and its count. Below it are the files, with no indent: the status mark and the name. At the end of a row are the open findings, the added and the removed lines, and a ring that fills when the file is reviewed. The reviewed files are at the end under **Reviewed**, closed at first. A file that gets its mark at its ring moves there when the pointer, or with the keyboard the focus, leaves the list. The scroll bar has its own place beside the rows. The progress of the review is in the **Files** tab and its line. The filter is an icon in the search. Two folders have a tree.
-- A review has no mode of its own. Its one filled button is at the end of the After side: it marks the file and opens the next one. All findings are in a tab beside the files. A finding is a card below its line, on the After side. The other side stays level.
-- **Settings** is the one place for the options. Its parts are at the side: Comparison, Files, Shortcuts and App. Each part has rows, and **Reset** in the bar is for the part that shows. A setting that is on or off is a switch. The encoding of a side is at its heading, muted, and shows only for a text that has one.
+- A repository has a heading for each folder with its full path and its count. Below it are the files, with no indent: the status mark and the name. At the end of a row are the open findings, the added and the removed lines, and a ring that fills when the file is reviewed. The reviewed files are at the end under **Reviewed**, closed at first. A file that gets its mark at its ring moves there when the pointer, or with the keyboard the focus, leaves the list. The scroll bar has its own place beside the rows. The progress of the review is a line below the two tabs. The filter is an icon in the search. Two folders have a tree.
+- A review has no mode of its own. Its one filled button is at the end of the bar of the file: it marks the file and opens the next one. Its place and its width stay when its words change. All findings are cards in a tab beside the files, with **Copy findings** and **Export** at the end. A finding is a card below its line, on the After side. The other side stays level.
+- **Settings** is the one place for the options. Its parts are at the side: Comparison, Files, Shortcuts and App. Each part has rows, and **Reset** in the bar is for the part that shows. A setting that is on or off is a switch.
 - Settings, What's new, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
 - The start screen has one list of projects with a search and **Open folder**, and below it a half for each side with **Swap sides** between them. A half takes a dropped file or folder. A side that is chosen shows its name. It has no filled button: the search has the focus.
 
@@ -51,7 +51,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - An empty or a failed state is one short message in the center.
 - A status has a mark (`+`, `-`, `~`) and a color, never the color alone.
 - A line that changed is removed in Before (red, `-`) and added in After (green, `+`). The changed words have the darker tint of their side.
-- A heading says where a side comes from, not the path: the bar has the name of the file.
+- A version says where a side comes from, not the path: the bar of the file has its name.
 - Each margin, padding and gap is a spacing token.
 
 ## Decision log
@@ -79,5 +79,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: the file list with a heading for each folder, the reviewed files folded at the end, the progress in the **Files** tab, the filter in the search and an edge to drag. It replaces the flat list.
 - 2027-01-01, approved: one Settings page with its parts at the side. It replaces **Options** and the sections of **Settings** (#731).
 - 2027-01-01, approved: shortcuts that a person can change in Settings, with one cap for each key, and the keys at the end of the rows of the menu (#733).
+- 2027-01-02, approved: one bar for the project and its versions and one for the open file, a button of the review that stays in its place, **Copy findings** and **Export** at the end of **Findings**, and the encoding shows only when it is not UTF-8. It replaces the sources above the two sides and the progress in the **Files** tab.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

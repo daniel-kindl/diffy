@@ -71,12 +71,13 @@ class FixtureElement extends EventTarget {
   }
 }
 
-const IDS = `status left right app unified sides side-before side-after file-title change-count
+const IDS =
+  `status left right app unified sides side-before side-after project-name project-branch branch-name file-bar file-note changes file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder project-search project-list project-status start-swap
   before-half after-half before-chosen after-chosen before-clear after-clear before-file after-file
   tab-new open-project failed failed-reason try-again before-version swap counts more-open review sessions settings-reset`.split(
-  /\s+/,
-);
+    /\s+/,
+  );
 let elements: Map<string, FixtureElement>;
 let needs: FixtureElement[];
 let layouts: FixtureElement[];
@@ -91,6 +92,8 @@ const FILES = [
   { path: "README.md", status: "added", generated: false, reviewed: false },
 ];
 const SIDES = {
+  project: "app",
+  branch: "main",
   before: { kind: "last_commit" },
   after: { kind: "working_copy", folder: null },
 };
@@ -140,7 +143,8 @@ async function start({
 }: Backend) {
   vi.resetModules();
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
-  for (const id of ["start", "failed", "notice", "explorer", "sides"]) at(id).hidden = true;
+  for (const id of ["start", "failed", "notice", "explorer", "sides", "file-bar"])
+    at(id).hidden = true;
   needs = ["comparison", "input"].map((need) =>
     Object.assign(new FixtureElement(), { dataset: { needs: need } }),
   );
@@ -248,7 +252,7 @@ describe("a window with no open file", () => {
   it("offers the start screen when the tab has no input", async () => {
     await start({});
     await vi.waitFor(() => expect(shown("start")).toBe(true));
-    expect(["notice", "sides", "change-count", "next-change"].filter(shown)).toEqual([]);
+    expect(["notice", "sides", "file-bar", "project-branch"].filter(shown)).toEqual([]);
     expect(needs.map((n) => n.hidden)).toEqual([true, true]);
     expect(shown("before-version")).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith("compare_text", expect.anything());
@@ -367,7 +371,7 @@ describe("a window with no open file", () => {
   it("does not name a file beside a list", async () => {
     await start({ files: FILES });
     await vi.waitFor(() => expect(shown("notice")).toBe(true));
-    expect(at("file-title").textContent).toBe("Diffy");
+    expect(shown("file-bar")).toBe(false);
     expect(["side-before", "side-after"].map((id) => at(id).textContent)).toEqual(["", ""]);
   });
 
@@ -446,9 +450,18 @@ describe("a window with no open file", () => {
     await vi.waitFor(() => expect(shown("failed")).toBe(true));
     expect(shown("sides")).toBe(false);
     expect(view.dispose).toHaveBeenCalled();
-    expect(at("file-title").textContent).toBe("Diffy");
-    // No path of the file before waits in a tooltip.
-    expect([at("file-title").title, at("file-folder").title]).toEqual(["", ""]);
+    expect(shown("file-bar")).toBe(false);
+  });
+
+  it("does not name the project of another tab before the new list is there", async () => {
+    let files = (): Promise<unknown> =>
+      Promise.resolve({ files: FILES, total: 3, hidden: 0, generated: 0, sides: SIDES });
+    await start({ comparison: COMPARISON, files: () => files() });
+    await vi.waitFor(() => expect(at("project-name").textContent).toBe("app"));
+    files = () => new Promise(() => undefined);
+    (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
+    await vi.waitFor(() => expect(at("project-name").textContent).toBe("Diffy"));
+    expect(shown("before-version")).toBe(false);
   });
 
   it("drops the files of the input before when the new list fails", async () => {
@@ -465,6 +478,12 @@ describe("a window with no open file", () => {
     await start({ files: [] });
     await vi.waitFor(() => expect(at("notice-text").textContent).toBe("No changes"));
     expect(["sides", "before-version"].filter(shown)).toEqual(["sides", "before-version"]);
+  });
+
+  it("names the project and its branch", async () => {
+    await start({ files: FILES });
+    await vi.waitFor(() => expect(at("project-name").textContent).toBe("app"));
+    expect([shown("project-branch"), at("branch-name").textContent]).toEqual([true, "main"]);
   });
 
   it("reads the two versions again after a swap, also with no open file", async () => {
@@ -485,18 +504,20 @@ describe("the window around a comparison", () => {
       comparison: { ...COMPARISON, sides, notice: "An image.", images: [image, image] },
     });
     expect(at("side-before").textContent).toBe("Last commit");
-    expect(at("side-before").dataset["warning"]).toBe("false");
+    expect(at("file-note").textContent).toBe("");
   });
 
   it("does not call the bytes of a binary file invalid", async () => {
     const sides = COMPARISON.sides.map((s) => ({ ...s, encoding: "Latin-1", first_error: 5 }));
     await start({ comparison: { ...COMPARISON, sides, notice: "This is a binary file." } });
     expect(at("side-after").textContent).toBe("Working copy");
-    expect(at("side-after").dataset["warning"]).toBe("false");
+    expect(at("file-note").textContent).toBe("");
   });
 
   it("names the file and the source of each side", async () => {
     await start({ comparison: COMPARISON });
+    expect([at("project-name").textContent, shown("project-branch")]).toEqual(["Diffy", false]);
+    expect(shown("file-bar")).toBe(true);
     expect(at("file-title").textContent).toBe("a.rs");
     expect(at("side-before").textContent).toBe("Last commit");
     expect(at("side-after").textContent).toBe("Working copy");
@@ -592,32 +613,32 @@ describe("a narrow window", () => {
   it("shows one column until the person chooses the other view", async () => {
     const { resize } = await start({ comparison: COMPARISON, narrow: true });
     expect(editor.showUnified).toHaveBeenCalled();
-    expect(at("sides").dataset["row"]).toBe("true");
+    expect(shown("unified")).toBe(true);
     // Settings say what shows.
     expect(oneColumnShown()).toBe(true);
 
     resize(false);
-    expect(at("sides").dataset["row"]).toBe("false");
+    expect(shown("unified")).toBe(false);
     resize(true);
-    expect(at("sides").dataset["row"]).toBe("true");
+    expect(shown("unified")).toBe(true);
 
     switchView(false);
-    expect(at("sides").dataset["row"]).toBe("false");
+    expect(shown("unified")).toBe(false);
     resize(false);
     resize(true);
-    expect(at("sides").dataset["row"]).toBe("false");
+    expect(shown("unified")).toBe(false);
   });
 
   it("goes back to one column with a reset of the settings", async () => {
     await start({ comparison: COMPARISON, narrow: true });
     switchView(false);
-    expect(at("sides").dataset["row"]).toBe("false");
+    expect(shown("unified")).toBe(false);
     const now = vi.spyOn(performance, "now");
     for (const time of [1000, 2000]) {
       now.mockReturnValue(time);
       at("settings-reset").click();
     }
-    await vi.waitFor(() => expect(at("sides").dataset["row"]).toBe("true"));
+    await vi.waitFor(() => expect(shown("unified")).toBe(true));
     now.mockRestore();
   });
 

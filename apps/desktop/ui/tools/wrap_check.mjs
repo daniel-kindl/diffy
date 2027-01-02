@@ -107,9 +107,8 @@ check(
 );
 code.close();
 
-// The name of a version is more important than the encoding and the text of the button. An
-// open file that is not reviewed gives the button its longest text. The letters of the system
-// can be wider: DejaVu Sans has digits that are 11 percent wider than those of Noto Sans.
+// The names of the versions and the button of a review show in full, also when the letters of
+// the system are wider: DejaVu Sans has digits that are 11 percent wider than those of Noto Sans.
 const WIDE = `{
   const style = document.createElement('style');
   style.textContent = '@font-face { font-family: wide; src: local("Noto Sans Regular"), local("Liberation Sans"), local("DejaVu Sans"), local("Arial"); size-adjust: 115%; }' +
@@ -120,8 +119,8 @@ const bar = await startPage();
 await bar.load(1300, 400);
 await bar.evaluate(`document.querySelector('#files [data-path="README.md"]').click()`);
 for (const [font, widths] of [
-  ["the system font", [900, 1000, 1100, 1240, 1270, 1280, 1300, 1360, 1370]],
-  ["a wide font", [900, 1000, 1020, 1030, 1240, 1300, 1360, 1400, 1420, 1500, 1600]],
+  ["the system font", [560, 640, 700, 800, 1000, 1280]],
+  ["a wide font", [560, 640, 700, 800, 1000, 1280]],
 ]) {
   if (font === "a wide font") {
     await bar.evaluate(WIDE);
@@ -144,15 +143,11 @@ for (const [font, widths] of [
       .evaluate(
         `JSON.stringify({
           label: document.querySelector('#mark-reviewed .button-label').textContent,
-          shows: document.querySelector('#mark-reviewed .button-label').offsetWidth > 0,
-          // The swap button is on the line between the sides, or between the rows of a low bar.
-          covered: (() => {
-            const swap = document.getElementById('swap').getBoundingClientRect();
-            return ['#after-heading', '#enc-left + .icon'].filter((part) => {
-              const box = document.querySelector(part).getBoundingClientRect();
-              return swap.right > box.left && swap.left < box.right && swap.bottom > box.top && swap.top < box.bottom;
-            });
-          })(),
+          cut: ['#more-open', '#swap', '#mark-reviewed', '#next-change'].filter((part) => {
+            const box = document.querySelector(part).getBoundingClientRect();
+            const middle = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+            return box.right > innerWidth || !middle?.closest(part);
+          }),
           names: ['before', 'after'].map((side) => {
             const box = document.getElementById(side + '-version-text');
             const text = document.createRange();
@@ -164,13 +159,63 @@ for (const [font, widths] of [
       .then(JSON.parse);
     check(
       `${width} px, ${font}: the names of the versions show in full`,
-      seen.label === "Reviewed, next file" &&
+      seen.label === "Mark reviewed" &&
         seen.names.every(({ needs, has }) => needs > 0 && needs <= has),
       seen,
     );
-    check(`${width} px, ${font}: the swap button covers nothing`, seen.covered.length === 0, seen);
+    check(`${width} px, ${font}: each button is there`, seen.cut.length === 0, seen);
   }
 }
+// Long names are cut. They do not push the versions or the menu to another line.
+for (const width of [660, 800, 1000, 1280]) {
+  await bar.send("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 400,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const boxes = await bar
+    .evaluate(
+      `(async () => {
+        document.getElementById('project-name').textContent = 'a-long-name-of-a-project'.repeat(3);
+        document.getElementById('branch-name').textContent = 'feat/a-long-name-of-a-branch'.repeat(3);
+        for (const part of document.querySelectorAll('.version-detail')) part.textContent = 'a long subject '.repeat(8);
+        await new Promise((r) => setTimeout(r, 300));
+        return JSON.stringify(['#files-toggle', '#project-name', '#swap', '#more-open'].map((part) => {
+          const box = document.querySelector(part).getBoundingClientRect();
+          return { part, middle: (box.top + box.bottom) / 2, right: box.right, width: box.width };
+        }));
+      })()`,
+    )
+    .then(JSON.parse);
+  check(
+    `${width} px: the bar is one line with long names`,
+    boxes.every(
+      (box) => box.width > 0 && box.right <= width && Math.abs(box.middle - boxes[0].middle) < 4,
+    ),
+    boxes,
+  );
+}
+// The button of the next step stays below the pointer when its words change.
+const place = () =>
+  bar
+    .evaluate(
+      `JSON.stringify((({ left, right }) => [left, right, document.getElementById('mark-reviewed').textContent.trim()])(document.getElementById('mark-reviewed').getBoundingClientRect()))`,
+    )
+    .then(JSON.parse);
+const marks = await place();
+await bar.evaluate(`(async () => {
+  [...document.querySelectorAll('#files button')].find((b) => b.textContent.includes('Reviewed')).click();
+  await new Promise((r) => setTimeout(r, 300));
+  document.querySelector('#files button[data-path="src/main.rs"]').click();
+})()`);
+await sleep(700);
+const goesOn = await place();
+check(
+  "the button of a review stays in its place",
+  marks[2] !== goesOn[2] && marks[0] === goesOn[0] && marks[1] === goesOn[1],
+  { marks, goesOn },
+);
 clearTimeout(guard);
 bar.close();
 process.exit(failed === 0 ? 0 : 1);

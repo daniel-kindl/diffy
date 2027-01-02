@@ -64,7 +64,7 @@ textarea {
 
 /* Controls: one vocabulary for the whole window. A control is at least
    --control-height high (24 px or more, WCAG 2.5.8). */
-:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
+:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .file-bar, dialog)
   :is(
     button,
     select,
@@ -89,7 +89,7 @@ textarea {
   border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
 }
-:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog) button {
+:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .file-bar, dialog) button {
   color: var(--c-button-fg);
   background: var(--c-button-bg);
   border-color: var(--c-button-border);
@@ -98,7 +98,7 @@ textarea {
   white-space: nowrap;
   transition: background-color var(--duration-fast) ease-out;
 }
-:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog)
+:is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .file-bar, dialog)
   button:hover:not(:disabled) {
   background: var(--c-button-hover-bg);
 }
@@ -115,30 +115,30 @@ textarea {
   background: color-mix(in srgb, var(--c-button-primary-bg) 88%, var(--s-text));
 }
 /* An icon stands before the words of its button. */
-:is(.bar, .explorer, .sides, .start, .finding-card) button:has(> .icon):not([hidden]) {
+:is(.bar, .explorer, .file-bar, .start, .finding-card) button:has(> .icon):not([hidden]) {
   display: inline-flex;
   gap: var(--space-2);
   align-items: center;
   justify-content: center;
 }
-:is(.bar, .explorer, .sides, .start, .finding-card) button > .icon {
+:is(.bar, .explorer, .file-bar, .start, .finding-card) button > .icon {
   flex: none;
 }
 /* A quiet button has no box until the pointer is on it. */
-:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog) :is(button.quiet, summary) {
+:is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog) :is(button.quiet, summary) {
   color: var(--c-button-fg);
   background: transparent;
   border-color: transparent;
 }
-:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog) button.quiet:has(> .icon) {
+:is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog) button.quiet:has(> .icon) {
   min-inline-size: 2rem;
   padding: 0 var(--space-2);
 }
-:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
+:is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog)
   button.quiet:hover:not(:disabled) {
   background: var(--c-chrome-hover);
 }
-:is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
+:is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog)
   :is(button, select, input, textarea):disabled,
 dialog button[aria-disabled="true"] {
   cursor: default;
@@ -167,49 +167,68 @@ dialog button[aria-disabled="true"] {
   margin: 0;
 }
 
-/* The bar: the name of the file, the changes and the menu. */
+/* The bar: the project, its two versions and the menu. */
 .bar {
   grid-column: 1 / -1;
   /* Above the comparison, so an open menu covers it. */
   position: relative;
   z-index: 10;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
-  align-items: center;
+  align-content: center;
   box-sizing: border-box;
   min-height: 3rem;
   padding: var(--space-2) var(--space-3);
   color: var(--c-bar-fg);
   background: var(--c-bar-bg);
 }
-.bar .title {
-  flex: 0 1 auto;
+/* Long names are cut: a line that wraps would push the versions and the menu down. */
+.bar-line {
+  display: flex;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+.title,
+.title-folder,
+.branch > span {
   min-width: 0;
   margin: 0;
-  padding-inline: var(--space-2);
-  font-size: var(--t-size-lg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* It has the room that is left, so it is cut before the name. */
+.title {
+  font-size: var(--t-size-lg);
+}
 .title-folder {
-  flex: 1 1 0;
-  min-width: 0;
+  color: var(--c-muted);
+}
+/* The name of the project gives way before the versions do. */
+.bar .title {
+  flex: 0 100000 auto;
+  min-width: 3rem;
+}
+.branch {
+  display: flex;
+  flex: 0 10000000 auto;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 4rem;
+  max-inline-size: 16rem;
   margin: 0;
   color: var(--c-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-/* In a narrow window the name has the room, and the bar stays one row. */
-@media (max-width: 40rem) {
-  .title-folder {
+.branch > .icon {
+  flex: none;
+}
+#more-menu {
+  margin-inline-start: auto;
+}
+@media (max-width: 62rem) {
+  .branch {
     display: none;
-  }
-  .bar .title {
-    flex: 1 1 0;
   }
 }
 .bar button[aria-pressed="true"],
@@ -223,25 +242,10 @@ dialog button[aria-disabled="true"] {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* The message stands in for the count, so the bar keeps its height in a narrow window. */
-#busy:not([hidden]) + #change-count {
-  display: none;
-}
-/* In the narrowest window it stands in for the name of the file too. */
-@media (max-width: 24rem) {
-  :is(.title, .title-folder):has(~ #busy:not([hidden])) {
-    display: none;
-  }
-  #busy {
-    flex: 1 1 0;
-    padding-inline: 0;
-  }
-}
 /* The tabs show only with more than one comparison (Q25). The active one is bold
    with a thick underline, so it does not rely on color alone. */
 .tabs {
   display: flex;
-  flex: 1 0 100%;
   gap: var(--space-1);
   align-items: center;
   min-width: 0;
@@ -353,7 +357,7 @@ dialog button[aria-disabled="true"] {
   gap: var(--space-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .sides, dialog) button {
+  :is(.bar, .explorer, .start, .failed, .review, .line-card, .statusbar, .file-bar, dialog) button {
     transition: none;
   }
 }
@@ -416,7 +420,6 @@ dialog [role="status"]:empty {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
 }
-.sides,
 .app {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -424,121 +427,153 @@ dialog [role="status"]:empty {
      window gets shorter, and push the status bar out of the window (#609). */
   grid-template-rows: minmax(0, 1fr);
 }
+/* The two versions, with the swap between them. */
 .sides {
-  container-type: inline-size;
-  /* Above the comparison, so an open picker covers it. */
-  position: relative;
-  z-index: 6;
-  border-block-end: 1px solid var(--s-separator);
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  margin-inline-start: var(--space-4);
 }
 .sides > .side {
   display: flex;
   gap: var(--space-2);
   align-items: center;
   min-width: 0;
-  min-height: var(--control-height);
-  padding: var(--space-2) var(--space-6);
-}
-/* The encoding that Diffy found. It looks like text until it is used. */
-.sides .encoding {
-  /* It gives its space to the name of the version first. */
-  flex: 0 100000 7rem;
-  appearance: none;
-  min-inline-size: 4.5rem;
-  padding-inline-end: var(--space-6);
-  text-align: end;
-  text-overflow: ellipsis;
-  color: var(--c-muted);
-  background: none;
-  border-color: transparent;
-}
-.sides .encoding:hover:not(:disabled) {
-  background: var(--c-chrome-hover);
-}
-.sides .encoding[hidden] + .icon {
-  display: none;
-}
-/* The arrow lies over the end of the list, which takes the click. */
-.sides .encoding + .icon {
-  flex: none;
-  margin-inline: calc(-1 * var(--space-6)) var(--space-1);
-  color: var(--c-muted);
-  pointer-events: none;
-}
-/* On the line between the two sides. */
-#swap {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-start: 50%;
-  translate: -50% -50%;
-  background: var(--s-surface);
 }
 .sides h2 {
   margin: 0;
-  font-size: var(--t-size-lg);
-}
-/* The next step of a review, at the end of the After side. */
-#mark-reviewed {
-  flex: none;
-  margin-inline-start: auto;
-}
-.sides[data-row="true"] > .side:last-child {
-  flex: 1 1 auto;
-}
-@media (max-width: 62rem) {
-  .bar .button-label {
-    display: none;
-  }
-}
-/* The names of the versions stay whole: the space goes first, then the text of the button.
- * The limits are in the width of a digit, because a system font can have wider letters. */
-@container (max-width: 132ch) {
-  .sides > .side {
-    gap: var(--space-1);
-    padding-inline: var(--space-4);
-  }
-}
-@container (max-width: 121ch) {
-  .sides .button-label {
-    display: none;
-  }
-}
-@container (max-width: 80ch) {
-  /* The swap button needs the space at the other end and in Before. */
-  .sides > .side:last-child {
-    padding-inline-end: var(--space-2);
-  }
-  .sides .encoding {
-    min-inline-size: 4rem;
-  }
+  font-size: var(--t-size-md);
+  font-weight: normal;
+  color: var(--c-muted);
 }
 .sides p {
-  flex: 1;
   min-width: 0;
   margin: 0;
-  color: var(--c-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sides p[data-warning="true"] {
-  white-space: normal;
-  overflow-wrap: anywhere;
+#swap {
+  flex: none;
 }
-/* One column: both sources in one row. */
-.sides[data-row="true"] {
+/* In a narrow window the versions have a row of their own. */
+@media (max-width: 40rem) {
+  .bar-line {
+    flex-wrap: wrap;
+  }
+  .bar .title {
+    flex: 1 1 0;
+  }
+  .sides {
+    order: 1;
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  /* The place in the row says which side it is. */
+  .sides h2 {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* The bar of the open file: its name, its changes and the next step of the review. */
+.file-bar {
+  container-type: inline-size;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-block-end: 1px solid var(--s-separator);
+}
+.file-line {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 2rem;
+}
+/* What is unusual about the file has a row of its own. Most files have none. */
+.file-facts {
   display: flex;
   flex-wrap: wrap;
-  padding: var(--space-3) var(--space-4) var(--space-2);
-  gap: 0 var(--space-2);
+  gap: var(--space-1) var(--space-4);
+  align-items: center;
+  color: var(--c-muted);
 }
-.sides[data-row="true"] > .side {
-  padding: 0;
-  border: 0;
+.file-facts > * {
+  margin-block-start: var(--space-1);
 }
-.sides[data-row="true"] > #swap {
-  position: static;
-  translate: none;
+.file-bar .title {
+  flex: 0 1 auto;
+}
+/* It has the room that is left, so it is cut before the name. */
+.file-bar .title-folder {
+  flex: 1 1 0;
+}
+.file-note {
+  min-width: 0;
+  margin-block-end: 0;
+  overflow-wrap: anywhere;
+}
+.file-note:empty {
+  display: none;
+}
+.file-bar .encoding {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+.file-bar .encoding select {
+  appearance: none;
+  max-inline-size: 10rem;
+  padding-inline-end: var(--space-6);
+  text-overflow: ellipsis;
+}
+/* The arrow lies over the end of the list, which takes the click. */
+.encoding > .icon {
+  flex: none;
+  margin-inline: calc(-1 * var(--space-6)) var(--space-1);
+  pointer-events: none;
+}
+.changes {
+  display: flex;
+  flex: none;
+  margin-inline-start: auto;
+  align-items: center;
+  color: var(--c-muted);
+}
+.changes:has(> button:not([hidden])) {
+  border: 1px solid var(--s-separator);
+  border-radius: var(--radius-md);
+}
+.changes > button:not([hidden]) ~ .change-count {
+  min-inline-size: 7ch;
+  padding-inline: var(--space-1);
+  text-align: center;
+}
+/* The button keeps its place when its words change. */
+#mark-reviewed {
+  flex: none;
+  min-inline-size: 10.5rem;
+}
+/* An image has no changes to step through. */
+.changes[hidden] ~ #mark-reviewed {
+  margin-inline-start: auto;
+}
+@container (max-width: 42rem) {
+  .file-bar .button-label {
+    display: none;
+  }
+  .file-bar #mark-reviewed {
+    min-inline-size: 2.5rem;
+  }
+}
+@container (max-width: 30rem) {
+  .file-bar .title-folder {
+    display: none;
+  }
 }
 /* The picker of a version: a button with the name, and the list below it. */
 .version {
@@ -561,9 +596,8 @@ dialog [role="status"]:empty {
 .version summary::-webkit-details-marker {
   display: none;
 }
-.version summary:hover,
-.version[open] > summary {
-  background: var(--s-selection);
+.bar .version summary {
+  border-color: var(--c-field-border);
 }
 .version summary > span {
   overflow: hidden;
@@ -631,7 +665,6 @@ dialog [role="status"]:empty {
 .option[aria-selected="true"] {
   background: var(--s-selection);
 }
-.sides:not([data-row="true"]) > .side ~ .side,
 .app > section + section {
   border-inline-start: 1px solid var(--s-separator);
 }
@@ -871,7 +904,7 @@ dialog [role="status"]:empty {
 #review-cards .finding-card {
   margin: var(--space-2) var(--space-4);
 }
-.finding-head strong {
+:is(.finding-head, .finding-row) strong {
   padding: 0 var(--space-2);
   font-size: var(--t-size-sm);
   line-height: 1.6;
@@ -879,7 +912,7 @@ dialog [role="status"]:empty {
   background: var(--s-modified-bg);
   border-radius: var(--radius-sm);
 }
-.finding-card:is([data-severity="blocker"], [data-severity="major"]) .finding-head strong {
+:is(.finding-card, .finding-row):is([data-severity="blocker"], [data-severity="major"]) strong {
   color: var(--s-removed-fg);
   background: var(--s-removed-bg);
 }
@@ -1021,7 +1054,7 @@ article.finding-card > p {
   .explorer #files button[aria-current="true"] {
     border-inline-start: 3px solid Highlight;
   }
-  :is(.bar, .explorer, .start, .review, .line-card, .sides, dialog)
+  :is(.bar, .explorer, .start, .review, .line-card, .file-bar, dialog)
     :is(button, select, input, textarea):disabled,
   dialog button[aria-disabled="true"] {
     color: GrayText;
@@ -1053,7 +1086,7 @@ article.finding-card > p {
   grid-column: 1;
   /* The tabs, the search and the export stay in place: a control that gets the focus is
      not below them (WCAG 2.4.11). */
-  scroll-padding-block: calc(var(--tabs-height, 0px) + var(--control-height) + var(--space-3))
+  scroll-padding-block: calc(var(--head-height, 0px) + var(--control-height) + var(--space-3))
     calc(var(--control-height) + var(--space-3));
   /* The comparison keeps most of the window. */
   width: min(var(--list-width, 18rem), 60vw);
@@ -1083,7 +1116,15 @@ article.finding-card > p {
     background-color: var(--c-explorer-muted);
   }
 }
-/* Files and Findings of a review. They stay above the rows that scroll. */
+/* Files and Findings of a review, and its progress. They stay above the rows that scroll. */
+.explorer:has(> .explorer-tabs:not([hidden])) {
+  --tabs-height: calc(var(--control-height) + var(--space-3));
+  --head-height: var(--tabs-height);
+}
+.explorer:has(> .progress:not([hidden])) {
+  --progress-height: 1.75rem;
+  --head-height: calc(var(--tabs-height, 0px) + var(--progress-height));
+}
 .explorer-tabs:not([hidden]) {
   position: sticky;
   top: 0;
@@ -1091,43 +1132,56 @@ article.finding-card > p {
   display: flex;
   box-sizing: border-box;
   block-size: var(--tabs-height);
-  padding: 3px 3px var(--space-2);
+  padding: 3px 3px var(--space-1);
   background: var(--c-explorer-bg);
 }
-.explorer:has(> .explorer-tabs:not([hidden])) {
-  --tabs-height: calc(var(--control-height) + var(--space-3));
-}
-.explorer-tabs button {
-  position: relative;
-  flex: 1 1 auto;
-  padding-inline: var(--space-1);
-  white-space: nowrap;
-  border-block-end: 3px solid transparent;
-  border-radius: 0;
-  color: var(--c-explorer-muted);
-}
-.explorer-tabs button[aria-selected="true"] {
-  color: var(--c-explorer-fg);
-  font-weight: var(--t-weight-strong);
-  border-block-end-color: var(--c-tab-active);
-}
-/* The line of Files fills with the reviewed files. */
-.explorer-tabs button[aria-selected]:has(> .tab-progress:not([hidden])) {
-  border-block-end-color: var(--s-separator);
-}
-.explorer-tabs button:has(> .tab-progress:not([hidden]))::after {
+/* One box with the two tabs in it. */
+.explorer-tabs::before {
   position: absolute;
-  inset: 100% auto auto 0;
-  inline-size: var(--progress, 0%);
-  block-size: 3px;
-  background: var(--c-tab-active);
+  inset: 1px 1px calc(var(--space-1) - 2px);
+  z-index: -1;
+  background: var(--c-chrome-hover);
+  border-radius: var(--radius-md);
   content: "";
 }
-.tab-progress {
-  font-size: var(--t-size-sm);
-  font-weight: normal;
-  font-variant-numeric: tabular-nums;
+.explorer .explorer-tabs button {
+  flex: 1 1 0;
+  min-height: 0;
+  padding-inline: var(--space-1);
+  white-space: nowrap;
   color: var(--c-explorer-muted);
+}
+.explorer .explorer-tabs button[aria-selected="true"] {
+  color: var(--c-explorer-fg);
+  font-weight: var(--t-weight-strong);
+  background: var(--s-surface);
+  box-shadow: var(--shadow-card);
+}
+/* The line fills with the reviewed files. */
+.progress:not([hidden]) {
+  position: sticky;
+  top: var(--tabs-height, 0);
+  z-index: 3;
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  box-sizing: border-box;
+  block-size: var(--progress-height);
+  margin: 0;
+  padding-inline: var(--space-2);
+  font-size: var(--t-size-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--c-explorer-muted);
+  background: var(--c-explorer-bg);
+}
+.progress::before {
+  flex: 1;
+  block-size: 4px;
+  background: linear-gradient(var(--s-accent) 0 0) no-repeat 0 / var(--progress, 0%)
+    var(--s-separator);
+  border-radius: 2px;
+  content: "";
 }
 /* The edge of the list. A drag changes the width. */
 .explorer-edge {
@@ -1155,7 +1209,7 @@ article.finding-card > p {
 }
 .explorer .find {
   position: sticky;
-  top: var(--tabs-height, 0);
+  top: var(--head-height, 0);
   z-index: 2;
   display: flex;
   gap: var(--space-1);
@@ -1252,10 +1306,17 @@ article.finding-card > p {
     appearance: auto;
   }
   /* The system takes the backgrounds away, also the ones that are lines. */
-  .explorer-tabs button:has(> .tab-progress)::after,
   .explorer-edge:is(:hover, :active)::before {
     forced-color-adjust: none;
     background: Highlight;
+  }
+  .progress::before {
+    forced-color-adjust: none;
+    background-image: linear-gradient(Highlight 0 0);
+    background-color: GrayText;
+  }
+  .explorer .explorer-tabs button[aria-selected="true"] {
+    border-color: Highlight;
   }
   .explorer #files input:checked::before {
     content: none;
@@ -1459,7 +1520,7 @@ article.finding-card > p {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  min-block-size: calc(100% - var(--tabs-height));
+  min-block-size: calc(100% - var(--head-height));
 }
 .findings-note {
   margin: 0;
@@ -1481,31 +1542,53 @@ article.finding-card > p {
   color: var(--c-explorer-muted);
 }
 .finding-row {
-  display: flex;
-  gap: var(--space-1);
-  align-items: start;
+  position: relative;
+  margin-block: var(--space-1);
+  background: var(--s-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
 .explorer .finding-row .finding-open {
-  display: block;
-  flex: 1;
-  min-width: 0;
-  padding: var(--space-1) var(--space-2);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: var(--space-2) var(--space-3);
   text-align: start;
   white-space: normal;
+  border-radius: var(--radius-lg);
 }
 .finding-row .finding-notes {
-  display: block;
+  grid-column: 1 / -1;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.finding-row .finding-line {
+.finding-row :is(.finding-line, .finding-category) {
   color: var(--c-explorer-muted);
 }
-.finding-row strong {
-  color: var(--c-mark-modified);
+.finding-row .finding-category {
+  grid-area: 1 / 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.finding-row:is([data-severity="blocker"], [data-severity="major"]) strong {
-  color: var(--c-mark-removed);
+/* Resolve is in the corner beside it. */
+.finding-row .finding-line {
+  grid-area: 1 / 3;
+  margin-inline-end: var(--space-6);
+}
+.explorer .finding-row .finding-toggle {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+  min-height: 1.75rem;
+}
+@media (forced-colors: active) {
+  .finding-row {
+    border: 1px solid CanvasText;
+  }
 }
 #findings-resolved {
   margin-block-start: var(--space-2);
@@ -1516,14 +1599,33 @@ article.finding-card > p {
 .findings-foot {
   position: sticky;
   bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-block-start: auto;
   padding-block: var(--space-2) 0;
   background: var(--c-explorer-bg);
 }
+/* The foot can have two lines, which must not cover what has the focus. */
+:is(.finding-row button, #findings-resolved > summary) {
+  scroll-margin-block-end: calc(var(--control-height) + var(--space-2));
+}
+#copy-findings {
+  flex: 1000 0 auto;
+  font-weight: var(--t-weight-strong);
+}
+#export-menu {
+  flex: 1 0 auto;
+}
+/* As wide as its box, where the menu stands, also when it is alone in its line. */
+.explorer .findings-foot summary {
+  display: flex;
+  border: 1px solid var(--c-button-border);
+}
 /* Above its button, which is at the bottom of the list. */
 .explorer .findings-foot .menu-panel {
   inset-block: auto calc(100% + var(--space-1));
-  inset-inline: 0 auto;
+  inset-inline: auto 0;
   inline-size: 10rem;
 }
 

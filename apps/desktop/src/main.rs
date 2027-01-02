@@ -468,6 +468,7 @@ mod tests {
         let mut repo = ipc::RepoState {
             review_key: 0,
             root: folder.path().to_path_buf(),
+            branch: None,
             files: Vec::new(),
             db: None,
             revisions: None,
