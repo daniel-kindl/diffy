@@ -504,8 +504,8 @@ dialog [role="status"]:empty {
   }
 }
 @container (max-width: 80ch) {
-  /* The start of After has the swap button. */
-  .sides > .side {
+  /* The swap button needs the space at the other end and in Before. */
+  .sides > .side:last-child {
     padding-inline-end: var(--space-2);
   }
   .sides .encoding {

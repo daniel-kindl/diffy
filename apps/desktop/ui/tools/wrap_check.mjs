@@ -123,7 +123,15 @@ for (const [font, widths] of [
   ["the system font", [900, 1000, 1100, 1240, 1270, 1280, 1300, 1360, 1370]],
   ["a wide font", [900, 1000, 1020, 1030, 1240, 1300, 1360, 1400, 1420, 1500, 1600]],
 ]) {
-  if (font === "a wide font") await bar.evaluate(WIDE);
+  if (font === "a wide font") {
+    await bar.evaluate(WIDE);
+    await sleep(300);
+    // Without one of the named fonts, the page takes another one, which proves nothing.
+    const status = await bar.evaluate(
+      `[...document.fonts].find(({ family }) => family === 'wide').status`,
+    );
+    check("the wide font is there", status === "loaded", status);
+  }
   for (const width of widths) {
     await bar.send("Emulation.setDeviceMetricsOverride", {
       width,
@@ -140,8 +148,10 @@ for (const [font, widths] of [
           // The swap button is on the line between the sides, or between the rows of a low bar.
           covered: (() => {
             const swap = document.getElementById('swap').getBoundingClientRect();
-            const after = document.getElementById('after-heading').getBoundingClientRect();
-            return swap.right > after.left && swap.left < after.right && swap.bottom > after.top && swap.top < after.bottom;
+            return ['#after-heading', '#enc-left + .icon'].filter((part) => {
+              const box = document.querySelector(part).getBoundingClientRect();
+              return swap.right > box.left && swap.left < box.right && swap.bottom > box.top && swap.top < box.bottom;
+            });
           })(),
           names: ['before', 'after'].map((side) => {
             const box = document.getElementById(side + '-version-text');
@@ -158,7 +168,7 @@ for (const [font, widths] of [
         seen.names.every(({ needs, has }) => needs > 0 && needs <= has),
       seen,
     );
-    check(`${width} px, ${font}: the swap button does not cover After`, !seen.covered, seen);
+    check(`${width} px, ${font}: the swap button covers nothing`, seen.covered.length === 0, seen);
   }
 }
 clearTimeout(guard);
