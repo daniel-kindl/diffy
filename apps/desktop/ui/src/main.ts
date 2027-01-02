@@ -871,7 +871,7 @@ function tabChanged(reply: TabsReply): void {
 
 function switchTab(id: number): void {
   // The tab that is active already: nothing to read again, and the selection stays.
-  if (id === activeTab || (editing && !mayLeaveForm())) return;
+  if (id === activeTab || !mayReplace()) return;
   changeComparison(() => invoke<TabsReply>("select_tab", { id }), tabChanged);
 }
 function closeTab(id: number): void {
@@ -886,7 +886,7 @@ function closeTab(id: number): void {
   );
 }
 function newTab(): void {
-  if (editing && !mayLeaveForm()) return;
+  if (!mayReplace()) return;
   changeComparison(
     () => invoke<TabsReply>("new_tab"),
     (reply) => {
@@ -1014,6 +1014,7 @@ const pickers = (["before", "after"] as const).map((side) => {
 function chooseVersion(side: "before" | "after", choice: Choice): void {
   const picker = pickers.find((p) => p.side === side)?.picker;
   const uncommitted = choice.kind === "uncommitted";
+  if (!mayReplace(() => picker?.close())) return;
   changeComparison(
     () =>
       uncommitted
@@ -2517,6 +2518,14 @@ function mayLeaveForm(): boolean {
   return false;
 }
 
+/** False when another comparison would drop the change of a saved finding. */
+function mayReplace(uncover: () => void = () => {}): boolean {
+  if (!editing || (!savingFinding && !unsavedFinding())) return true;
+  // What covers the form gives the focus back when it closes, so it goes first.
+  uncover();
+  return mayLeaveForm();
+}
+
 /** Open the form with a saved finding, in the place of its card. */
 function editFinding(finding: Finding): void {
   if (comparisonChangePending || reviewKey === null || !mayLeaveForm()) return;
@@ -2678,7 +2687,10 @@ newFinding?.addEventListener("click", () => {
   if (writes() && !composing?.lost && !editing) findingNotes?.focus();
   else writeFinding(view?.selectedLines(reviewSide()) ?? { start: 1, end: 1 });
 });
-document.getElementById("f-cancel")?.addEventListener("click", () => closeFinding());
+document.getElementById("f-cancel")?.addEventListener("click", () => {
+  // The fields of a finding that is on its way out are off until Rust replies.
+  if (!editing || !savingFinding) closeFinding();
+});
 // A person who writes on did not want to drop the finding.
 for (const field of findingFields) field?.addEventListener("input", keepFinding);
 findingForm?.addEventListener("keydown", (e) => {
@@ -3395,6 +3407,7 @@ saveSessionButton?.addEventListener("click", () => {
 
 function openSession({ id }: SavedEntry): void {
   disarmDelete();
+  if (!mayReplace(() => sessionsDialog?.close())) return;
   changeComparison(
     () => invoke<Restore>("restore_session", { id }),
     (r) => {
