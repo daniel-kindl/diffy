@@ -41,7 +41,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - A review has no mode of its own. Its one filled button is at the end of the bar of the file: it marks the file and opens the next one. Its place and its width stay when its words change. All findings are cards in a tab beside the files, with **Copy findings** and **Export** at the end. A finding is a card below its line, on the After side. The other side stays level.
 - **Settings** is the one place for the options. Its parts are at the side: Comparison, Files, Shortcuts and App. Each part has rows, and **Reset** in the bar is for the part that shows. A setting that is on or off is a switch.
 - Settings, What's new, About, Sessions and pasted text are pages over the whole window: a bar with the way back, the title and at most one filled action, then one column of cards with rows.
-- The start screen has one list of projects with a search and **Open folder**, and below it a half for each side with **Swap sides** between them. A half takes a dropped file or folder. A side that is chosen shows its name. It has no filled button: the search has the focus.
+- The start screen is one column of 45rem in the center. It has one list of projects with a search and **Open folder**: the name above the folder, and the branch at the end. Below it is a half for each side with **Swap sides** between them. A half takes a dropped file or folder. A side that is chosen shows its name. It has no filled button: the search has the focus.
 
 ## Rules
 
@@ -80,5 +80,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: one Settings page with its parts at the side. It replaces **Options** and the sections of **Settings** (#731).
 - 2027-01-01, approved: shortcuts that a person can change in Settings, with one cap for each key, and the keys at the end of the rows of the menu (#733).
 - 2027-01-02, approved: one bar for the project and its versions and one for the open file, a button of the review that stays in its place, **Copy findings** and **Export** at the end of **Findings**, and the encoding shows only when it is not UTF-8. It replaces the sources above the two sides and the progress in the **Files** tab.
+- 2027-01-02, approved: the start screen is a column in the center, and the first file opens at once.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

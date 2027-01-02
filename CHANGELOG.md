@@ -24,6 +24,8 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - Review without a mode: findings show at their lines, and one button marks a file and opens the next.
 - **Findings** is a tab beside the files, with **Copy findings** and **Export** at its end.
 - One bar has the project and its two versions. Another one has the open file and **Mark reviewed**.
+- The first file that is not reviewed opens at once.
+- The start screen is in the center, with the name, the folder and the branch of each project.
 - A ring at the end of a row marks a reviewed file.
 - The file list has a heading for each folder, folds reviewed files away, and can be wider.
 - Long lines wrap by default, so you do not scroll sideways.

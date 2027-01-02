@@ -374,6 +374,48 @@ describe("a comparison of two folders", () => {
     expect(element("counts").textContent).toBe("4 of 5 files");
   });
 
+  it("opens the first file with a difference when the folders are compared", async () => {
+    compared = { ...PAIR, sides: [] };
+    notice = "A file without lines.";
+    folder = { ...DONE, state: { kind: "comparing", done: 1, total: 5, message: null } };
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 0));
+    const opens = () => invoke.mock.calls.filter(([name]) => name === "open_folder_file");
+    expect(opens()).toEqual([]);
+    folder = DONE;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("src/a.rs"));
+    expect(opens()).toEqual([["open_folder_file", { path: "src/a.rs" }]]);
+  });
+
+  it("gives the focus of the page to the first file when the folders are compared", async () => {
+    compared = { ...PAIR, sides: [] };
+    notice = "A file without lines.";
+    folder = { ...DONE, state: { kind: "comparing", done: 1, total: 5, message: null } };
+    await start(["notice", "notice-text"]);
+    const box = elements.get("notice") as FixtureElement;
+    await vi.waitFor(() => expect(elements.get("notice-text")?.textContent).toContain("Comparing"));
+    const focus = vi.fn();
+    Object.assign(box, { focus, contains: (node: unknown) => node === box });
+    // The notice has the focus, and a hidden element loses it.
+    Object.defineProperty(document, "activeElement", { get: () => (box.hidden ? null : box) });
+    folder = DONE;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("src/a.rs"));
+    expect(focus).toHaveBeenCalled();
+  });
+
+  it("opens the file of a restored session and not the first one", async () => {
+    compared = { ...PAIR, sides: [] };
+    notice = "A file without lines.";
+    folder = RESTORED;
+    await start();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("src/c.rs"));
+    const opens = invoke.mock.calls.filter(([name]) => name === "open_folder_file");
+    expect(opens).toEqual([["open_folder_file", { path: "src/c.rs" }]]);
+  });
+
   it("shows its own controls and not those of a Git review", async () => {
     await start();
     await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));

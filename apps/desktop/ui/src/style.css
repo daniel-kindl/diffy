@@ -743,10 +743,16 @@ dialog [role="status"]:empty {
   background: none;
   box-shadow: none;
 }
+/* One column in the center. */
 .start:not([hidden]) {
   display: grid;
-  grid-template: minmax(14rem, 1fr) auto / minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: var(--space-2);
+  grid-template: minmax(14rem, auto) auto / minmax(0, 1fr) auto minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-4) var(--space-2);
+  box-sizing: border-box;
+  inline-size: min(45rem, 100%);
+  margin-inline: auto;
+  padding: var(--space-4) var(--space-2) var(--space-2);
   overflow: auto;
 }
 .projects {
@@ -754,23 +760,30 @@ dialog [role="status"]:empty {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: var(--space-3);
-  background: var(--s-surface);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
 }
 .projects-head {
+  position: relative;
   display: flex;
   gap: var(--space-2);
+  align-items: center;
 }
-.projects-head input {
+.projects-head > .icon {
+  position: absolute;
+  inset-inline-start: var(--space-3);
+  color: var(--c-muted);
+  pointer-events: none;
+}
+.start .projects-head input {
   flex: 1;
   min-width: 0;
+  min-height: 2.25rem;
+  padding-inline-start: calc(var(--space-6) + var(--space-2));
 }
 /* As high as its rows, so what the status says stands below the last one. */
 #project-list {
   min-height: 0;
   overflow: auto;
+  scrollbar-width: thin;
   margin-block-start: var(--space-2);
 }
 #project-list p,
@@ -786,22 +799,41 @@ dialog [role="status"]:empty {
 #project-status:empty {
   display: none;
 }
+/* The name above the folder, and the branch at the end. */
 #project-list .option {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) minmax(0, 4fr);
+  grid-template: auto auto / auto minmax(0, 1fr) auto fit-content(40%);
+  gap: 0 var(--space-3);
+  min-height: 3rem;
+  padding-inline: var(--space-3);
+  line-height: 1.3;
 }
 #project-list .option > span {
   max-inline-size: none;
 }
-#project-list .option > span:first-child {
+#project-list .option > .icon {
+  grid-row: 1 / 3;
+  color: var(--c-muted);
+}
+#project-list .project-name {
+  grid-area: 1 / 2;
+  align-self: end;
   font-weight: var(--t-weight-strong);
 }
-#project-list .option[data-linked="true"] > span:first-child {
-  padding-inline-start: var(--space-4);
-  font-weight: inherit;
+#project-list .project-place {
+  grid-area: 2 / 2;
+  align-self: start;
+  font-size: var(--t-size-sm);
 }
-#project-list .option > span:last-child {
-  text-align: end;
+#project-list .project-place ~ .icon {
+  margin-inline-end: calc(-1 * var(--space-2));
+}
+#project-list .project-branch {
+  grid-area: 1 / 4 / 3;
+  color: var(--c-muted);
+}
+#project-list .option[data-linked="true"] {
+  padding-inline-start: calc(var(--space-6) + var(--space-4));
 }
 #start-swap {
   align-self: center;
@@ -1035,7 +1067,8 @@ article.finding-card > p {
     color: HighlightText;
     background: Highlight;
   }
-  .option[aria-selected="true"] > span {
+  .option[aria-selected="true"] > span,
+  #project-list .option[aria-selected="true"] > :is(.icon, .project-branch) {
     color: HighlightText;
   }
   .bar button[aria-pressed="true"],
