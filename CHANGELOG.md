@@ -29,6 +29,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - **Settings** has every option in one page, and **Options** is gone. The encoding is beside the version of its side.
 - **Swap sides** is between the two sides, and it stays for the next file.
 - A check, a download and an install of an update show their progress.
+- The search for renamed files is faster, most of all in a large repository.
 
 ### Fixed
 

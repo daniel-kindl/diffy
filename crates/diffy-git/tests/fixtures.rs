@@ -912,12 +912,19 @@ fn a_change_with_too_many_pairs_is_not_searched_and_says_so() {
     let repo = Repo::discover(p).unwrap();
     let changes = repo.changes("HEAD~1", "HEAD").unwrap();
     assert_eq!(changes.len(), 2002);
+    // The search asks before each file that it reads, and it must read none here.
+    let asked = std::cell::Cell::new(0);
+    let go_on = || {
+        asked.set(asked.get() + 1);
+        false
+    };
     let found = repo
-        .find_renames("HEAD~1", "HEAD", &changes, &|| false)
+        .find_renames("HEAD~1", "HEAD", &changes, &go_on)
         .unwrap()
         .unwrap();
     assert!(!found.complete);
     assert!(found.renames.is_empty());
+    assert_eq!(asked.get(), 1);
 }
 
 #[test]

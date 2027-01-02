@@ -355,52 +355,59 @@ impl Repo {
         cancelled: &dyn Fn() -> bool,
         mut budget: u64,
     ) -> Result<Option<RenameSearch>, GitError> {
+        if cancelled() {
+            return Ok(None);
+        }
+        // Git's rename limit (1000 files each way, so 1,000,000 pairs): a larger
+        // change is not searched, and the result says so. No file is read for it.
+        let count = |kind| changes.iter().filter(|c| c.kind == kind).count();
+        if count(ChangeKind::Added).saturating_mul(count(ChangeKind::Deleted)) > RENAME_PAIR_LIMIT {
+            return Ok(Some(RenameSearch {
+                renames: Vec::new(),
+                complete: false,
+            }));
+        }
+        let (base, head) = (self.tree(base)?, self.tree(head)?);
         let mut complete = true;
-        let mut signature = |rev: &str, path: &str| -> Result<Option<LineSignature>, GitError> {
-            if cancelled() {
-                return Ok(None);
-            }
-            // A submodule has no content here, so it is never like a file.
-            if self.submodule_commit(rev, path)?.is_some() {
-                return Ok(Some(LineSignature::default()));
-            }
-            let bytes = match self.read_file_up_to(rev, path, budget) {
-                Ok(bytes) => bytes.unwrap_or_default(),
-                Err(GitError::TooLarge(_)) => {
-                    complete = false;
-                    return Ok(Some(LineSignature::default()));
+        let mut signature =
+            |tree: &gix::Tree<'_>, path: &str| -> Result<Option<LineSignature>, GitError> {
+                if cancelled() {
+                    return Ok(None);
                 }
-                Err(e) => return Err(e),
+                let entry = tree.lookup_entry_by_path(path).map_err(err)?;
+                // A submodule has no content here, so it is never like a file.
+                let Some(entry) = entry.filter(|e| !e.mode().is_commit()) else {
+                    return Ok(Some(LineSignature::default()));
+                };
+                let bytes = match read_entry(&entry, path, budget) {
+                    Ok(bytes) => bytes.unwrap_or_default(),
+                    Err(GitError::TooLarge(_)) => {
+                        complete = false;
+                        return Ok(Some(LineSignature::default()));
+                    }
+                    Err(e) => return Err(e),
+                };
+                budget = budget.saturating_sub(bytes.len() as u64);
+                Ok(Some(LineSignature::of(&bytes)))
             };
-            budget = budget.saturating_sub(bytes.len() as u64);
-            Ok(Some(LineSignature::of(&bytes)))
-        };
         let mut deleted = Vec::new();
         let mut added = Vec::new();
         for change in changes {
             match change.kind {
                 ChangeKind::Deleted => {
-                    let Some(sig) = signature(base, &change.path)? else {
+                    let Some(sig) = signature(&base, &change.path)? else {
                         return Ok(None);
                     };
                     deleted.push((change.path.as_str(), sig));
                 }
                 ChangeKind::Added => {
-                    let Some(sig) = signature(head, &change.path)? else {
+                    let Some(sig) = signature(&head, &change.path)? else {
                         return Ok(None);
                     };
                     added.push((change.path.as_str(), sig));
                 }
                 _ => {}
             }
-        }
-        // Git's rename limit (1000 files each way, so 1,000,000 pairs): a larger
-        // change is not searched, and the result says so.
-        if added.len().saturating_mul(deleted.len()) > RENAME_PAIR_LIMIT {
-            return Ok(Some(RenameSearch {
-                renames: Vec::new(),
-                complete: false,
-            }));
         }
         let mut pairs = Vec::new();
         for (to, new) in &added {
@@ -1125,15 +1132,25 @@ impl Repo {
         let Some(entry) = tree.lookup_entry_by_path(path).map_err(err)? else {
             return Ok(None);
         };
-        if entry.mode().is_tree() {
-            return Ok(None);
-        }
-        if entry.id().header().map_err(err)?.size() > limit {
-            return Err(GitError::TooLarge(too_large(path, limit)));
-        }
-        let obj = entry.object().map_err(err)?;
-        Ok(Some(obj.data.clone()))
+        read_entry(&entry, path, limit)
     }
+}
+
+/// The raw bytes of a file in a tree, or `None` for a folder. A file of more than `limit`
+/// bytes is an error, and it is not read.
+fn read_entry(
+    entry: &gix::object::tree::Entry<'_>,
+    path: &str,
+    limit: u64,
+) -> Result<Option<Vec<u8>>, GitError> {
+    if entry.mode().is_tree() {
+        return Ok(None);
+    }
+    if entry.id().header().map_err(err)?.size() > limit {
+        return Err(GitError::TooLarge(too_large(path, limit)));
+    }
+    let obj = entry.object().map_err(err)?;
+    Ok(Some(obj.data.clone()))
 }
 
 /// Refuse a path that is absolute, empty or has a `..`.
