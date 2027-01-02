@@ -2331,6 +2331,7 @@ function refreshListing(overview = true): void {
         renderFolders(null);
         if (list) drawRows();
         if (counts) counts.textContent = "";
+        if (hiddenFiles) hiddenFiles.hidden = true;
         updateSurroundings();
       }
       // The versions have no pattern: they are right also without a list.
@@ -2367,6 +2368,8 @@ hiddenFiles?.addEventListener("click", () => {
     generated.checked = true;
     markCustom();
   }
+  // A file under a closed heading would still be hidden, for example a reviewed one.
+  closedFolders.clear();
   filterList();
 });
 // The list follows the box while the user types, after a short pause. The

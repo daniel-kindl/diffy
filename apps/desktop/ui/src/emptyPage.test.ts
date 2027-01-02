@@ -718,13 +718,14 @@ describe("a window with no open file", () => {
   });
 
   it("drops the files of the input before when the new list fails", async () => {
-    let answer: () => unknown = () => ({ files: FILES, total: 2, hidden: 0, generated: 0 });
+    let answer: () => unknown = () => ({ files: FILES, total: 3, hidden: 1, generated: 0 });
     await start({ files: () => answer(), comparison: NOTHING_SELECTED });
     await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
+    expect(shown("hidden-files")).toBe(true);
     answer = () => Promise.reject(new Error("no list"));
     (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
     await vi.waitFor(() => expect(at("files").children).toHaveLength(0));
-    expect(shown("start")).toBe(false);
+    expect(["start", "hidden-files"].filter(shown)).toEqual([]);
   });
 
   it("says that a repository has no changes", async () => {
@@ -835,6 +836,17 @@ describe("the files that a filter hides", () => {
         show_generated: true,
       }) as unknown,
     });
+  });
+
+  it("show also when they are reviewed", async () => {
+    const reviewed = { path: "b.rs", status: "modified", generated: false, reviewed: true };
+    let answer = listing(FILES, { total: 3, hidden: 1 });
+    await start({ comparison: COMPARISON, files: () => answer });
+    await vi.waitFor(() => expect(shown("hidden-files")).toBe(true));
+    answer = listing([...FILES, reviewed], { reviewed: ["b.rs"] });
+    at("hidden-files").click();
+    const buttons = () => at("files").children.flatMap((row) => row.children);
+    await vi.waitFor(() => expect(buttons().some((b) => b.dataset["path"] === "b.rs")).toBe(true));
   });
 
   it("does not ask for generated files when there are none", async () => {
