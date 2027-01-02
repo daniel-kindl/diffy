@@ -13,6 +13,9 @@ describe("titleText", () => {
     [["/tmp/git-blob-1/main.rs", "/dev/null"], "main.rs"],
     [["C:\\a\\x.txt", "C:\\b\\x.txt"], "x.txt"],
     [["/a/old.txt", "/a/new.txt"], "old.txt → new.txt"],
+    [["/a/x.txt", "No file: /b/x.txt"], "x.txt"],
+    [["No file: C:\\a\\x.txt", "C:\\b\\x.txt"], "x.txt"],
+    [["Symbolic link: /a/x.txt", "/b/x.txt"], "x.txt"],
     [["Pasted text (before)", "Pasted text (after)"], "Pasted text"],
   ])("names %j", (labels, title) => {
     expect(titleText(labels)).toBe(title);
@@ -44,6 +47,8 @@ describe("sourceText", () => {
     ["HEAD:gone.ts", "/dev/null", "Last commit"],
     ["/dev/null", "added.ts", "No file"],
     ["C:\\a\\x.txt", "C:\\b\\x.txt", "C:\\a\\x.txt"],
+    ["No file: /b/x.txt", "/a/x.txt", "No file: /b/x.txt"],
+    ["/a/x.txt", "No file: /b/x.txt", "/a/x.txt"],
   ])("says where %s beside %s comes from", (label, other, text) => {
     expect(sourceText({ ...side, label }, other)).toBe(text);
   });
@@ -86,6 +91,9 @@ describe("the folder of the open file", () => {
     // Two folders: the bar cannot name one of them.
     [["/tmp/x/a.txt", "/tmp/y/a.txt"], ""],
     [["Pasted text (before)", "Pasted text (after)"], ""],
+    [["/a/sub/x.txt", "No file: /b/sub/x.txt"], ""],
+    [["No file: /a/x.txt", "/b/x.txt"], ""],
+    [["Symbolic link: /a/x.txt", "/b/x.txt"], ""],
     [[], ""],
   ])("of %j is %s", (labels, folder) => {
     expect(folderText(labels)).toBe(folder);
