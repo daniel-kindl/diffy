@@ -499,6 +499,8 @@ impl RenameJob {
 pub struct RenameOutcome {
     /// The renames that were applied to the list.
     pub renames: usize,
+    /// Their old and new paths, so the page finds the open file again.
+    pub paths: Vec<(String, String)>,
     /// `false` when the search reached its limit and may have missed some.
     pub complete: bool,
     /// The search was cancelled or became stale: nothing was changed.
@@ -518,6 +520,7 @@ pub fn detect_in(
 ) -> Result<RenameOutcome, String> {
     let none = |cancelled, not_applicable| RenameOutcome {
         renames: 0,
+        paths: Vec::new(),
         complete: true,
         cancelled,
         not_applicable,
@@ -579,6 +582,7 @@ pub fn detect_in(
     }
     Ok(RenameOutcome {
         renames: found.renames.len(),
+        paths: found.renames,
         complete: found.complete,
         cancelled: false,
         not_applicable: false,
@@ -880,6 +884,7 @@ mod tests {
             outcome,
             RenameOutcome {
                 renames: 1,
+                paths: vec![("old.txt".into(), "new.txt".into())],
                 complete: true,
                 cancelled: false,
                 not_applicable: false
