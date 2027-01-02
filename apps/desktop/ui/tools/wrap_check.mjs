@@ -105,6 +105,28 @@ check(
   card.card[0] >= card.editor[0] - 1 && card.card[1] <= card.editor[1] + 1,
   card,
 );
-clearTimeout(guard);
 code.close();
+
+// The name of a version is more important than the encoding and the text of the button.
+const bar = await startPage();
+for (const width of [1000, 1100, 1300]) {
+  await bar.load(width, 400);
+  const names = await bar
+    .evaluate(
+      `JSON.stringify(['before', 'after'].map((side) => {
+        const box = document.getElementById(side + '-version-text');
+        const text = document.createRange();
+        text.selectNodeContents(box.querySelector('.version-name'));
+        return { needs: text.getBoundingClientRect().width, has: box.getBoundingClientRect().width };
+      }))`,
+    )
+    .then(JSON.parse);
+  check(
+    `${width} px: the names of the versions show in full`,
+    names.every(({ needs, has }) => needs > 0 && needs <= has),
+    names,
+  );
+}
+clearTimeout(guard);
+bar.close();
 process.exit(failed === 0 ? 0 : 1);
