@@ -486,6 +486,42 @@ describe("a window with no open file", () => {
     expect(at("status").textContent).not.toContain("not in the list");
   });
 
+  it("opens the first file by its new name while the list still has the old one", async () => {
+    const later = () => {
+      let done: (value: unknown) => void = () => {};
+      const promise = new Promise((resolve) => {
+        done = resolve;
+      });
+      return { promise, done: (value: unknown) => done(value) };
+    };
+    const [renames, comparison, list] = [later(), later(), later()];
+    let compared: () => unknown = () => COMPARISON;
+    let files: () => unknown = () => listing([{ ...FILES[0], status: "deleted" }]);
+    await start({
+      files: () => files(),
+      comparison: () => compared(),
+      session: { repository: true, revisions: true, selected_file: null },
+      renames: renames.promise,
+    });
+    await vi.waitFor(() => expect(shown("file-bar")).toBe(true));
+    compared = () => comparison.promise;
+    at("sessions")
+      .children[0]?.children.find((b) => b.textContent === "Open")
+      ?.click();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("detect_renames"));
+    await new Promise((r) => setTimeout(r, 0));
+    files = () => list.promise;
+    const paths = [["src/ui/a.rs", "src/ui/b.rs"]];
+    renames.done({ renames: 1, paths, cancelled: false, complete: true, not_applicable: false });
+    await new Promise((r) => setTimeout(r, 0));
+    comparison.done(NOTHING_SELECTED);
+    await vi.waitFor(() => expect(opened()).toEqual(["src/ui/b.rs"]));
+    list.done(listing([{ ...FILES[0], path: "src/ui/b.rs", status: "renamed" }]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(opened()).toEqual(["src/ui/b.rs"]);
+    expect(shown("file-bar")).toBe(true);
+  });
+
   it("keeps a file that the person chose after the renames were found", async () => {
     const { open, restore, finds } = await beforeRenames("added");
     let show: (c: unknown) => void = () => {};
