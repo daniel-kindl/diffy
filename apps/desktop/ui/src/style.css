@@ -830,6 +830,7 @@ dialog [role="status"]:empty {
 }
 #project-list .project-branch {
   grid-area: 1 / 4 / 3;
+  color: var(--c-muted);
 }
 #project-list .option[data-linked="true"] {
   padding-inline-start: calc(var(--space-6) + var(--space-4));
@@ -1066,7 +1067,8 @@ article.finding-card > p {
     color: HighlightText;
     background: Highlight;
   }
-  .option[aria-selected="true"] > span {
+  .option[aria-selected="true"] > span,
+  #project-list .option[aria-selected="true"] > :is(.icon, .project-branch) {
     color: HighlightText;
   }
   .bar button[aria-pressed="true"],

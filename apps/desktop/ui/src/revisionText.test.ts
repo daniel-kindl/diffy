@@ -3,6 +3,7 @@ import { renameText, type RenameOutcome } from "./revisionText";
 
 const outcome = (o: Partial<RenameOutcome>): RenameOutcome => ({
   renames: 0,
+  paths: [],
   complete: true,
   cancelled: false,
   not_applicable: false,

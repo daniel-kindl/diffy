@@ -1,6 +1,8 @@
 /** What the similarity rename search did (Q67), as Rust reports it. */
 export interface RenameOutcome {
   renames: number;
+  /** The old and the new path of each one. */
+  paths: [string, string][];
   complete: boolean;
   cancelled: boolean;
   not_applicable: boolean;

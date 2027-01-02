@@ -77,7 +77,8 @@ def make_stub(theme=""):
       (window.__calls = window.__calls || []).push([cmd, args]);
       // window.__delay maps a command to a delay in ms.
       if (window.__delay && window.__delay[cmd]) await new Promise((r) => setTimeout(r, window.__delay[cmd]));
-      // A new tab has no input: the start screen shows. window.__noFile: a list, and no open file.
+      // A new tab has no input: the start screen shows. window.__noFile: a list with
+      // each file reviewed, and no open file.
       const empty = (window.__tabs || []).some((t) => t.active && t.title === 'New tab');
       if (empty && ['current_comparison', 'repository_files', 'folder_files', 'review_findings', 'review_overview', 'live_status'].includes(cmd)) return null;
       // Rust answers with no sides (nothing_selected in folders.rs).
@@ -162,7 +163,7 @@ def make_stub(theme=""):
         if (cmd !== 'swap_sides') return data.repository_files.sides;
       }
       if (cmd === 'repository_sides') return window.__folders ? null : data.repository_files.sides;
-      if (cmd === 'detect_renames') return { renames: 1, complete: true, cancelled: false, not_applicable: false };
+      if (cmd === 'detect_renames') return { renames: 1, paths: [], complete: true, cancelled: false, not_applicable: false };
       if (cmd === 'cancel_renames') return null;
       if (cmd === 'select_ignore_blank_lines') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
@@ -221,7 +222,7 @@ def make_stub(theme=""):
           (i.reviewed === null || i.reviewed === undefined || f.reviewed === i.reviewed) &&
           (i.show_generated || !f.generated));
         return { sides: data.repository_files.sides, files: shown, total: all.length, hidden: all.length - shown.length, generated: 0,
-          reviewed: all.filter((f) => f.reviewed).map((f) => f.path) };
+          reviewed: all.filter((f) => f.reviewed || window.__noFile).map((f) => f.path) };
       }
       if (cmd === 'open_repository_file') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));
