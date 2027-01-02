@@ -129,6 +129,12 @@ fn is_flipped(r: &RepoState, sides: &[Version; 2]) -> bool {
 /// comparison with a commit, so a review and the marks of the list mean the same on both
 /// sides.
 fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
+    // A repository around the folder of a worktree that is gone is not taken for it.
+    if let Some([_, after]) = r.two_folders()
+        && sides.contains(&Version::Worktree(r.root.clone()))
+    {
+        crate::copies::open(after)?;
+    }
     let flipped = is_flipped(r, &sides);
     let [left, right] = sides;
     let (base, head) = if flipped {

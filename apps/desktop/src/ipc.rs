@@ -1362,6 +1362,9 @@ impl RepoState {
             crate::copies::root_of(repo).unwrap_or_else(|| folder.to_owned())
         };
         let (before, after) = (root(&other, before), root(&own, &self.root));
+        if before == after {
+            return Err("a worktree is not compared with itself".to_owned());
+        }
         let scan = crate::copies::scan(&before, &after)?;
         Ok(self.with_revisions(Base::Folder { before, after }, None, scan))
     }
@@ -1432,7 +1435,8 @@ impl RepoState {
         self.two_folders().map(|[before, _]| before)
     }
 
-    fn two_folders(&self) -> Option<[&std::path::Path; 2]> {
+    /// The worktrees of the older and the newer side, when two are compared.
+    pub(crate) fn two_folders(&self) -> Option<[&std::path::Path; 2]> {
         match &self.revisions.as_ref()?.base {
             Base::Folder { before, after } => Some([before, after]),
             Base::Commit(_) => None,
@@ -1441,7 +1445,8 @@ impl RepoState {
 
     /// The worktrees that are compared, the newer side first.
     pub fn folders(&self) -> impl Iterator<Item = &std::path::Path> {
-        std::iter::once(self.root.as_path()).chain(self.before_folder())
+        let after = self.two_folders().map_or(&*self.root, |[_, after]| after);
+        std::iter::once(after).chain(self.before_folder())
     }
 
     /// The repositories to read the two sides from, opened once for many files.
@@ -1466,7 +1471,6 @@ impl RepoState {
             .map_or(path, String::as_str)
     }
 
-    /// Git can list a path as added that is in the other worktree: it is ignored there.
     fn is_added(&self, path: &str) -> bool {
         self.files
             .iter()
@@ -1474,7 +1478,7 @@ impl RepoState {
     }
 
     /// The file in the other worktree, and the line with its commit for a submodule.
-    /// `None` when it does not exist there.
+    /// `None` when it does not exist there, or is ignored: that one is no part of it.
     fn read_before(
         &self,
         before: &Repo,
@@ -1482,7 +1486,7 @@ impl RepoState {
         limit: u64,
     ) -> Result<Option<Vec<u8>>, diffy_git::GitError> {
         let from = self.path_before(path);
-        if self.is_added(path) {
+        if self.is_added(path) || !before.lists(from)? {
             return Ok(None);
         }
         match before.submodule_commit_now(from).ok().flatten() {
@@ -1649,32 +1653,34 @@ impl RepoState {
         path: &str,
         limit: u64,
     ) -> Result<Session, String> {
-        let old = self
-            .read_before(before, path, limit)
-            .map_err(|e| e.to_string())?;
+        let error = |e: diffy_git::GitError| e.to_string();
+        let from = self.path_before(path);
+        let sides = |old: Vec<u8>, new: Vec<u8>| {
+            Session::new(
+                // The page tells the side of a repository by the name before the path.
+                Snapshot::new(Source::GitObject(format!("worktree:{from}")), old),
+                Snapshot::new(Source::File(path.to_owned()), new),
+            )
+            .with_repo_path(path)
+        };
+        let is_listed = self.listed(path).is_ok();
+        // An ignored file is not read: it can be of any size.
+        if !is_listed
+            && !(before.lists(path).map_err(error)? && after.lists(path).map_err(error)?)
+        {
+            return Ok(sides(Vec::new(), Vec::new()));
+        }
+        let old = self.read_before(before, path, limit).map_err(error)?;
         let new = match self.current_submodule(after, path) {
             Some(id) => Some(submodule_line(&id)),
-            None => self
-                .read_current(after, path, limit)
-                .map_err(|e| e.to_string())?,
+            None => self.read_current(after, path, limit).map_err(error)?,
         };
-        let (old, new) = if self.listed(path).is_ok() {
-            (old.unwrap_or_default(), new.unwrap_or_default())
-        } else {
-            // The file is the same on both sides, or on no side: an ignored file is on none.
-            let there = before.lists(path).map_err(|e| e.to_string())?
-                && after.lists(path).map_err(|e| e.to_string())?;
-            let same = old.zip(new).filter(|_| there);
-            let same = same.map_or_else(Vec::new, |(old, _)| old);
-            (same.clone(), same)
-        };
-        let from = self.path_before(path);
-        Ok(Session::new(
-            // The page tells the side of a repository by the name before the path.
-            Snapshot::new(Source::GitObject(format!("worktree:{from}")), old),
-            Snapshot::new(Source::File(path.to_owned()), new),
-        )
-        .with_repo_path(path))
+        if is_listed {
+            return Ok(sides(old.unwrap_or_default(), new.unwrap_or_default()));
+        }
+        // The file is the same on both sides, or on no side.
+        let same = old.zip(new).map_or_else(Vec::new, |(old, _)| old);
+        Ok(sides(same.clone(), same))
     }
 
     fn read_session(&self, path: &str, limit: u64) -> Result<Session, String> {

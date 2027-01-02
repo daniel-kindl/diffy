@@ -2,7 +2,6 @@
 //! tens of thousands of them, so the page asks only for the rows that it draws.
 
 use crate::ipc::{RepoState, Repository};
-use diffy_git::Repo;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -42,9 +41,10 @@ fn stamps<'a>(r: &RepoState, paths: impl Iterator<Item = &'a String>) -> Counted
     if r.frozen_head().is_some() {
         return Counted::default();
     }
-    let Ok(repo) = Repo::discover(&r.root) else {
+    let Ok(repos) = r.repos() else {
         return Counted::default();
     };
+    let repo = repos.after;
     let root = repo.workdir().unwrap_or(&r.root);
     Counted {
         head: repo.head_commit().ok().flatten(),

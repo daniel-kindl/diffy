@@ -105,9 +105,9 @@ fn head_commit(r: &RepoState) -> Result<String, String> {
     if let Some(head) = r.frozen_head() {
         return Ok(head.to_owned());
     }
-    let repo = Repo::discover(&r.root).map_err(|e| e.to_string())?;
     // An unborn branch has no commit: the revision is empty then.
-    Ok(repo
+    Ok(r.repos()?
+        .after
         .head_commit()
         .map_err(|e| e.to_string())?
         .unwrap_or_default())
@@ -256,9 +256,10 @@ pub fn add_finding(r: &RepoState, input: &AddFindingInput) -> Result<u64, String
     let lines = (input.start_line - 1)..input.end_line;
     // Keep the text of the lines, so the overview can tell a moved anchor from one
     // that is gone. A file that cannot be read keeps none: the finding is still added.
-    let text = Repo::discover(&r.root)
+    let text = r
+        .repos()
         .ok()
-        .and_then(|repo| r.current_bytes(&repo, &input.path).ok().flatten())
+        .and_then(|repos| r.current_bytes(&repos.after, &input.path).ok().flatten())
         .and_then(|bytes| Anchor::text_of(&bytes, &lines));
     let id = session.add_finding(
         Anchor {

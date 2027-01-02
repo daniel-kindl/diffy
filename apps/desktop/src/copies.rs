@@ -174,7 +174,7 @@ fn is_same(before: &Repo, after: &Repo, path: &str) -> bool {
         (Ok(Some(old)), Ok(Some(new))) => {
             old == new
                 || stored_as_same([(before, &old), (after, &new)], path, limit)
-                || (is_lfs(after, path) && (lfs_unchanged(&old, &new) || lfs_unchanged(&new, &old)))
+                || ((lfs_unchanged(&old, &new) || lfs_unchanged(&new, &old)) && is_lfs(after, path))
         }
         // One worktree can have the pointer and the other one the content.
         (Ok(Some(pointer)), Err(e)) if too_large(&e) => is_content_of(after, path, &pointer),
@@ -190,8 +190,19 @@ fn is_same(before: &Repo, after: &Repo, path: &str) -> bool {
 
 /// Does Git store both as the same content, such as with other line endings?
 fn stored_as_same(sides: [(&Repo, &Vec<u8>); 2], path: &str, limit: u64) -> bool {
+    if sides.iter().all(|(_, bytes)| is_stored_as_is(bytes)) {
+        return false;
+    }
     let [old, new] = sides.map(|(repo, bytes)| repo.stored_form(path, bytes, limit).ok());
     old.is_some() && old == new
+}
+
+/// Git changes only line endings, `$Id$` and encodings, and plain ASCII is the same in
+/// each encoding but the ones with zero bytes. The attributes need not be read then, for
+/// thousands of files at each refresh.
+fn is_stored_as_is(bytes: &[u8]) -> bool {
+    let special = |b: &u8| !b.is_ascii() || matches!(b, b'\r' | b'\0');
+    !bytes.iter().any(special) && !bytes.windows(3).any(|w| w == b"$Id")
 }
 
 fn is_content_of(repo: &Repo, path: &str, pointer: &[u8]) -> bool {
@@ -308,6 +319,17 @@ mod tests {
 
         fn refresh(&self) -> Option<bool> {
             refresh_in(&self.state, &self.open, &|| false).unwrap()
+        }
+    }
+
+    fn finding(path: &str) -> AddFindingInput {
+        AddFindingInput {
+            path: path.into(),
+            start_line: 1,
+            end_line: 1,
+            severity: "major".into(),
+            category: "correctness".into(),
+            notes: "why".into(),
         }
     }
 
@@ -446,15 +468,7 @@ mod tests {
         let sides = c.choose(SideName::Before, &c.topic);
         assert_eq!(names(&sides), ["shop-topic", "shop"]);
         c.with(|r| mark_reviewed(r, "a").unwrap());
-        let finding = AddFindingInput {
-            path: "b".into(),
-            start_line: 1,
-            end_line: 1,
-            severity: "major".into(),
-            category: "correctness".into(),
-            notes: "why".into(),
-        };
-        c.with(|r| add_finding(r, &finding).unwrap());
+        c.with(|r| add_finding(r, &finding("b")).unwrap());
         let has_review = || {
             c.with(|r| {
                 (
@@ -540,6 +554,14 @@ mod tests {
             refresh_in(&c.state, &c.open, &|| false).unwrap_err();
             assert!(c.with(|r| r.session_for("a").is_err()));
             assert!(c.with(|r| mark_reviewed(r, "a").is_err()));
+            assert!(c.with(|r| add_finding(r, &finding("a")).is_err()));
+            if matches!(side, SideName::After) {
+                // `main` is around the folder that is gone.
+                let main = Choice::WorkingCopy {
+                    folder: Some(c.main.to_str().unwrap().to_owned()),
+                };
+                choose_in(&c.state, &c.open, other, &main, || {}).unwrap_err();
+            }
             fs::remove_dir(&inside).unwrap();
             fs::rename(c.main.join("away"), &inside).unwrap();
         }
@@ -560,6 +582,29 @@ mod tests {
         let shown = c.open.0.lock().unwrap().as_ref().unwrap().comparison();
         let shown = shown.unwrap();
         assert_eq!((shown.base.as_str(), shown.head.as_str()), ("", ""));
+        // It is not read, whatever its size is.
+        let file = fs::File::create(c.main.join("data")).unwrap();
+        file.set_len(MAX_SIDE_BYTES as u64 + 1).unwrap();
+        c.with(|r| r.reread_session("data").map(|_| ())).unwrap();
+    }
+
+    #[test]
+    fn a_conflict_has_no_ignored_file_of_the_other_side() {
+        let c = copies(&["a"]);
+        write(&c.topic, "data", "topic\n");
+        commit(&c.topic);
+        git(&c.main, &["switch", "-q", "-c", "next"]);
+        write(&c.main, "data", "main\n");
+        commit(&c.main);
+        let merged = crate::testutil::git_output(&c.topic, &["merge", "-q", "next"]);
+        assert!(!merged.status.success());
+        git(&c.main, &["switch", "-q", "main"]);
+        write(&c.main, ".gitignore", "data\n");
+        write(&c.main, "data", "ignored\n");
+        c.choose(SideName::After, &c.topic);
+        c.choose(SideName::Before, &c.main);
+        assert!(c.files().contains(&("data".to_owned(), Status::Conflict)));
+        assert_eq!(c.texts("data").0, "");
     }
 
     #[cfg(unix)]
@@ -587,6 +632,8 @@ mod tests {
         write(&c.topic, "a", "topic\n");
         c.choose(SideName::Before, &c.topic);
         assert_eq!(c.files(), [("a".to_owned(), Status::Modified)]);
+        // The whole worktree is watched, as the list has its files.
+        assert!(c.with(|r| r.folders().eq([&*c.main, &*c.topic])));
         // The worktree of the open folder is not compared with itself.
         let sides = c.choose(SideName::Before, &c.main);
         assert_eq!(names(&sides), ["shop", "shop-topic"]);

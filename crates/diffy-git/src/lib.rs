@@ -917,6 +917,7 @@ impl Repo {
         path: &str,
         unknown: gix::object::tree::EntryKind,
     ) -> Result<gix::object::tree::EntryKind, GitError> {
+        inside(Path::new(path))?;
         let index = self.inner.index_or_empty().map_err(err)?;
         let indexed = index
             .entry_by_path(path.into())
@@ -924,6 +925,8 @@ impl Repo {
             .map_or(unknown, |mode| mode.kind());
         #[cfg(unix)]
         if let Some(root) = self.workdir()
+            // Git does not look behind a linked folder.
+            && !Path::new(path).parent().is_some_and(|folder| self.has_link(folder))
             && let Ok(meta) = std::fs::symlink_metadata(root.join(path))
         {
             use gix::object::tree::EntryKind;
