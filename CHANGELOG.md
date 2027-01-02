@@ -45,6 +45,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - Long line numbers in one column are not cut.
 - The window stays smooth while you change its size with a very long file open.
 - One column fits the window again after you make it narrower.
+- An unknown version gives a short, clear message, and **No match** stands below the search of the projects.
 - A file that is only in one of two folders does not show the folder of the other side beside its name.
 - The names of the two versions show in full in a narrow window.
 - One column has no line in front of **After**.

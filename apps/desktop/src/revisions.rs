@@ -746,6 +746,20 @@ mod tests {
                 "{bad:?}"
             );
         }
+        // The name that was typed, and no text of the Git library.
+        let compare = |base| compare_in(&repository, &open, base, "HEAD", || {}).unwrap_err();
+        assert_eq!(
+            compare(" no-such-branch "),
+            "No single commit matches no-such-branch"
+        );
+        // A name that Git knows, in a repository that it cannot read, is not unknown.
+        let objects = d.path().join(".git/objects");
+        fs::rename(&objects, d.path().join("away")).unwrap();
+        fs::create_dir(&objects).unwrap();
+        let damaged = compare("topic");
+        fs::remove_dir_all(&objects).unwrap();
+        fs::rename(d.path().join("away"), &objects).unwrap();
+        assert!(damaged.contains("could not be found"), "{damaged}");
         // A refused comparison leaves the state as it was.
         assert_eq!(paths(&repository), before);
     }

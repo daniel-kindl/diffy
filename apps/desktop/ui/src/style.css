@@ -708,8 +708,8 @@ dialog [role="status"]:empty {
 }
 .projects {
   grid-column: 1 / -1;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   padding: var(--space-3);
   background: var(--s-surface);
@@ -724,7 +724,9 @@ dialog [role="status"]:empty {
   flex: 1;
   min-width: 0;
 }
+/* As high as its rows, so what the status says stands below the last one. */
 #project-list {
+  min-height: 0;
   overflow: auto;
   margin-block-start: var(--space-2);
 }

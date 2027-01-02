@@ -1351,3 +1351,24 @@ fn the_worktrees_are_the_ones_of_git_that_are_still_there() {
         assert!(matches!(found[1].head, Head::Detached(_)));
     }
 }
+
+#[test]
+fn an_unknown_or_ambiguous_revision_is_not_a_repository_that_cannot_be_read() {
+    let d = fixture();
+    let p = d.path();
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let resolve = |rev: &str| Repo::discover(p).unwrap().resolve_commit(rev);
+    for rev in ["no-such-branch", "0000000", "refs/heads/none"] {
+        assert!(
+            matches!(resolve(rev), Err(GitError::UnknownRevision(_))),
+            "{rev}"
+        );
+    }
+    assert_eq!(resolve("main").unwrap(), head);
+    // The file of the branch is damaged.
+    fs::write(p.join(".git/refs/heads/broken"), "no id").unwrap();
+    assert!(matches!(resolve("broken"), Err(GitError::Other(_))));
+    // The commit of the branch is missing.
+    fs::remove_dir_all(p.join(".git/objects").join(&head[..2])).unwrap();
+    assert!(matches!(resolve("main"), Err(GitError::Other(_))));
+}
