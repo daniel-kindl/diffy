@@ -17,6 +17,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - Close the file list with the button beside the name of the project, or with Ctrl+B.
 - Edit or delete a saved finding.
 - A file with a merge conflict has a red **!** in the list.
+- The list says how many files the filter hides, and shows them with a click.
 - The main actions have icons.
 - **What's new** shows the changes of each version.
 - Shortcuts for more actions. The menu shows them, and you can change them in **Settings**.

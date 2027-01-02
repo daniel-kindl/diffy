@@ -1468,6 +1468,8 @@ const search = document.getElementById("search") as HTMLInputElement | null;
 const generated = document.getElementById("generated") as HTMLInputElement | null;
 const list = document.getElementById("files");
 const counts = document.getElementById("counts");
+// The files that the filter hides, without a search: it shows them.
+const hiddenFiles = document.getElementById("hidden-files");
 
 const progressBox = document.getElementById("progress");
 const progressLabel = document.getElementById("progress-text");
@@ -1631,8 +1633,15 @@ function renderListing(l: Listing): void {
   explorer.hidden = false;
   if (counts) {
     counts.textContent = `${String(l.files.length)} of ${String(l.total)} files`;
-    // The count says that a filter hides files. Without one the list says enough.
-    counts.dataset["quiet"] = String(l.hidden === 0);
+    // A search says how many files it found. Without one the list says enough.
+    counts.dataset["quiet"] = String(l.hidden === 0 || !search?.value);
+  }
+  if (hiddenFiles) {
+    const offered = l.hidden > 0 && !search?.value;
+    // The button goes away with the focus.
+    if (!offered && document.activeElement === hiddenFiles) list.focus({ preventScroll: true });
+    hiddenFiles.hidden = !offered;
+    hiddenFiles.textContent = `${String(l.hidden)} hidden ${l.hidden === 1 ? "file" : "files"}`;
   }
   // A filter can hide the file that is selected. Say so, so the person is not
   // left with a selection that is not in the list.
@@ -2322,6 +2331,7 @@ function refreshListing(overview = true): void {
         renderFolders(null);
         if (list) drawRows();
         if (counts) counts.textContent = "";
+        if (hiddenFiles) hiddenFiles.hidden = true;
         updateSurroundings();
       }
       // The versions have no pattern: they are right also without a list.
@@ -2351,6 +2361,19 @@ generated?.addEventListener("change", () => {
 });
 statusFilter?.addEventListener("change", filterList);
 reviewedFilter?.addEventListener("change", filterList);
+hiddenFiles?.addEventListener("click", () => {
+  if (statusFilter) statusFilter.value = "";
+  if (reviewedFilter) reviewedFilter.value = "";
+  if (generated && !generated.checked && (listing?.generated ?? 0) > 0) {
+    generated.checked = true;
+    markCustom();
+  }
+  // A file under a closed heading would still be hidden, for example a reviewed one.
+  // The tree of two folders has no reviewed files: their heading stays as it is.
+  for (const heading of [...closedFolders])
+    if (!listTree || heading !== REVIEWED) closedFolders.delete(heading);
+  filterList();
+});
 // The list follows the box while the user types, after a short pause. The
 // patterns are saved after the same pause.
 let globsTimer: number | undefined;
