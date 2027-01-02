@@ -779,6 +779,7 @@ dialog [role="status"]:empty {
 #project-list {
   min-height: 0;
   overflow: auto;
+  scrollbar-width: thin;
   margin-block-start: var(--space-2);
 }
 #project-list p,

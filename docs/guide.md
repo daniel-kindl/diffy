@@ -22,7 +22,7 @@ The [README](../README.md) says what Diffy is and how to install it. This page e
 Start Diffy and select a project, or give it a path. The commands below call the program `diffy`: use the path of the AppImage, or of `diffy-desktop.exe` on Windows.
 
 - `diffy <left> <right>` compares two files or [two folders](#compare-two-folders).
-- `diffy <repo-path>` opens a Git repository and lists its changed files. Select a file to compare it with `HEAD`. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** in the menu freezes what you see until you resume. The status shows live, paused, stale or error.
+- `diffy <repo-path>` opens a Git repository and lists its changed files. The first file that is not reviewed opens, compared with `HEAD`. Select another file to open it. Diffy watches the folder: the list and the open file refresh when files change, and **Pause live** in the menu freezes what you see until you resume. The status shows live, paused, stale or error.
 - `diffy` with no path opens the start screen. **New comparison** in the menu (**⋯**) opens it too.
   - The list has the last five projects that you opened, then the projects that Diffy finds, each with its worktrees below it. Type a part of the name, the folder or the branch, and press Enter or click one. It opens like `diffy <repo-path>`.
   - Diffy looks for Git repositories in your home folder, four folders deep, and beside your recent projects. It skips hidden folders, links, mounted drives and folders inside a repository. It shows a worktree wherever it is.
@@ -110,7 +110,7 @@ Tab always moves the focus, so there is no keyboard trap.
 
 The search, the status filter and the generated-file patterns work as for a repository, and hidden files stay counted. An empty folder shows as a row of its own.
 
-Select a file to open it in the side-by-side or unified view, with the same view options. Diffy reads the file again at that moment.
+The first file with a difference opens when the comparison is complete. Select another file to open it, with the same view options. Diffy reads the file again at that moment.
 
 - A file that only one folder has opens against an empty side.
 - A symbolic link opens as the place it points to. A file that was not compared shows the reason.

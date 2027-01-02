@@ -1045,7 +1045,9 @@ function startRenameSearch(): void {
       if (o.renames > 0 && !o.cancelled) {
         // The old path of a rename left the list and the new path changed its
         // kind: the open file may be one of them.
-        fileBefore = listFiles.find(({ path }) => path === selectedPath);
+        const open = selectedPath ?? (fileOpen === 0 ? undefined : fileOpenPath);
+        const entry = listFiles.find(({ path }) => path === open);
+        fileBefore = entry && { entry, listed: false };
         refreshListing();
       }
     })
@@ -1312,6 +1314,7 @@ function endComparisonChange(): void {
   }
   restoredFileWaits = false;
   updateComparisonControls();
+  openChangedFile();
   openFirstFile();
 }
 
@@ -1507,16 +1510,17 @@ function openFirstFile(): void {
   revealFile(first.path);
 }
 
-// The open file at the moment when a search changed the list: it can have another name now.
-let fileBefore: FileEntry | undefined;
+// The open file before the search for renames changed the list: it can have another name now.
+let fileBefore: { entry: FileEntry; listed: boolean } | undefined;
 
 /** The open file shows again when its kind changed. When it is gone, the first one shows. */
-function openChangedFile(l: Listing): void {
-  const before = fileBefore;
+function openChangedFile(): void {
+  if (!fileBefore?.listed || comparisonChangePending) return;
+  const { entry } = fileBefore;
   fileBefore = undefined;
-  if (!before || before.path !== selectedPath) return;
-  const now = l.files.find(({ path }) => path === before.path);
-  if (now?.status === before.status) return;
+  if (entry.path !== selectedPath) return;
+  const now = listFiles.find(({ path }) => path === entry.path);
+  if (now?.status === entry.status) return;
   const next = now ?? listedFiles().find((f) => !reviewedPaths.has(f.path));
   if (!next) return;
   openFile(next.path);
@@ -2208,7 +2212,8 @@ function refreshListing(overview = true): void {
         openFileAgain(info);
         openRestoredFile(info);
       }
-      if (l) openChangedFile(l);
+      if (fileBefore) fileBefore.listed = true;
+      openChangedFile();
       openFirstFile();
       // The reviewed marks and the changed files moved: count again.
       if (overview) refreshOverview();

@@ -130,6 +130,9 @@ interface Backend {
   narrow?: boolean;
   recent?: Project[];
   found?: Project[] | Promise<Project[]>;
+  /** What is special about the saved session. */
+  session?: object;
+  renames?: Promise<unknown>;
 }
 
 /** Start the page. It gives a function that turns the window narrow or wide. */
@@ -140,6 +143,8 @@ async function start({
   narrow = false,
   recent = [],
   found = [],
+  session = {},
+  renames = Promise.resolve(null),
 }: Backend) {
   vi.resetModules();
   elements = new Map(IDS.map((id) => [id, new FixtureElement()]));
@@ -205,7 +210,9 @@ async function start({
         show_generated: false,
         generated_globs: [],
         scroll_line: 0,
+        ...session,
       };
+    if (command === "detect_renames") return renames;
     if (command === "recent_projects") return recent;
     if (command === "find_projects") return found;
     if (command === "open_listed_project") return { state: "opened" };
@@ -242,6 +249,23 @@ afterEach(() => {
 });
 
 const shown = (id: string) => !at(id).hidden;
+const listing = (files: object[], more: object = {}) => ({
+  files,
+  total: files.length,
+  hidden: 0,
+  generated: 0,
+  sides: SIDES,
+  ...more,
+});
+/** With a mark on each file, none opens by itself. */
+const ALL_REVIEWED = () =>
+  Promise.resolve(listing(FILES, { reviewed: FILES.map(({ path }) => path) }));
+const opened = () =>
+  invoke.mock.calls
+    .filter(([name]) => name === "open_repository_file")
+    .map(([, input]) => (input as { path: string }).path);
+const event = (name: string) =>
+  (listen.mock.calls.find(([listened]) => listened === name)?.[1] as () => void)();
 /** Choose the layout in Settings. */
 function switchView(oneColumn: boolean): void {
   layouts[oneColumn ? 1 : 0]?.dispatchEvent(new Event("change"));
@@ -268,7 +292,7 @@ describe("a window with no open file", () => {
   /** The names of the rows, group after group. */
   const listed = () =>
     at("project-list").children.flatMap((group) =>
-      group.children.slice(1).map((row) => row.children[0]?.textContent),
+      group.children.slice(1).map((row) => row.children[1]?.textContent),
     );
 
   it("lists the recent projects at once, and the found ones after them", async () => {
@@ -358,8 +382,68 @@ describe("a window with no open file", () => {
     expect(invoke).not.toHaveBeenCalledWith("new_tab");
   });
 
-  it("asks for a file when a repository has changes", async () => {
+  it("opens the first file that is not reviewed", async () => {
+    const list = () => Promise.resolve(listing(FILES, { reviewed: ["README.md"] }));
+    await start({ files: list, comparison: NOTHING_SELECTED });
+    await vi.waitFor(() => expect(shown("file-bar")).toBe(true));
+    expect(opened()).toEqual(["src/ui/a.rs"]);
+    expect(shown("notice")).toBe(false);
+  });
+
+  it("does not open another file for an input that has one open", async () => {
+    await start({ files: FILES, comparison: COMPARISON });
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
+    event("diffy-live-refreshed");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(opened()).toEqual([]);
+  });
+
+  it("opens the first change of a repository that had none", async () => {
+    let files: object[] = [];
+    await start({ files: () => Promise.resolve(listing(files)), comparison: NOTHING_SELECTED });
+    await vi.waitFor(() => expect(at("notice-text").textContent).toBe("No changes"));
+    files = FILES;
+    event("diffy-live-refreshed");
+    await vi.waitFor(() => expect(opened()).toEqual(["README.md"]));
+  });
+
+  it("opens the first file of each new input", async () => {
     await start({ files: FILES });
+    await vi.waitFor(() => expect(opened()).toHaveLength(1));
+    await vi.waitFor(() => expect(shown("file-bar")).toBe(true));
+    event("diffy-changed");
+    await vi.waitFor(() => expect(opened()).toHaveLength(2));
+  });
+
+  it.each([
+    ["has another kind now", "src/ui/a.rs"],
+    ["has another name now", "src/ui/b.rs"],
+  ])("opens the file again that %s", async (_, path) => {
+    let found: (o: object) => void = () => {};
+    const renames = new Promise((done) => {
+      found = done;
+    });
+    let files: object[] = [{ ...FILES[0], status: "added" }];
+    await start({
+      files: () => Promise.resolve(listing(files)),
+      comparison: NOTHING_SELECTED,
+      session: { repository: true, revisions: true, selected_file: null },
+      renames,
+    });
+    await vi.waitFor(() => expect(opened()).toHaveLength(1));
+    at("sessions")
+      .children[0]?.children.find((b) => b.textContent === "Open")
+      ?.click();
+    await vi.waitFor(() => expect(opened()).toHaveLength(2));
+    await vi.waitFor(() => expect(shown("file-bar")).toBe(true));
+    files = [{ ...FILES[0], path, status: "renamed" }];
+    found({ renames: 1, cancelled: false, complete: true, not_applicable: false });
+    await vi.waitFor(() => expect(opened()).toHaveLength(3));
+    expect(opened()[2]).toBe(path);
+  });
+
+  it("asks for a file when each one is reviewed", async () => {
+    await start({ files: ALL_REVIEWED, comparison: NOTHING_SELECTED });
     await vi.waitFor(() => expect(at("notice-text").textContent).toBe("Select a file"));
     expect(shown("notice")).toBe(true);
     expect(shown("start")).toBe(false);
@@ -369,7 +453,7 @@ describe("a window with no open file", () => {
   });
 
   it("does not name a file beside a list", async () => {
-    await start({ files: FILES });
+    await start({ files: ALL_REVIEWED, comparison: NOTHING_SELECTED });
     await vi.waitFor(() => expect(shown("notice")).toBe(true));
     expect(shown("file-bar")).toBe(false);
     expect(["side-before", "side-after"].map((id) => at(id).textContent)).toEqual(["", ""]);
@@ -644,7 +728,8 @@ describe("a narrow window", () => {
 
   it("opens the list over the comparison, and closes it when a file opens", async () => {
     await start({ files: FILES, narrow: true });
-    await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
+    await vi.waitFor(() => expect(shown("file-bar")).toBe(true));
+    at("files-toggle").click();
     expect(at("explorer").dataset["open"]).toBe("true");
     at("files").children[2]?.firstElementChild?.click();
     await vi.waitFor(() => expect(at("explorer").dataset["open"]).toBe("false"));
