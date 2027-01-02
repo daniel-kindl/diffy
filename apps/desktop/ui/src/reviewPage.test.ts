@@ -1302,6 +1302,25 @@ describe("a saved finding", () => {
     );
   });
 
+  it("finds a change again under the new name of its file", async () => {
+    const finds = await searchRenames("src/a.rs");
+    await edit();
+    at("f-notes").value = "changed";
+    finds(["src/a.rs", "src/c.rs"]);
+    await new Promise((r) => setTimeout(r, 10));
+    await openFile(1);
+    expect(at("finding-form").hidden).toBe(true);
+    invoke.mockClear();
+    at("tab-new").click();
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
+    expect(called("open_repository_file")).toEqual([
+      ["open_repository_file", { path: "src/c.rs" }],
+    ]);
+    expect(at("f-notes").value).toBe("changed");
+    submit();
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
+  });
+
   it("leaves nothing in the form for the next comparison", async () => {
     at("f-severity").value = "minor";
     at("finding-new").click();
@@ -1391,6 +1410,7 @@ describe("a saved finding", () => {
     at("f-notes").value = "clearer";
     submit();
     await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
+    expect(texts(at("findings"))).toContain("clearer");
     await edit();
     expect(at("f-notes").value).toBe("clearer");
     const now = vi.spyOn(performance, "now").mockReturnValue(1000);
@@ -1398,6 +1418,7 @@ describe("a saved finding", () => {
     now.mockReturnValue(2000);
     at("f-delete").click();
     await vi.waitFor(() => expect(lines()).toEqual([]));
+    expect(at("findings-count").textContent).toBe("1");
     now.mockRestore();
   });
 

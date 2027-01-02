@@ -1278,8 +1278,10 @@ function openFile(path: string, restoredLine?: number, opened?: () => void): voi
   path = renamed ?? path;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
-  // A file that the person chooses now is newer than what the search for renames found.
-  if (path !== renamedFile) renamedFile = undefined;
+  // A file that the person chooses now is newer than what the search for renames found. A
+  // form that waited for its file has only the new path to come back to.
+  if (renamedFile !== undefined && composing && writes()) composing.path = renamedFile;
+  renamedFile = undefined;
   if (path !== renamedShown) renamedShown = renamed;
   const token = ++fileOpenTokens;
   fileOpenPath = path;
@@ -3017,7 +3019,7 @@ function sendFinding(done: string, send: () => Promise<unknown>, edited?: Findin
     .then(() => {
       // The cards have the old text until the findings are read again.
       if (context === reviewContext && changed !== undefined) {
-        shownFindings = shownFindings.flatMap((f) => (f.id !== changed ? [f] : (edited ?? [])));
+        renderFindings(shownFindings.flatMap((f) => (f.id !== changed ? [f] : (edited ?? []))));
       }
       // Another file or another finding can be open by now: its text stays.
       if (composing === sent) {
