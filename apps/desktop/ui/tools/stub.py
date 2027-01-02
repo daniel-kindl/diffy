@@ -163,7 +163,7 @@ def make_stub(theme=""):
         if (cmd !== 'swap_sides') return data.repository_files.sides;
       }
       if (cmd === 'repository_sides') return window.__folders ? null : data.repository_files.sides;
-      if (cmd === 'detect_renames') return { renames: 1, complete: true, cancelled: false, not_applicable: false };
+      if (cmd === 'detect_renames') return { renames: 1, paths: [], complete: true, cancelled: false, not_applicable: false };
       if (cmd === 'cancel_renames') return null;
       if (cmd === 'select_ignore_blank_lines') {
         const c = JSON.parse(JSON.stringify(data.current_comparison));

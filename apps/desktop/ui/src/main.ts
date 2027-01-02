@@ -280,6 +280,8 @@ let nothingOpen: "list" | "no input" | "failed" | undefined;
 let awaitingInput = true;
 // A dialog of the start screen opened an input: what shows next takes the focus.
 let focusNext = false;
+// No file is open any more: the list shows, unless a file opens by itself.
+let listWaits = false;
 
 /** The status line. A `quiet` text is for a screen reader only: the window shows it in
  * another place, as the headings do for the names of the two sides. */
@@ -309,6 +311,9 @@ function focusContent(): void {
   else if (view) view.focus();
   else noticeBox?.focus();
 }
+
+/** Does the window show that no file is open, or that the input failed? */
+const settledEmpty = (): boolean => noticeBox?.hidden === false || failedBox?.hidden === false;
 
 /** Show the parts that fit what is open: a comparison, a list or nothing. */
 function updateSurroundings(): void {
@@ -354,6 +359,11 @@ function showEmpty(): void {
   const settled = listing
     ? nothingOpen !== undefined && !opens
     : listing === null && !awaitingInput && !startBox?.hidden;
+  if (listWaits && settled && !(folders && isRunning(folders))) {
+    listWaits = false;
+    setFilesOpen(true);
+    if (explorer?.dataset["collapsed"] === "true") setFilesCollapsed(false);
+  }
   if (focusNext && settled) {
     focusNext = false;
     focusContent();
@@ -364,9 +374,9 @@ function showEmpty(): void {
 function showNothing(kind: "list" | "no input" | "failed"): void {
   // A live refresh of a list with no open file leaves the list and a panel as they are.
   if (last || nothingOpen !== kind) {
-    setFilesOpen(true);
     // With no file open, the list is the way on.
-    if (kind === "list" && explorer?.dataset["collapsed"] === "true") setFilesCollapsed(false);
+    listWaits = kind === "list";
+    if (!listWaits) setFilesOpen(true);
   }
   nothingOpen = kind;
   awaitingInput = false;
@@ -530,6 +540,7 @@ function show(c: Comparison): void {
   }
   last = c;
   firstFileWaits = false;
+  listWaits = false;
   nothingOpen = undefined;
   awaitingInput = false;
   drawnUnified = isUnified();
@@ -1068,9 +1079,10 @@ function startRenameSearch(): void {
       if (o.renames > 0 && !o.cancelled) {
         // The old path of a rename left the list and the new path changed its
         // kind: the open file may be one of them.
-        const open = selectedPath ?? (fileOpen === 0 ? undefined : fileOpenPath);
-        const entry = listFiles.find(({ path }) => path === open);
-        fileBefore = entry && { entry, listed: false };
+        // An open of the old path fails when Rust has the new list already.
+        const open = selectedPath ?? fileOpenPath;
+        renamedFile = o.paths.find((paths) => paths.includes(open))?.[1];
+        openRenamedFile();
         refreshListing();
       }
     })
@@ -1252,7 +1264,8 @@ function openFile(path: string, restoredLine?: number, opened?: () => void): voi
   const token = ++fileOpenTokens;
   fileOpenPath = path;
   fileOpenReplaced = fileOpen !== 0;
-  selectFile(undefined);
+  // The form of a finding stays while its own file opens again.
+  if (!(path === selectedPath && writes())) selectFile(undefined);
   // The token comes first: a row that goes off, also for a moment, loses the focus.
   const running = fileOpen !== 0;
   fileOpen = token;
@@ -1272,7 +1285,7 @@ function openFile(path: string, restoredLine?: number, opened?: () => void): voi
       show(c);
       clearMessageOfOtherFile(path);
       selectFile(path);
-      if (focused) (c.notice ? noticeBox : view)?.focus();
+      if (focused && !reviewFocus()) (c.notice ? noticeBox : view)?.focus();
       // The editors get their size first: a line can come to the middle only then.
       if (opened)
         requestAnimationFrame(() => {
@@ -1291,7 +1304,8 @@ function openFile(path: string, restoredLine?: number, opened?: () => void): voi
       const readAgain = hasFailed && stale && !refreshAfterChange;
       endComparing();
       endComparisonChange();
-      if (!hasFailed) return;
+      // Another file can open now instead.
+      if (!hasFailed || fileOpen !== 0) return;
       fail(failed);
       if (!last) updateSurroundings();
       if (!readAgain) return;
@@ -1337,7 +1351,7 @@ function endComparisonChange(): void {
   }
   restoredFileWaits = false;
   updateComparisonControls();
-  openChangedFile();
+  openRenamedFile();
   openFirstFile();
 }
 
@@ -1533,21 +1547,25 @@ function openFirstFile(): void {
   revealFile(first.path);
 }
 
-// The open file before the search for renames changed the list: it can have another name now.
-let fileBefore: { entry: FileEntry; listed: boolean } | undefined;
+// The new path of the open file, which the search for renames found.
+let renamedFile: string | undefined;
+// The list with the new path is on its way, and shows its row.
+let renamedShown: string | undefined;
 
-/** The open file shows again when its kind changed. When it is gone, the first one shows. */
-function openChangedFile(): void {
-  if (!fileBefore?.listed || comparisonChangePending) return;
-  const { entry } = fileBefore;
-  fileBefore = undefined;
-  if (entry.path !== selectedPath) return;
-  const now = listFiles.find(({ path }) => path === entry.path);
-  if (now?.status === entry.status) return;
-  const next = now ?? listedFiles().find((f) => !reviewedPaths.has(f.path));
-  if (!next) return;
-  openFile(next.path);
-  revealFile(next.path);
+/** Show the open file again as the renamed file that it is now. */
+function openRenamedFile(): void {
+  if (renamedFile === undefined || fileRowsOff()) return;
+  // This file is on its way already, perhaps from before the search ended.
+  if (fileOpen !== 0 && fileOpenPath === renamedFile) return;
+  const path = renamedFile;
+  renamedFile = undefined;
+  renamedShown = path;
+  // The text of a finding moves to the new path.
+  if (composing && writes()) {
+    composing = { ...composing, path };
+    selectFile(path);
+  }
+  openFile(path);
 }
 
 /** Open the file of a restored session, once the folders are compared. Rust keeps it
@@ -2235,8 +2253,8 @@ function refreshListing(overview = true): void {
         openFileAgain(info);
         openRestoredFile(info);
       }
-      if (fileBefore) fileBefore.listed = true;
-      openChangedFile();
+      if (renamedShown !== undefined) revealFile(renamedShown);
+      renamedShown = undefined;
       openFirstFile();
       // The reviewed marks and the changed files moved: count again.
       if (overview) refreshOverview();
@@ -2331,7 +2349,8 @@ function inputChanged(versions: Sides | null = null): void {
   sides = versions;
   fileOpenPath = "";
   firstFileWaits = true;
-  fileBefore = undefined;
+  renamedFile = undefined;
+  renamedShown = undefined;
   openAgain = false;
   // The list of the input before says nothing about this one.
   listing = undefined;
@@ -3500,7 +3519,7 @@ function choose(
       updateComparisonControls();
       if (next) next.focus();
       // The input can be there already, or it comes with the next event.
-      else if (startBox?.hidden) focusContent();
+      else if (startBox?.hidden && !awaitingInput && (last || settledEmpty())) focusContent();
       else focusNext = true;
     });
 }
