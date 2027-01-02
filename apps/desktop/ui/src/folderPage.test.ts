@@ -406,6 +406,36 @@ describe("a comparison of two folders", () => {
     expect(focus).toHaveBeenCalled();
   });
 
+  it("has no filter for merge conflicts, which the list before had", async () => {
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    const filter = element("status-filter");
+    const values = () => filter.children.map((option) => option.value);
+    folder = null;
+    repository = { files: [], total: 0, hidden: 0, generated: 0 };
+    listeners.get("diffy-changed")?.();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(true));
+    const conflict = Object.assign(new FixtureElement(), { value: "conflict" });
+    filter.append(conflict);
+    filter.value = "conflict";
+    folder = DONE;
+    repository = null;
+    invoke.mockClear();
+    listeners.get("diffy-changed")?.();
+    await vi.waitFor(() => expect(element("folder-tools").hidden).toBe(false));
+    await vi.waitFor(() => expect(values()).toEqual(["identical", "equivalent", "unreadable"]));
+    await vi.waitFor(() => expect(filter.value).toBe(""));
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("folder_files", {
+        input: expect.objectContaining({ status: null }) as unknown,
+      }),
+    );
+    folder = null;
+    repository = { files: [], total: 0, hidden: 0, generated: 0 };
+    listeners.get("diffy-changed")?.();
+    await vi.waitFor(() => expect(values()).toEqual(["conflict"]));
+  });
+
   it("opens the file of a restored session and not the first one", async () => {
     compared = { ...PAIR, sides: [] };
     notice = "A file without lines.";

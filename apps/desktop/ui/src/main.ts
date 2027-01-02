@@ -1479,20 +1479,29 @@ let folderNotes = new Map<string, string>();
 
 // The options of the status filter that only two folders have.
 let folderOptions: HTMLOptionElement[] = [];
+// The option that only a repository has, while it is out of the filter.
+let conflictOption: HTMLOptionElement | undefined;
 
-/** Only two folders have the filter of their own statuses. It returns false when
- * the filter was one of them and is gone: the list was made with it, so the page
- * must ask again. */
+/** Only two folders have the filter of their own statuses, and only a repository has merge
+ * conflicts. It returns false when the filter was one that is gone: the list was made with
+ * it, so the page must ask again. */
 function offerFolderStatuses(offer: boolean): boolean {
   if (!statusFilter || offer === folderOptions.length > 0) return true;
   if (offer) {
+    const conflict = statusFilter.value === "conflict";
+    conflictOption = (Array.from(statusFilter.children) as HTMLOptionElement[]).find(
+      ({ value }) => value === "conflict",
+    );
+    if (conflictOption) statusFilter.removeChild(conflictOption);
+    if (conflict) statusFilter.value = "";
     folderOptions = FOLDER_STATUSES.map(([value, name]) => new Option(name, value));
     statusFilter.append(...folderOptions);
-    return true;
+    return !conflict;
   }
   const chosen = FOLDER_STATUSES.some(([value]) => value === statusFilter.value);
   for (const option of folderOptions) statusFilter.removeChild(option);
   folderOptions = [];
+  if (conflictOption) statusFilter.append(conflictOption);
   if (chosen) statusFilter.value = "";
   return !chosen;
 }

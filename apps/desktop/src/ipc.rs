@@ -1805,42 +1805,6 @@ mod repo_path_tests {
         }
     }
 
-    #[test]
-    fn a_file_with_a_merge_conflict_says_so_until_it_is_resolved() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        crate::testutil::init_with_a_txt(root, "one\n", "first");
-        git(root, &["checkout", "-q", "-b", "other"]);
-        std::fs::write(root.join("a.txt"), "theirs\n").unwrap();
-        git(root, &["commit", "-q", "-am", "theirs"]);
-        git(root, &["checkout", "-q", "main"]);
-        std::fs::write(root.join("a.txt"), "ours\n").unwrap();
-        git(root, &["commit", "-q", "-am", "ours"]);
-        // The merge fails, as it must.
-        let merge = std::process::Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-            .args(["merge", "-q", "other"])
-            .current_dir(root)
-            .output()
-            .unwrap();
-        assert!(!merge.status.success());
-
-        let open = || RepoState::open(root).unwrap();
-        let since = || open().compare_since("HEAD~1").unwrap();
-        for state in [open(), since()] {
-            let files: Vec<_> = state.files.iter().map(|f| (&*f.path, f.status)).collect();
-            assert_eq!(files, [("a.txt", super::Status::Conflict)]);
-            let c = state.session_for("a.txt").unwrap().comparison().unwrap();
-            assert!(c.head.contains("<<<<<<<"), "{}", c.head);
-        }
-
-        std::fs::write(root.join("a.txt"), "both\n").unwrap();
-        git(root, &["add", "a.txt"]);
-        for state in [open(), since()] {
-            assert_eq!(state.files[0].status, super::Status::Modified);
-        }
-    }
-
     #[cfg(unix)]
     #[test]
     fn a_change_of_the_mode_alone_is_a_change_since_a_commit() {
@@ -2758,6 +2722,37 @@ mod tests {
 
     use super::*;
     use crate::testutil::git;
+
+    #[test]
+    fn a_file_with_a_merge_conflict_says_so_until_it_is_resolved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::testutil::init_with_a_txt(root, "one\n", "first");
+        git(root, &["checkout", "-q", "-b", "other"]);
+        std::fs::write(root.join("a.txt"), "theirs\n").unwrap();
+        git(root, &["commit", "-q", "-am", "theirs"]);
+        git(root, &["checkout", "-q", "main"]);
+        std::fs::write(root.join("a.txt"), "ours\n").unwrap();
+        git(root, &["commit", "-q", "-am", "ours"]);
+        // The merge fails, as it must.
+        let merge = crate::testutil::git_output(root, &["merge", "-q", "other"]);
+        assert!(!merge.status.success());
+
+        let open = || RepoState::open(root).unwrap();
+        let since = || open().compare_since("HEAD~1").unwrap();
+        for state in [open(), since()] {
+            let files: Vec<_> = state.files.iter().map(|f| (&*f.path, f.status)).collect();
+            assert_eq!(files, [("a.txt", super::Status::Conflict)]);
+            let c = state.session_for("a.txt").unwrap().comparison().unwrap();
+            assert!(c.head.contains("<<<<<<<"), "{}", c.head);
+        }
+
+        std::fs::write(root.join("a.txt"), "both\n").unwrap();
+        git(root, &["add", "a.txt"]);
+        for state in [open(), since()] {
+            assert_eq!(state.files[0].status, super::Status::Modified);
+        }
+    }
     use diffy_comparison::Source;
 
     fn hunk_count(base: &str, head: &str, mode: Whitespace) -> usize {
