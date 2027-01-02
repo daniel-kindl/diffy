@@ -13,6 +13,8 @@ pub enum Status {
     Deleted,
     Modified,
     Renamed,
+    /// A merge left both versions in the file, and a person must resolve it.
+    Conflict,
     /// Both sides have the same bytes. Only a folder comparison lists such a file.
     Identical,
     /// The bytes differ, and the view options hide every difference (C-04).

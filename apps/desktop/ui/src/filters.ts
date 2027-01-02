@@ -5,6 +5,7 @@ const STATUSES = [
   "modified",
   "deleted",
   "renamed",
+  "conflict",
   // Only a comparison of two folders has these.
   "identical",
   "equivalent",

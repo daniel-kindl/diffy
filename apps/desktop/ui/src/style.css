@@ -1461,7 +1461,8 @@ article.finding-card > p {
 .explorer .status-mark[data-status="added"] {
   color: var(--c-mark-added);
 }
-.explorer .status-mark:is([data-status="deleted"], [data-status="unreadable"]) {
+.explorer
+  .status-mark:is([data-status="deleted"], [data-status="conflict"], [data-status="unreadable"]) {
   color: var(--c-mark-removed);
 }
 .explorer .status-mark:is([data-status="modified"], [data-status="renamed"]) {
