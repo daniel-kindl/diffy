@@ -425,6 +425,7 @@ dialog [role="status"]:empty {
   grid-template-rows: minmax(0, 1fr);
 }
 .sides {
+  container-type: inline-size;
   /* Above the comparison, so an open picker covers it. */
   position: relative;
   z-index: 6;
@@ -440,9 +441,10 @@ dialog [role="status"]:empty {
 }
 /* The encoding that Diffy found. It looks like text until it is used. */
 .sides .encoding {
-  flex: none;
+  /* It gives its space to the name of the version first. */
+  flex: 0 100000 7rem;
   appearance: none;
-  inline-size: 7rem;
+  min-inline-size: 4.5rem;
   padding-inline-end: var(--space-6);
   text-align: end;
   text-overflow: ellipsis;
@@ -484,7 +486,19 @@ dialog [role="status"]:empty {
   flex: 1 1 auto;
 }
 @media (max-width: 62rem) {
-  :is(.bar, .sides) .button-label {
+  .bar .button-label {
+    display: none;
+  }
+}
+/* The names of the versions stay whole: the space goes first, then the text of the button. */
+@container (max-width: 66rem) {
+  .sides > .side {
+    gap: var(--space-1);
+    padding-inline: var(--space-4);
+  }
+}
+@container (max-width: 60rem) {
+  .sides .button-label {
     display: none;
   }
 }
@@ -607,7 +621,7 @@ dialog [role="status"]:empty {
 .option[aria-selected="true"] {
   background: var(--s-selection);
 }
-.sides > .side ~ .side,
+.sides:not([data-row="true"]) > .side ~ .side,
 .app > section + section {
   border-inline-start: 1px solid var(--s-separator);
 }

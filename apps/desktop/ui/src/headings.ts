@@ -13,9 +13,13 @@ const PASTED = "Pasted text";
 /** A revision of Git before a path. One letter is a drive of Windows. */
 const REVISION = /^([^/\\:]{2,}):(.+)$/;
 
+/** What a comparison of two folders says before the path of a side that it cannot show. */
+const FOLDER_NOTE = /^(?:No file|Symbolic link): /;
+
 /** The revision and the path of a side. The name of a file can also have a colon: a label
  * that is the path of the other side has no revision. */
 function splitLabel(label: string, other: string): { revision?: string; path: string } {
+  if (FOLDER_NOTE.test(label)) return { path: label.replace(FOLDER_NOTE, "") };
   const [, revision, path] = REVISION.exec(label) ?? [];
   if (revision === undefined || path === undefined) return { path: label };
   return REVISION.exec(other)?.[2] === label ? { path: label } : { revision, path };
@@ -43,9 +47,10 @@ export function titleText(labels: readonly string[]): string {
 export function folderText(labels: readonly string[]): string {
   const [base = "", head = ""] = labels;
   if (labels.some((l) => l.startsWith(PASTED))) return "";
-  const paths = [splitLabel(base, head).path, splitLabel(head, base).path];
+  const sides = [splitLabel(base, head), splitLabel(head, base)];
+  const paths = sides.map(({ path }) => path);
   const folderOf = (path: string): string => /^(.*)[\\/]/.exec(path)?.[1] ?? "";
-  const git = base !== splitLabel(base, head).path || head !== splitLabel(head, base).path;
+  const git = sides.some(({ revision }) => revision !== undefined);
   const folder = folderOf(comparedPath(paths));
   const one = git || labels.includes("/dev/null") || paths.every((p) => folderOf(p) === folder);
   return one ? visibleName(folder) : "";
