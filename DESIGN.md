@@ -79,6 +79,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-01, approved: the file list with a heading for each folder, the reviewed files folded at the end, the progress in the **Files** tab, the filter in the search and an edge to drag. It replaces the flat list.
 - 2027-01-01, approved: one Settings page with its parts at the side. It replaces **Options** and the sections of **Settings** (#731).
 - 2027-01-01, approved: shortcuts that a person can change in Settings, with one cap for each key, and the keys at the end of the rows of the menu (#733).
-- 2027-01-02, approved: one bar for the project and its versions and one for the open file, a button of the review that stays in its place, **Copy findings** and **Export** at the end of **Findings**, a start screen in the center, the first file opens at once, and the encoding shows only when it is not UTF-8. It replaces the sources above the two sides and the progress in the **Files** tab.
+- 2027-01-02, approved: one bar for the project and its versions and one for the open file, a button of the review that stays in its place, **Copy findings** and **Export** at the end of **Findings**, and the encoding shows only when it is not UTF-8. It replaces the sources above the two sides and the progress in the **Files** tab.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

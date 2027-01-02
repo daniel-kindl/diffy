@@ -453,6 +453,17 @@ describe("a window with no open file", () => {
     expect(shown("file-bar")).toBe(false);
   });
 
+  it("does not name the project of another tab before the new list is there", async () => {
+    let files = (): Promise<unknown> =>
+      Promise.resolve({ files: FILES, total: 3, hidden: 0, generated: 0, sides: SIDES });
+    await start({ comparison: COMPARISON, files: () => files() });
+    await vi.waitFor(() => expect(at("project-name").textContent).toBe("app"));
+    files = () => new Promise(() => undefined);
+    (listen.mock.calls.find(([name]) => name === "diffy-changed")?.[1] as () => void)();
+    await vi.waitFor(() => expect(at("project-name").textContent).toBe("Diffy"));
+    expect(shown("before-version")).toBe(false);
+  });
+
   it("drops the files of the input before when the new list fails", async () => {
     let answer: () => unknown = () => ({ files: FILES, total: 2, hidden: 0, generated: 0 });
     await start({ files: () => answer(), comparison: NOTHING_SELECTED });

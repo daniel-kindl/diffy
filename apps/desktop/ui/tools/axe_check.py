@@ -113,9 +113,13 @@ await until(() => document.querySelector('.line-card .finding-card'), 'no findin
 FINDINGS = REVIEW + PANEL.format("findings-tab", "findings-view") + """
 document.getElementById('export-menu').open = true;
 const pane = document.getElementById('explorer');
-const last = document.getElementById('export-review-html').getBoundingClientRect();
-if (pane.scrollWidth > pane.clientWidth) throw new Error('the findings are wider than their place');
-if (last.bottom > pane.getBoundingClientRect().bottom) throw new Error('the menu is cut');
+const edges = (id) => document.getElementById(id).getBoundingClientRect();
+for (const size of ['220px', '']) {
+  pane.style.inlineSize = size;
+  if (pane.scrollWidth > pane.clientWidth) throw new Error(`the findings are wider than their place ${size}`);
+  if (edges('export-review-html').bottom > edges('explorer').bottom) throw new Error('the menu is cut');
+  if (edges('export-review-html').left < edges('explorer').left) throw new Error('the menu is cut at its side');
+}
 if (document.getElementById('files').checkVisibility()) throw new Error('the files still show');"""
 # A finding is about the line of the caret, also below folded lines: the first change.
 WRITE = REVIEW + CLICK.format("next-change") + PANEL.format("finding-new", "finding-form") + """
