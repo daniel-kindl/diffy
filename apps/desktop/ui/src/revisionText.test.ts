@@ -12,7 +12,10 @@ const outcome = (o: Partial<RenameOutcome>): RenameOutcome => ({
 
 describe("renameText", () => {
   it("says what was found", () => {
-    expect(renameText(outcome({}))).toBe("No renamed file with changes was found.");
+    expect(renameText(outcome({}))).toBe("");
+    expect(renameText(outcome({ complete: false }))).toBe(
+      "No renamed file with changes was found. The search reached its limit and may have missed some.",
+    );
     expect(renameText(outcome({ renames: 1 }))).toBe("1 renamed file with changes was found.");
     expect(renameText(outcome({ renames: 3 }))).toBe("3 renamed files with changes were found.");
   });

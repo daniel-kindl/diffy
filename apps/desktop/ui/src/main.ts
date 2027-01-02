@@ -159,6 +159,8 @@ interface Comparison {
   images?: [Picture | null, Picture | null] | null;
   /** The person swapped the sides: the new version is on the left. */
   swapped?: boolean;
+  /** The file of the list that is open. Two files or texts have none. */
+  path?: string | null;
   /** The lines differ only in their ends. */
   only_line_endings?: boolean;
 }
@@ -1224,6 +1226,8 @@ function refreshComparison(): void {
     .then((c) => {
       if (revision !== readRevision) return;
       showLoaded(c);
+      // A tab that is selected again has its file open.
+      if (c?.path && selectedPath === undefined) selectFile(c.path);
       openFirstFile();
     })
     .catch((e: unknown) => {
@@ -2459,6 +2463,8 @@ revCancel?.addEventListener("click", () => {
 // A second `diffy` forwards its input to this window. Rust reads it into a
 // snapshot first, so the event only says "look again".
 listen("diffy-changed", () => inputChanged()).catch(fail);
+// The input of a second `diffy` did not open. What the window shows stays.
+listen<string>("diffy-refused", ({ payload }) => setStatus(`Not opened: ${payload}`)).catch(fail);
 // Two folders were compared further: the counts, or the result.
 listen("diffy-folder-changed", () => refreshListing(false)).catch(fail);
 
@@ -3447,7 +3453,8 @@ saveSessionButton?.addEventListener("click", () => {
   const [from, to] = folders ? [folders.base, folders.head] : [base?.label, head?.label];
   // A repository can have no open file: its session has the name of the tab.
   const tab = tabList?.querySelector?.<HTMLElement>(".active")?.textContent ?? "";
-  const name = sessionName(from ?? (tab || "Repository"), to ?? "", new Date());
+  const file = folders ? null : last?.path;
+  const name = sessionName(from ?? (tab || "Repository"), to ?? "", new Date(), file);
   invoke<number>("save_session", {
     input: {
       name,
@@ -4433,7 +4440,8 @@ const shortcutActions: Partial<Record<ShortcutId, () => boolean>> = {
   },
   file_list: () => press("files-toggle"),
   new_comparison: () => press("tab-new"),
-  close_comparison: () => press("comparison-close"),
+  // An empty tab has only the button beside the tabs.
+  close_comparison: () => press("comparison-close") || press("tab-close"),
   settings: () => (openSettings(), true),
 };
 

@@ -507,6 +507,7 @@ impl Repo {
             .into_iter(Vec::<BString>::new())
             .map_err(err)?;
         let mut map: BTreeMap<String, WorktreeEntry> = BTreeMap::new();
+        let mut worktrees = None;
         for item in iter.by_ref() {
             match item.map_err(err)? {
                 Item::TreeIndex(change) => {
@@ -547,7 +548,21 @@ impl Repo {
                 Item::IndexWorktree(item) => {
                     let path = item.rela_path().to_str_lossy().into_owned();
                     match item.summary() {
-                        Some(Summary::Added) => entry(&mut map, path).untracked = true,
+                        Some(Summary::Added) => {
+                            // Git lists each other worktree in this one, and it is no change.
+                            let folder = self.workdir().map(|root| root.join(&path));
+                            if let Some(folder) =
+                                folder.filter(|f| !f.is_symlink() && f.join(".git").is_file())
+                                && let Ok(folder) = folder.canonicalize()
+                                && worktrees
+                                    .get_or_insert_with(|| self.worktrees().unwrap_or_default())
+                                    .iter()
+                                    .any(|worktree| worktree.folder == folder)
+                            {
+                                continue;
+                            }
+                            entry(&mut map, path).untracked = true;
+                        }
                         Some(Summary::IntentToAdd) => {
                             entry(&mut map, path).staged = Some(WorktreeKind::Added)
                         }

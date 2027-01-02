@@ -1441,6 +1441,8 @@ mod tests {
         let guard = open.0.lock().unwrap();
         let session = guard.as_ref().unwrap();
         assert_eq!(session.repo_path(), Some("b.txt"));
+        let path = session.comparison().unwrap().path;
+        assert_eq!(path.as_deref(), Some("b.txt"));
         assert_eq!(
             session.whitespace(),
             diffy_comparison::profile::Whitespace::All

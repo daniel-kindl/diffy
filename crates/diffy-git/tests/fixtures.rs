@@ -425,6 +425,27 @@ fn worktree_status_lists_staged_unstaged_and_untracked_like_git() {
 }
 
 #[test]
+fn a_worktree_in_the_folder_of_another_one_is_no_change() {
+    let d = fixture();
+    let p = d.path();
+    git(p, &["worktree", "add", "-q", "--detach", "trees/one"]);
+    fs::create_dir(p.join("other")).unwrap();
+    git(&p.join("other"), &["init", "-q"]);
+    let status = Repo::discover(p).unwrap().worktree_status().unwrap();
+    let paths: Vec<&str> = status
+        .iter()
+        .map(|e| e.path.trim_end_matches('/'))
+        .collect();
+    assert_eq!(paths, ["other"], "another repository is still one");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("trees/one", p.join("link")).unwrap();
+        let status = Repo::discover(p).unwrap().worktree_status().unwrap();
+        assert!(status.iter().any(|e| e.path == "link"), "a link is a file");
+    }
+}
+
+#[test]
 fn reads_a_worktree_file_and_refuses_paths_that_leave_the_worktree() {
     let d = fixture();
     let repo = Repo::discover(d.path()).unwrap();

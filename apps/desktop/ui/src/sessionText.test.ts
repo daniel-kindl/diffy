@@ -65,8 +65,12 @@ describe("session text", () => {
   });
 
   it("names the session of a changed file of a repository", () => {
-    expect(sessionName("HEAD:src/lib.rs", "src/lib.rs", new Date(2026, 0, 5, 9, 7))).toBe(
-      "lib.rs in a repository (2026-01-05 09:07)",
+    const now = new Date(2026, 0, 5, 9, 7);
+    const name = "lib.rs in a repository (2026-01-05 09:07)";
+    expect(sessionName("HEAD:src/lib.rs", "src/lib.rs", now, "src/lib.rs")).toBe(name);
+    expect(sessionName("worktree:lib.rs", "lib.rs", now, "lib.rs")).toBe(name);
+    expect(sessionName("HEAD:a", "a", now, "src/draft\\notes.txt")).toBe(
+      "draft\\notes.txt in a repository (2026-01-05 09:07)",
     );
   });
 

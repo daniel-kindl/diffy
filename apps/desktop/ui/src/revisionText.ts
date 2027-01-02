@@ -12,6 +12,8 @@ export interface RenameOutcome {
 export function renameText(o: RenameOutcome): string {
   if (o.not_applicable) return "";
   if (o.cancelled) return "The search for renames stopped.";
+  // Nobody asked for the search, so it says nothing when it changes nothing.
+  if (o.renames === 0 && o.complete) return "";
   const found =
     o.renames === 0
       ? "No renamed file with changes was found."

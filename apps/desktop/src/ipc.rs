@@ -61,6 +61,8 @@ pub struct Comparison {
     pub images: Option<[Option<ImageDto>; 2]>,
     /// The person swapped the sides: the new version is the base here.
     pub swapped: bool,
+    /// The file of the list that is open. `None` for two files or texts.
+    pub path: Option<String>,
     /// The lines differ only in their ends: one side has CRLF and the other one LF.
     pub only_line_endings: bool,
 }
@@ -362,6 +364,7 @@ pub fn compare_view(
         })
         .collect();
     Ok(Comparison {
+        path: None,
         only_line_endings: differ_in_line_endings(&input.base, &input.head),
         base: input.base,
         head: input.head,
@@ -628,6 +631,7 @@ impl Session {
         comparison.notice = notice;
         comparison.images = images;
         comparison.swapped = self.swapped;
+        comparison.path = self.repo_path().or(self.folder_path()).map(str::to_owned);
         Ok(comparison)
     }
 
