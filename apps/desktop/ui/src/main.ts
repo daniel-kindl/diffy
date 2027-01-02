@@ -1097,6 +1097,8 @@ function startRenameSearch(): void {
         const open = selectedPath ?? fileOpenPath;
         renamedFile = o.paths.find((paths) => paths.includes(open))?.[1];
         renamedPaths = new Map(o.paths);
+        if (composing) composing.renamed = renamedPaths.get(composing.path);
+        followRename();
         openRenamedFile();
         refreshListing();
       }
@@ -1278,9 +1280,7 @@ function openFile(path: string, restoredLine?: number, opened?: () => void): voi
   path = renamed ?? path;
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
-  // A file that the person chooses now is newer than what the search for renames found. A
-  // form that waited for its file has only the new path to come back to.
-  if (renamedFile !== undefined && composing && writes()) composing.path = renamedFile;
+  // A file that the person chooses now is newer than what the search for renames found.
   renamedFile = undefined;
   if (path !== renamedShown) renamedShown = renamed;
   const token = ++fileOpenTokens;
@@ -2463,8 +2463,23 @@ let shownFindings: Finding[] = [];
 // file is open.
 // `text` is the file that the lines are from: a refresh can move them.
 // Without a certain place, `lost` is true until the person selects lines again.
-let composing: { path: string; lines: LineRange; text: string; lost?: boolean } | undefined;
+// `renamed` is the new path of its file, which the search for renames found.
+let composing:
+  | {
+      path: string;
+      lines: LineRange;
+      text: string;
+      lost?: boolean;
+      renamed?: string | undefined;
+    }
+  | undefined;
 const writes = (): boolean => composing !== undefined && composing.path === selectedPath;
+/** A form that does not show can come back only under the new path of its file. */
+function followRename(): void {
+  if (!composing || composing.renamed === undefined || writes()) return;
+  composing.path = composing.renamed;
+  composing.renamed = undefined;
+}
 const findingForm = document.getElementById("finding-form") as HTMLFormElement | null;
 const findingLines = document.getElementById("finding-lines");
 const findingNotes = document.getElementById("f-notes") as HTMLTextAreaElement | null;
@@ -2760,6 +2775,7 @@ function sayFailure(path: string, error: unknown): void {
 
 function selectFile(path: string | undefined): void {
   selectedPath = path;
+  followRename();
   if (selected)
     selected.textContent = path === undefined ? "Select a file." : `Selected: ${visibleName(path)}`;
   for (const row of Array.from(list?.querySelectorAll?.<HTMLElement>("[data-path]") ?? [])) {

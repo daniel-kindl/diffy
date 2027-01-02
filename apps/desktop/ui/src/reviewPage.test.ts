@@ -1321,6 +1321,46 @@ describe("a saved finding", () => {
     await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
   });
 
+  it("finds a change again when the search ends while another file is open", async () => {
+    const finds = await searchRenames("src/a.rs");
+    await edit();
+    at("f-notes").value = "changed";
+    await openFile(1);
+    finds(["src/a.rs", "src/c.rs"]);
+    await new Promise((r) => setTimeout(r, 10));
+    invoke.mockClear();
+    at("tab-new").click();
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
+    expect(called("open_repository_file")).toEqual([
+      ["open_repository_file", { path: "src/c.rs" }],
+    ]);
+    expect(at("f-notes").value).toBe("changed");
+  });
+
+  it("finds a change again when the search ends while its file opens", async () => {
+    const finds = await searchRenames("src/a.rs");
+    await edit();
+    at("f-notes").value = "changed";
+    await openFile(1);
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) =>
+      command === "open_repository_file" && input?.path === "src/a.rs"
+        ? new Promise(() => {})
+        : (backend?.(command, input) as unknown),
+    );
+    at("tab-new").click();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("open_repository_file", { path: "src/a.rs" }),
+    );
+    finds(["src/a.rs", "src/c.rs"]);
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(false));
+    expect(called("open_repository_file").at(-1)).toEqual([
+      "open_repository_file",
+      { path: "src/c.rs" },
+    ]);
+    expect(at("f-notes").value).toBe("changed");
+  });
+
   it("leaves nothing in the form for the next comparison", async () => {
     at("f-severity").value = "minor";
     at("finding-new").click();
