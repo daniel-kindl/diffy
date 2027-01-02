@@ -474,6 +474,10 @@ dialog [role="status"]:empty {
   /* The place in the row says which side it is. */
   .sides h2 {
     position: absolute;
+    inset: 0 auto auto 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
 }
@@ -1633,7 +1637,10 @@ article.finding-card > p {
   padding-block: var(--space-2) 0;
   background: var(--c-explorer-bg);
 }
-/* Above its button, which is at the bottom of the list. */
+/* The foot can have two lines, which must not cover what has the focus. */
+:is(.finding-row button, #findings-resolved > summary) {
+  scroll-margin-block-end: calc(var(--control-height) + var(--space-2));
+}
 #copy-findings {
   flex: 1000 0 auto;
   font-weight: var(--t-weight-strong);
@@ -1641,9 +1648,12 @@ article.finding-card > p {
 #export-menu {
   flex: 1 0 auto;
 }
-.findings-foot summary {
+/* As wide as its box, where the menu stands, also when it is alone in its line. */
+.explorer .findings-foot summary {
+  display: flex;
   border: 1px solid var(--c-button-border);
 }
+/* Above its button, which is at the bottom of the list. */
 .explorer .findings-foot .menu-panel {
   inset-block: auto calc(100% + var(--space-1));
   inset-inline: auto 0;
