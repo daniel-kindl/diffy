@@ -826,6 +826,25 @@ mod tests {
             panic!("a commit");
         };
         assert_eq!(path, c.main.display().to_string());
+
+        // Another repository in the subfolder is not the one of the pair.
+        git(&sub, &["init", "-q"]);
+        let versions = c.with(crate::revisions::versions_in).unwrap();
+        assert!(versions.branches.iter().any(|b| b.name == "topic"));
+        let head = Choice::Revision {
+            name: "HEAD".into(),
+        };
+        choose_in(&c.state, &c.open, SideName::After, &head, || {}).unwrap();
+        assert_eq!(c.with(|r| r.root.clone()), c.main);
+        assert_eq!(c.files(), [("sub".to_owned(), Status::Added)]);
+        *c.state.lock().unwrap() = None;
+        fs::remove_dir_all(sub.join(".git")).unwrap();
+        let opened = RepoState::open(&sub).unwrap();
+        *c.state.lock().unwrap() = Some(opened);
+        c.choose(SideName::Before, &c.topic);
+        git(&sub, &["init", "-q"]);
+        crate::revisions::worktree_in(&c.state, &c.open, || {}).unwrap();
+        assert_eq!(c.with(|r| r.root.clone()), c.main);
     }
 
     #[test]

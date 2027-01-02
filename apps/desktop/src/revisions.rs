@@ -153,7 +153,10 @@ fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
         }
     }
     let flipped = is_flipped(r, &sides);
-    let [left, right] = sides;
+    let [left, right] = sides.map(|side| match side {
+        Version::Worktree(folder) if folder == r.root => Version::Worktree(open_folder(r)),
+        other => other,
+    });
     let (base, head) = if flipped {
         (right, left)
     } else {
@@ -171,7 +174,7 @@ fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
             }
         }
         Version::Commit { .. } => {
-            probe(r, &r.root).compare_revisions(base.revision(), head.revision())?
+            probe(r, &open_folder(r)).compare_revisions(base.revision(), head.revision())?
         }
     };
     state.sides = Sides {
@@ -295,6 +298,15 @@ fn worktree_path(r: &RepoState, folder: &Path) -> PathBuf {
     }
 }
 
+/// The folder that Diffy has open. Another repository can be in it now when it is a subfolder
+/// of one of two worktrees: then it is the worktree.
+fn open_folder(r: &RepoState) -> PathBuf {
+    match r.two_folders() {
+        Some([_, after]) if worktree_root(&r.root) != after => after.to_owned(),
+        _ => r.root.clone(),
+    }
+}
+
 /// The folder of the worktree to work with. When the newer one of two worktrees is gone,
 /// it is the other one.
 fn folder_in_use(r: &RepoState) -> Result<PathBuf, String> {
@@ -303,13 +315,17 @@ fn folder_in_use(r: &RepoState) -> Result<PathBuf, String> {
             r.check_worktree(before)?;
             Ok(before.to_owned())
         }
-        _ => Ok(r.root.clone()),
+        _ => Ok(open_folder(r)),
     }
 }
 
 fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
     match choice {
-        Choice::WorkingCopy { folder: None } => Ok(Version::Worktree(folder_in_use(r)?)),
+        Choice::WorkingCopy { folder: None } => {
+            let folder = folder_in_use(r)?;
+            let own = folder == open_folder(r);
+            Ok(Version::Worktree(if own { r.root.clone() } else { folder }))
+        }
         Choice::WorkingCopy {
             folder: Some(folder),
         } => {
