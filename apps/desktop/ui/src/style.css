@@ -262,6 +262,14 @@ dialog button[aria-disabled="true"] {
   display: flex;
   gap: var(--space-3);
   align-items: center;
+  /* A long branch is cut before the name of the project. */
+  & > .branch {
+    min-inline-size: 3.5rem;
+  }
+  &:has(> .branch:not([hidden])) > .title {
+    flex: none;
+    max-inline-size: calc(100% - 3.5rem - var(--space-3));
+  }
 }
 .title,
 .title-folder,
@@ -289,11 +297,6 @@ dialog button[aria-disabled="true"] {
 }
 .branch > .icon {
   flex: none;
-}
-@media (max-width: 62rem) {
-  .branch {
-    display: none;
-  }
 }
 #more-menu {
   flex: none;
@@ -1894,7 +1897,7 @@ article.finding-card > p {
 }
 
 /* The project has a row of its own above the file. */
-@media (max-width: 34rem) {
+@media (max-width: 40rem) {
   body {
     grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   }

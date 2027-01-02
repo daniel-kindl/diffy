@@ -223,7 +223,7 @@ for (const width of [320, 480, 660, 800, 1000, 1280]) {
         document.getElementById('branch-name').textContent = 'feat/a-long-name-of-a-branch'.repeat(3);
         for (const part of document.querySelectorAll('.version-detail')) part.textContent = 'a long subject '.repeat(8);
         await new Promise((r) => setTimeout(r, 300));
-        return JSON.stringify(['#files-toggle', '#file-title', '#mark-reviewed', '#more-open', '#before-version', '#swap', '#after-version', '#project-name'].map((part) => {
+        return JSON.stringify(['#files-toggle', '#file-title', '#mark-reviewed', '#more-open', '#before-version', '#swap', '#after-version', '#project-name', '#branch-name'].map((part) => {
           const box = document.querySelector(part).getBoundingClientRect();
           return { part, middle: (box.top + box.bottom) / 2, left: box.left, right: box.right, width: box.width };
         }));
@@ -251,6 +251,11 @@ for (const width of [320, 480, 660, 800, 1000, 1280]) {
   }
   const name = boxes[7];
   check(`${width} px: the name of the project is there`, name.width > 20, name);
+  check(
+    `${width} px: the branch is there`,
+    boxes[8].width > 20 && boxes[8].right <= width && boxes[8].left >= name.left,
+    boxes[8],
+  );
   check(`${width} px: the name of the file is there`, boxes[1].width > 40, boxes[1]);
 }
 // With no open file, the list of a narrow window opens by itself. The versions stay free, and
@@ -354,6 +359,20 @@ check(
   marks[2] !== goesOn[2] && marks[0] === goesOn[0] && marks[1] === goesOn[1],
   { marks, goesOn },
 );
+// A long branch is cut before the short name of the project.
+await bar.load(900, 400);
+await sleep(500);
+const names = await bar
+  .evaluate(
+    `(() => {
+      document.getElementById('project-name').textContent = 'diffy';
+      document.getElementById('branch-name').textContent = 'feat/a-long-name-of-a-branch'.repeat(3);
+      const cut = (id) => { const e = document.getElementById(id); const text = document.createRange(); text.selectNodeContents(e); return text.getBoundingClientRect().width > e.getBoundingClientRect().width; };
+      return JSON.stringify({ project: cut('project-name'), branch: cut('branch-name') });
+    })()`,
+  )
+  .then(JSON.parse);
+check("a long branch does not cut the name of the project", !names.project && names.branch, names);
 clearTimeout(guard);
 bar.close();
 process.exit(failed === 0 ? 0 : 1);
