@@ -389,6 +389,23 @@ describe("a comparison of two folders", () => {
     expect(opens()).toEqual([["open_folder_file", { path: "src/a.rs" }]]);
   });
 
+  it("gives the focus of the page to the first file when the folders are compared", async () => {
+    compared = { ...PAIR, sides: [] };
+    notice = "A file without lines.";
+    folder = { ...DONE, state: { kind: "comparing", done: 1, total: 5, message: null } };
+    await start(["notice", "notice-text"]);
+    const box = elements.get("notice") as FixtureElement;
+    await vi.waitFor(() => expect(elements.get("notice-text")?.textContent).toContain("Comparing"));
+    const focus = vi.fn();
+    Object.assign(box, { focus, contains: (node: unknown) => node === box });
+    // The notice has the focus, and a hidden element loses it.
+    Object.defineProperty(document, "activeElement", { get: () => (box.hidden ? null : box) });
+    folder = DONE;
+    listeners.get("diffy-folder-changed")?.();
+    await vi.waitFor(() => expect(element("status").textContent).toContain("src/a.rs"));
+    expect(focus).toHaveBeenCalled();
+  });
+
   it("opens the file of a restored session and not the first one", async () => {
     compared = { ...PAIR, sides: [] };
     notice = "A file without lines.";
