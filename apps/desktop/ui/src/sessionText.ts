@@ -43,7 +43,8 @@ export function sessionName(left: string, right: string, now: Date, file?: strin
   const when = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   // Rust accepts 100 characters: shorten a long file name, never the time.
   const short = (name: string) => (name.length > 30 ? `${name.slice(0, 29)}…` : name);
-  if (file) return `${short(baseName(file))} in a repository (${when})`;
+  // Git has `/` on every system, and a `\` is part of the name.
+  if (file) return `${short(file.split("/").pop() ?? file)} in a repository (${when})`;
   if (right === "") return `${short(left)} (${when})`;
   // A new or a deleted file has a name on one side only.
   if (left === "/dev/null") return `${short(baseName(right))} (${when})`;

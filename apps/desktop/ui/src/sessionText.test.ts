@@ -69,6 +69,9 @@ describe("session text", () => {
     const name = "lib.rs in a repository (2026-01-05 09:07)";
     expect(sessionName("HEAD:src/lib.rs", "src/lib.rs", now, "src/lib.rs")).toBe(name);
     expect(sessionName("worktree:lib.rs", "lib.rs", now, "lib.rs")).toBe(name);
+    expect(sessionName("HEAD:a", "a", now, "src/draft\\notes.txt")).toBe(
+      "draft\\notes.txt in a repository (2026-01-05 09:07)",
+    );
   });
 
   it("says what a restore of two folders did", () => {
