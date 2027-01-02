@@ -69,7 +69,7 @@ fn title_of(
         );
         return match &r.revisions {
             Some(Revisions {
-                base: Base::Folder { before, after },
+                base: Base::Folder { before, after, .. },
                 ..
             }) => {
                 let name = crate::revisions::folder_name;

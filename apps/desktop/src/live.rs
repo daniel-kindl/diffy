@@ -141,7 +141,7 @@ pub fn refresh_repository(
             // Two commits do not change with the worktree: nothing to read again.
             Some(state) if state.frozen_head().is_some() => return Ok(Some(Refreshed::default())),
             Some(state) => (
-                state.root.clone(),
+                state.review_root().to_owned(),
                 state.review_key,
                 state.revisions.as_ref().map(|r| r.base.clone()),
             ),
@@ -151,7 +151,14 @@ pub fn refresh_repository(
     // Step 1: the scan reads Git with no lock held.
     let scan = match &base {
         Some(Base::Commit(base)) => scan_since(&root, base)?,
-        Some(Base::Folder { before, after }) => crate::copies::scan(before, after)?,
+        Some(Base::Folder {
+            before,
+            after,
+            common,
+        }) => {
+            let open = |folder| crate::copies::open_in(folder, common);
+            crate::copies::scan([open(before)?, open(after)?])?
+        }
         None => scan_files(&root)?,
     };
     let branch = crate::revisions::branch_of(&root);
