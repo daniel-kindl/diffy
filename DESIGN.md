@@ -85,5 +85,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-02, approved: wrapped lines keep their indent, with a switch in **Settings**. A screen reader gets the same text, which can break at other places.
 - 2027-01-02, proposed: a pencil on the card of a finding opens it in the form of a new one, which then has **Delete**.
 - 2027-01-02, approved: no top bar, the project above the file list, and each version above its side (#773). It replaces the bar for the project and its versions of the same day. Rejected with it: an almost empty top bar, and one control for both versions in the middle.
+- 2027-01-02, approved: a line above the file list has the number of the files that the filter hides, and shows them (#774).
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.

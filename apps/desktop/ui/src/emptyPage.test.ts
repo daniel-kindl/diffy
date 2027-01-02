@@ -75,7 +75,7 @@ const IDS =
   `status left right app unified sides side-before side-after project-name project-branch branch-name file-bar file-note changes file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder project-search project-list project-status start-swap
   before-half after-half before-chosen after-chosen before-clear after-clear before-file after-file
-  tab-new open-project failed failed-reason try-again before-version swap counts more-open review sessions settings-reset list-pane more-menu`.split(
+  tab-new open-project failed failed-reason try-again before-version swap counts more-open review sessions settings-reset list-pane more-menu hidden-files search generated status-filter reviewed-filter`.split(
     /\s+/,
   );
 let elements: Map<string, FixtureElement>;
@@ -812,6 +812,52 @@ describe("the window around a comparison", () => {
   it("shows the tabs only when there are more than one", async () => {
     await start({ comparison: COMPARISON, tabs: 2 });
     expect(shown("tabs")).toBe(true);
+  });
+});
+
+describe("the files that a filter hides", () => {
+  const asked = () => invoke.mock.calls.filter(([c]) => c === "repository_files").at(-1)?.[1];
+
+  it("have a button with their number that shows them", async () => {
+    let answer = listing(FILES, { total: 5, hidden: 2, generated: 1 });
+    await start({ comparison: COMPARISON, files: () => answer });
+    await vi.waitFor(() => expect(shown("hidden-files")).toBe(true));
+    expect(at("hidden-files").textContent).toBe("2 hidden files");
+    at("status-filter").value = "added";
+    at("reviewed-filter").value = "no";
+    answer = listing(FILES);
+    at("hidden-files").click();
+    await vi.waitFor(() => expect(shown("hidden-files")).toBe(false));
+    expect(asked()).toEqual({
+      input: expect.objectContaining({
+        status: null,
+        reviewed: null,
+        show_generated: true,
+      }) as unknown,
+    });
+  });
+
+  it("does not ask for generated files when there are none", async () => {
+    await start({
+      comparison: COMPARISON,
+      files: () => listing(FILES, { total: 4, hidden: 1 }),
+    });
+    await vi.waitFor(() => expect(at("hidden-files").textContent).toBe("1 hidden file"));
+    at("hidden-files").click();
+    expect(at("generated").checked).not.toBe(true);
+  });
+
+  it("show as a count while a search hides them", async () => {
+    await start({
+      comparison: COMPARISON,
+      files: () => listing(FILES, { total: 9, hidden: 6 }),
+    });
+    await vi.waitFor(() => expect(shown("hidden-files")).toBe(true));
+    expect(at("counts").dataset["quiet"]).toBe("true");
+    at("search").value = "a";
+    at("search").dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(shown("hidden-files")).toBe(false));
+    expect(at("counts").dataset["quiet"]).toBe("false");
   });
 });
 

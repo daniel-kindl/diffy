@@ -1417,6 +1417,16 @@ article.finding-card > p {
   font-size: var(--t-size-sm);
   color: var(--c-explorer-muted);
 }
+.explorer #hidden-files {
+  margin-block-end: var(--space-1);
+  padding-inline: var(--space-2);
+  font-size: var(--t-size-sm);
+  color: var(--c-explorer-muted);
+}
+/* Inside, because the edge of the list cuts a ring around it. */
+.explorer #hidden-files:focus-visible {
+  outline-offset: -2px;
+}
 .explorer #folder-tools {
   display: grid;
   gap: var(--space-1);
