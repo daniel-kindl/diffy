@@ -33,7 +33,7 @@ A simple before and after. The code is the one raised surface. The bar, the file
 
 ## Layout
 
-- The window has no top bar. The project is above the file list: the button of the list, its name and its branch. With the list closed, and in a narrow window, it stands before the name of the open file, on the same surface.
+- The window has no top bar. The project is above the file list: the button of the list, its name and its branch. With the list closed, and in a narrow window, it stands before the name of the open file, on the same surface. Below 34rem it has a row of its own, and at 320 px the name of the file is above its controls.
 - Each version is above its side, with **Swap sides** on the line between them. In a repository each version is a list with a search. They show also with no open file. In one column they are beside each other.
 - A bar above the comparison is for the open file: its name with its folder in a muted color, previous and next with the number of changes, the next step of the review and the menu. What is unusual about the file has a second row: its name before, wrong bytes, and an encoding that is not UTF-8.
 - Before is on the left, After is on the right. In a narrow window there is one column, and the file list opens over it.

@@ -3167,6 +3167,8 @@ function redrawView(): void {
 function labelViewMode(): void {
   const shown = isUnified() ? "unified" : "side_by_side";
   for (const radio of viewRadios) radio.checked = radio.value === shown;
+  // The versions stand above their sides, also while no text is open.
+  if (sidesBox) sidesBox.dataset["columns"] = isUnified() ? "one" : "two";
 }
 
 for (const radio of viewRadios) {
