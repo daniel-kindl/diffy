@@ -225,8 +225,11 @@ function findingRow(f: ListedFinding): Record<"open" | "toggle", HTMLButtonEleme
   return { row, open, toggle };
 }
 
-/** The card of a finding: its severity, its category, its notes and Resolve. */
-export function findingCard(f: CardFinding, resolve: () => void): HTMLElement {
+/** The card of a finding: its severity, its category, its notes, Edit and Resolve. */
+export function findingCard(
+  f: CardFinding,
+  { edit, resolve }: { edit: () => void; resolve: () => void },
+): HTMLElement {
   const lines = linesText({ start: f.start_line, end: f.end_line });
   const card = document.createElement("article");
   card.className = "finding-card";
@@ -243,13 +246,21 @@ export function findingCard(f: CardFinding, resolve: () => void): HTMLElement {
   at.className = f.end_line > f.start_line ? "" : "finding-line";
   at.textContent = `, ${lines.toLowerCase()}`;
   facts.append(at);
+  const change = document.createElement("button");
+  change.type = "button";
+  change.className = "quiet";
+  change.append(icon("edit"));
+  change.dataset["finding"] = `${String(f.id)} edit`;
+  change.title = "Edit";
+  change.setAttribute("aria-label", `Edit the finding at ${lines.toLowerCase()}`);
+  change.addEventListener("click", edit);
   const button = document.createElement("button");
   button.type = "button";
   button.append(icon("check"), "Resolve");
   button.dataset["finding"] = String(f.id);
   button.setAttribute("aria-label", `Resolve the finding at ${lines.toLowerCase()}`);
   button.addEventListener("click", resolve);
-  head.append(severity, facts, button);
+  head.append(severity, facts, change, button);
   const notes = document.createElement("p");
   notes.textContent = f.notes;
   card.append(head, notes);

@@ -60,6 +60,7 @@ The line below the tabs fills with the reviewed files and has their number. In *
 - **Mark reviewed** marks the open file as reviewed and opens the next file of the list that is not. After the last file it goes on at the start. The ring of a file marks it too, and takes the mark back. The file then keeps its place until you leave the list. A file that changes after the mark loses it.
 - To add a finding, click **+** at a line, or select the lines on the **After** side and choose **Add finding** in the menu. After **Swap sides** the new version, and so the findings, are on the **Before** side. Write the notes, choose the severity and the category, and click **Save finding**. Escape closes the form and keeps the notes for the next finding. **Cancel** drops them.
 - **Resolve** on a finding takes it away from the code.
+- **Edit**, the pencil on a finding, opens it in the same form, where you change its notes, its severity and its category. Its lines stay. **Delete** in the form removes the finding: press it two times. A resolved finding must be reopened first.
 - **Copy findings**, at the end of **Findings**, copies all unresolved findings as Markdown. Each one has its file, its lines, the text of the lines (20 at most) and the notes. It says whether the lines are of the working copy or of a commit.
 - **Findings** has all findings under the names of their files. Click one to go to its lines. The button beside it resolves it. The resolved ones are in a group at the end, where you can reopen them.
 

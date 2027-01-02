@@ -30,6 +30,18 @@ pub struct AddFindingInput {
     pub notes: String,
 }
 
+/// The new text of a saved finding. Its file and its lines stay.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditFindingInput {
+    /// The review that the page shows, so a late answer changes no other one.
+    pub review_key: u64,
+    pub id: u64,
+    pub severity: String,
+    pub category: String,
+    pub notes: String,
+}
+
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct FindingDto {
     pub id: u64,
@@ -220,14 +232,19 @@ pub fn unmark_reviewed(r: &RepoState, path: &str) -> Result<(), String> {
     save(&mut conn, &session)
 }
 
+fn check_notes(notes: &str) -> Result<(), String> {
+    if notes.trim().is_empty() || notes.len() > MAX_NOTES_BYTES {
+        return Err(format!("the notes must have 1 to {MAX_NOTES_BYTES} bytes"));
+    }
+    Ok(())
+}
+
 pub fn add_finding(r: &RepoState, input: &AddFindingInput) -> Result<u64, String> {
     changed(r, &input.path)?;
     if input.start_line == 0 || input.end_line < input.start_line || input.end_line > MAX_LINE {
         return Err("the lines must start at 1 and end at or after the start".into());
     }
-    if input.notes.trim().is_empty() || input.notes.len() > MAX_NOTES_BYTES {
-        return Err(format!("the notes must have 1 to {MAX_NOTES_BYTES} bytes"));
-    }
+    check_notes(&input.notes)?;
     let severity = parse_severity(&input.severity)?;
     let category = parse_category(&input.category)?;
     let (mut conn, mut session) = load(r)?;
@@ -281,6 +298,35 @@ pub fn findings(r: &RepoState) -> Result<Vec<FindingDto>, String> {
 pub fn set_resolved(r: &RepoState, id: u64, resolved: bool) -> Result<(), String> {
     let (mut conn, mut session) = load(r)?;
     if !session.set_resolved(FindingId(id), resolved) {
+        return Err(format!("no finding {id}"));
+    }
+    save(&mut conn, &session)
+}
+
+fn of_this_review(r: &RepoState, review_key: u64) -> Result<(), String> {
+    if review_key == r.review_key {
+        Ok(())
+    } else {
+        Err("The finding is no longer in the current review.".into())
+    }
+}
+
+pub fn edit_finding(r: &RepoState, input: &EditFindingInput) -> Result<(), String> {
+    of_this_review(r, input.review_key)?;
+    check_notes(&input.notes)?;
+    let severity = parse_severity(&input.severity)?;
+    let category = parse_category(&input.category)?;
+    let (mut conn, mut session) = load(r)?;
+    if !session.edit_finding(FindingId(input.id), severity, category, input.notes.clone()) {
+        return Err(format!("no finding {}", input.id));
+    }
+    save(&mut conn, &session)
+}
+
+pub fn delete_finding(r: &RepoState, review_key: u64, id: u64) -> Result<(), String> {
+    of_this_review(r, review_key)?;
+    let (mut conn, mut session) = load(r)?;
+    if !session.delete_finding(FindingId(id)) {
         return Err(format!("no finding {id}"));
     }
     save(&mut conn, &session)
@@ -366,6 +412,23 @@ pub fn resolve_finding(
     resolved: bool,
 ) -> Result<(), String> {
     with_repo(&state, |r| set_resolved(r, id, resolved))
+}
+
+#[tauri::command]
+pub fn edit_review_finding(
+    state: tauri::State<'_, Repository>,
+    input: EditFindingInput,
+) -> Result<(), String> {
+    with_repo(&state, |r| edit_finding(r, &input))
+}
+
+#[tauri::command]
+pub fn delete_review_finding(
+    state: tauri::State<'_, Repository>,
+    review_key: u64,
+    id: u64,
+) -> Result<(), String> {
+    with_repo(&state, |r| delete_finding(r, review_key, id))
 }
 
 fn export_markdown(r: &RepoState, selection: &FindingSelection) -> Result<String, String> {
@@ -1240,6 +1303,39 @@ mod tests {
         assert!(both.contains("check this") && both.contains("second"));
         assert_eq!(markdown(&state, Some(&[])).unwrap(), "");
         assert!(set_resolved(&state, 999, true).is_err());
+    }
+
+    #[test]
+    fn a_saved_finding_is_edited_and_deleted() {
+        let (_d, _db, state) = fixture();
+        let a = add_finding(&state, &input("a.txt")).unwrap();
+        let b = add_finding(&state, &input("a.txt")).unwrap();
+        let before = findings(&state).unwrap();
+        let edit = |review_key, notes: &str| EditFindingInput {
+            review_key,
+            id: b,
+            severity: "nit".into(),
+            category: "docs".into(),
+            notes: notes.into(),
+        };
+        edit_finding(&state, &edit(state.review_key, "clearer")).unwrap();
+        let after = findings(&state).unwrap();
+        assert_eq!(after[0], before[0]);
+        assert_eq!(
+            (&*after[1].severity, &*after[1].category, &*after[1].notes),
+            ("nit", "docs", "clearer")
+        );
+        assert_eq!(after[1].start_line, before[1].start_line);
+
+        // An empty text, another review and a finding that is gone change nothing.
+        assert!(edit_finding(&state, &edit(state.review_key, " ")).is_err());
+        assert!(edit_finding(&state, &edit(state.review_key + 1, "x")).is_err());
+        assert!(delete_finding(&state, state.review_key + 1, a).is_err());
+        assert_eq!(findings(&state).unwrap(), after);
+
+        delete_finding(&state, state.review_key, a).unwrap();
+        assert_eq!(findings(&state).unwrap(), after[1..]);
+        assert!(delete_finding(&state, state.review_key, a).is_err());
     }
 
     #[test]

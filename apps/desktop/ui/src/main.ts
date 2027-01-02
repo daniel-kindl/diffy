@@ -871,7 +871,7 @@ function tabChanged(reply: TabsReply): void {
 
 function switchTab(id: number): void {
   // The tab that is active already: nothing to read again, and the selection stays.
-  if (id === activeTab) return;
+  if (id === activeTab || !mayReplace()) return;
   changeComparison(() => invoke<TabsReply>("select_tab", { id }), tabChanged);
 }
 function closeTab(id: number): void {
@@ -879,12 +879,14 @@ function closeTab(id: number): void {
     () => invoke<TabsReply>("close_tab", { id }),
     (reply) => {
       // The text of a finding belongs to the comparison that went away.
+      endEdit(true);
       if (findingNotes) findingNotes.value = "";
       tabChanged(reply);
     },
   );
 }
 function newTab(): void {
+  if (!mayReplace()) return;
   changeComparison(
     () => invoke<TabsReply>("new_tab"),
     (reply) => {
@@ -915,7 +917,7 @@ function mayDropFinding(ofWindow = false): boolean {
   // A finding that is on its way to Rust is not lost, and it needs its comparison. A window
   // must close also when Rust does not answer.
   if (savingFinding && !ofWindow) return false;
-  if (!composing || !findingNotes?.value.trim()) return true;
+  if (!composing || !unsavedFinding()) return true;
   // The file of the finding can still be on its way, and then no comparison closes.
   if (comparisonChangePending && !ofWindow) return false;
   // Only a person who still sees the question can answer it.
@@ -923,14 +925,20 @@ function mayDropFinding(ofWindow = false): boolean {
   const press = dropFindingConfirm.press(0, performance.now());
   if (press === "confirm") return true;
   if (press === "arm") {
-    if (writes()) goToForm();
-    else if (!comparisonChangePending) {
-      openFile(composing.path, undefined, goToForm);
-      revealFile(composing.path);
-    }
+    showForm(goToForm);
     say(DROP_FINDING, true);
   }
   return false;
+}
+
+/** Open the file of the form when another one is open, and then do `shown`. */
+function showForm(shown: () => void): void {
+  if (!composing) return;
+  if (writes()) shown();
+  else if (!comparisonChangePending) {
+    openFile(composing.path, undefined, shown);
+    revealFile(composing.path);
+  }
 }
 
 /** Scroll to the form of the finding, which is below its last line. */
@@ -949,7 +957,7 @@ for (const button of [tabClose, document.getElementById("comparison-close")]) {
 // The close of the window drops it too. Rust asks here while there is such a finding.
 let closeHeld = false;
 function holdClose(): void {
-  const unsaved = composing !== undefined && Boolean(findingNotes?.value.trim());
+  const unsaved = unsavedFinding();
   if (unsaved === closeHeld) return;
   closeHeld = unsaved;
   invoke("hold_close", { unsaved }).catch(fail);
@@ -1006,6 +1014,7 @@ const pickers = (["before", "after"] as const).map((side) => {
 function chooseVersion(side: "before" | "after", choice: Choice): void {
   const picker = pickers.find((p) => p.side === side)?.picker;
   const uncommitted = choice.kind === "uncommitted";
+  if (!mayReplace(() => picker?.close())) return;
   changeComparison(
     () =>
       uncommitted
@@ -1088,6 +1097,8 @@ function startRenameSearch(): void {
         const open = selectedPath ?? fileOpenPath;
         renamedFile = o.paths.find((paths) => paths.includes(open))?.[1];
         renamedPaths = new Map(o.paths);
+        if (composing) composing.renamed = renamedPaths.get(composing.path);
+        followRename();
         openRenamedFile();
         refreshListing();
       }
@@ -1270,7 +1281,7 @@ function openFile(path: string, restoredLine?: number, opened?: () => void): voi
   // A second select of the file that opens does not start the same work again.
   if (fileOpen !== 0 && path === fileOpenPath) return;
   // A file that the person chooses now is newer than what the search for renames found.
-  if (path !== renamedFile) renamedFile = undefined;
+  renamedFile = undefined;
   if (path !== renamedShown) renamedShown = renamed;
   const token = ++fileOpenTokens;
   fileOpenPath = path;
@@ -1571,10 +1582,18 @@ function openRenamedFile(): void {
   // This file is on its way already, perhaps from before the search ended.
   if (fileOpen !== 0 && fileOpenPath === renamedFile) return;
   const path = renamedFile;
+  const moves = composing !== undefined && writes() && composing.path !== path;
+  // A finding that is on its way to Rust keeps its path.
+  if (moves && savingFinding) return;
   renamedFile = undefined;
   renamedShown = path;
-  // The text of a finding moves to the new path.
-  if (composing && writes()) {
+  // A saved finding stays at the old path, and so does a form without a change.
+  if (moves && editing && !unsavedFinding()) {
+    if (typeof reviewFocus() === "object") focusNext = true;
+    leaveForm();
+  }
+  // A text that is not saved moves to the new path.
+  if (moves && composing) {
     composing = { ...composing, path };
     selectFile(path);
   }
@@ -2382,6 +2401,7 @@ function inputChanged(versions: Sides | null = null): void {
   refreshListing();
   reviewContext++;
   reviewKey = null;
+  endEdit();
   composing = undefined;
   holdClose();
   renderFindings([]);
@@ -2427,6 +2447,7 @@ let reviewable = false;
 function offerReview(offer: boolean): void {
   reviewable = offer;
   if (!offer) {
+    endEdit();
     composing = undefined;
     holdClose();
     showFindingsTab(false);
@@ -2442,11 +2463,121 @@ let shownFindings: Finding[] = [];
 // file is open.
 // `text` is the file that the lines are from: a refresh can move them.
 // Without a certain place, `lost` is true until the person selects lines again.
-let composing: { path: string; lines: LineRange; text: string; lost?: boolean } | undefined;
+// `renamed` is the new path of its file, which the search for renames found.
+let composing:
+  | {
+      path: string;
+      lines: LineRange;
+      text: string;
+      lost?: boolean;
+      renamed?: string | undefined;
+    }
+  | undefined;
 const writes = (): boolean => composing !== undefined && composing.path === selectedPath;
+/** A form that does not show can come back only under the new path of its file. */
+function followRename(): void {
+  if (!composing || composing.renamed === undefined || writes()) return;
+  composing.path = composing.renamed;
+  composing.renamed = undefined;
+}
 const findingForm = document.getElementById("finding-form") as HTMLFormElement | null;
 const findingLines = document.getElementById("finding-lines");
 const findingNotes = document.getElementById("f-notes") as HTMLTextAreaElement | null;
+const findingFields = [
+  findingNotes,
+  ...["f-severity", "f-category"].map(
+    (id) => document.getElementById(id) as HTMLSelectElement | null,
+  ),
+];
+const deleteFindingButton = document.getElementById("f-delete") as HTMLButtonElement | null;
+const deleteFindingConfirm = new Confirm();
+let deleteFindingTimer: number | undefined;
+// The saved finding that the form changes, its review, and what the form had before it.
+let editing: { finding: Finding; key: number; before: string[] } | undefined;
+
+const formValues = (): string[] => findingFields.map((field) => field?.value ?? "");
+function fillForm(values: readonly string[]): void {
+  findingFields.forEach((field, i) => {
+    if (field) field.value = values[i] ?? "";
+  });
+}
+
+/** If the form has something that Rust does not have. */
+function unsavedFinding(): boolean {
+  if (!composing) return false;
+  if (!editing) return Boolean(findingNotes?.value.trim());
+  const { notes, severity, category } = editing.finding;
+  const saved = [notes, severity, category];
+  return formValues().some((value, i) => value !== saved[i]);
+}
+
+/** The form is for a new finding again. It gets the text back that waited there. A change
+ * of the notes that is not saved waits there too, unless the person drops it. */
+function endEdit(drop = false): void {
+  if (!editing) return;
+  const { before, finding } = editing;
+  const notes = findingNotes?.value ?? "";
+  if (drop || notes === finding.notes || !notes) fillForm(before);
+  else if (before[0]) fillForm([`${before[0]}\n\n${notes}`, ...before.slice(1)]);
+  editing = undefined;
+  disarmDeleteFinding();
+}
+
+/** False when the form has a text that is not saved: the person sees it first. */
+function mayLeaveForm(): boolean {
+  if (savingFinding) return false;
+  if (!unsavedFinding()) return true;
+  showForm(() => {
+    goToForm();
+    findingNotes?.focus({ preventScroll: true });
+  });
+  say("Save or cancel the finding first.", true);
+  return false;
+}
+
+/** False when another comparison would drop the change of a saved finding. */
+function mayReplace(uncover: () => void = () => {}): boolean {
+  if (!editing || (!savingFinding && !unsavedFinding())) return true;
+  // What covers the form gives the focus back when it closes, so it goes first.
+  uncover();
+  return mayLeaveForm();
+}
+
+/** Open the form with a saved finding, in the place of its card. */
+function editFinding(finding: Finding): void {
+  if (comparisonChangePending || reviewKey === null || !mayLeaveForm()) return;
+  endEdit();
+  editing = { finding, key: reviewKey, before: formValues() };
+  fillForm([finding.notes, finding.severity, finding.category]);
+  const lines = { start: finding.start_line, end: finding.end_line };
+  composing = { path: finding.path, lines, text: reviewText() };
+  openForm();
+}
+
+function disarmDeleteFinding(): void {
+  window.clearTimeout(deleteFindingTimer);
+  deleteFindingConfirm.disarm();
+  if (deleteFindingButton) deleteFindingButton.textContent = "Delete";
+}
+
+// A delete needs a second press.
+deleteFindingButton?.addEventListener("click", () => {
+  if (!editing || !composing || savingFinding || comparisonChangePending) return;
+  const { finding, key } = editing;
+  const press = deleteFindingConfirm.press(finding.id, performance.now());
+  if (press === "ignore") return;
+  disarmDeleteFinding();
+  if (press === "arm") {
+    deleteFindingConfirm.press(finding.id, performance.now());
+    deleteFindingButton.textContent = "Delete?";
+    deleteFindingTimer = window.setTimeout(disarmDeleteFinding, 4000);
+    say("Press Delete again to delete the finding.");
+    return;
+  }
+  sendFinding("Finding deleted.", () =>
+    invoke("delete_review_finding", { reviewKey: key, id: finding.id }),
+  );
+});
 const newFinding = document.getElementById("finding-new") as HTMLButtonElement | null;
 const reviewCards = document.getElementById("review-cards");
 
@@ -2456,7 +2587,8 @@ const reviewText = (): string => last?.[reviewSide()] ?? "";
 
 /** The open file changed under the form: its lines follow the selected text. */
 function followLines(): void {
-  if (!composing || composing.lost || !last || !writes()) return;
+  // A saved finding stays at its lines.
+  if (!composing || composing.lost || editing || !last || !writes()) return;
   // The file of the form can still be on its way.
   if (!last.sides.some((side) => side.label === composing?.path)) return;
   const text = reviewText();
@@ -2477,11 +2609,15 @@ function showReview(): void {
   if (reviewable && last) {
     for (const f of shownFindings) {
       if (f.path !== selectedPath || f.resolved) continue;
-      cards.push({ line: f.end_line, node: findingCard(f, () => resolveFinding(f)) });
+      // The form has its place.
+      if (editing?.finding.id === f.id && writes()) continue;
+      const actions = { edit: () => editFinding(f), resolve: () => resolveFinding(f) };
+      cards.push({ line: f.end_line, node: findingCard(f, actions) });
     }
   }
   followLines();
   findingForm.hidden = !writes();
+  if (deleteFindingButton) deleteFindingButton.hidden = !editing;
   if (composing && writes()) {
     if (findingLines) {
       findingLines.textContent = composing.lost ? "Lines changed" : linesText(composing.lines);
@@ -2516,8 +2652,13 @@ let keptFocus: HTMLElement | string | undefined;
 
 /** Open the form of a new finding below its lines. A text that is there stays. */
 function writeFinding(lines: LineRange): void {
-  if (selectedPath === undefined) return;
-  composing = { path: selectedPath, lines, text: reviewText() };
+  if (selectedPath === undefined || (editing && !mayLeaveForm())) return;
+  endEdit();
+  composing = { path: selectedPath, lines, text: reviewText(), renamed: renamedFile };
+  openForm();
+}
+
+function openForm(): void {
   keepFinding();
   showReview();
   // The card brings itself into view when it gets the focus.
@@ -2526,16 +2667,27 @@ function writeFinding(lines: LineRange): void {
 }
 
 function closeFinding(keepText = false): void {
-  composing = undefined;
-  keepFinding();
-  if (findingNotes && !keepText) findingNotes.value = "";
-  showReview();
-  updateReviewControls();
+  if (findingNotes && !keepText && !editing) findingNotes.value = "";
+  leaveForm();
   if (view) view.focus();
   else focusContent();
+  openRenamedFile();
+}
+
+/** Close the form. A change of a saved finding is dropped. */
+function leaveForm(): void {
+  endEdit(true);
+  composing = undefined;
+  keepFinding();
+  showReview();
+  updateReviewControls();
 }
 
 function resolveFinding(f: Finding): void {
+  if (editing?.finding.id === f.id) {
+    if (!mayLeaveForm()) return;
+    leaveForm();
+  }
   const path = selectedPath;
   invoke("resolve_finding", { id: f.id, resolved: !f.resolved })
     .then(() => {
@@ -2549,15 +2701,19 @@ function resolveFinding(f: Finding): void {
 }
 
 newFinding?.addEventListener("click", () => {
-  if (writes() && !composing?.lost) findingNotes?.focus();
+  if (writes() && !composing?.lost && !editing) findingNotes?.focus();
   else writeFinding(view?.selectedLines(reviewSide()) ?? { start: 1, end: 1 });
 });
-document.getElementById("f-cancel")?.addEventListener("click", () => closeFinding());
+document.getElementById("f-cancel")?.addEventListener("click", () => {
+  // The fields of a finding that is on its way out are off until Rust replies.
+  if (!editing || !savingFinding) closeFinding();
+});
 // A person who writes on did not want to drop the finding.
-findingNotes?.addEventListener("input", keepFinding);
+for (const field of findingFields) field?.addEventListener("input", keepFinding);
 findingForm?.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented) return;
   e.stopPropagation();
+  if (editing && !mayLeaveForm()) return;
   // The key is easy to press by mistake, so the text waits for the next finding.
   closeFinding(true);
 });
@@ -2619,6 +2775,7 @@ function sayFailure(path: string, error: unknown): void {
 
 function selectFile(path: string | undefined): void {
   selectedPath = path;
+  followRename();
   if (selected)
     selected.textContent = path === undefined ? "Select a file." : `Selected: ${visibleName(path)}`;
   for (const row of Array.from(list?.querySelectorAll?.<HTMLElement>("[data-path]") ?? [])) {
@@ -2669,6 +2826,9 @@ let findingButtons: HTMLButtonElement[][] = [];
 
 function renderFindings(findings: Finding[]): void {
   shownFindings = findings;
+  // The finding of the form can be resolved or gone by now. A change that is not saved stays.
+  const edited = editing && findings.find(({ id }) => id === editing?.finding.id);
+  if (editing && edited?.resolved !== false && !savingFinding && !unsavedFinding()) leaveForm();
   updateRowFacts();
   showReview();
   updateExport();
@@ -2851,36 +3011,59 @@ function stepReview(step: "mark" | "add" | "next"): boolean {
 
 // A double click on Save finding must not add two.
 let savingFinding = false;
-findingForm?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (!selectedPath || !composing || composing.lost || !writes()) return;
-  if (comparisonChangePending || savingFinding) return;
+
+/** Save or delete the finding of the form, and close it. */
+function sendFinding(done: string, send: () => Promise<unknown>, edited?: Finding): void {
   savingFinding = true;
+  // A finding that goes away takes no text any more.
+  const deletes = editing !== undefined && !edited;
+  for (const field of findingFields) if (field) field.disabled = deletes;
   const sent = composing;
-  const path = selectedPath;
-  const { start, end } = sent.lines;
-  const value = (id: string): string =>
-    (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement).value;
-  invoke("add_review_finding", {
-    input: {
-      path,
-      start_line: start,
-      end_line: end,
-      severity: value("f-severity"),
-      category: value("f-category"),
-      notes: value("f-notes"),
-    },
-  })
+  const changed = editing?.finding.id;
+  const context = reviewContext;
+  const path = sent?.path ?? "";
+  send()
     .then(() => {
+      // The cards have the old text until the findings are read again.
+      if (context === reviewContext && changed !== undefined) {
+        renderFindings(shownFindings.flatMap((f) => (f.id !== changed ? [f] : (edited ?? []))));
+      }
       // Another file or another finding can be open by now: its text stays.
-      if (composing === sent) closeFinding();
-      if (path === selectedPath) say("Finding added.");
+      if (composing === sent) {
+        // What the person wrote after the save stays too.
+        if (editing && edited) editing = { ...editing, finding: edited };
+        if (edited && unsavedFinding()) keepFinding();
+        else closeFinding();
+      }
+      if (path === selectedPath) say(done);
       refreshFindings();
     })
     .catch((e: unknown) => sayFailure(path, e))
     .finally(() => {
       savingFinding = false;
+      for (const field of findingFields) if (field) field.disabled = false;
+      openRenamedFile();
     });
+}
+
+findingForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!selectedPath || !composing || composing.lost || !writes()) return;
+  if (comparisonChangePending || savingFinding) return;
+  const [notes = "", severity = "", category = ""] = formValues();
+  const text = { severity, category, notes };
+  if (editing) {
+    const { finding, key } = editing;
+    sendFinding(
+      "Finding saved.",
+      () => invoke("edit_review_finding", { input: { review_key: key, id: finding.id, ...text } }),
+      { ...finding, ...text },
+    );
+    return;
+  }
+  const { path, lines } = composing;
+  const input = { path, start_line: lines.start, end_line: lines.end, ...text };
+  sendFinding("Finding added.", () => invoke("add_review_finding", { input }));
 });
 
 function copyFindings(): void {
@@ -3248,6 +3431,7 @@ saveSessionButton?.addEventListener("click", () => {
 
 function openSession({ id }: SavedEntry): void {
   disarmDelete();
+  if (!mayReplace(() => sessionsDialog?.close())) return;
   changeComparison(
     () => invoke<Restore>("restore_session", { id }),
     (r) => {
