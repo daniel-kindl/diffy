@@ -521,6 +521,21 @@ describe("settings dialog", () => {
     expect(element("wrap-indent").disabled).toBe(true);
   });
 
+  it("indents wrapped lines again after a reset", async () => {
+    await start({}, true);
+    element("settings-open").click();
+    element("wrap-indent").checked = false;
+    element("wrap-indent").dispatchEvent(new Event("change"));
+    const now = vi.spyOn(performance, "now");
+    for (const time of [1000, 2000]) {
+      now.mockReturnValue(time);
+      element("settings-reset").click();
+    }
+    await vi.waitFor(() => expect(element("settings-reset").dataset["armed"]).toBe("false"));
+    await vi.waitFor(() => expect(element("wrap-indent").checked).toBe(true));
+    now.mockRestore();
+  });
+
   it("shows the defaults of the whitespace after a reset with nothing open", async () => {
     await start({}, true);
     element("settings-open").click();

@@ -4379,7 +4379,7 @@ function applyReset(section: Section): void {
     setGeneratedSettings(generated?.checked ?? false, currentSettings.generated_globs);
     return;
   }
-  setWrap(currentSettings.wrap);
+  setWrap(currentSettings.wrap, currentSettings.wrap_indent);
   // A narrow window goes back to one column.
   setViewMode(currentSettings.view === "unified", true, false);
   applyProfile(null);
