@@ -1805,7 +1805,6 @@ mod repo_path_tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_file_with_a_merge_conflict_says_so_until_it_is_resolved() {
         let dir = tempfile::tempdir().unwrap();
@@ -1842,6 +1841,7 @@ mod repo_path_tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_change_of_the_mode_alone_is_a_change_since_a_commit() {
         use std::os::unix::fs::PermissionsExt;
