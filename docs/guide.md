@@ -145,7 +145,7 @@ Diffy resolves a name to a commit when you choose it, and shows its id beside th
 
 **Two commits** have no live status, because they do not change. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. The search reads 256 MiB at most: it leaves out a file that does not fit, and says that it may have missed some. A search of more than 1,000,000 file pairs is skipped.
 
-Each pair of versions has its own review. A saved session keeps its versions, and a restore opens them again. If a commit or a worktree is gone, the uncommitted work shows and a note says so.
+Each pair of versions has its own review. A saved session keeps its versions, and a restore opens them again. If a commit is gone, the uncommitted work shows and a note says so. If a worktree is gone, nothing opens and a note says so.
 
 ## View options
 

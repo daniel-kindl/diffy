@@ -520,14 +520,17 @@ fn restore_any(
             ..base
         });
     }
-    // A repository around the folder of a worktree that is gone is not it, so nothing of it
-    // is opened.
+    // Another repository can be around, or in, the folder of a worktree that is gone, so
+    // nothing of it is opened.
     let pair = revisions_of(&r.session.baseline).filter(|(base, _)| Path::new(base).is_absolute());
-    if pair.is_some()
-        && let Err(e) = crate::copies::open(Path::new(&root))
+    if let Some((before, _)) = pair
+        && crate::copies::open_pair(Path::new(before), Path::new(&root)).is_err()
     {
+        let [before, after] = [before, &root].map(crate::shown::shown);
         return Ok(Restore {
-            note: Some(e),
+            note: Some(format!(
+                "{before} and {after} are not two worktrees of one repository any more"
+            )),
             ..base
         });
     }
@@ -1246,10 +1249,13 @@ mod tests {
         assert_eq!(r.note, None);
         assert_eq!(shown(&repository), (base, head, 1));
         git(&["worktree", "remove", "--force", &at]);
-        let (r, revisions) = restore();
-        assert!(revisions.is_none());
-        let note = r.note.unwrap();
-        assert!(note.contains("is not a worktree"), "{note}");
+        let is_refused = || {
+            let (r, revisions) = restore();
+            let note = r.note.unwrap();
+            assert!(note.contains("are not two worktrees"), "{note}");
+            assert!(!r.restored && revisions.is_some(), "the open one stays");
+        };
+        is_refused();
 
         // The newer side was a worktree in the main one, and its folder is there again.
         let inside = state.root.join("inside");
@@ -1272,7 +1278,12 @@ mod tests {
         std::fs::create_dir(&inside).unwrap();
         let repository = Mutex::new(None);
         let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
-        assert!(!r.restored && r.note.unwrap().contains("is not a worktree"));
+        assert!(!r.restored && r.note.unwrap().contains("are not two worktrees"));
+        assert!(repository.lock().unwrap().is_none(), "nothing is opened");
+        // Or another repository is in the folder.
+        crate::testutil::git(&inside, &["init", "-q"]);
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
+        assert!(!r.restored && r.note.unwrap().contains("are not two worktrees"));
         assert!(repository.lock().unwrap().is_none(), "nothing is opened");
     }
 
