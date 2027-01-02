@@ -542,17 +542,18 @@ fn restore_any(
     // the worktree shows and the note says so.
     if let Some((base, head)) = revisions_of(&r.session.baseline) {
         let compared = if Path::new(base).is_absolute() {
-            crate::revisions::worktree_named(&state.root, base).and_then(|folder| {
-                // The pair can have got its review in the other order since then.
-                is_reversed = crate::revisions::is_saved_reversed(&state, &folder, &state.root);
-                if is_reversed {
-                    let mut other = crate::ipc::RepoState::open(&folder)?;
+            // It is a worktree of the repository: both were opened above.
+            let folder = Path::new(base);
+            // The pair can have got its review in the other order since then.
+            is_reversed = crate::revisions::is_saved_reversed(&state, folder, &state.root);
+            if is_reversed {
+                crate::ipc::RepoState::open(folder).and_then(|mut other| {
                     other.db = state.db.clone();
                     other.compare_folder(&state.root)
-                } else {
-                    state.compare_folder(&folder)
-                }
-            })
+                })
+            } else {
+                state.compare_folder(folder)
+            }
         } else if head == WORKTREE {
             state.compare_since(base)
         } else {
@@ -1285,6 +1286,33 @@ mod tests {
         let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
         assert!(!r.restored && r.note.unwrap().contains("are not two worktrees"));
         assert!(repository.lock().unwrap().is_none(), "nothing is opened");
+    }
+
+    /// The list of the linked worktree does not have the main one then.
+    #[test]
+    fn a_pair_with_its_git_folder_elsewhere_is_restored() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (main, linked) = (root.join("main"), root.join("linked"));
+        std::fs::create_dir(&main).unwrap();
+        let git = |args: &[&str]| crate::testutil::git(&main, args);
+        let shown = |name: &str| crate::shown::shown(&root.join(name).display().to_string());
+        git(&["init", "-q", "--separate-git-dir", &shown("store")]);
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        git(&["worktree", "add", "-q", "--detach", &shown("linked")]);
+        std::fs::write(linked.join("a.txt"), "two\n").unwrap();
+        let compared = crate::ipc::RepoState::open(&linked).unwrap();
+        let compared = compared.compare_folder(&main).unwrap();
+        let session = compared.session_for("a.txt").unwrap();
+        let (revisions, db) = (compared.revisions.as_ref(), root.join("db"));
+        let id = save_repo_in(&linked, revisions, &session, &db, &input("apart")).unwrap();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
+        assert_eq!((r.restored, r.note), (true, None));
+        let guard = repository.lock().unwrap();
+        assert_eq!(guard.as_ref().unwrap().revisions, compared.revisions);
     }
 
     #[test]
