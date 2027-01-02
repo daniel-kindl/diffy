@@ -36,6 +36,15 @@ describe("the list of versions", () => {
       ["Tags", "v1.0.0"],
     ]);
   });
+  it("does not mark the working copy that is left as the one that is gone", () => {
+    const current = (path: string) =>
+      groupsOf(VERSIONS, { ...OPEN, path }, "", NOW)
+        .flatMap((g) => g.rows)
+        .filter((r) => r.current)
+        .map((r) => r.text);
+    expect(current("/p/app")).toEqual(["Working copy"]);
+    expect(current("/p/gone")).toEqual([]);
+  });
   it("names each working copy when there is more than one", () => {
     const worktrees = [
       ...VERSIONS.worktrees,

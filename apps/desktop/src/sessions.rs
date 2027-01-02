@@ -572,7 +572,17 @@ fn restore_any(
     // so the file list of this repository is never shown with a file of another.
     let mut selected_file = None;
     let mut new_open = None;
-    if let Some(file) = &nav.selected_file {
+    if let Some(saved) = &nav.selected_file {
+        // In the other order, a renamed file is listed with its other name.
+        let other_name = state
+            .revisions
+            .as_ref()
+            .filter(|_| is_reversed)
+            .and_then(|r| {
+                let mut renames = r.renamed_from.iter();
+                renames.find_map(|(to, from)| (from == saved).then_some(to))
+            });
+        let file = other_name.unwrap_or(saved);
         if state.files.iter().any(|f| f.path == *file) {
             match state.session_for(file) {
                 Ok(mut session) => {
@@ -1264,6 +1274,39 @@ mod tests {
         let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
         assert!(!r.restored && r.note.unwrap().contains("is not a worktree"));
         assert!(repository.lock().unwrap().is_none(), "nothing is opened");
+    }
+
+    #[test]
+    fn a_renamed_file_comes_back_when_the_pair_has_its_review_in_the_other_order() {
+        let (d, state) = repo_with_two_commits();
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().canonicalize().unwrap().join("other");
+        let at = crate::shown::shown(&other.display().to_string());
+        crate::testutil::git(d.path(), &["worktree", "add", "-q", "--detach", &at]);
+        // Only a committed rename is found.
+        crate::testutil::git(d.path(), &["checkout", "-q", "a.txt"]);
+        crate::testutil::git(&other, &["mv", "a.txt", "b.txt"]);
+        crate::testutil::git(&other, &["commit", "-q", "-m", "rename"]);
+        let db_dir = tempfile::tempdir().unwrap();
+        let db = db_dir.path().join("db");
+        let compared = crate::ipc::RepoState::open(&other).unwrap();
+        let compared = compared.compare_folder(&state.root).unwrap();
+        let session = compared.session_for("b.txt").unwrap();
+        let revisions = compared.revisions.as_ref();
+        let id = save_repo_in(
+            compared.review_root(),
+            revisions,
+            &session,
+            &db,
+            &input("renamed"),
+        )
+        .unwrap();
+        let mut reversed = state.compare_folder(&other).unwrap();
+        reversed.db = Some(db.clone());
+        crate::review::mark_reviewed(&reversed, "a.txt").unwrap();
+        let repository = Mutex::new(None);
+        let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
+        assert_eq!((r.note, r.selected_file.as_deref()), (None, Some("a.txt")));
     }
 
     #[test]

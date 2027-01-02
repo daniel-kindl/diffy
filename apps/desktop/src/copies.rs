@@ -545,12 +545,14 @@ mod tests {
         assert_eq!(c_a, ("topic\n".to_owned(), "a\none\n".to_owned()));
 
         // Each order can have a review of its own from before. The chosen one shows.
-        let id = c.with(|r| findings(r).unwrap()[0].id);
-        c.with(|r| crate::review::delete_finding(r, r.review_key, id).unwrap());
+        let mut other = RepoState::open(&c.main).unwrap();
+        other = other.compare_folder(&c.topic).unwrap();
+        other.db = db.clone();
+        add_finding(&other, &finding("a")).unwrap();
+        add_finding(&other, &finding("a")).unwrap();
         reopen();
         c.choose(SideName::Before, &c.topic);
-        assert_eq!(c.with(|r| r.root.clone()), c.main);
-        c.with(|r| add_finding(r, &finding("a")).unwrap());
+        assert_eq!(c.with(|r| findings(r).unwrap().len()), 2);
         reopen();
         c.choose(SideName::Before, &c.main);
         let sides = c.choose(SideName::After, &c.topic);
@@ -563,23 +565,26 @@ mod tests {
         let c = copies(&["a"]);
         write(&c.main, "a", "main\n");
         let at = crate::shown::shown(&c.topic.display().to_string());
-        for chosen in ["topic", "working copy"] {
+        for chosen in ["topic", "named", "working copy", "uncommitted"] {
             c.choose(SideName::Before, &c.main);
             c.choose(SideName::After, &c.topic);
             git(&c.main, &["worktree", "remove", "--force", &at]);
             refresh_in(&c.state, &c.open, &|| false).unwrap_err();
             let versions = c.with(crate::revisions::versions_in).unwrap();
             assert!(versions.branches.iter().any(|b| b.name == "topic"));
-            let choice = if chosen == "topic" {
-                Choice::Revision {
+            let choose = |choice| choose_in(&c.state, &c.open, SideName::After, &choice, || {});
+            let sides = match chosen {
+                "topic" => choose(Choice::Revision {
                     name: chosen.into(),
-                }
-            } else {
-                Choice::WorkingCopy {
+                }),
+                "named" => choose(Choice::WorkingCopy {
                     folder: Some(c.main.to_str().unwrap().to_owned()),
-                }
-            };
-            let sides = choose_in(&c.state, &c.open, SideName::After, &choice, || {}).unwrap();
+                }),
+                // The list has no names when one working copy is left.
+                "working copy" => choose(Choice::WorkingCopy { folder: None }),
+                _ => crate::revisions::worktree_in(&c.state, &c.open, || {}),
+            }
+            .unwrap();
             let expected = match chosen {
                 "topic" => ["-", "commit"],
                 // It was on the other side, and the last commit takes its place there.
@@ -589,6 +594,20 @@ mod tests {
             assert_eq!(c.files(), [("a".to_owned(), Status::Modified)]);
             git(&c.main, &["worktree", "add", "-q", &at, "topic"]);
         }
+    }
+
+    #[test]
+    fn a_repository_around_both_folders_shows_no_versions() {
+        let c = copies(&["a"]);
+        c.choose(SideName::Before, &c.main);
+        c.choose(SideName::After, &c.topic);
+        for folder in [&c.topic, &c.main] {
+            std::fs::remove_dir_all(folder).unwrap();
+            std::fs::create_dir(folder).unwrap();
+        }
+        git(c.main.parent().unwrap(), &["init", "-q"]);
+        c.with(crate::revisions::versions_in).unwrap_err();
+        crate::revisions::worktree_in(&c.state, &c.open, || {}).unwrap_err();
     }
 
     #[test]
@@ -656,7 +675,6 @@ mod tests {
             if matches!(side, SideName::After) {
                 // `main` is around the folder that is gone.
                 choose_in(&c.state, &c.open, other, &main, || {}).unwrap_err();
-                crate::revisions::worktree_in(&c.state, &c.open, || {}).unwrap_err();
                 let sides = c.with(SidesDto::of);
                 assert_eq!(names(&sides), ["shop-topic", "trees"]);
             }

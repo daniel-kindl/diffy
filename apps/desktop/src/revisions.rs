@@ -295,22 +295,25 @@ fn worktree_path(r: &RepoState, folder: &Path) -> PathBuf {
     }
 }
 
-/// A folder of the repository to search for its versions in. When the newer one of two
-/// worktrees is gone, the other one is still in the repository.
-fn folder_in_use(r: &RepoState) -> PathBuf {
+/// The folder of the worktree to work with. When the newer one of two worktrees is gone,
+/// it is the other one.
+fn folder_in_use(r: &RepoState) -> Result<PathBuf, String> {
     match r.two_folders() {
-        Some([before, after]) if r.check_worktree(after).is_err() => before.to_owned(),
-        _ => r.root.clone(),
+        Some([before, after]) if r.check_worktree(after).is_err() => {
+            r.check_worktree(before)?;
+            Ok(before.to_owned())
+        }
+        _ => Ok(r.root.clone()),
     }
 }
 
 fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
     match choice {
-        Choice::WorkingCopy { folder: None } => Ok(Version::Worktree(r.root.clone())),
+        Choice::WorkingCopy { folder: None } => Ok(Version::Worktree(folder_in_use(r)?)),
         Choice::WorkingCopy {
             folder: Some(folder),
         } => {
-            let found = worktree_named(&folder_in_use(r), folder)?;
+            let found = worktree_named(&folder_in_use(r)?, folder)?;
             // Diffy can have a subfolder of the worktree open.
             let own = found == open_worktree(r);
             Ok(Version::Worktree(if own { r.root.clone() } else { found }))
@@ -365,12 +368,7 @@ pub fn worktree_in(
     replace_with(
         repository,
         open,
-        |r| {
-            if let Some([_, after]) = r.two_folders() {
-                r.check_worktree(after)?;
-            }
-            r.back_to_worktree()
-        },
+        |r| probe(r, &folder_in_use(r)?).back_to_worktree(),
         before_replace,
     )
 }
@@ -565,7 +563,7 @@ fn list_in(root: &Path) -> Result<VersionsDto, String> {
 }
 
 pub(crate) fn versions_in(r: &RepoState) -> Result<VersionsDto, String> {
-    list_in(&folder_in_use(r))
+    list_in(&folder_in_use(r)?)
 }
 
 /// The versions that a side of the open repository can have. `None` without one.
