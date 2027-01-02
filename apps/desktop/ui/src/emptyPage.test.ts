@@ -522,6 +522,44 @@ describe("a window with no open file", () => {
     expect(shown("file-bar")).toBe(true);
   });
 
+  it("opens the first file also when the window gets narrow while it loads", async () => {
+    let answer: () => unknown = () => COMPARISON;
+    const { resize } = await start({ comparison: () => answer(), files: FILES });
+    await vi.waitFor(() => expect(shown("file-bar")).toBe(true));
+    let done: (c: unknown) => void = () => {};
+    answer = () =>
+      new Promise((resolve) => {
+        done = resolve;
+      });
+    event("diffy-changed");
+    resize(true);
+    done(NOTHING_SELECTED);
+    await vi.waitFor(() => expect(opened()).toEqual(["README.md"]));
+  });
+
+  it("shows two restored files although the search for renames ends meanwhile", async () => {
+    const { restore, finds } = await beforeRenames("added");
+    restore();
+    await vi.waitFor(() => expect(opened()).toHaveLength(2));
+    await vi.waitFor(() => expect(shown("file-bar")).toBe(true));
+    await new Promise((r) => setTimeout(r, 0));
+    const backend = invoke.getMockImplementation();
+    let restored: (r: object) => void = () => {};
+    invoke.mockImplementation(async (command: string, input?: unknown) => {
+      if (command !== "restore_session") return backend?.(command, input) as unknown;
+      const files = await new Promise<object>((resolve) => {
+        restored = resolve;
+      });
+      return { ...((await backend?.(command, input)) as object), ...files };
+    });
+    restore();
+    finds("src/ui/a.rs");
+    await new Promise((r) => setTimeout(r, 0));
+    restored({ repository: false, revisions: false });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(opened()).toHaveLength(2);
+  });
+
   it("keeps a file that the person chose after the renames were found", async () => {
     const { open, restore, finds } = await beforeRenames("added");
     let show: (c: unknown) => void = () => {};
