@@ -896,6 +896,14 @@ describe("the file list of a wide window", () => {
     expect(place()).toBe("closed");
   });
 
+  it("keeps the versions in one column of a narrow window, also with no open file", async () => {
+    const { resize } = await start({ comparison: NOTHING_SELECTED, files: ALL_REVIEWED });
+    await vi.waitFor(() => expect(shown("sides")).toBe(true));
+    expect(at("sides").dataset["columns"]).toBe("two");
+    resize(true);
+    expect(at("sides").dataset["columns"]).toBe("one");
+  });
+
   it("stays closed when the first file of a new input opens", async () => {
     let answer: unknown = COMPARISON;
     await start({ comparison: () => answer, files: FILES });

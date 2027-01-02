@@ -207,7 +207,6 @@ dialog button[aria-disabled="true"] {
   margin: 0;
 }
 
-/* The bar: the project, its two versions and the menu. */
 /* The tabs show only with more than one comparison, so the bar is mostly empty. */
 .bar {
   grid-row: 1;
@@ -515,27 +514,59 @@ dialog [role="status"]:empty {
      window gets shorter, and push the status bar out of the window (#609). */
   grid-template-rows: minmax(0, 1fr);
 }
-/* Each version is above its side, with the swap on the line between them. */
+/* One column has no sides, so the versions are beside each other. */
 .sides {
   position: relative;
-  /* Above the comparison, so an open picker covers it, and below the file list of a narrow
-     window. */
-  z-index: 7;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* An open picker covers the comparison, and the file list of a narrow window. */
+  z-index: 9;
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding-inline: var(--space-4) var(--space-2);
   border-block-end: 1px solid var(--s-separator);
 }
 .sides > .side {
   display: flex;
+  flex: 0 1 auto;
   gap: var(--space-1);
   align-items: center;
   min-width: 0;
   min-height: var(--control-height);
-  padding: var(--space-1) var(--space-6) var(--space-1) var(--space-4);
+  padding-block: var(--space-1);
 }
-.sides > .side:last-child {
-  padding-inline: var(--space-6) var(--space-2);
-  border-inline-start: 1px solid var(--s-separator);
+.sides > #swap {
+  flex: none;
+}
+/* With two sides, each version is above its side, and the swap is on the line between them.
+   Two images are always beside each other. */
+.sides:is([data-columns="two"], :has(~ .notice .images:not([hidden]))) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-inline: 0;
+  & > .side {
+    padding-inline: var(--space-4) var(--space-6);
+  }
+  & > .side:last-child {
+    padding-inline: var(--space-6) var(--space-2);
+    border-inline-start: 1px solid var(--s-separator);
+  }
+  & > #swap {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: var(--control-height);
+    min-inline-size: 0;
+    padding: 0;
+    border-radius: 50%;
+    translate: -50% -50%;
+  }
+  /* The line between the sides does not show through the button. */
+  & > #swap:enabled {
+    background: var(--s-surface);
+    border-color: var(--s-separator);
+  }
+  & > #swap:enabled:hover {
+    background: linear-gradient(var(--c-chrome-hover) 0 0) var(--s-surface);
+  }
 }
 .sides h2 {
   margin: 0;
@@ -551,34 +582,6 @@ dialog [role="status"]:empty {
   font-weight: var(--t-weight-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.sides #swap {
-  position: absolute;
-  inset: 50% auto auto 50%;
-  inline-size: var(--control-height);
-  padding: 0;
-  flex: none;
-  background: var(--s-surface);
-  border-color: var(--s-separator);
-  border-radius: 50%;
-  translate: -50% -50%;
-}
-/* One column has no sides, so the versions are beside each other. */
-.stage:has(> .unified:not([hidden])) > .sides {
-  display: flex;
-  gap: var(--space-1);
-  align-items: center;
-  padding-inline: var(--space-4) var(--space-2);
-}
-.stage:has(> .unified:not([hidden])) > .sides > .side {
-  flex: 0 1 auto;
-  padding-inline: 0;
-  border: 0;
-}
-.stage:has(> .unified:not([hidden])) > .sides > #swap {
-  position: static;
-  border-color: transparent;
-  translate: none;
 }
 /* The place in the row says which side it is. */
 @media (max-width: 40rem) {
@@ -607,7 +610,7 @@ dialog [role="status"]:empty {
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   border-block-end: 1px solid var(--s-separator);
 }
-.list-pane[data-list="closed"] ~ .main > .file-bar {
+.list-pane:has(> .explorer:not([hidden]))[data-list="closed"] ~ .main > .file-bar {
   margin-inline-start: 0;
   border-start-start-radius: 0;
 }
@@ -711,6 +714,49 @@ dialog [role="status"]:empty {
     flex: 1 1 0;
   }
 }
+/* The name has a row of its own, and the controls are below it. */
+@container (max-width: 24rem) {
+  .file-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .file-bar .title {
+    grid-area: 1 / 1;
+  }
+  #busy {
+    grid-area: 1 / 2;
+  }
+  #more-menu {
+    grid-area: 1 / 3;
+  }
+  .changes {
+    grid-area: 2 / 1;
+    justify-self: start;
+    margin-inline-start: 0;
+  }
+  .file-bar #mark-reviewed {
+    grid-area: 2 / 2 / auto / span 2;
+    justify-self: end;
+  }
+}
+/* Very large text: each part has a row. */
+@container (max-width: 15rem) {
+  .changes {
+    grid-column: 1 / -1;
+    max-inline-size: 100%;
+  }
+  .changes > #change-count {
+    min-inline-size: 0;
+    white-space: normal;
+  }
+  .file-bar #mark-reviewed {
+    grid-area: 3 / 1;
+    justify-self: start;
+  }
+  #busy {
+    grid-area: 4 / 1 / auto / -1;
+  }
+}
 /* The picker of a version: a button with the name, and the list below it. */
 .version {
   flex: 0 1 auto;
@@ -800,6 +846,11 @@ dialog [role="status"]:empty {
 }
 .option[aria-selected="true"] {
   background: var(--s-selection);
+}
+/* The layers of an editor, such as its scroll bars, stay below an open picker. */
+.app,
+.unified {
+  isolation: isolate;
 }
 .app > section + section {
   border-inline-start: 1px solid var(--s-separator);
@@ -1834,6 +1885,39 @@ article.finding-card > p {
   .explorer:not([data-open="true"]),
   .explorer-edge {
     display: none;
+  }
+  /* The list starts below the versions: it opens by itself when no file is open. */
+  .list-pane:has(~ .main .sides:not([hidden])) > .explorer {
+    margin-block-start: calc(var(--control-height) + 2 * var(--space-1) + 1px);
+  }
+}
+
+/* The project has a row of its own above the file. */
+@media (max-width: 34rem) {
+  body {
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  }
+  .list-pane[data-list="closed"] > .project {
+    grid-column: 1 / -1;
+    max-inline-size: none;
+    margin-inline-end: var(--space-2);
+    border-inline-end: none;
+    border-start-end-radius: var(--radius-lg);
+  }
+  .file-bar {
+    grid-row: 3;
+  }
+  .list-pane:has(> .explorer:not([hidden]))[data-list="closed"] ~ .main > .file-bar {
+    margin-block-start: 0;
+    margin-inline-start: var(--space-2);
+    border-radius: 0;
+  }
+  .stage,
+  .explorer {
+    grid-row: 4;
+  }
+  .statusbar {
+    grid-row: 5;
   }
 }
 

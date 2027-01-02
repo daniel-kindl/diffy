@@ -208,7 +208,7 @@ for (const [font, widths] of [
   }
 }
 // Long names are cut. They do not push the versions or the menu to another line.
-for (const width of [660, 800, 1000, 1280]) {
+for (const width of [320, 480, 660, 800, 1000, 1280]) {
   await bar.send("Emulation.setDeviceMetricsOverride", {
     width,
     height: 400,
@@ -231,7 +231,12 @@ for (const width of [660, 800, 1000, 1280]) {
     )
     .then(JSON.parse);
   // The bar of the file and the versions. The first part of each gives the line.
-  for (const line of [boxes.slice(0, 4), boxes.slice(4, 7)]) {
+  // In a narrow window the project, and then also the name of the file, have rows of their own.
+  const rows = {
+    320: [[boxes[0], boxes[7]], [boxes[1], boxes[3]], [boxes[2]], boxes.slice(4, 7)],
+    480: [[boxes[0], boxes[7]], boxes.slice(1, 4), boxes.slice(4, 7)],
+  }[width] ?? [boxes.slice(0, 4), boxes.slice(4, 7)];
+  for (const line of rows) {
     check(
       `${width} px: one line from ${line[0].part} with long names`,
       line.every(
@@ -246,6 +251,80 @@ for (const width of [660, 800, 1000, 1280]) {
   }
   const name = boxes[7];
   check(`${width} px: the name of the project is there`, name.width > 20, name);
+  check(`${width} px: the name of the file is there`, boxes[1].width > 40, boxes[1]);
+}
+// With no open file, the list of a narrow window opens by itself. The versions stay free, and
+// an open picker lies above the list.
+for (const width of [320, 900]) {
+  const empty = await startPage({ before: "window.__noFile = true;" });
+  await empty.load(width, 480);
+  await sleep(700);
+  const seen = await empty
+    .evaluate(
+      `(async () => {
+        const list = document.getElementById('explorer');
+        const box = list.getBoundingClientRect();
+        const free = (element) => {
+          const at = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint((at.left + at.right) / 2, (at.top + at.bottom) / 2));
+        };
+        const row = document.getElementById('sides').getBoundingClientRect();
+        const menu = document.getElementById('before-version');
+        const controls = [...document.querySelectorAll('#sides summary, #swap')].map(free);
+        menu.open = true;
+        await new Promise((r) => setTimeout(r, 200));
+        const panel = free(menu.querySelector('.menu-panel'));
+        return JSON.stringify({ open: box.width > 0, gap: box.top - row.bottom, controls, panel });
+      })()`,
+    )
+    .then(JSON.parse);
+  check(
+    `${width} px: the list does not cover the versions with no open file`,
+    seen.open && Math.abs(seen.gap) <= 1 && seen.controls.every(Boolean) && seen.panel,
+    seen,
+  );
+  empty.close();
+}
+// An open picker stays inside the comparison next to a wide file list, and above the scroll
+// bars of the editors.
+for (const [width, list] of [
+  [1000, 600],
+  [1280, 288],
+]) {
+  const picker = await startPage();
+  await picker.load(width, 720);
+  await sleep(700);
+  const seen = await picker
+    .evaluate(
+      `(async () => {
+        document.getElementById('explorer').style.setProperty('--list-width', '${list}px');
+        await new Promise((r) => setTimeout(r, 300));
+        const stage = document.querySelector('.stage').getBoundingClientRect();
+        const seen = [];
+        for (const id of ['before-version', 'after-version']) {
+          const menu = document.getElementById(id);
+          menu.open = true;
+          await new Promise((r) => setTimeout(r, 200));
+          for (const bar of document.querySelectorAll('.app .scrollbar.invisible')) bar.classList.replace('invisible', 'visible');
+          const panel = menu.querySelector('.menu-panel');
+          const box = panel.getBoundingClientRect();
+          let covered = 0;
+          for (let x = box.left + 4; x < box.right - 4; x += 5)
+            for (let y = box.top + 4; y < box.bottom - 4; y += 20)
+              if (!panel.contains(document.elementFromPoint(x, y))) covered++;
+          seen.push({ id, left: box.left - stage.left, right: stage.right - box.right, covered });
+          menu.open = false;
+        }
+        return JSON.stringify(seen);
+      })()`,
+    )
+    .then(JSON.parse);
+  check(
+    `${width} px, list of ${list} px: an open picker shows in full`,
+    seen.every((panel) => panel.left >= 0 && panel.right >= 0 && panel.covered === 0),
+    seen,
+  );
+  picker.close();
 }
 // The button of the next step stays below the pointer when its words change.
 const place = () =>

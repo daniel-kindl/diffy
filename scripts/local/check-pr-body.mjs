@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Check the body of a pull request: an issue link with a closing keyword, an
 // "Evidence" section of level 2 and one "Observability:" line with a value in
-// that section. The rules are in the dkstack dk-pr skill.
+// that section. The rules are in the dkstack write-pr skill.
 // The issue link needs a closing keyword ("Closes #12"), because the merge
 // closes the issue. A link with no keyword does not close the issue.
 // A pull request from a bot account (a login that ends in "[bot]") is
