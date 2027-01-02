@@ -143,10 +143,12 @@ jobs:
           sha256sum --check --strict "$RUNNER_TEMP/bundler-tools.sha256"
           # The AppImage starts with the runtime. Only the 16 bytes of the MD5 that
           # appimagetool writes into it can differ.
+          size="$(stat -c %s "$LDAI_RUNTIME_FILE")"
           for image in target/release/bundle/appimage/*.AppImage; do
-            test -s "$image"
-            different="$({ cmp -l -n "$(stat -c %s "$LDAI_RUNTIME_FILE")" "$LDAI_RUNTIME_FILE" "$image" || true; } | wc -l)"
-            if [ "$different" -gt 16 ]; then
+            test "$(stat -c %s "$image")" -gt "$size"
+            status=0
+            cmp -l -n "$size" "$LDAI_RUNTIME_FILE" "$image" > "$RUNNER_TEMP/runtime.diff" || status=$?
+            if [ "$status" -gt 1 ] || [ "$(wc -l < "$RUNNER_TEMP/runtime.diff")" -gt 16 ]; then
               echo "::error::$image does not start with the pinned runtime."
               exit 1
             fi
