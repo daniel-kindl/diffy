@@ -1345,6 +1345,29 @@ describe("a saved finding", () => {
     await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
   });
 
+  it("keeps its tab open for a change that is not saved", async () => {
+    await edit();
+    at("f-notes").value = "changed";
+    at("tab-new").click();
+    expect(called("new_tab")).toHaveLength(0);
+    expect(at("review-status").textContent).toBe("Save or cancel the finding first.");
+    at("f-cancel").click();
+    at("tab-new").click();
+    expect(called("new_tab")).toHaveLength(1);
+  });
+
+  it("takes no text while its delete is on its way", async () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    await edit();
+    at("f-delete").click();
+    now.mockReturnValue(2000);
+    at("f-delete").click();
+    expect(at("f-notes").disabled).toBe(true);
+    await vi.waitFor(() => expect(at("f-notes").disabled).toBe(false));
+    expect(at("finding-form").hidden).toBe(true);
+    now.mockRestore();
+  });
+
   it("gives its place to a new finding when nothing changed", async () => {
     await edit();
     at("finding-new").click();
