@@ -1381,6 +1381,26 @@ describe("a saved finding", () => {
     expect(called("compare_worktree")).toHaveLength(1);
   });
 
+  it("shows its new text at once, also when the findings do not load again", async () => {
+    await edit();
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "review_findings") throw Error("locked");
+      return backend?.(command, input) as unknown;
+    });
+    at("f-notes").value = "clearer";
+    submit();
+    await vi.waitFor(() => expect(at("finding-form").hidden).toBe(true));
+    await edit();
+    expect(at("f-notes").value).toBe("clearer");
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    at("f-delete").click();
+    now.mockReturnValue(2000);
+    at("f-delete").click();
+    await vi.waitFor(() => expect(lines()).toEqual([]));
+    now.mockRestore();
+  });
+
   it("takes no text while its delete is on its way", async () => {
     const now = vi.spyOn(performance, "now").mockReturnValue(1000);
     await edit();

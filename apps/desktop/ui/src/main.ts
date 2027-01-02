@@ -3001,9 +3001,15 @@ function sendFinding(done: string, send: () => Promise<unknown>, edited?: Findin
   const deletes = editing !== undefined && !edited;
   for (const field of findingFields) if (field) field.disabled = deletes;
   const sent = composing;
+  const changed = editing?.finding.id;
+  const context = reviewContext;
   const path = sent?.path ?? "";
   send()
     .then(() => {
+      // The cards have the old text until the findings are read again.
+      if (context === reviewContext && changed !== undefined) {
+        shownFindings = shownFindings.flatMap((f) => (f.id !== changed ? [f] : (edited ?? [])));
+      }
       // Another file or another finding can be open by now: its text stays.
       if (composing === sent) {
         // What the person wrote after the save stays too.
