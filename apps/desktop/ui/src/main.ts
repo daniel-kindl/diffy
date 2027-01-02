@@ -353,6 +353,8 @@ function showEmpty(): void {
         : listing.total === 0
           ? "No changes"
           : "Select a file";
+  // The notice goes away with its focus: the file that opens takes it.
+  if (opens && noticeBox?.contains?.(document.activeElement)) focusNext = true;
   if (noticeBox) noticeBox.hidden = text === "";
   if (noticeText && noticeText.textContent !== text) noticeText.textContent = text;
   // The start screen stays when the tab has no list and no input is on its way.
@@ -524,9 +526,9 @@ function toggleFiles(): void {
  * still on its way: when that one fails, this one must go. */
 function redrawLast(): void {
   if (!last) return;
-  const waiting = awaitingInput;
+  const waiting = { awaitingInput, firstFileWaits };
   show(last);
-  awaitingInput = waiting;
+  ({ awaitingInput, firstFileWaits } = waiting);
 }
 
 function show(c: Comparison): void {
@@ -1066,6 +1068,9 @@ function sayRename(token: number, text: string): void {
 function stopRenameSearch(): void {
   renameToken++;
   if (revCancel) revCancel.hidden = true;
+  renamedFile = undefined;
+  renamedShown = undefined;
+  renamedPaths.clear();
 }
 function startRenameSearch(): void {
   const token = ++renameToken;
@@ -3383,6 +3388,7 @@ function openSession({ id }: SavedEntry): void {
         stopRenameSearch();
         inputChanged();
       } else {
+        stopRenameSearch();
         pendingScrollLine = r.scroll_line;
         awaitingInput = true;
         sides = null;
@@ -3725,6 +3731,7 @@ document.getElementById("paste-form")?.addEventListener("submit", (event) => {
       selectFile(undefined);
       sides = null;
       showIfPresent(c);
+      stopRenameSearch();
       // The texts replace two folders: their list goes away, also when it is
       // still on its way, and the options are those of the texts again.
       endReview();
