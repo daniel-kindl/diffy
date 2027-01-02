@@ -2,6 +2,7 @@
 //! tens of thousands of them, so the page asks only for the rows that it draws.
 
 use crate::ipc::{RepoState, Repository};
+use diffy_comparison::profile::Whitespace;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -70,7 +71,11 @@ fn stamps<'a>(r: &RepoState, paths: impl Iterator<Item = &'a String>) -> Counted
 /// The counts as `git diff --numstat` gives them: no whitespace option applies. A
 /// file with no text, a large file and one that cannot be read have none.
 fn count(r: &RepoState, path: &str) -> Option<LineCount> {
-    let comparison = r.session_up_to(path, MAX_BYTES).ok()?.comparison().ok()?;
+    let mut session = r.session_up_to(path, MAX_BYTES).ok()?;
+    session.set_whitespace(Whitespace::Exact);
+    session.set_ignore_cr(false);
+    session.set_ignore_blank_lines(false);
+    let comparison = session.comparison().ok()?;
     if comparison.notice.is_some() {
         return None;
     }
@@ -175,6 +180,119 @@ mod tests {
             [("a.txt".into(), 0, 3)]
         );
         counts_in(&state, &vec![String::new(); MAX_FILES + 1]).unwrap_err();
+    }
+
+    #[test]
+    fn a_crlf_file_of_autocrlf_has_only_its_edited_lines() {
+        let d = tempfile::tempdir().unwrap();
+        let (main, topic) = (d.path().join("main"), d.path().join("topic"));
+        std::fs::create_dir(&main).unwrap();
+        init_with_a_txt(&main, "1\n2\n3\n", "first");
+        // Git for Windows has it on.
+        git(&main, &["config", "core.autocrlf", "false"]);
+        let at = crate::shown::shown(&topic.display().to_string());
+        git(&main, &["worktree", "add", "-q", "--detach", &at]);
+        std::fs::write(main.join("a.txt"), "1\r\ntwo\r\n3\r\n").unwrap();
+        // Without the setting, Git changes each line.
+        assert_eq!(
+            asked(&repository(&main), &["a.txt"]),
+            [("a.txt".into(), 3, 3)]
+        );
+        git(&main, &["config", "core.autocrlf", "true"]);
+        let one_line = [("a.txt".to_owned(), 1, 1)];
+        assert_eq!(asked(&repository(&main), &["a.txt"]), one_line);
+        // The other worktree has LF.
+        let open = RepoState::open(&main).unwrap();
+        let compared = open.compare_folder(&topic).unwrap();
+        let state = Repository(Mutex::new(Some(compared)));
+        assert_eq!(asked(&state, &["a.txt"]), one_line);
+        let open = RepoState::open(&topic).unwrap();
+        let compared = open.compare_folder(&main).unwrap();
+        let state = Repository(Mutex::new(Some(compared)));
+        assert_eq!(asked(&state, &["a.txt"]), one_line);
+    }
+
+    #[test]
+    fn a_staged_rename_is_compared_with_the_old_path() {
+        use diffy_review::explorer::Status;
+        let d = tempfile::tempdir().unwrap();
+        init_with_a_txt(d.path(), "1\n2\n3\n4\n", "first");
+        git(d.path(), &["mv", "a.txt", "moved.txt"]);
+        let state = repository(d.path());
+        let files = || {
+            let guard = state.0.lock().unwrap();
+            let files = guard.as_ref().unwrap().files.clone();
+            files
+                .into_iter()
+                .map(|f| (f.path, f.status))
+                .collect::<Vec<_>>()
+        };
+        let renamed = [("moved.txt".to_owned(), Status::Renamed)];
+        assert_eq!(files(), renamed);
+        assert_eq!(asked(&state, &["moved.txt"]), [("moved.txt".into(), 0, 0)]);
+        // An edit that is not staged, and the live refresh.
+        std::fs::write(d.path().join("moved.txt"), "1\ntwo\n3\n4\n").unwrap();
+        crate::live::refresh_in(&state.0, &Default::default(), &|| false).unwrap();
+        assert_eq!(files(), renamed);
+        assert_eq!(asked(&state, &["moved.txt"]), [("moved.txt".into(), 1, 1)]);
+        // The next commit has the new path, so nothing is renamed any more.
+        let open = crate::ipc::Open::default();
+        let label = || open.0.lock().unwrap().as_ref().unwrap().labels().0;
+        let session = state
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .session_for("moved.txt");
+        *open.0.lock().unwrap() = Some(session.unwrap());
+        assert_eq!(label(), "HEAD:a.txt");
+        git(d.path(), &["commit", "-q", "-m", "second"]);
+        crate::live::refresh_in(&state.0, &open, &|| false).unwrap();
+        assert_eq!(label(), "HEAD:moved.txt");
+        assert_eq!(files(), [("moved.txt".to_owned(), Status::Modified)]);
+        assert_eq!(asked(&state, &["moved.txt"]), [("moved.txt".into(), 1, 1)]);
+    }
+
+    #[test]
+    fn a_text_that_is_renamed_into_a_folder_of_lfs_shows_its_changes() {
+        let d = tempfile::tempdir().unwrap();
+        init_with_a_txt(d.path(), "1\n2\n3\n4\n", "first");
+        std::fs::create_dir(d.path().join("big")).unwrap();
+        git(d.path(), &["mv", "a.txt", "big/a.txt"]);
+        std::fs::write(d.path().join("big/a.txt"), "1\ntwo\n3\n4\n").unwrap();
+        std::fs::write(d.path().join(".gitattributes"), "big/* filter=lfs\n").unwrap();
+        let state = repository(d.path());
+        assert_eq!(asked(&state, &["big/a.txt"]), [("big/a.txt".into(), 1, 1)]);
+    }
+
+    #[test]
+    fn a_staged_new_file_stays_new_with_an_edit_that_is_not_staged() {
+        let d = tempfile::tempdir().unwrap();
+        init_with_a_txt(d.path(), "1\n", "first");
+        std::fs::write(d.path().join("b.txt"), "1\n").unwrap();
+        git(d.path(), &["add", "b.txt"]);
+        std::fs::write(d.path().join("b.txt"), "1\n2\n").unwrap();
+        let state = repository(d.path());
+        let status = state.0.lock().unwrap().as_ref().unwrap().files[0].status;
+        assert_eq!(status, diffy_review::explorer::Status::Added);
+        assert_eq!(asked(&state, &["b.txt"]), [("b.txt".into(), 2, 0)]);
+    }
+
+    #[test]
+    fn no_option_of_the_view_changes_the_counts() {
+        let d = tempfile::tempdir().unwrap();
+        init_with_a_txt(d.path(), "1\n2\n", "first");
+        git(d.path(), &["config", "core.autocrlf", "false"]);
+        std::fs::write(d.path().join("a.txt"), "1 \r\n2\r\n").unwrap();
+        crate::ipc::set_start_view(crate::ipc::ViewOptions {
+            ignore_cr: true,
+            ignore_blank_lines: true,
+            ..Whitespace::All.into()
+        });
+        let counts = asked(&repository(d.path()), &["a.txt"]);
+        crate::ipc::set_start_view(crate::ipc::ViewOptions::default());
+        assert_eq!(counts, [("a.txt".into(), 2, 2)]);
     }
 
     #[test]

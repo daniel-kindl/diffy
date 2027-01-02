@@ -5,7 +5,7 @@
 //! meanwhile are only counted as waiting. A resume reads the current state at
 //! once.
 
-use crate::ipc::{Base, Open, RepoState, Repository, Scan, scan_files, scan_since};
+use crate::ipc::{Base, Open, RepoState, Repository, scan_files, scan_since};
 use diffy_git::watch::LiveWatcher;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -159,10 +159,7 @@ pub fn refresh_repository(
             let open = |folder| crate::copies::open_in(folder, common);
             crate::copies::scan([open(before)?, open(after)?])?
         }
-        None => Scan {
-            files: scan_files(&root)?,
-            ..Scan::default()
-        },
+        None => scan_files(&root)?,
     };
     let branch = crate::revisions::branch_of(&root);
     if cancelled() {
@@ -180,13 +177,10 @@ pub fn refresh_repository(
         if state.review_key != key || cancelled() {
             return Ok(None);
         }
-        let mut changed = state.replace_files(scan.files);
+        let mut changed = state.replace_files(scan);
         // Another branch can be on the same commit, with the same files.
         changed |= state.branch != branch;
         state.branch = branch;
-        if let Some(revisions) = state.revisions.as_mut() {
-            revisions.renamed_from = scan.renamed_from;
-        }
         let path = open
             .0
             .lock()
@@ -223,9 +217,10 @@ pub fn refresh_repository(
         if let Some(old) = guard.as_ref() {
             // The rebuilt session takes the side order, the whitespace mode and
             // the encodings of the one on screen before the contents are
-            // compared, so a swap is not undone and not counted as a change.
+            // compared, so a swap is not undone and not counted as a change. The
+            // label changes alone when a staged rename is committed.
             new.keep_choices_of(old);
-            if old.content_ids() != new.content_ids() {
+            if !old.same_inputs(&new) {
                 *guard = Some(new);
                 changed = true;
             }

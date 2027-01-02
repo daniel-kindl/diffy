@@ -519,8 +519,21 @@ impl Repo {
                         C::Modification { location, .. } => {
                             (location.to_string(), WorktreeKind::Modified)
                         }
-                        C::Rewrite { location, .. } => {
-                            (location.to_string(), WorktreeKind::Renamed)
+                        // The source of a copy is still there: the copy is a new file.
+                        C::Rewrite {
+                            location,
+                            copy: true,
+                            ..
+                        } => (location.to_string(), WorktreeKind::Added),
+                        C::Rewrite {
+                            location,
+                            source_location,
+                            ..
+                        } => {
+                            let path = location.to_string();
+                            entry(&mut map, path.clone()).renamed_from =
+                                Some(source_location.to_string());
+                            (path, WorktreeKind::Renamed)
                         }
                     };
                     entry(&mut map, path).staged = Some(kind);
@@ -1085,12 +1098,62 @@ impl Repo {
         })
     }
 
+    /// A worktree file with the line endings that Git stores, as `git diff` compares it: with
+    /// `core.autocrlf`, each line of a file on Windows ends with a CR that is no change. Only
+    /// the line endings are converted, so a file in another encoding stays as it is. A
+    /// binary file does too, so that it still opens.
+    pub fn stored_line_endings(&self, path: &str, bytes: Vec<u8>, limit: u64) -> Vec<u8> {
+        if !bytes.contains(&b'\r') {
+            return bytes;
+        }
+        // UTF-16 with its mark is a text that the page decodes.
+        let (cr, lf): (&[u8], &[u8]) = match bytes.as_slice() {
+            [0xff, 0xfe, ..] => (b"\r\0", b"\n\0"),
+            [0xfe, 0xff, ..] => (b"\0\r", b"\0\n"),
+            _ => (b"\r", b"\n"),
+        };
+        let is_wide = cr.len() > 1;
+        if !is_wide && bytes.contains(&0) {
+            return bytes;
+        }
+        let mut converted = Vec::with_capacity(bytes.len());
+        let mut units = bytes.chunks(cr.len()).peekable();
+        let mut ends = 0;
+        while let Some(unit) = units.next() {
+            if unit == cr && units.peek() == Some(&lf) {
+                ends += 1;
+            } else {
+                converted.extend(unit);
+            }
+        }
+        if ends == 0 {
+            return bytes;
+        }
+        // Git converts the line endings when it stores fewer of them with a CR. The `ident`
+        // attribute and the encoding can change the stored form too. UTF-16 that Git does
+        // not decode has no lines for it.
+        match self.stored_form(path, &bytes, limit) {
+            Ok(stored)
+                if !(is_wide && stored.starts_with(&bytes[..2]))
+                    && stored.windows(2).filter(|w| w == b"\r\n").count() < ends =>
+            {
+                converted
+            }
+            _ => bytes,
+        }
+    }
+
     /// The bytes of a worktree file as Git stores them: with its line endings and its
-    /// encoding. No filter driver runs. A file of more than `limit` bytes in the index is
+    /// encoding. The target of a link is stored as it is. No filter driver runs. A file of more than `limit` bytes in the index is
     /// not read, and an error when the line endings depend on it.
     pub fn stored_form(&self, path: &str, bytes: &[u8], limit: u64) -> Result<Vec<u8>, GitError> {
         use gix::filter::{Pipeline, plumbing};
         use std::io::Read;
+        // Without support for links, or when it is not checked out, only the index tells it.
+        let kind = self.kind_now(path, gix::object::tree::EntryKind::Blob)?;
+        if kind == gix::object::tree::EntryKind::Link || self.has_link(Path::new(path)) {
+            return Ok(bytes.to_vec());
+        }
         self.check_attribute_files(&[path.to_owned()])?;
         let index = self.inner.index_or_empty().map_err(err)?;
         let mut stack = self
@@ -1248,6 +1311,8 @@ pub struct WorktreeEntry {
     pub unstaged: Option<WorktreeKind>,
     /// The path is not tracked.
     pub untracked: bool,
+    /// The path in `HEAD` of a file whose rename is staged.
+    pub renamed_from: Option<String>,
 }
 
 fn entry(map: &mut BTreeMap<String, WorktreeEntry>, path: String) -> &mut WorktreeEntry {
@@ -1256,6 +1321,7 @@ fn entry(map: &mut BTreeMap<String, WorktreeEntry>, path: String) -> &mut Worktr
         staged: None,
         unstaged: None,
         untracked: false,
+        renamed_from: None,
     })
 }
 

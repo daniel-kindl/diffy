@@ -578,15 +578,9 @@ fn restore_any(
     let mut new_open = None;
     if let Some(saved) = &nav.selected_file {
         // In the other order, a renamed file is listed with its other name.
-        let other_name = state
-            .revisions
-            .as_ref()
-            .filter(|_| is_reversed)
-            .and_then(|r| {
-                let mut renames = r.renamed_from.iter();
-                renames.find_map(|(to, from)| (from == saved).then_some(to))
-            });
-        let file = other_name.unwrap_or(saved);
+        let mut renames = state.renamed_from.iter().filter(|_| is_reversed);
+        let other_name = renames.find_map(|(to, from)| (from == saved).then(|| to.clone()));
+        let file = other_name.as_ref().unwrap_or(saved);
         if state.files.iter().any(|f| f.path == *file) {
             match state.session_for(file) {
                 Ok(mut session) => {
@@ -1377,7 +1371,6 @@ mod tests {
         let missing = crate::ipc::Revisions {
             base: crate::ipc::Base::Commit("0".repeat(40)),
             head: Some("1".repeat(40)),
-            renamed_from: std::collections::HashMap::new(),
         };
         let db_dir = tempfile::tempdir().unwrap();
         let db = db_dir.path().join("db");

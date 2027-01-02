@@ -40,6 +40,10 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 
 ### Fixed
 
+- A file with Windows line endings shows only its edited lines when Git converts the line endings.
+- A file whose rename is staged shows against its old path, not as a new file.
+- The counts in the file list do not depend on the whitespace options.
+- The count of the changes says when only the line endings differ.
 - A symbolic link shows where it leads, and not the file behind it.
 - A file that took the place of a folder opens.
 - A submodule that is not checked out shows the staged commit.
