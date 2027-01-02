@@ -126,6 +126,10 @@ const menu = document.querySelector('#export-menu .menu-panel').getBoundingClien
 if (open.left > menu.left || open.right < menu.right - 1) throw new Error('the menu is not at its button');
 document.getElementById('copy-findings').hidden = false;
 if (document.getElementById('files').checkVisibility()) throw new Error('the files still show');"""
+EDIT = REVIEW + """document.querySelector('.line-card button[data-finding$=" edit"]').click();
+await until(() => !document.getElementById('f-delete').hidden && document.getElementById('f-notes').value, 'the finding does not open');
+document.getElementById('f-delete').click();
+await until(() => document.getElementById('f-delete').textContent === 'Delete?', 'the delete does not ask');"""
 # A finding is about the line of the caret, also below folded lines: the first change.
 WRITE = REVIEW + CLICK.format("next-change") + PANEL.format("finding-new", "finding-form") + """
 await until(() => document.getElementById('finding-lines').textContent === 'Line 20', 'the finding is about other lines');"""
@@ -333,6 +337,8 @@ STATES = [
     ("narrow, settings, shortcuts", PART.format("shortcuts")),
     ("review open", REVIEW),
     ("review, finding to write", WRITE),
+    ("review, finding to edit", EDIT),
+    ("narrow, review, finding to edit", EDIT),
     ("one column, finding to write", ONE_COLUMN + WRITE),
     ("review, press on a card", PRESS),
     ("review, findings open", FINDINGS),

@@ -283,6 +283,32 @@ impl ReviewSession {
         }
     }
 
+    /// Change what a finding says. Its ID and its anchor stay.
+    pub fn edit_finding(
+        &mut self,
+        id: FindingId,
+        severity: Severity,
+        category: Category,
+        notes: String,
+    ) -> bool {
+        match self.review.findings.iter_mut().find(|f| f.id == id) {
+            Some(f) => {
+                f.severity = severity;
+                f.category = category;
+                f.notes = notes;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Take a finding out of the review. Its ID is not given again.
+    pub fn delete_finding(&mut self, id: FindingId) -> bool {
+        let before = self.review.findings.len();
+        self.review.findings.retain(|f| f.id != id);
+        self.review.findings.len() < before
+    }
+
     /// The findings as Markdown for an agent (Q28). `selected` picks findings
     /// by ID. With `None`, it takes each unresolved finding. Each finding
     /// shows its file, its 1-based lines, the text of the lines, severity,
@@ -465,6 +491,38 @@ mod tests {
         let md = s.findings_markdown(Some(&[b]), false);
         assert!(md.contains("tidy") && !md.contains("line one"));
         let _ = a;
+    }
+
+    #[test]
+    fn an_edited_finding_keeps_its_id_its_anchor_and_its_state() {
+        let mut s = session();
+        let id = s.add_finding(anchor(), Severity::Nit, Category::Style, "old".into());
+        s.set_resolved(id, true);
+        assert!(s.edit_finding(id, Severity::Major, Category::Tests, "new".into()));
+        assert_eq!(
+            s.findings(),
+            [Finding {
+                id,
+                anchor: anchor(),
+                severity: Severity::Major,
+                category: Category::Tests,
+                notes: "new".into(),
+                resolved: true,
+            }]
+        );
+        assert!(!s.edit_finding(FindingId(99), Severity::Nit, Category::Docs, "x".into()));
+    }
+
+    #[test]
+    fn the_id_of_a_deleted_finding_is_not_given_again() {
+        let mut s = session();
+        let a = s.add_finding(anchor(), Severity::Nit, Category::Style, "a".into());
+        let b = s.add_finding(anchor(), Severity::Nit, Category::Style, "b".into());
+        assert!(s.delete_finding(b));
+        assert!(!s.delete_finding(b));
+        assert_eq!(s.findings().iter().map(|f| f.id).collect::<Vec<_>>(), [a]);
+        let c = s.add_finding(anchor(), Severity::Nit, Category::Style, "c".into());
+        assert!(c > b);
     }
 
     #[test]

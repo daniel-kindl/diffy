@@ -428,6 +428,8 @@ fn run_app(launch: cli::Launch) {
             review::review_findings,
             review::review_overview,
             review::resolve_finding,
+            review::edit_review_finding,
+            review::delete_review_finding,
             review::findings_markdown,
             review::export_review
         ])

@@ -963,7 +963,7 @@ article.finding-card > p {
 .finding-card[data-at-line="true"] .finding-line {
   display: none;
 }
-.finding-head button {
+.finding-head button:first-of-type {
   margin-inline-start: auto;
 }
 .finding-card p {

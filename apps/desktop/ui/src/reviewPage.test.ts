@@ -83,7 +83,7 @@ const IDS =
   tab-new failed failed-reason try-again view-mode counts more-open review
   review-cards review-status retry-findings live-toggle live-text live-icon finding-form finding-lines finding-new explorer-tabs files-tab
   findings-tab files-view findings-view findings-count findings-empty findings-resolved
-  resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel
+  resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel f-delete
   mark-reviewed mark-reviewed-text mark-reviewed-icon findings manual-copy manual-copy-text
   copy-findings file-folder progress progress-text search comparison-close reviewed-filter status-filter generated explorer-edge sessions selected`.split(
     /\s+/,
@@ -260,6 +260,7 @@ beforeEach(async () => {
     if (command === "set_live_paused") return { status: "paused", paused: true, waiting: false };
     if (command === "resolve_finding")
       findings = findings.map((f) => (f.id === input?.id ? { ...f, resolved: true } : f));
+    if (command === "delete_review_finding") findings = findings.filter((f) => f.id !== input?.id);
     return null;
   });
   await import("./main");
@@ -1061,9 +1062,103 @@ describe("the review of a repository", () => {
 
   it("takes the card away when the finding is resolved", async () => {
     const card = marks?.cards[0]?.node as unknown as FixtureElement;
-    card.children[0]?.children[2]?.click();
+    card.children[0]?.children[3]?.click();
     expect(invoke).toHaveBeenCalledWith("resolve_finding", { id: 1, resolved: true });
     await vi.waitFor(() => expect(lines()).toEqual([]));
+  });
+});
+
+describe("a saved finding", () => {
+  /** Press Edit in the card of the open file. */
+  const edit = async () => {
+    await vi.waitFor(() => expect(lines()).toEqual([3]));
+    const card = marks?.cards[0]?.node as unknown as FixtureElement;
+    card.children[0]?.children[2]?.click();
+  };
+  const fields = () => ["f-notes", "f-severity", "f-category"].map((id) => at(id).value);
+
+  it("opens in the form, in the place of its card, and saves its new text", async () => {
+    await edit();
+    expect(fields()).toEqual(["note 1", "major", "correctness"]);
+    expect(at("finding-lines").textContent).toBe("Lines 2–3");
+    expect(marks?.cards.map((c) => isForm(c.node))).toEqual([true]);
+    expect(at("f-delete").hidden).toBe(false);
+    at("f-notes").value = "clearer";
+    at("f-severity").value = "nit";
+    submit();
+    expect(called("edit_review_finding")).toEqual([
+      [
+        "edit_review_finding",
+        {
+          input: {
+            review_key: 1,
+            id: 1,
+            severity: "nit",
+            category: "correctness",
+            notes: "clearer",
+          },
+        },
+      ],
+    ]);
+    expect(called("add_review_finding")).toHaveLength(0);
+    await vi.waitFor(() => expect(at("review-status").textContent).toBe("Finding saved."));
+    expect(at("finding-form").hidden).toBe(true);
+  });
+
+  it("is deleted with a second press", async () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    await edit();
+    at("f-delete").click();
+    expect(at("f-delete").textContent).toBe("Delete?");
+    at("f-delete").click();
+    expect(called("delete_review_finding")).toHaveLength(0);
+    now.mockReturnValue(2000);
+    at("f-delete").click();
+    expect(invoke).toHaveBeenCalledWith("delete_review_finding", { reviewKey: 1, id: 1 });
+    await vi.waitFor(() => expect(lines()).toEqual([]));
+    expect(at("review-status").textContent).toBe("Finding deleted.");
+    now.mockRestore();
+  });
+
+  it("gives the text back that waited in the form", async () => {
+    at("finding-new").click();
+    at("f-notes").value = "half a thought";
+    at("finding-form").dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+    await edit();
+    expect(at("f-notes").value).toBe("note 1");
+    at("f-cancel").click();
+    expect(at("f-notes").value).toBe("half a thought");
+    at("finding-new").click();
+    expect(at("f-delete").hidden).toBe(true);
+  });
+
+  it("does not take the form from a text that is not saved", async () => {
+    await vi.waitFor(() => expect(lines()).toEqual([3]));
+    at("finding-new").click();
+    at("f-notes").value = "new";
+    const card = marks?.cards[0]?.node as unknown as FixtureElement;
+    card.children[0]?.children[2]?.click();
+    expect(at("f-notes").value).toBe("new");
+    expect(at("review-status").textContent).toBe("Save or cancel the finding first.");
+  });
+
+  it("keeps a change that is not saved after Escape and after the plus button", async () => {
+    await edit();
+    at("f-notes").value = "changed";
+    at("finding-form").dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+    marks?.addAt({ start: 12, end: 12 });
+    expect(at("f-notes").value).toBe("changed");
+    expect(at("finding-lines").textContent).toBe("Lines 2–3");
+    submit();
+    expect(called("edit_review_finding")).toHaveLength(1);
+  });
+
+  it("holds the close of the window only when it was changed", async () => {
+    await edit();
+    expect(called("hold_close")).toHaveLength(0);
+    at("f-severity").value = "nit";
+    at("f-severity").dispatchEvent(new Event("input"));
+    expect(invoke).toHaveBeenLastCalledWith("hold_close", { unsaved: true });
   });
 });
 

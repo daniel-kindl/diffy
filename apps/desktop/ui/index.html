@@ -13,6 +13,9 @@
       <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5" /></symbol>
       <symbol id="i-copy" viewBox="0 0 16 16"><path d="M6 6h7v8H6zM10 6V2H3v8h3" /></symbol>
       <symbol id="i-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></symbol>
+      <symbol id="i-edit" viewBox="0 0 16 16">
+        <path d="M10.5 3l2.5 2.5L5.5 13H3v-2.5zM8.5 5L11 7.5" />
+      </symbol>
       <symbol id="i-export" viewBox="0 0 16 16">
         <path d="M8 10V2M5 5l3-3 3 3M3 9v5h10V9" />
       </symbol>
@@ -1003,6 +1006,7 @@
         <form id="finding-form" class="finding-card" aria-labelledby="finding-lines" hidden>
           <div class="finding-head">
             <strong id="finding-lines"></strong>
+            <button id="f-delete" type="button" class="quiet" hidden>Delete</button>
           </div>
           <label>Notes <textarea id="f-notes" rows="3" required></textarea></label>
           <div class="finding-actions">
