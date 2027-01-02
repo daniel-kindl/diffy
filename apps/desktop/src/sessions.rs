@@ -523,6 +523,7 @@ fn restore_any(
     let mut state = crate::ipc::RepoState::open(Path::new(&root))?;
     state.db = Some(db.to_path_buf());
     let mut note = None;
+    let mut is_reversed = false;
     // A baseline of two commits opens that comparison again. If a commit is gone,
     // the worktree shows and the note says so.
     if let Some((base, head)) = revisions_of(&r.session.baseline) {
@@ -530,7 +531,17 @@ fn restore_any(
             // A repository around the folder of a worktree that is gone is not it.
             crate::copies::open(&state.root)
                 .and_then(|_| crate::revisions::worktree_named(&state.root, base))
-                .and_then(|folder| state.compare_folder(&folder))
+                .and_then(|folder| {
+                    // The pair can have got its review in the other order since then.
+                    is_reversed = crate::revisions::is_saved_reversed(&state, &folder, &state.root);
+                    if is_reversed {
+                        let mut other = crate::ipc::RepoState::open(&folder)?;
+                        other.db = state.db.clone();
+                        other.compare_folder(&state.root)
+                    } else {
+                        state.compare_folder(&folder)
+                    }
+                })
         } else if head == WORKTREE {
             state.compare_since(base)
         } else {
@@ -539,6 +550,7 @@ fn restore_any(
         match compared {
             Ok(compared) => state = compared,
             Err(e) => {
+                is_reversed = false;
                 note = Some(format!(
                     "The versions of this session could not be opened ({e}): the worktree is shown"
                 ));
@@ -546,7 +558,7 @@ fn restore_any(
         }
     }
     // Before the file opens: its encodings are the ones of the left and the right side.
-    state.sides.flipped = nav.swapped;
+    state.sides.flipped = nav.swapped != is_reversed;
     // The open comparison belongs to the repository: build the new one first,
     // then replace both at once. With no file to open there is no comparison,
     // so the file list of this repository is never shown with a file of another.
@@ -1193,6 +1205,28 @@ mod tests {
         assert!(r.restored && !r.revisions, "both are live: {r:?}");
         assert_eq!((r.note, revisions), (None, compared.revisions.clone()));
         assert_eq!(r.selected_file.as_deref(), Some("a.txt"));
+
+        // The pair got its review in the other order: the session shows it, with each
+        // version on the side that it had.
+        let shown = |repository: &Mutex<Option<crate::ipc::RepoState>>| {
+            let guard = repository.lock().unwrap();
+            let state = guard.as_ref().unwrap();
+            let c = state.session_for("a.txt").unwrap().comparison().unwrap();
+            let reviewed = crate::review::reviewed_paths(state).unwrap().len();
+            (c.base, c.head, reviewed)
+        };
+        std::fs::write(d.path().join("a.txt"), "other\n").unwrap();
+        restore();
+        let (base, head, _) = shown(&repository);
+        let mut reversed = crate::ipc::RepoState::open(&other)
+            .unwrap()
+            .compare_folder(&state.root)
+            .unwrap();
+        reversed.db = Some(db.clone());
+        crate::review::mark_reviewed(&reversed, "a.txt").unwrap();
+        let (r, _) = restore();
+        assert_eq!(r.note, None);
+        assert_eq!(shown(&repository), (base, head, 1));
         git(&["worktree", "remove", "--force", &at]);
         let (r, revisions) = restore();
         assert!(revisions.is_none());

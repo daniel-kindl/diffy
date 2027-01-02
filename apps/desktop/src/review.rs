@@ -11,6 +11,7 @@ use diffy_review::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Mutex;
 
 /// The most bytes of the notes of one finding.
@@ -147,6 +148,30 @@ fn repository_id(r: &RepoState) -> RepositoryId {
             },
         ),
         None => RepositoryId(root),
+    }
+}
+
+/// Is a review saved for the comparison of the worktree `before` with `after`?
+pub(crate) fn has_pair(r: &RepoState, before: &Path, after: &Path) -> bool {
+    let base = Base::Folder {
+        before: before.to_owned(),
+        after: after.to_owned(),
+    };
+    let id = RepositoryId(format!("{}@{base}..worktree", after.display()));
+    let Some(db) = r.db.as_deref() else {
+        return false;
+    };
+    let session = diffy_storage::open(db)
+        .and_then(|conn| diffy_storage::review_store::load(&conn, &id, &Baseline::Head));
+    match session {
+        // A review with each mark and finding removed is as good as none.
+        Ok(session) => {
+            session.is_some_and(|s| s.reviewed_files().next().is_some() || !s.findings().is_empty())
+        }
+        Err(e) => {
+            tracing::warn!("the saved review is not searched: {e}");
+            false
+        }
     }
 }
 

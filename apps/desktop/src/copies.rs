@@ -512,6 +512,76 @@ mod tests {
         assert_eq!(has_review(), (false, 0));
     }
 
+    /// The review is for the pair, also after Diffy forgot how it was compared.
+    #[test]
+    fn a_pair_keeps_its_review_when_it_is_chosen_in_the_other_order() {
+        let c = copies(&["a"]);
+        write(&c.topic, "a", "topic\n");
+        c.choose(SideName::Before, &c.main);
+        let sides = c.choose(SideName::After, &c.topic);
+        assert_eq!(names(&sides), ["shop", "shop-topic"]);
+        c.with(|r| add_finding(r, &finding("a")).unwrap());
+        let db = c.with(|r| r.db.clone());
+        let reopen = || {
+            let mut opened = RepoState::open(&c.main).unwrap();
+            opened.db = db.clone();
+            *c.state.lock().unwrap() = Some(opened);
+        };
+        reopen();
+        let sides = c.choose(SideName::Before, &c.topic);
+        assert_eq!(names(&sides), ["shop-topic", "shop"]);
+        assert_eq!(c.with(|r| findings(r).unwrap().len()), 1);
+        // Only the view is mirrored: the left text is the one of the left name.
+        let c_a = c.texts("a");
+        assert_eq!(c_a, ("topic\n".to_owned(), "a\none\n".to_owned()));
+
+        // A review that was made in this order before is not hidden by the other one.
+        let id = c.with(|r| findings(r).unwrap()[0].id);
+        c.with(|r| crate::review::delete_finding(r, r.review_key, id).unwrap());
+        reopen();
+        c.choose(SideName::Before, &c.topic);
+        assert_eq!(c.with(|r| r.root.clone()), c.main);
+        c.with(|r| add_finding(r, &finding("a")).unwrap());
+        reopen();
+        c.choose(SideName::Before, &c.main);
+        let sides = c.choose(SideName::After, &c.topic);
+        assert_eq!(names(&sides), ["shop", "shop-topic"]);
+        assert_eq!(c.with(|r| findings(r).unwrap().len()), 1);
+    }
+
+    #[test]
+    fn another_version_can_be_chosen_after_the_newer_worktree_is_gone() {
+        let c = copies(&["a"]);
+        write(&c.main, "a", "main\n");
+        let at = crate::shown::shown(&c.topic.display().to_string());
+        for chosen in ["topic", "working copy"] {
+            c.choose(SideName::Before, &c.main);
+            c.choose(SideName::After, &c.topic);
+            git(&c.main, &["worktree", "remove", "--force", &at]);
+            refresh_in(&c.state, &c.open, &|| false).unwrap_err();
+            let versions = c.with(crate::revisions::versions_in).unwrap();
+            assert!(versions.branches.iter().any(|b| b.name == "topic"));
+            let choice = if chosen == "topic" {
+                Choice::Revision {
+                    name: chosen.into(),
+                }
+            } else {
+                Choice::WorkingCopy {
+                    folder: Some(c.main.to_str().unwrap().to_owned()),
+                }
+            };
+            let sides = choose_in(&c.state, &c.open, SideName::After, &choice, || {}).unwrap();
+            let expected = match chosen {
+                "topic" => ["-", "commit"],
+                // It was on the other side, and the last commit takes its place there.
+                _ => ["commit", "-"],
+            };
+            assert_eq!(names(&sides), expected);
+            assert_eq!(c.files(), [("a".to_owned(), Status::Modified)]);
+            git(&c.main, &["worktree", "add", "-q", &at, "topic"]);
+        }
+    }
+
     #[test]
     fn a_change_in_either_folder_refreshes_the_list_the_file_and_the_marks() {
         let c = copies(&["a", "b"]);

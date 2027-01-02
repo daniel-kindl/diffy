@@ -114,15 +114,30 @@ fn chosen(mut sides: [Version; 2], side: usize, version: Version) -> [Version; 2
 }
 
 /// Is the worktree that is newer in the comparison on the left? With two of them it is
-/// the one on the right, unless these two are compared already and only change places:
-/// their review stays then.
+/// the one on the right, unless these two are compared already and only change places, or
+/// have a saved review for the other order: the pair keeps its review.
 fn is_flipped(r: &RepoState, sides: &[Version; 2]) -> bool {
     match sides {
         [Version::Worktree(left), Version::Worktree(right)] => {
-            r.root == *left && r.before_folder() == Some(right)
+            if let Some(before) = r.before_folder() {
+                if [before, &r.root] == [left, right] {
+                    return false;
+                }
+                if [before, &r.root] == [right, left] {
+                    return true;
+                }
+            }
+            let [left, right] = [left, right].map(|folder| worktree_path(r, folder));
+            is_saved_reversed(r, &left, &right)
         }
         [left, _] => matches!(left, Version::Worktree(_)),
     }
+}
+
+/// Does only the reversed comparison of the two worktrees have a saved review?
+pub(crate) fn is_saved_reversed(r: &RepoState, before: &Path, after: &Path) -> bool {
+    use crate::review::has_pair;
+    !has_pair(r, before, after) && has_pair(r, after, before)
 }
 
 /// The state that compares the two versions. A worktree is always the newer one of a
@@ -271,13 +286,31 @@ fn open_worktree(r: &RepoState) -> PathBuf {
     }
 }
 
+/// The folder of a worktree in a `Version`: Diffy can have a subfolder of one open.
+fn worktree_path(r: &RepoState, folder: &Path) -> PathBuf {
+    if folder == r.root {
+        open_worktree(r)
+    } else {
+        folder.to_owned()
+    }
+}
+
+/// A folder of the repository to search for its versions in. When the newer one of two
+/// worktrees is gone, the other one is still in the repository.
+fn folder_in_use(r: &RepoState) -> PathBuf {
+    match r.two_folders() {
+        Some([before, after]) if crate::copies::open(after).is_err() => before.to_owned(),
+        _ => r.root.clone(),
+    }
+}
+
 fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
     match choice {
         Choice::WorkingCopy { folder: None } => Ok(Version::Worktree(r.root.clone())),
         Choice::WorkingCopy {
             folder: Some(folder),
         } => {
-            let found = worktree_named(&r.root, folder)?;
+            let found = worktree_named(&folder_in_use(r), folder)?;
             // Diffy can have a subfolder of the worktree open.
             let own = found == open_worktree(r);
             Ok(Version::Worktree(if own { r.root.clone() } else { found }))
@@ -304,7 +337,20 @@ pub fn choose_in(
         open,
         |r| {
             let side = usize::from(side == SideName::After);
-            state_of(r, chosen(versions_of(r), side, version_of(r, choice)?))
+            let was = versions_of(r);
+            let mut sides = chosen(was.clone(), side, version_of(r, choice)?);
+            // The one that had to move can be gone: the last commit takes its place.
+            if sides[1 - side] != was[1 - side]
+                && let Version::Worktree(moved) = &sides[1 - side]
+                && r.two_folders().is_some()
+                && crate::copies::open(&worktree_path(r, moved)).is_err()
+            {
+                sides[1 - side] = Version::Commit {
+                    name: "HEAD".to_owned(),
+                    id: None,
+                };
+            }
+            state_of(r, sides)
         },
         before_replace,
     )
@@ -407,11 +453,7 @@ impl SidesDto {
         let [before, after] = versions_of(r).map(|version| match version {
             Version::Worktree(root) => {
                 // Without two of them, the only worktree is the one that is open.
-                let path = if root == r.root {
-                    open_worktree(r)
-                } else {
-                    root.clone()
-                };
+                let path = worktree_path(r, &root);
                 // A linked worktree has a `.git` file in place of the folder.
                 let named = two || root.join(".git").is_file();
                 SideDto::WorkingCopy {
@@ -522,18 +564,22 @@ fn list_in(root: &Path) -> Result<VersionsDto, String> {
     })
 }
 
+pub(crate) fn versions_in(r: &RepoState) -> Result<VersionsDto, String> {
+    list_in(&folder_in_use(r))
+}
+
 /// The versions that a side of the open repository can have. `None` without one.
 #[tauri::command]
 pub async fn list_versions(app: tauri::AppHandle) -> Result<Option<VersionsDto>, String> {
     crate::ipc::off_main_thread(app, |app| {
-        let root = app
+        let state = app
             .state::<Repository>()
             .0
             .lock()
             .map_err(|_| "the repository is locked".to_owned())?
             .as_ref()
-            .map(|r| r.root.clone());
-        root.map(|root| list_in(&root)).transpose()
+            .map(crate::review::copy_of);
+        state.map(|r| versions_in(&r)).transpose()
     })
     .await
 }
