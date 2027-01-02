@@ -26,7 +26,7 @@ These are known and accepted.
 
 ## Not checked
 
-Nobody made these checks for v1.2.0. They are best effort and do not block a release. The [release gate of v1.0.0](release-gate-v1.0.md) has what was checked for that version.
+Nobody made these checks for v1.3.0. They are best effort and do not block a release. The [release gate of v1.0.0](release-gate-v1.0.md) has what was checked for that version.
 
 - The speech of Orca, Narrator and NVDA.
 - Typing with fcitx5 on Fedora.

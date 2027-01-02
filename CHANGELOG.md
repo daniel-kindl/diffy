@@ -6,6 +6,8 @@ Write one short sentence for each change, about what a person sees. Keep the hea
 
 ## [Unreleased]
 
+## [1.3.0] - 2027-01-02
+
 Review uncommitted work in one click, compare any two versions, and find your projects without typing a path.
 
 ### Added
