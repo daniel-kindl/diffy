@@ -51,11 +51,11 @@ def make_stub(theme=""):
     delete_profile: null,
     rename_session: null,
     restore_session: { restored: true, left: 'changed', right: 'missing', left_path: '/a/main.rs', right_path: '/b/main.rs', view: 'unified', intraline: 'character', collapse: false, scroll_line: 40, repository: false, selected_file: null, note: null },
-    list_versions: { worktrees: [{ folder: '/home/a/diffy', name: 'diffy', branch: 'main', open: true }, { folder: '/home/a/diffy-pickers', name: 'diffy-pickers', branch: 'feat/side-pickers', open: false }],
+    list_versions: { worktrees: [{ folder: '/home/a/diffy', name: 'diffy', branch: 'main' }, { folder: '/home/a/diffy-pickers', name: 'diffy-pickers', branch: 'feat/side-pickers' }],
       branches: [{ name: 'main', reference: 'refs/heads/main', time: Date.now() / 1000 }, { name: 'feat/side-pickers', reference: 'refs/heads/feat/side-pickers', time: Date.now() / 1000 - 90000 }, { name: 'origin/main', reference: 'refs/remotes/origin/main', time: Date.now() / 1000 - 90000 }],
       commits: [{ id: '188a8507d66c28820b25659927dd440fbb08dd3c', subject: 'chore(deps): update toml_edit to v0.25.22 (#704)' }, { id: '83358a7000000000000000000000000000000000', subject: 'ci: make the required checks faster (#703)' }],
       tags: [{ name: 'v1.2.0', reference: 'refs/tags/v1.2.0', time: Date.now() / 1000 - 260000 }] },
-    repository_files: { sides: { project: 'diffy', branch: 'feat/work', before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } }, files: [
+    repository_files: { sides: { project: 'diffy', branch: 'feat/work', before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null, path: '/home/a/diffy' } }, files: [
       { path: "README.md", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/live.rs", status: "modified", generated: false, reviewed: false },
       { path: "crates/core/src/tabs.rs", status: "added", generated: false, reviewed: false },
@@ -157,9 +157,16 @@ def make_stub(theme=""):
       if (cmd === 'choose_version' || cmd === 'compare_worktree' || (cmd === 'swap_sides' && !window.__folders)) {
         const { sides } = data.repository_files;
         if (cmd === 'swap_sides') data.repository_files.sides = { ...sides, before: sides.after, after: sides.before };
-        else if (cmd === 'compare_worktree') data.repository_files.sides = { ...sides, before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null } };
+        else if (cmd === 'compare_worktree') data.repository_files.sides = { ...sides, before: { kind: 'last_commit' }, after: { kind: 'working_copy', folder: null, path: '/home/a/diffy' } };
         else if (args.choice.name === 'bad') return Promise.reject('bad: not found');
-        else sides[args.side] = args.choice.kind === 'revision' ? { kind: 'commit', name: args.choice.name, id: '188a850' } : { kind: 'working_copy', folder: null };
+        else if (args.choice.kind === 'revision') sides[args.side] = { kind: 'commit', name: args.choice.name, id: '188a850' };
+        else {
+          const path = args.choice.folder ?? '/home/a/diffy';
+          sides[args.side] = { kind: 'working_copy', folder: null, path };
+          // Two working copies have their names.
+          const copies = [sides.before, sides.after].filter((side) => side.kind === 'working_copy');
+          copies.forEach((side) => { side.folder = copies.length === 2 || side.path !== '/home/a/diffy' ? side.path.split('/').pop() : null; });
+        }
         if (cmd !== 'swap_sides') return data.repository_files.sides;
       }
       if (cmd === 'repository_sides') return window.__folders ? null : data.repository_files.sides;

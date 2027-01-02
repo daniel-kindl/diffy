@@ -3,7 +3,7 @@ import { visibleName } from "./visibleName";
 
 /** One side of the open repository, as Rust gives it. */
 export type Side =
-  | { kind: "working_copy"; folder: string | null }
+  | { kind: "working_copy"; folder: string | null; path: string }
   | { kind: "last_commit" }
   | { kind: "commit"; name: string; id: string };
 
@@ -25,7 +25,7 @@ interface Named {
 
 /** What a side can be, as Rust lists it: the newest first. */
 export interface Versions {
-  worktrees: { folder: string; name: string; branch: string; open: boolean }[];
+  worktrees: { folder: string; name: string; branch: string }[];
   branches: Named[];
   commits: { id: string; subject: string }[];
   tags: Named[];
@@ -139,11 +139,11 @@ export function groupsOf(versions: Versions, side: Side, typed: string, now: num
   const linked = versions.worktrees.length > 1;
   const worktrees: Row[] = versions.worktrees
     .filter(({ name, branch }) => fits("working copy", name, branch))
-    .map(({ folder, name, branch, open }) => ({
+    .map(({ folder, name, branch }) => ({
       text: visibleName(name),
       detail: visibleName(branch),
       choice: { kind: "working_copy", folder },
-      current: shownHere && open,
+      current: shownHere && side.path === folder,
       exact: false,
     }));
   const usual: Row[] = [

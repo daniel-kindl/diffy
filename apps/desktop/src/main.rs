@@ -1,6 +1,7 @@
 mod about;
 mod cli;
 mod closing;
+mod copies;
 mod data;
 mod files;
 mod folders;

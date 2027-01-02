@@ -153,7 +153,16 @@ fn relevant(root: &Path, ignore: &Gitignore, path: &Path) -> bool {
         .is_ignore()
 }
 
-/// Watches a worktree or two folders. Dropping it stops the watcher.
+/// The folders without the ones that are in another one: they are watched with it.
+fn outermost<'a>(roots: impl Iterator<Item = &'a Path> + Clone) -> Vec<PathBuf> {
+    let set: BTreeSet<&Path> = roots.collect();
+    set.iter()
+        .filter(|root| !set.iter().any(|o| o != *root && root.starts_with(o)))
+        .map(|root| root.to_path_buf())
+        .collect()
+}
+
+/// Watches worktrees or two folders. Dropping it stops the watcher.
 pub struct LiveWatcher {
     _watcher: RecommendedWatcher,
     pub queue: CoalescingQueue,
@@ -164,33 +173,38 @@ impl LiveWatcher {
     /// not followed, so nothing outside is watched. When `.git` itself is a link or a
     /// file, the periodic reconcile finds a change of the index and the refs.
     pub fn repository(root: &Path, capacity: usize) -> notify::Result<Self> {
-        let root = root.canonicalize()?;
-        let mut builder = GitignoreBuilder::new(&root);
-        for rules in [".gitignore", ".git/info/exclude"] {
-            // With no rules, the watcher only sees more changes than it must.
-            let _ = crate::folder::add_rules(&mut builder, &root, Path::new(rules));
+        Self::worktrees(&[root], capacity)
+    }
+
+    /// The same for several worktrees.
+    pub fn worktrees(roots: &[&Path], capacity: usize) -> notify::Result<Self> {
+        let mut watched = Vec::new();
+        for root in roots {
+            let root = root.canonicalize()?;
+            let mut builder = GitignoreBuilder::new(&root);
+            for rules in [".gitignore", ".git/info/exclude"] {
+                // With no rules, the watcher only sees more changes than it must.
+                let _ = crate::folder::add_rules(&mut builder, &root, Path::new(rules));
+            }
+            let ignore = builder
+                .build()
+                .map_err(|e| notify::Error::generic(&e.to_string()))?;
+            watched.push((root, ignore));
         }
-        let ignore = builder
-            .build()
-            .map_err(|e| notify::Error::generic(&e.to_string()))?;
-        let watched = root.clone();
+        let roots = outermost(watched.iter().map(|(root, _)| root.as_path()));
         let config = Config::default().with_follow_symlinks(false);
-        Self::watch(&[root], config, capacity, move |p| {
-            relevant(&watched, &ignore, p)
+        Self::watch(&roots, config, capacity, move |p| {
+            // A worktree can be in an ignored folder of another one.
+            watched
+                .iter()
+                .any(|(root, ignore)| relevant(root, ignore, p))
         })
     }
 
     /// Watch two folders with everything in them (FD-03, #541). A link in them is
     /// not followed, so a change outside the folders is not seen.
     pub fn folders(base: &Path, head: &Path, capacity: usize) -> notify::Result<Self> {
-        // A folder in the other one is watched with it.
-        let roots = if head.starts_with(base) {
-            vec![base.to_path_buf()]
-        } else if base.starts_with(head) {
-            vec![head.to_path_buf()]
-        } else {
-            vec![base.to_path_buf(), head.to_path_buf()]
-        };
+        let roots = outermost([base, head].into_iter());
         let config = Config::default().with_follow_symlinks(false);
         Self::watch(&roots, config, capacity, |_| true)
     }

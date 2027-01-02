@@ -95,7 +95,7 @@ const SIDES = {
   project: "app",
   branch: "main",
   before: { kind: "last_commit" },
-  after: { kind: "working_copy", folder: null },
+  after: { kind: "working_copy", folder: null, path: "/p/app" },
 };
 const side = (label: string) => ({
   label,

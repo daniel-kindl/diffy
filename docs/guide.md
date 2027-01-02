@@ -135,15 +135,17 @@ In a repository, **Before** and **After** are lists of versions. Click one, or p
 
 Type to search the names, the messages and the ids of the newest 200 commits. An older commit or an expression such as `HEAD~2` also works: type it and press Enter.
 
-Only one side can be a working copy. When you choose one for a side and the other side has it, the two change places. To compare the files of two worktrees with each other, [compare the two folders](#compare-two-folders).
+When you choose a working copy for a side and the other side has it, the two change places.
 
 Diffy resolves a name to a commit when you choose it, and shows its id beside the name. A branch that moves later does not change what you see. **Last commit** beside the working copy has no id: it follows your next commit.
 
 **A commit and the working copy** show the commits since then together with the work that is not committed. The comparison is live. A file that a commit renamed without an edit, and that did not change after it, shows as renamed. Each other rename, also one that is only staged, shows as a deleted and an added file.
 
+**Two working copies** show how the files of two worktrees differ now, committed or not. A file that a side ignores is no part of that side. Diffy follows both folders. Findings are on the lines of **After**. When the two change places, the findings and the review stay with their folder. A reviewed file needs a new review when it changes in either folder. When one of the two worktrees is removed, Diffy says so.
+
 **Two commits** have no live status, because they do not change. The list shows the changed files with exact renames first. A search then looks for renamed files that also have edits (at least half of the larger file in shared lines). You can stop it with **Stop looking for renames**. The search reads 256 MiB at most: it leaves out a file that does not fit, and says that it may have missed some. A search of more than 1,000,000 file pairs is skipped.
 
-Each pair of versions has its own review. A saved session keeps its versions, and a restore opens them again. If a commit is gone, the uncommitted work shows and a note says so.
+Each pair of versions has its own review. A saved session keeps its versions, and a restore opens them again. If a commit or a worktree is gone, the uncommitted work shows and a note says so.
 
 ## View options
 

@@ -631,6 +631,12 @@ impl Repo {
         [self.inner.git_dir(), self.inner.common_dir()]
     }
 
+    /// Does the commit `rev` have a file, a link or a submodule at `path`?
+    pub fn has_entry(&self, rev: &str, path: &str) -> Result<bool, GitError> {
+        let entry = self.tree(rev)?.lookup_entry_by_path(path).map_err(err)?;
+        Ok(entry.is_some_and(|entry| !entry.mode().is_tree()))
+    }
+
     /// The raw bytes of a worktree file, or `None` when it does not exist. The
     /// path must be relative and stay inside the worktree: a `..` component or
     /// an absolute path is an error. A file is read as it is, with no filter. A
@@ -871,11 +877,27 @@ impl Repo {
             return Ok(false);
         };
         let old = old.mode().kind();
+        Ok(self.kind_now(path, old)? != old)
+    }
+
+    /// Is the file at `path` of the same kind in the worktree of `other`?
+    pub fn same_mode_in(&self, other: &Self, path: &str) -> Result<bool, GitError> {
+        let plain = gix::object::tree::EntryKind::Blob;
+        Ok(self.kind_now(path, plain)? == other.kind_now(path, plain)?)
+    }
+
+    /// The kind of the file in the worktree. `unknown` is the one of a file that is not in
+    /// the index, where the file system cannot tell.
+    fn kind_now(
+        &self,
+        path: &str,
+        unknown: gix::object::tree::EntryKind,
+    ) -> Result<gix::object::tree::EntryKind, GitError> {
         let index = self.inner.index_or_empty().map_err(err)?;
         let indexed = index
             .entry_by_path(path.into())
             .and_then(|entry| entry.mode.to_tree_entry_mode())
-            .map_or(old, |mode| mode.kind());
+            .map_or(unknown, |mode| mode.kind());
         #[cfg(unix)]
         if let Some(root) = self.workdir()
             && let Ok(meta) = std::fs::symlink_metadata(root.join(path))
@@ -883,7 +905,7 @@ impl Repo {
             use gix::object::tree::EntryKind;
             use std::os::unix::fs::PermissionsExt;
             let options = self.inner.filesystem_options().map_err(err)?;
-            let now = if meta.is_symlink() {
+            return Ok(if meta.is_symlink() {
                 EntryKind::Link
             } else if indexed == EntryKind::Link && !options.symlink {
                 indexed
@@ -896,10 +918,9 @@ impl Repo {
                 EntryKind::BlobExecutable
             } else {
                 EntryKind::Blob
-            };
-            return Ok(now != old);
+            });
         }
-        Ok(indexed != old)
+        Ok(indexed)
     }
 
     /// Is the worktree file of a path that Git stores with LFS unchanged (Q63)?

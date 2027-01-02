@@ -8,7 +8,7 @@ const NOW = 1000 * DAY;
 const A = "aaaaaaa000000000000000000000000000000000";
 const B = "bbbbbbb000000000000000000000000000000000";
 const VERSIONS: Versions = {
-  worktrees: [{ folder: "/p/app", name: "app", branch: "main", open: true }],
+  worktrees: [{ folder: "/p/app", name: "app", branch: "main" }],
   branches: [
     { name: "main", reference: "refs/heads/main", time: NOW },
     { name: "feat/coupons", reference: "refs/heads/feat/coupons", time: NOW - DAY },
@@ -20,7 +20,7 @@ const VERSIONS: Versions = {
   tags: [{ name: "v1.0.0", reference: "refs/tags/v1.0.0", time: NOW - 20 * DAY }],
 };
 const head = (name: string, time = NOW) => ({ name, reference: `refs/heads/${name}`, time });
-const OPEN: Side = { kind: "working_copy", folder: null };
+const OPEN: Side = { kind: "working_copy", folder: null, path: "/p/app" };
 const shown = (versions: Versions, side: Side, typed = "") =>
   groupsOf(versions, side, typed, NOW).map(({ title, rows }) => [
     title,
@@ -39,7 +39,7 @@ describe("the list of versions", () => {
   it("names each working copy when there is more than one", () => {
     const worktrees = [
       ...VERSIONS.worktrees,
-      { folder: "/p/app-fix", name: "app-fix", branch: "fix/price", open: false },
+      { folder: "/p/app-fix", name: "app-fix", branch: "fix/price" },
     ];
     const groups = groupsOf({ ...VERSIONS, worktrees }, OPEN, "", NOW);
     expect(groups[0]?.rows.map((r) => r.text)).toEqual(["Review uncommitted work", "Last commit"]);
@@ -53,6 +53,10 @@ describe("the list of versions", () => {
         choice: { kind: "working_copy", folder: "/p/app-fix" },
       },
     ]);
+    // Each side marks its own one when two are compared.
+    const fix: Side = { kind: "working_copy", folder: "app-fix", path: "/p/app-fix" };
+    const rows = groupsOf({ ...VERSIONS, worktrees }, fix, "", NOW).flatMap((g) => g.rows);
+    expect(rows.filter((r) => r.current).map((r) => r.text)).toEqual(["app-fix"]);
   });
   it("finds a name, a subject and an id, and offers the typed text as a revision", () => {
     expect(shown(VERSIONS, OPEN, "coup")).toEqual([
@@ -146,7 +150,7 @@ describe("the list of versions", () => {
 describe("the text of a side", () => {
   it.each([
     [OPEN, "Working copy", ""],
-    [{ kind: "working_copy", folder: "app-fix" }, "Working copy", "app-fix"],
+    [{ kind: "working_copy", folder: "app-fix", path: "/p/app-fix" }, "Working copy", "app-fix"],
     [{ kind: "last_commit" }, "Last commit", ""],
     [{ kind: "commit", name: "HEAD", id: "aaaaaaa" }, "Last commit", "aaaaaaa"],
     [{ kind: "commit", name: "main", id: "aaaaaaa" }, "main", "aaaaaaa"],
