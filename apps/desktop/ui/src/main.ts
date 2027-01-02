@@ -2550,7 +2550,7 @@ function editFinding(finding: Finding): void {
   editing = { finding, key: reviewKey, before: formValues() };
   fillForm([finding.notes, finding.severity, finding.category]);
   const lines = { start: finding.start_line, end: finding.end_line };
-  composing = { path: finding.path, lines, text: reviewText() };
+  composing = { path: finding.path, lines, text: reviewText(), renamed: renamedFile };
   openForm();
 }
 
@@ -2654,7 +2654,7 @@ let keptFocus: HTMLElement | string | undefined;
 function writeFinding(lines: LineRange): void {
   if (selectedPath === undefined || (editing && !mayLeaveForm())) return;
   endEdit();
-  composing = { path: selectedPath, lines, text: reviewText() };
+  composing = { path: selectedPath, lines, text: reviewText(), renamed: renamedFile };
   openForm();
 }
 
