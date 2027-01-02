@@ -834,7 +834,14 @@ function switchTab(id: number): void {
   changeComparison(() => invoke<TabsReply>("select_tab", { id }), tabChanged);
 }
 function closeTab(id: number): void {
-  changeComparison(() => invoke<TabsReply>("close_tab", { id }), tabChanged);
+  changeComparison(
+    () => invoke<TabsReply>("close_tab", { id }),
+    (reply) => {
+      // The text of a finding belongs to the comparison that went away.
+      if (findingNotes) findingNotes.value = "";
+      tabChanged(reply);
+    },
+  );
 }
 function newTab(): void {
   changeComparison(
@@ -852,26 +859,41 @@ tabNew?.addEventListener("click", () => {
 });
 // Closing drops a finding that is not saved, so it takes a second press.
 const dropFindingConfirm = new Confirm();
+const DROP_FINDING = "The finding is not saved. Close again to drop it.";
+
+/** The person goes on with the finding: the next close asks again. */
+function keepFinding(): void {
+  dropFindingConfirm.disarm();
+  if (reviewStatus?.textContent === DROP_FINDING) say("");
+}
 
 /** Nothing would be lost, or the person presses close again. The first press shows the
  * finding, which can be on another file. */
 function mayDropFinding(): boolean {
+  // A finding that is on its way to Rust is not lost, and it needs its comparison.
+  if (savingFinding) return false;
   if (!composing || !findingNotes?.value.trim()) return true;
   // The file of the finding can still be on its way, and then nothing closes.
   if (comparisonChangePending) return false;
+  // Only a person who still sees the question can answer it.
+  if (reviewStatus?.textContent !== DROP_FINDING) dropFindingConfirm.disarm();
   const press = dropFindingConfirm.press(0, performance.now());
-  if (press === "confirm") {
-    findingNotes.value = "";
-    return true;
-  }
+  if (press === "confirm") return true;
   if (press === "arm") {
-    if (!writes()) {
-      openFile(composing.path);
+    if (writes()) goToForm();
+    else {
+      openFile(composing.path, undefined, goToForm);
       revealFile(composing.path);
     }
-    say("The finding is not saved. Close again to drop it.", true);
+    say(DROP_FINDING, true);
   }
   return false;
+}
+
+/** Scroll to the form of the finding, which is below its last line. */
+function goToForm(): void {
+  if (!composing || !writes()) return;
+  view?.goToLine(reviewSide() === "base" ? "left" : "right", composing.lines.end);
 }
 
 // Closes the tab that is active; the last tab is emptied, not removed.
@@ -2350,7 +2372,7 @@ let keptFocus: HTMLElement | string | undefined;
 function writeFinding(lines: LineRange): void {
   if (selectedPath === undefined) return;
   composing = { path: selectedPath, lines, text: reviewText() };
-  dropFindingConfirm.disarm();
+  keepFinding();
   showReview();
   // The card brings itself into view when it gets the focus.
   findingNotes?.focus({ preventScroll: true });
@@ -2385,7 +2407,7 @@ newFinding?.addEventListener("click", () => {
 });
 document.getElementById("f-cancel")?.addEventListener("click", () => closeFinding());
 // A person who writes on did not want to drop the finding.
-findingNotes?.addEventListener("input", () => dropFindingConfirm.disarm());
+findingNotes?.addEventListener("input", keepFinding);
 findingForm?.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented) return;
   e.stopPropagation();

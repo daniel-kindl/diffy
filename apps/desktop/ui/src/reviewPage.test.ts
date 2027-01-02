@@ -250,7 +250,8 @@ beforeEach(async () => {
       };
     if (command === "mark_file_reviewed") reviewed.add(input?.path ?? "");
     if (command === "unmark_file_reviewed") reviewed.delete(input?.path ?? "");
-    if (command === "list_tabs") return { tabs: [{ id: 0, title: "t", active: true }] };
+    if (command === "list_tabs" || command === "close_tab")
+      return { tabs: [{ id: 0, title: "t", active: true }] };
     if (command === "list_sessions") return [{ id: 7, name: "s" }];
     if (command === "review_findings") return { review_key: 1, findings };
     if (command === "line_counts") return counts;
@@ -540,8 +541,76 @@ describe("the review of a repository", () => {
       close();
       now += 1000;
       at("f-notes").dispatchEvent(new Event("input"));
+      expect(at("review-status").textContent).toBe("");
       close();
       expect(called("close_tab")).toEqual([]);
+    });
+
+    it("asks again when the question is not shown any more", async () => {
+      write("Not clear.");
+      close();
+      await openFile(1);
+      expect(at("review-status").textContent).toBe("");
+      now += 1000;
+      close();
+      expect(called("close_tab")).toEqual([]);
+      expect(at("f-notes").value).toBe("Not clear.");
+    });
+
+    it("does not close while the finding is saved", async () => {
+      write("Not clear.");
+      let saved = (): void => undefined;
+      const backend = invoke.getMockImplementation();
+      invoke.mockImplementation(async (command: string, input?: unknown) => {
+        if (command === "add_review_finding") await new Promise<void>((r) => (saved = r));
+        return backend?.(command, input) as unknown;
+      });
+      at("finding-form").dispatchEvent(new Event("submit", { cancelable: true }));
+      close();
+      expect(called("close_tab")).toEqual([]);
+      expect(at("review-status").textContent).toBe("");
+      saved();
+      await vi.waitFor(() => expect(at("review-status").textContent).toBe("Finding added."));
+      await vi.waitFor(() => {
+        close();
+        expect(called("close_tab")).toHaveLength(1);
+      });
+    });
+
+    it("keeps the text when the close fails", async () => {
+      write("Not clear.");
+      const backend = invoke.getMockImplementation();
+      invoke.mockImplementation(async (command: string, input?: unknown) => {
+        if (command === "close_tab") throw new Error("no");
+        return backend?.(command, input) as unknown;
+      });
+      close();
+      now += 1000;
+      close();
+      await vi.waitFor(() => expect(called("close_tab")).toHaveLength(1));
+      await vi.waitFor(() => expect(at("comparison-close").disabled).toBe(false));
+      expect(at("f-notes").value).toBe("Not clear.");
+    });
+
+    it("drops the text that Escape left", async () => {
+      write("Not clear.");
+      at("finding-form").dispatchEvent(
+        Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }),
+      );
+      expect(at("f-notes").value).toBe("Not clear.");
+      close();
+      await vi.waitFor(() => expect(at("f-notes").value).toBe(""));
+    });
+
+    it("scrolls to the finding", async () => {
+      write("Not clear.");
+      view.goToLine.mockClear();
+      close();
+      expect(view.goToLine).toHaveBeenCalledTimes(1);
+      await openFile(1);
+      view.goToLine.mockClear();
+      close();
+      await vi.waitFor(() => expect(view.goToLine).toHaveBeenCalledTimes(1));
     });
 
     it("does not drop the finding while its file opens", async () => {
