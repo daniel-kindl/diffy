@@ -187,6 +187,8 @@ mod tests {
         let (main, topic) = (d.path().join("main"), d.path().join("topic"));
         std::fs::create_dir(&main).unwrap();
         init_with_a_txt(&main, "1\n2\n3\n", "first");
+        // Git for Windows has it on.
+        git(&main, &["config", "core.autocrlf", "false"]);
         let at = crate::shown::shown(&topic.display().to_string());
         git(&main, &["worktree", "add", "-q", "--detach", &at]);
         std::fs::write(main.join("a.txt"), "1\r\ntwo\r\n3\r\n").unwrap();
@@ -255,6 +257,7 @@ mod tests {
     fn no_option_of_the_view_changes_the_counts() {
         let d = tempfile::tempdir().unwrap();
         init_with_a_txt(d.path(), "1\n2\n", "first");
+        git(d.path(), &["config", "core.autocrlf", "false"]);
         std::fs::write(d.path().join("a.txt"), "1 \r\n2\r\n").unwrap();
         crate::ipc::set_start_view(crate::ipc::ViewOptions {
             ignore_cr: true,
