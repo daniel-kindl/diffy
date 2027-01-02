@@ -190,7 +190,7 @@ export function findingGroups<F extends ListedFinding>(
 function findingRow(f: ListedFinding): Record<"open" | "toggle", HTMLButtonElement> & {
   row: HTMLLIElement;
 } {
-  const lines = linesText({ start: f.start_line, end: f.end_line }).toLowerCase();
+  const lines = linesText({ start: f.start_line, end: f.end_line });
   const row = document.createElement("li");
   row.className = "finding-row";
   row.dataset["severity"] = f.severity;
@@ -206,14 +206,20 @@ function findingRow(f: ListedFinding): Record<"open" | "toggle", HTMLButtonEleme
   const notes = document.createElement("span");
   notes.className = "finding-notes";
   notes.textContent = f.notes;
-  open.append(severity, at, notes);
+  const category = document.createElement("span");
+  category.className = "finding-category";
+  category.textContent = ` ${capital(f.category)} `;
+  open.append(severity, at, category, notes);
   const toggle = document.createElement("button");
   toggle.type = "button";
-  toggle.className = "quiet";
+  toggle.className = "quiet finding-toggle";
   toggle.dataset["row"] = `${String(f.id)} toggle`;
   toggle.title = f.resolved ? "Reopen" : "Resolve";
   const name = visibleName(f.path.slice(f.path.lastIndexOf("/") + 1));
-  toggle.setAttribute("aria-label", `${toggle.title} the finding at ${name}, ${lines}`);
+  toggle.setAttribute(
+    "aria-label",
+    `${toggle.title} the finding at ${name}, ${lines.toLowerCase()}`,
+  );
   toggle.append(icon(f.resolved ? "reopen" : "check"));
   row.append(open, toggle);
   return { row, open, toggle };

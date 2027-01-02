@@ -77,7 +77,8 @@ class FixtureElement extends EventTarget {
   }
 }
 
-const IDS = `status left right app unified sides side-before side-after file-title change-count
+const IDS =
+  `status left right app unified sides side-before side-after file-bar changes file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist
   tab-new failed failed-reason try-again view-mode counts more-open review
   review-cards review-status retry-findings live-toggle live-text live-icon finding-form finding-lines finding-new explorer-tabs files-tab
@@ -85,8 +86,8 @@ const IDS = `status left right app unified sides side-before side-after file-tit
   resolved-count resolved findings-outdated f-notes f-severity f-category f-add f-cancel
   mark-reviewed mark-reviewed-text mark-reviewed-icon findings manual-copy manual-copy-text
   copy-findings file-folder progress progress-text search comparison-close reviewed-filter status-filter generated explorer-edge sessions selected`.split(
-  /\s+/,
-);
+    /\s+/,
+  );
 let elements: Map<string, FixtureElement>;
 let active: FixtureElement | undefined;
 /** The answer to each question about the window, such as whether it is narrow. */
@@ -412,12 +413,12 @@ describe("the review of a repository", () => {
   const settled = () => vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
 
   it("marks the open file and goes on to the next one, until the last", async () => {
-    expect(label()).toBe("Reviewed, next file");
+    expect(label()).toBe("Mark reviewed");
     at("mark-reviewed").click();
     await vi.waitFor(() => expect(opened().path).toBe("src/b.rs"));
     expect(reviewed).toEqual(new Set(["src/a.rs"]));
     await settled();
-    expect(label()).toBe("Reviewed");
+    expect(label()).toBe("Mark reviewed");
     at("mark-reviewed").focus();
     at("mark-reviewed").click();
     await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(true));
@@ -429,7 +430,7 @@ describe("the review of a repository", () => {
   it("keeps the focus when the key marks the last file", async () => {
     reviewed.add("src/b.rs");
     live();
-    await vi.waitFor(() => expect(label()).toBe("Reviewed"));
+    await vi.waitFor(() => expect(at("mark-reviewed").title).toBe("Mark reviewed"));
     at("mark-reviewed").focus();
     view.focus.mockClear();
     press("r");
@@ -438,7 +439,7 @@ describe("the review of a repository", () => {
   });
 
   it("names only a shortcut that does the same as the button", async () => {
-    expect(at("mark-reviewed").title).toBe("Reviewed, next file");
+    expect(at("mark-reviewed").title).toBe("Mark reviewed and open the next file");
     press("r");
     await vi.waitFor(() => expect(at("mark-reviewed").title).toBe("Next file (Alt+N)"));
   });
@@ -489,7 +490,7 @@ describe("the review of a repository", () => {
     press("r");
     await vi.waitFor(() => expect(label()).toBe("Next file"));
     await openFile(1);
-    expect(label()).toBe("Reviewed");
+    expect(at("mark-reviewed").title).toBe("Mark reviewed");
   });
 
   describe("a close of the comparison with a finding that is not saved", () => {
@@ -826,7 +827,7 @@ describe("the review of a repository", () => {
     await vi.waitFor(() => expect(at("review-status").textContent).toContain("locked"));
     await openFile(0);
     const opened = called("open_repository_file").length;
-    expect(at("mark-reviewed-text").textContent).toBe("Reviewed");
+    expect(at("mark-reviewed").title).toBe("Mark reviewed");
     at("mark-reviewed").click();
     await vi.waitFor(() => expect(reviewed.has("src/a.rs")).toBe(true));
     await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(true));
@@ -888,6 +889,12 @@ describe("the review of a repository", () => {
     expect([at("files-view").hidden, at("findings-view").hidden]).toEqual([false, true]);
     expect(active).toBe(at("files-tab"));
     expect(at("explorer").scrollTop).toBe(300);
+  });
+
+  it("copies the findings with the keys also while the files show", async () => {
+    expect(at("findings-view").hidden).toBe(true);
+    press("c");
+    await vi.waitFor(() => expect(called("findings_markdown")).toHaveLength(1));
   });
 
   it("shows the findings to copy by hand when the clipboard fails", async () => {
@@ -1091,7 +1098,7 @@ describe("the bar and the list of a review", () => {
     expect(box(1)?.attributes["aria-label"]).toBe("Reviewed: b.rs src");
     tick(1);
     await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/b.rs"])));
-    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
     pointerOver("left");
     expect(fileRows()).toHaveLength(1);
     const backend = invoke.getMockImplementation();
@@ -1151,10 +1158,10 @@ describe("the bar and the list of a review", () => {
 
   it("says how many files are reviewed", async () => {
     expect(at("progress").hidden).toBe(false);
-    expect(at("progress-text").textContent).toBe("0 of 2");
+    expect(at("progress-text").textContent).toBe("0 of 2 reviewed");
     press("r");
-    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
-    expect(at("files-tab").style.setProperty).toHaveBeenLastCalledWith("--progress", "50%");
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
+    expect(at("progress").style.setProperty).toHaveBeenLastCalledWith("--progress", "50%");
   });
 
   const headings = () =>
@@ -1224,7 +1231,7 @@ describe("the bar and the list of a review", () => {
     if (!found) throw Error("no box");
     found.checked = true;
     found.dispatchEvent(new Event("change"));
-    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
     expect(headings()).toHaveLength(1);
     expect(box(0)?.checked).toBe(true);
     expect(button(0)?.dataset["path"]).toBe("src/a.rs");
@@ -1240,7 +1247,7 @@ describe("the bar and the list of a review", () => {
     if (!found) throw Error("no box");
     found.checked = true;
     found.dispatchEvent(new Event("change"));
-    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
     return found;
   };
 
@@ -1312,7 +1319,7 @@ describe("the bar and the list of a review", () => {
     if (!found) throw Error("no box");
     found.checked = true;
     found.dispatchEvent(new Event("change"));
-    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2"));
+    await vi.waitFor(() => expect(at("progress-text").textContent).toBe("1 of 2 reviewed"));
     expect(active?.dataset["review"]).toBe("src/a.rs");
     pointerOver("left");
     await vi.waitFor(() => expect(headings()).toHaveLength(2));

@@ -20,6 +20,20 @@ pub(crate) fn short(id: &str) -> String {
     id.chars().take(7).collect()
 }
 
+/// The branch that `HEAD` is on, or the id of its commit without one.
+pub(crate) fn head_name(head: Head) -> String {
+    match head {
+        Head::Branch(name) | Head::Unborn(name) => name,
+        Head::Detached(id) => short(&id),
+    }
+}
+
+/// The same for a folder. `None` when Git cannot read it: the page then shows no branch.
+pub(crate) fn branch_of(root: &Path) -> Option<String> {
+    let head = Repo::discover(root).and_then(|repo| repo.head());
+    Some(head_name(head.ok()?)).filter(|name| !name.is_empty())
+}
+
 /// How the page names and orders the two versions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sides {
@@ -138,6 +152,7 @@ fn probe(r: &RepoState, root: &Path) -> RepoState {
     RepoState {
         review_key: r.review_key,
         root: root.to_owned(),
+        branch: branch_of(root),
         files: Vec::new(),
         db: r.db.clone(),
         revisions: None,
@@ -323,6 +338,9 @@ pub enum SideDto {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct SidesDto {
+    /// The name of the folder.
+    pub project: String,
+    pub branch: Option<String>,
     pub before: SideDto,
     pub after: SideDto,
 }
@@ -340,7 +358,12 @@ impl SidesDto {
                 id: short(&id),
             },
         });
-        Self { before, after }
+        Self {
+            project: folder_name(&r.root),
+            branch: r.branch.clone(),
+            before,
+            after,
+        }
     }
 }
 
@@ -418,10 +441,7 @@ fn list_in(root: &Path) -> Result<VersionsDto, String> {
                     name: folder_name(&w.folder),
                     open: w.folder == root,
                     folder: folder.to_owned(),
-                    branch: match w.head {
-                        Head::Branch(name) | Head::Unborn(name) => name,
-                        Head::Detached(id) => short(&id),
-                    },
+                    branch: head_name(w.head),
                 })
             })
             .collect(),

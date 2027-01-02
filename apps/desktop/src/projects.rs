@@ -3,9 +3,8 @@
 //! back (Q87).
 
 use crate::files::{Chosen, open_folder_as_project};
-use crate::revisions::short;
+use crate::revisions::head_name;
 use crate::sessions::connect;
-use diffy_git::Head;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -108,10 +107,7 @@ fn find_in(db: Option<&Path>, home: Option<&Path>, found: &Found) -> Result<Vec<
             // A name that is not Unicode would reach the page as another one.
             let mut shown = Project::new(project.folder.to_str()?, home);
             shown.linked = project.linked;
-            shown.branch = Some(match project.head {
-                Head::Branch(name) | Head::Unborn(name) => name,
-                Head::Detached(id) => short(&id),
-            });
+            shown.branch = Some(head_name(project.head));
             folders.insert(shown.id.clone(), project.folder);
             Some(shown)
         })

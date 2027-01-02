@@ -7,6 +7,9 @@
   </head>
   <body>
     <svg class="sprite" aria-hidden="true">
+      <symbol id="i-branch" viewBox="0 0 16 16">
+        <path d="M5 3v10M5 9c0-2.5 6-1 6-4.5M11 3v1.5" />
+      </symbol>
       <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5" /></symbol>
       <symbol id="i-copy" viewBox="0 0 16 16"><path d="M6 6h7v8H6zM10 6V2H3v8h3" /></symbol>
       <symbol id="i-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></symbol>
@@ -75,41 +78,77 @@
       >
         <svg class="icon" aria-hidden="true"><use href="#i-list" /></svg>
       </button>
-      <h1 id="file-title" class="title">Diffy</h1>
-      <p id="file-folder" class="title-folder"></p>
+      <h1 id="project-name" class="title">Diffy</h1>
+      <p id="project-branch" class="branch" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-branch" /></svg>
+        <span id="branch-name"></span>
+      </p>
+      <div id="sides" class="sides" role="group" aria-label="Versions" hidden>
+        <div class="side">
+          <h2 id="before-heading">Before</h2>
+          <details id="before-version" class="menu version" hidden>
+            <summary aria-labelledby="before-heading before-version-text">
+              <span id="before-version-text"
+                ><span class="version-name"></span> <span class="version-detail"></span
+              ></span>
+              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+            </summary>
+            <div class="menu-panel">
+              <input
+                type="text"
+                role="combobox"
+                aria-label="Before: branch, tag or commit"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls="before-versions"
+                placeholder="Branch, tag or commit"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <p class="error" role="alert"></p>
+              <div id="before-versions" role="listbox" aria-label="Before: versions"></div>
+            </div>
+          </details>
+          <p id="side-before"></p>
+        </div>
+        <button
+          id="swap"
+          type="button"
+          class="quiet"
+          aria-label="Swap sides"
+          data-shortcut="swap_sides"
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
+        </button>
+        <div class="side">
+          <h2 id="after-heading">After</h2>
+          <details id="after-version" class="menu version" hidden>
+            <summary aria-labelledby="after-heading after-version-text">
+              <span id="after-version-text"
+                ><span class="version-name"></span> <span class="version-detail"></span
+              ></span>
+              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+            </summary>
+            <div class="menu-panel">
+              <input
+                type="text"
+                role="combobox"
+                aria-label="After: branch, tag or commit"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls="after-versions"
+                placeholder="Branch, tag or commit"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <p class="error" role="alert"></p>
+              <div id="after-versions" role="listbox" aria-label="After: versions"></div>
+            </div>
+          </details>
+          <p id="side-after"></p>
+        </div>
+      </div>
       <p id="busy" class="change-count" aria-hidden="true" hidden>Comparing…</p>
-      <p id="change-count" class="change-count" hidden></p>
-      <button
-        id="previous-change"
-        type="button"
-        class="quiet"
-        aria-label="Previous change"
-        data-shortcut="previous_change"
-        hidden
-      >
-        <svg class="icon" aria-hidden="true"><use href="#i-up-change" /></svg>
-      </button>
-      <button
-        id="next-change"
-        type="button"
-        class="quiet"
-        aria-label="Next change"
-        data-shortcut="next_change"
-        hidden
-      >
-        <svg class="icon" aria-hidden="true"><use href="#i-down-change" /></svg>
-      </button>
-      <button
-        id="copy-findings"
-        type="button"
-        class="quiet"
-        aria-label="Copy findings"
-        data-shortcut="copy_findings"
-        hidden
-      >
-        <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
-        <span class="button-label">Copy findings</span>
-      </button>
       <details id="more-menu" class="menu actions">
         <summary id="more-open" aria-label="Menu" title="Menu">
           <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
@@ -674,10 +713,7 @@
             aria-selected="true"
             aria-controls="files-view"
           >
-            Files
-            <span id="progress" class="tab-progress" hidden
-              ><span id="progress-text"></span><span data-quiet="true"> reviewed</span></span
-            ></button
+            Files</button
           ><button
             id="findings-tab"
             type="button"
@@ -690,6 +726,7 @@
             Findings <span id="findings-count" class="finding-count" hidden></span>
           </button>
         </div>
+        <p id="progress" class="progress" hidden><span id="progress-text"></span></p>
         <div id="files-view" role="tabpanel" aria-labelledby="files-tab">
           <div class="find">
             <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
@@ -758,6 +795,16 @@
             <textarea id="manual-copy-text" rows="8" readonly></textarea>
           </div>
           <div class="findings-foot">
+            <button
+              id="copy-findings"
+              type="button"
+              aria-label="Copy findings"
+              data-shortcut="copy_findings"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
+              Copy findings
+            </button>
             <details id="export-menu" class="menu actions">
               <summary>
                 <svg class="icon" aria-hidden="true"><use href="#i-export" /></svg>
@@ -786,93 +833,62 @@
       ></div>
     </nav>
     <main class="stage">
-      <div id="sides" class="sides" hidden>
-        <div class="side">
-          <h2 id="before-heading">Before</h2>
-          <details id="before-version" class="menu version" hidden>
-            <summary aria-labelledby="before-heading before-version-text">
-              <span id="before-version-text"
-                ><span class="version-name"></span> <span class="version-detail"></span
-              ></span>
-              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-            </summary>
-            <div class="menu-panel">
-              <input
-                type="text"
-                role="combobox"
-                aria-label="Before: branch, tag or commit"
-                aria-expanded="true"
-                aria-autocomplete="list"
-                aria-controls="before-versions"
-                placeholder="Branch, tag or commit"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <p class="error" role="alert"></p>
-              <div id="before-versions" role="listbox" aria-label="Before: versions"></div>
-            </div>
-          </details>
-          <p id="side-before"></p>
-          <select
-            id="enc-left"
-            class="encoding"
-            data-side="left"
-            aria-label="Encoding of Before"
-            title="Encoding"
-            hidden
-          ></select
-          ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-        </div>
-        <button
-          id="swap"
-          type="button"
-          class="quiet"
-          aria-label="Swap sides"
-          data-shortcut="swap_sides"
-        >
-          <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
-        </button>
-        <div class="side">
-          <h2 id="after-heading">After</h2>
-          <details id="after-version" class="menu version" hidden>
-            <summary aria-labelledby="after-heading after-version-text">
-              <span id="after-version-text"
-                ><span class="version-name"></span> <span class="version-detail"></span
-              ></span>
-              <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-            </summary>
-            <div class="menu-panel">
-              <input
-                type="text"
-                role="combobox"
-                aria-label="After: branch, tag or commit"
-                aria-expanded="true"
-                aria-autocomplete="list"
-                aria-controls="after-versions"
-                placeholder="Branch, tag or commit"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <p class="error" role="alert"></p>
-              <div id="after-versions" role="listbox" aria-label="After: versions"></div>
-            </div>
-          </details>
-          <p id="side-after"></p>
-          <select
-            id="enc-right"
-            class="encoding"
-            data-side="right"
-            aria-label="Encoding of After"
-            title="Encoding"
-            hidden
-          ></select
-          ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+      <div id="file-bar" class="file-bar" hidden>
+        <div class="file-line">
+          <h2 id="file-title" class="title"></h2>
+          <p id="file-folder" class="title-folder"></p>
+          <div id="changes" class="changes" role="group" aria-label="Changes">
+            <button
+              id="previous-change"
+              type="button"
+              class="quiet"
+              aria-label="Previous change"
+              data-shortcut="previous_change"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-up-change" /></svg>
+            </button>
+            <p id="change-count" class="change-count" hidden></p>
+            <button
+              id="next-change"
+              type="button"
+              class="quiet"
+              aria-label="Next change"
+              data-shortcut="next_change"
+              hidden
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-down-change" /></svg>
+            </button>
+          </div>
           <button id="mark-reviewed" type="button" class="primary" hidden disabled>
             <svg class="icon" aria-hidden="true">
               <use id="mark-reviewed-icon" href="#i-check" />
             </svg>
             <span id="mark-reviewed-text" class="button-label"></span>
           </button>
+        </div>
+        <div class="file-facts">
+          <p id="file-note" class="file-note"></p>
+          <label class="encoding" hidden
+            ><span aria-hidden="true">Before</span
+            ><select
+              id="enc-left"
+              data-side="left"
+              aria-label="Encoding of Before"
+              title="Encoding of Before"
+            ></select
+            ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg
+          ></label>
+          <label class="encoding" hidden
+            ><span aria-hidden="true">After</span
+            ><select
+              id="enc-right"
+              data-side="right"
+              aria-label="Encoding of After"
+              title="Encoding of After"
+            ></select
+            ><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg
+          ></label>
         </div>
       </div>
       <div id="unified" class="unified" hidden role="region" aria-label="Unified comparison"></div>

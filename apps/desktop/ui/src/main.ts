@@ -110,7 +110,7 @@ import {
   type Settings,
 } from "./settings";
 import { describeGoTo, parseLine, sideName } from "./goTo";
-import { besideVersion, changeText, folderText, sourceText, titleText } from "./headings";
+import { changeText, folderText, noteText, sourceText, titleText } from "./headings";
 import { closeForDialog, setUpMenus } from "./menus";
 import { focusLeaves } from "./focus";
 import { isHarmless } from "./pageErrors";
@@ -244,10 +244,15 @@ let comparingTimer: ReturnType<typeof setTimeout> | undefined;
 let statusBeforeComparing = { text: "", quiet: false };
 let pasteBusy = false;
 
-// The parts of the window around the comparison: its name, the source of each side,
-// the count of the changes, and what shows when no file is open.
+// The parts of the window around the comparison. The bar has the project and its two
+// versions, and the bar of the file has its name, its changes and the next step.
+const projectName = document.getElementById("project-name");
+const projectBranch = document.getElementById("project-branch");
+const branchName = document.getElementById("branch-name");
+const fileBar = document.getElementById("file-bar");
 const fileTitle = document.getElementById("file-title");
 const fileFolder = document.getElementById("file-folder");
+const fileNote = document.getElementById("file-note");
 const sidesBox = document.getElementById("sides");
 const sideBefore = document.getElementById("side-before");
 const sideAfter = document.getElementById("side-after");
@@ -255,6 +260,7 @@ const busy = document.getElementById("busy");
 const changeCount = document.getElementById("change-count");
 const previousChange = document.getElementById("previous-change");
 const nextChange = document.getElementById("next-change");
+const changesBox = document.getElementById("changes");
 const startBox = document.getElementById("start");
 const moreOpen = document.getElementById("more-open");
 const filesToggle = document.getElementById("files-toggle");
@@ -287,6 +293,7 @@ function showChanges(at: number | null, total: number): void {
     changeCount.textContent = changeText(at, total);
   }
   for (const button of [previousChange, nextChange]) if (button) button.hidden = total === 0;
+  if (changesBox) changesBox.hidden = false;
 }
 onChangePosition(showChanges);
 previousChange?.addEventListener("click", () => view?.stepChange(-1));
@@ -308,13 +315,9 @@ function updateSurroundings(): void {
   for (const item of document.querySelectorAll<HTMLElement>("[data-needs]")) {
     item.hidden = !(item.dataset["needs"] === "comparison" ? open : hasInput);
   }
-  if (sidesBox) {
-    sidesBox.hidden = !open && sides === null;
-    sidesBox.dataset["row"] = String(isUnified());
-  }
-  if (!view) {
-    for (const part of [changeCount, previousChange, nextChange]) if (part) part.hidden = true;
-  }
+  if (sidesBox) sidesBox.hidden = !open && sides === null;
+  if (fileBar) fileBar.hidden = !open;
+  if (!view && changesBox) changesBox.hidden = true;
   showSides();
   if (filesToggle) filesToggle.hidden = explorer?.hidden ?? true;
   labelFilesToggle();
@@ -326,9 +329,6 @@ function updateSurroundings(): void {
 
 /** No file is open: say so beside a list, or offer the start screen without one. */
 function showEmpty(): void {
-  if (fileTitle) fileTitle.textContent = "Diffy";
-  if (fileFolder) fileFolder.textContent = "";
-  for (const part of [fileTitle, fileFolder]) if (part) part.title = "";
   if (startBox) {
     const offered = !startBox.hidden;
     startBox.hidden = nothingOpen !== "no input" || Boolean(listing);
@@ -982,8 +982,18 @@ function chooseVersion(side: "before" | "after", choice: Choice): void {
   );
 }
 
-/** The pickers of a repository, and what else there is to say about a side. */
+/** The project, its two versions, and what the bar of the file says about a side. */
 function showSides(): void {
+  if (projectName) {
+    projectName.textContent = sides ? visibleName(sides.project) : "Diffy";
+    projectName.title = projectName.textContent;
+  }
+  const branch = sides?.branch ?? null;
+  if (projectBranch) {
+    projectBranch.hidden = branch === null;
+    projectBranch.title = visibleName(branch ?? "");
+  }
+  if (branchName) branchName.textContent = visibleName(branch ?? "");
   for (const { side, menu, picker } of pickers) {
     if (menu) menu.hidden = sides === null;
     if (sides) picker?.show(sides[side]);
@@ -994,18 +1004,16 @@ function showSides(): void {
     [sideAfter, 1],
   ] as const) {
     if (!part) continue;
-    const side = last?.sides[index];
-    const other = last?.sides[1 - index];
-    // An image or a binary file shows no text, so its bytes are not wrong.
-    const shown =
-      side && typeof last?.notice === "string"
-        ? { ...side, encoding: "UTF-8", first_error: null }
-        : side;
-    part.textContent = (sides ? besideVersion : sourceText)(shown, other?.label);
-    part.title = visibleName(side?.label ?? "");
-    // A warning about invalid bytes is never cut off.
-    part.dataset["warning"] = String((shown?.first_error ?? null) !== null);
+    const label = last?.sides[index]?.label;
+    // The picker of a repository names the version.
+    part.hidden = sides !== null;
+    part.textContent = sides ? "" : sourceText(label, last?.sides[1 - index]?.label);
+    part.title = visibleName(label ?? "");
   }
+  if (!fileNote) return;
+  // An image or a binary file shows no text, so its bytes are not wrong.
+  const plain = typeof last?.notice === "string";
+  fileNote.textContent = noteText(last?.sides ?? [], sides !== null, !plain);
 }
 
 // The similarity rename search (Q67) runs in the background after the list shows.
@@ -1066,6 +1074,15 @@ function showLineOptions(o: LineOptions = folders ?? last ?? currentSettings): v
 }
 
 const encodingSelectors = document.querySelectorAll<HTMLSelectElement>("select[data-side]");
+
+/** If the encoding of a side is something to know or to change. Nearly each text is UTF-8. A
+ * wrong one has invalid bytes, or it looks like a binary file. */
+function encodingMatters(side: Side | undefined): boolean {
+  // Only a text that Diffy read from bytes has an encoding to choose.
+  if (side?.encoding_override == null || last?.images) return false;
+  const changed = side.encoding !== "UTF-8" || side.encoding_override !== "";
+  return changed || side.first_error !== null || typeof last?.notice === "string";
+}
 const swap = document.getElementById("swap") as HTMLButtonElement | null;
 
 const startSwap = document.getElementById("start-swap") as HTMLButtonElement | null;
@@ -1094,8 +1111,8 @@ function updateComparisonControls(): void {
     const side = last?.sides[select.dataset["side"] === "left" ? 0 : 1];
     const chosen = side?.encoding_override ?? "";
     select.disabled = comparisonChangePending;
-    // Only a text that Diffy read from bytes has an encoding to choose.
-    select.hidden = side?.encoding_override == null;
+    const box = select.parentElement;
+    if (box) box.hidden = !encodingMatters(side);
     // The closed control says which encoding Diffy found.
     const automatic = select.options[0];
     if (automatic) automatic.text = chosen === "" && side ? side.encoding : "Automatic";
@@ -1494,10 +1511,9 @@ function renderListing(l: Listing): void {
   reviewedPaths = new Set(l.reviewed);
   if (progressBox) progressBox.hidden = folders !== null || l.total === 0;
   if (progressLabel) {
-    progressLabel.textContent = `${String(reviewedPaths.size)} of ${String(l.total)}`;
+    progressLabel.textContent = `${String(reviewedPaths.size)} of ${String(l.total)} reviewed`;
   }
-  // The line below the tab is the progress bar.
-  filesTab?.style.setProperty(
+  progressBox?.style.setProperty(
     "--progress",
     `${String((100 * reviewedPaths.size) / Math.max(l.total, 1))}%`,
   );
@@ -2514,13 +2530,18 @@ function updateReviewControls(): void {
   if (newFinding) newFinding.hidden = !reviewable;
   if (!markButton) return;
   const marks = canReview() && !reviewedPaths.has(selectedPath ?? "");
-  // The next file can open also while none is open, for example at the start.
   const next = nextToReview() !== undefined;
-  const label = !marks && next ? "Next file" : next ? "Reviewed, next file" : "Reviewed";
+  const label = marks ? "Mark reviewed" : next ? "Next file" : "Reviewed";
   if (markText) markText.textContent = label;
   markIcon?.setAttribute("href", !marks && next ? "#i-next" : "#i-check");
   markButton.setAttribute("aria-label", label);
-  markButton.title = !marks && next ? `${label} (${keysOf("next_to_review")})` : label;
+  markButton.title = marks
+    ? next
+      ? "Mark reviewed and open the next file"
+      : label
+    : next
+      ? `${label} (${keysOf("next_to_review")})`
+      : label;
   markButton.hidden = !reviewable || folders !== null;
   markButton.disabled = comparisonChangePending || (!marks && !next);
   // One filled button at a time, for the next step: Save finding, while the form is open.
@@ -4051,7 +4072,12 @@ const shortcutActions: Partial<Record<ShortcutId, () => boolean>> = {
   mark_reviewed: () => stepReview("mark"),
   next_to_review: () => stepReview("next"),
   add_finding: () => stepReview("add"),
-  copy_findings: () => press("copy-findings"),
+  // The button is in the tab of the findings, which can be hidden.
+  copy_findings: () => {
+    if (!copyButton || copyButton.hidden) return false;
+    copyFindings();
+    return true;
+  },
   swap_sides: () => press("swap"),
   one_column: () => {
     setViewMode(!isUnified());

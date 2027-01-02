@@ -5,11 +5,11 @@ import { visibleName } from "./visibleName";
 
 export interface SideSource {
   label: string;
-  encoding: string;
   first_error: number | null;
 }
 
 const PASTED = "Pasted text";
+const isMissing = (label: string): boolean => label === "/dev/null";
 /** A revision of Git before a path. One letter is a drive of Windows. */
 const REVISION = /^([^/\\:]{2,}):(.+)$/;
 
@@ -70,29 +70,23 @@ function originText(label: string, other: string): string {
   return beside.revision === undefined ? visibleName(label) : "Working copy";
 }
 
-function encodingNotes(side: SideSource): string {
-  return [
-    ...(side.encoding === "UTF-8" ? [] : [side.encoding]),
-    ...(side.first_error === null ? [] : [`invalid bytes from offset ${String(side.first_error)}`]),
-  ].join(", ");
+/** The source of a side that is not of a repository, or of one that is not open. */
+export function sourceText(label: string | undefined, other = ""): string {
+  return label === undefined || label.startsWith(PASTED) ? "" : originText(label, other);
 }
 
-/** The source of a side. The encoding shows only when it is not the usual one. */
-export function sourceText(side: SideSource | undefined, other = ""): string {
-  if (!side || side.label.startsWith(PASTED)) return "";
-  const notes = encodingNotes(side);
-  return `${originText(side.label, other)}${notes === "" ? "" : ` (${notes})`}`;
-}
-
-/** What stands beside the version of a side in a repository: the path, when the file had
- * another name there, and the encoding. */
-export function besideVersion(side: SideSource | undefined, other = ""): string {
-  if (!side) return "";
-  const own = splitLabel(side.label, other).path;
-  const renamed = other !== "" && own !== splitLabel(other, side.label).path;
-  return [...(renamed ? [visibleName(own)] : []), encodingNotes(side)]
-    .filter((text) => text !== "")
-    .join(", ");
+/** What else there is to know about the two sides: the path that a file of a repository had
+ * before (`git`), because the bar has the other one, and the wrong bytes of a `text`. */
+export function noteText(sides: readonly SideSource[], git: boolean, text: boolean): string {
+  const [base = "", head = ""] = sides.map(({ label }) => label);
+  const [before, after] = [splitLabel(base, head), splitLabel(head, base)];
+  const renamed = git && !isMissing(base) && !isMissing(head) && before.path !== after.path;
+  const wrong = sides.flatMap(({ first_error: at }, side) =>
+    text && at !== null
+      ? [`${side === 0 ? "Before" : "After"}: invalid bytes from offset ${String(at)}`]
+      : [],
+  );
+  return [...(renamed ? [`Before: ${visibleName(before.path)}`] : []), ...wrong].join(", ");
 }
 
 /** `at` is the index of the change at the caret, or null before the first one. */

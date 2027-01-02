@@ -693,6 +693,7 @@ pub(crate) fn copy_of(r: &RepoState) -> RepoState {
     RepoState {
         review_key: r.review_key,
         root: r.root.clone(),
+        branch: r.branch.clone(),
         files: r.files.clone(),
         db: r.db.clone(),
         revisions: r.revisions.clone(),
