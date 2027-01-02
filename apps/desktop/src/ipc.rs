@@ -960,6 +960,9 @@ pub enum Base {
         before: std::path::PathBuf,
         /// The worktree of the newer side. Diffy can have a subfolder of it open.
         after: std::path::PathBuf,
+        /// The Git folder that the two share. Another repository can take the place of a
+        /// worktree that is gone.
+        common: std::path::PathBuf,
     },
 }
 
@@ -1366,7 +1369,13 @@ impl RepoState {
             return Err("a worktree is not compared with itself".to_owned());
         }
         let scan = crate::copies::scan(&before, &after)?;
-        Ok(self.with_revisions(Base::Folder { before, after }, None, scan))
+        let common = crate::copies::common_dir(&own).ok_or("the Git folder cannot be read")?;
+        let base = Base::Folder {
+            before,
+            after,
+            common,
+        };
+        Ok(self.with_revisions(base, None, scan))
     }
 
     fn with_revisions(&self, base: Base, head: Option<String>, scan: Scan) -> Self {
@@ -1438,8 +1447,17 @@ impl RepoState {
     /// The worktrees of the older and the newer side, when two are compared.
     pub(crate) fn two_folders(&self) -> Option<[&std::path::Path; 2]> {
         match &self.revisions.as_ref()?.base {
-            Base::Folder { before, after } => Some([before, after]),
+            Base::Folder { before, after, .. } => Some([before, after]),
             Base::Commit(_) => None,
+        }
+    }
+
+    /// Is this one of two worktrees that are compared still the one that it was? `Ok` for
+    /// any folder without two of them.
+    pub(crate) fn check_worktree(&self, folder: &std::path::Path) -> Result<(), String> {
+        match self.revisions.as_ref().map(|r| &r.base) {
+            Some(Base::Folder { common, .. }) => crate::copies::open_in(folder, common).map(|_| ()),
+            _ => Ok(()),
         }
     }
 

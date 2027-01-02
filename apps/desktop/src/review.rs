@@ -156,6 +156,7 @@ pub(crate) fn has_pair(r: &RepoState, before: &Path, after: &Path) -> bool {
     let base = Base::Folder {
         before: before.to_owned(),
         after: after.to_owned(),
+        common: std::path::PathBuf::new(),
     };
     let id = RepositoryId(format!("{}@{base}..worktree", after.display()));
     let Some(db) = r.db.as_deref() else {

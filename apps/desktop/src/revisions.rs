@@ -148,7 +148,7 @@ fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
     if let Some([before, after]) = r.two_folders() {
         for (side, folder) in [(before, before), (&r.root, after)] {
             if sides.contains(&Version::Worktree(side.to_owned())) {
-                crate::copies::open(folder)?;
+                r.check_worktree(folder)?;
             }
         }
     }
@@ -299,7 +299,7 @@ fn worktree_path(r: &RepoState, folder: &Path) -> PathBuf {
 /// worktrees is gone, the other one is still in the repository.
 fn folder_in_use(r: &RepoState) -> PathBuf {
     match r.two_folders() {
-        Some([before, after]) if crate::copies::open(after).is_err() => before.to_owned(),
+        Some([before, after]) if r.check_worktree(after).is_err() => before.to_owned(),
         _ => r.root.clone(),
     }
 }
@@ -343,7 +343,7 @@ pub fn choose_in(
             if sides[1 - side] != was[1 - side]
                 && let Version::Worktree(moved) = &sides[1 - side]
                 && r.two_folders().is_some()
-                && crate::copies::open(&worktree_path(r, moved)).is_err()
+                && r.check_worktree(&worktree_path(r, moved)).is_err()
             {
                 sides[1 - side] = Version::Commit {
                     name: "HEAD".to_owned(),
@@ -367,7 +367,7 @@ pub fn worktree_in(
         open,
         |r| {
             if let Some([_, after]) = r.two_folders() {
-                crate::copies::open(after)?;
+                r.check_worktree(after)?;
             }
             r.back_to_worktree()
         },

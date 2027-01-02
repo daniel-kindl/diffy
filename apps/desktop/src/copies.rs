@@ -21,19 +21,28 @@ pub(crate) fn open(folder: &Path) -> Result<Repo, String> {
         })
 }
 
+/// The Git folder that all worktrees of a repository share.
+pub(crate) fn common_dir(repo: &Repo) -> Option<PathBuf> {
+    let [_, common] = repo.git_dirs();
+    common.canonicalize().ok()
+}
+
+/// The same as `open` for a worktree of the repository with this common Git folder.
+pub(crate) fn open_in(folder: &Path, common: &Path) -> Result<Repo, String> {
+    let repo = open(folder)?;
+    if common_dir(&repo).as_deref() == Some(common) {
+        return Ok(repo);
+    }
+    let folder = crate::shown::shown(&folder.display().to_string());
+    Err(format!("{folder} is not a worktree of this repository"))
+}
+
 /// The repositories of two worktrees that are compared. Another repository can be in the
 /// folder of a worktree that is gone: it is not compared.
 pub(crate) fn open_pair(before: &Path, after: &Path) -> Result<[Repo; 2], String> {
-    let pair = [open(before)?, open(after)?];
-    let [old, new] = pair.each_ref().map(|repo| {
-        let [_, common] = repo.git_dirs();
-        common.canonicalize().ok()
-    });
-    if old.is_none() || old != new {
-        let folder = crate::shown::shown(&before.display().to_string());
-        return Err(format!("{folder} is not a worktree of this repository"));
-    }
-    Ok(pair)
+    let after = open(after)?;
+    let common = common_dir(&after).ok_or("the Git folder cannot be read")?;
+    Ok([open_in(before, &common)?, after])
 }
 
 /// The canonical folder of a worktree.
@@ -535,7 +544,7 @@ mod tests {
         let c_a = c.texts("a");
         assert_eq!(c_a, ("topic\n".to_owned(), "a\none\n".to_owned()));
 
-        // A review that was made in this order before is not hidden by the other one.
+        // Each order can have a review of its own from before. The chosen one shows.
         let id = c.with(|r| findings(r).unwrap()[0].id);
         c.with(|r| crate::review::delete_finding(r, r.review_key, id).unwrap());
         reopen();
@@ -712,6 +721,31 @@ mod tests {
         assert!(error.contains("is not a worktree"), "{error}");
         assert!(c.with(|r| r.session_for("a").is_err()));
         assert!(c.with(|r| mark_reviewed(r, "a").is_err()));
+        let head = Choice::Revision {
+            name: "HEAD".into(),
+        };
+        // The clone is not reviewed in place of the worktree.
+        choose_in(&c.state, &c.open, SideName::After, &head, || {}).unwrap_err();
+
+        // The same on the newer side: the versions are the ones of the worktree that is left.
+        let c = copies(&["a"]);
+        c.choose(SideName::Before, &c.main);
+        c.choose(SideName::After, &c.topic);
+        fs::remove_dir_all(&c.topic).unwrap();
+        fs::create_dir(&c.topic).unwrap();
+        git(&c.topic, &["init", "-q", "-b", "strange"]);
+        commit_empty(&c.topic);
+        let versions = c.with(crate::revisions::versions_in).unwrap();
+        let branches: Vec<&str> = versions.branches.iter().map(|b| b.name.as_str()).collect();
+        assert!(branches.contains(&"main") && !branches.contains(&"strange"));
+        choose_in(&c.state, &c.open, SideName::Before, &head, || {}).unwrap_err();
+        let sides = c.choose(SideName::After, &c.main);
+        assert_eq!(names(&sides), ["commit", "-"]);
+        assert_eq!(c.with(|r| r.root.clone()), c.main);
+    }
+
+    fn commit_empty(folder: &Path) {
+        git(folder, &["commit", "-q", "--allow-empty", "-m", "one"]);
     }
 
     #[test]

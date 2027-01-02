@@ -520,6 +520,17 @@ fn restore_any(
             ..base
         });
     }
+    // A repository around the folder of a worktree that is gone is not it, so nothing of it
+    // is opened.
+    let pair = revisions_of(&r.session.baseline).filter(|(base, _)| Path::new(base).is_absolute());
+    if pair.is_some()
+        && let Err(e) = crate::copies::open(Path::new(&root))
+    {
+        return Ok(Restore {
+            note: Some(e),
+            ..base
+        });
+    }
     let mut state = crate::ipc::RepoState::open(Path::new(&root))?;
     state.db = Some(db.to_path_buf());
     let mut note = None;
@@ -528,20 +539,17 @@ fn restore_any(
     // the worktree shows and the note says so.
     if let Some((base, head)) = revisions_of(&r.session.baseline) {
         let compared = if Path::new(base).is_absolute() {
-            // A repository around the folder of a worktree that is gone is not it.
-            crate::copies::open(&state.root)
-                .and_then(|_| crate::revisions::worktree_named(&state.root, base))
-                .and_then(|folder| {
-                    // The pair can have got its review in the other order since then.
-                    is_reversed = crate::revisions::is_saved_reversed(&state, &folder, &state.root);
-                    if is_reversed {
-                        let mut other = crate::ipc::RepoState::open(&folder)?;
-                        other.db = state.db.clone();
-                        other.compare_folder(&state.root)
-                    } else {
-                        state.compare_folder(&folder)
-                    }
-                })
+            crate::revisions::worktree_named(&state.root, base).and_then(|folder| {
+                // The pair can have got its review in the other order since then.
+                is_reversed = crate::revisions::is_saved_reversed(&state, &folder, &state.root);
+                if is_reversed {
+                    let mut other = crate::ipc::RepoState::open(&folder)?;
+                    other.db = state.db.clone();
+                    other.compare_folder(&state.root)
+                } else {
+                    state.compare_folder(&folder)
+                }
+            })
         } else if head == WORKTREE {
             state.compare_since(base)
         } else {
@@ -1254,16 +1262,8 @@ mod tests {
         std::fs::create_dir(&inside).unwrap();
         let repository = Mutex::new(None);
         let r = restore_any_in(&Open::default(), &repository, &db, id, || {}).unwrap();
-        assert!(r.note.unwrap().contains("is not a worktree"));
-        assert!(
-            repository
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .revisions
-                .is_none()
-        );
+        assert!(!r.restored && r.note.unwrap().contains("is not a worktree"));
+        assert!(repository.lock().unwrap().is_none(), "nothing is opened");
     }
 
     #[test]

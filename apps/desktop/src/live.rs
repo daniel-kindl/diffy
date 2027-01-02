@@ -151,7 +151,7 @@ pub fn refresh_repository(
     // Step 1: the scan reads Git with no lock held.
     let scan = match &base {
         Some(Base::Commit(base)) => scan_since(&root, base)?,
-        Some(Base::Folder { before, after }) => crate::copies::scan(before, after)?,
+        Some(Base::Folder { before, after, .. }) => crate::copies::scan(before, after)?,
         None => Scan {
             files: scan_files(&root)?,
             ..Scan::default()
