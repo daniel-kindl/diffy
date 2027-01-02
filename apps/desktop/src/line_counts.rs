@@ -74,6 +74,7 @@ fn count(r: &RepoState, path: &str) -> Option<LineCount> {
     let mut session = r.session_up_to(path, MAX_BYTES).ok()?;
     session.set_whitespace(Whitespace::Exact);
     session.set_ignore_cr(false);
+    session.set_ignore_blank_lines(false);
     let comparison = session.comparison().ok()?;
     if comparison.notice.is_some() {
         return None;
@@ -261,6 +262,7 @@ mod tests {
         std::fs::write(d.path().join("a.txt"), "1 \r\n2\r\n").unwrap();
         crate::ipc::set_start_view(crate::ipc::ViewOptions {
             ignore_cr: true,
+            ignore_blank_lines: true,
             ..Whitespace::All.into()
         });
         let counts = asked(&repository(d.path()), &["a.txt"]);

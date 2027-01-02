@@ -378,15 +378,16 @@ pub fn compare_view(
 
 /// Do two texts differ, and only in the CR at the end of their lines?
 fn differ_in_line_endings(base: &str, head: &str) -> bool {
-    let line = |l: &str| l.strip_suffix("\r\n").map(|l| format!("{l}\n"));
+    /// The text of a line, and whether it has an end.
+    fn line(line: &str) -> (&str, bool) {
+        line.strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .map_or((line, false), |text| (text, true))
+    }
+    let (left, right) = (base.split_inclusive('\n'), head.split_inclusive('\n'));
     base != head
         && (base.contains("\r\n") || head.contains("\r\n"))
-        && base
-            .split_inclusive('\n')
-            .map(|l| line(l).unwrap_or_else(|| l.to_owned()))
-            .eq(head
-                .split_inclusive('\n')
-                .map(|l| line(l).unwrap_or_else(|| l.to_owned())))
+        && left.map(line).eq(right.map(line))
 }
 
 /// The two inputs of the open comparison. Rust keeps the raw snapshots, so a

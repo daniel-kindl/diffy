@@ -1109,6 +1109,9 @@ impl Repo {
         let Ok(stored) = self.stored_form(path, &bytes, limit) else {
             return bytes;
         };
+        if stored == bytes {
+            return bytes;
+        }
         let mut converted = Vec::with_capacity(bytes.len());
         for line in bytes.split_inclusive(|b| *b == b'\n') {
             match line.strip_suffix(b"\r\n") {
