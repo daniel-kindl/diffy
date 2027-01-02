@@ -108,31 +108,68 @@ check(
 code.close();
 
 // The name of a version is more important than the encoding and the text of the button. An
-// open file that is not reviewed gives the button its longest text.
+// open file that is not reviewed gives the button its longest text. The letters of the system
+// can be wider: DejaVu Sans has digits that are 11 percent wider than those of Noto Sans.
+const WIDE = `{
+  const style = document.createElement('style');
+  style.textContent = '@font-face { font-family: wide; src: local("Noto Sans Regular"), local("Liberation Sans"), local("DejaVu Sans"), local("Arial"); size-adjust: 115%; }' +
+    ':root { --t-font-ui: wide !important; }';
+  document.head.append(style);
+}`;
 const bar = await startPage();
-for (const width of [900, 1000, 1100, 1240, 1270, 1300, 1370]) {
-  await bar.load(width, 400);
-  await bar.evaluate(`document.querySelector('#files [data-path="README.md"]').click()`);
-  await sleep(300);
-  const label = await bar.evaluate(
-    `document.querySelector('#mark-reviewed .button-label').textContent`,
-  );
-  check(`${width} px: the button has the longest text`, label === "Reviewed, next file", label);
-  const names = await bar
-    .evaluate(
-      `JSON.stringify(['before', 'after'].map((side) => {
-        const box = document.getElementById(side + '-version-text');
-        const text = document.createRange();
-        text.selectNodeContents(box.querySelector('.version-name'));
-        return { needs: text.getBoundingClientRect().width, has: box.getBoundingClientRect().width };
-      }))`,
-    )
-    .then(JSON.parse);
-  check(
-    `${width} px: the names of the versions show in full`,
-    names.every(({ needs, has }) => needs > 0 && needs <= has),
-    names,
-  );
+await bar.load(1300, 400);
+await bar.evaluate(`document.querySelector('#files [data-path="README.md"]').click()`);
+for (const [font, widths] of [
+  ["the system font", [900, 1000, 1100, 1240, 1270, 1280, 1300, 1360, 1370]],
+  ["a wide font", [900, 1000, 1020, 1030, 1240, 1300, 1360, 1400, 1420, 1500, 1600]],
+]) {
+  if (font === "a wide font") {
+    await bar.evaluate(WIDE);
+    await sleep(300);
+    // Without one of the named fonts, the page takes another one, which proves nothing.
+    const status = await bar.evaluate(
+      `[...document.fonts].find(({ family }) => family === 'wide').status`,
+    );
+    check("the wide font is there", status === "loaded", status);
+  }
+  for (const width of widths) {
+    await bar.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 400,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await sleep(400);
+    const seen = await bar
+      .evaluate(
+        `JSON.stringify({
+          label: document.querySelector('#mark-reviewed .button-label').textContent,
+          shows: document.querySelector('#mark-reviewed .button-label').offsetWidth > 0,
+          // The swap button is on the line between the sides, or between the rows of a low bar.
+          covered: (() => {
+            const swap = document.getElementById('swap').getBoundingClientRect();
+            return ['#after-heading', '#enc-left + .icon'].filter((part) => {
+              const box = document.querySelector(part).getBoundingClientRect();
+              return swap.right > box.left && swap.left < box.right && swap.bottom > box.top && swap.top < box.bottom;
+            });
+          })(),
+          names: ['before', 'after'].map((side) => {
+            const box = document.getElementById(side + '-version-text');
+            const text = document.createRange();
+            text.selectNodeContents(box.querySelector('.version-name'));
+            return { needs: text.getBoundingClientRect().width, has: box.getBoundingClientRect().width };
+          }),
+        })`,
+      )
+      .then(JSON.parse);
+    check(
+      `${width} px, ${font}: the names of the versions show in full`,
+      seen.label === "Reviewed, next file" &&
+        seen.names.every(({ needs, has }) => needs > 0 && needs <= has),
+      seen,
+    );
+    check(`${width} px, ${font}: the swap button covers nothing`, seen.covered.length === 0, seen);
+  }
 }
 clearTimeout(guard);
 bar.close();

@@ -490,16 +490,26 @@ dialog [role="status"]:empty {
     display: none;
   }
 }
-/* The names of the versions stay whole: the space goes first, then the text of the button. */
-@container (max-width: 66rem) {
+/* The names of the versions stay whole: the space goes first, then the text of the button.
+ * The limits are in the width of a digit, because a system font can have wider letters. */
+@container (max-width: 132ch) {
   .sides > .side {
     gap: var(--space-1);
     padding-inline: var(--space-4);
   }
 }
-@container (max-width: 60rem) {
+@container (max-width: 121ch) {
   .sides .button-label {
     display: none;
+  }
+}
+@container (max-width: 80ch) {
+  /* The swap button needs the space at the other end and in Before. */
+  .sides > .side:last-child {
+    padding-inline-end: var(--space-2);
+  }
+  .sides .encoding {
+    min-inline-size: 4rem;
   }
 }
 .sides p {
