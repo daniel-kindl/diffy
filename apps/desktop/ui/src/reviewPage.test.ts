@@ -998,6 +998,62 @@ describe("the review of a repository", () => {
     expect(at("review-status").textContent).toBe("");
   });
 
+  it.each([
+    ["has another kind", "src/a.rs", "src/a.rs"],
+    ["has another name", "src/a.rs", "src/b.rs"],
+  ])("keeps the form and its focus when its file %s now", async (_, from, to) => {
+    let found: (o: object) => void = () => {};
+    const backend = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
+      if (command === "detect_renames")
+        return new Promise((done) => {
+          found = done;
+        });
+      if (command !== "restore_session") return backend?.(command, input) as unknown;
+      open = comparisonOf(from);
+      return {
+        ...{ restored: true, left: "unchanged", right: "unchanged" },
+        ...{ left_path: "/x/repo", right_path: "/x/repo", view: "side", intraline: "word" },
+        ...{ collapse: true, context_lines: 3, show_generated: false, generated_globs: [] },
+        ...{ scroll_line: 0, repository: true, folders: false, search: "", status: null },
+        ...{ revisions: true, selected_file: from, note: null },
+      };
+    });
+    const openButton = () => everyNode(at("sessions")).find((n) => n.textContent === "Open");
+    await vi.waitFor(() => expect(openButton()?.disabled).toBe(false));
+    openButton()?.click();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("detect_renames"));
+    await vi.waitFor(() => expect(at("finding-new").disabled).toBe(false));
+    await new Promise((r) => setTimeout(r, 0));
+    marks?.addAt({ start: 2, end: 2 });
+    at("f-notes").value = "half a thought";
+    expect(active).toBe(at("f-notes"));
+    at("finding-form").contains = (node: unknown) => node === at("f-notes");
+    const hides = vi.fn();
+    let hidden = false;
+    Object.defineProperty(at("finding-form"), "hidden", {
+      get: () => hidden,
+      set: (now: boolean) => {
+        hidden = now;
+        if (now) hides();
+      },
+    });
+    invoke.mockClear();
+    const paths = [[to === from ? "src/old.rs" : from, to]];
+    found({ renames: 1, paths, cancelled: false, complete: true, not_applicable: false });
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("open_repository_file", { path: to }),
+    );
+    await vi.waitFor(() => expect(at("mark-reviewed").disabled).toBe(false));
+    expect(hides).not.toHaveBeenCalled();
+    expect(active).toBe(at("f-notes"));
+    expect(at("f-notes").value).toBe("half a thought");
+    submit();
+    expect(invoke).toHaveBeenCalledWith("add_review_finding", {
+      input: expect.objectContaining({ path: to }) as unknown,
+    });
+  });
+
   it("clears the message about the file of a restored session", async () => {
     const backend = invoke.getMockImplementation();
     invoke.mockImplementation(async (command: string, input?: { path?: string }) => {
