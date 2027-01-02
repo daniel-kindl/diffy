@@ -128,7 +128,7 @@ These rules apply to the whole comparison:
 
 In a repository, **Before** and **After** are lists of versions. Click one, or press Enter on it, and choose:
 
-- **Review uncommitted work**: the last commit against the working copy. A project opens with this comparison.
+- **Review uncommitted work**: the last commit against the working copy. A project opens with this comparison. A file whose rename is staged shows against its old path, also with some edits.
 - **Working copy**: the files in the folder now. When the repository has more than one worktree, each one is in the list with its branch, and Diffy finds them itself. Choosing another one shows the files of that folder.
 - **Last commit**.
 - A branch, a commit or a tag, the newest first.
@@ -158,7 +158,7 @@ Each pair of versions has its own review. A saved session keeps its versions, an
 - **Lines around a change**: how many unchanged lines stay around a change (0 to 50, 3 by default). Click the folded lines, or press Enter on them, to show 20 lines more at each change.
 - **Changes in a line**: words, characters or off. A line with less than half of its text in common has no marks.
 - **Whitespace**: show its changes, ignore it at the end of a line, ignore the amount or ignore it.
-- **Ignore blank lines** and **Ignore CR at the end of a line**. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
+- **Ignore blank lines** and **Ignore CR at the end of a line**. A line ending that Git converts itself, such as with `core.autocrlf`, never shows as a change. When only the line endings of a file differ, the count of its changes says so. A hunk of blank lines only stays in the list so the two sides stay aligned, and it is not marked.
 - **Profile**: save the settings under a name, apply them later and delete them. **None** goes back to your settings. A profile changes the open comparison only. A profile holds the whitespace mode, the CR and blank-line options, the changes in a line and the context. It also holds whether generated files are listed, and your patterns for them. A session keeps the same settings.
 
 ## Sessions

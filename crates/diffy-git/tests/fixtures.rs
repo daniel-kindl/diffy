@@ -521,6 +521,9 @@ fn staged_deletes_and_renames_show_in_the_worktree_status() {
         .find(|e| e.path == "moved.txt")
         .expect("moved.txt");
     assert!(matches!(moved.staged, Some(Renamed | Added)));
+    // The old path is known, so the file is compared with it.
+    let from = (moved.staged == Some(Renamed)).then_some("new.txt");
+    assert_eq!(moved.renamed_from.as_deref(), from);
 }
 
 #[test]

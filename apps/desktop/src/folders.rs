@@ -998,6 +998,7 @@ fn nothing_with(view: ViewOptions, notice: &str) -> Comparison {
         notice: Some(notice.to_owned()),
         images: None,
         swapped: false,
+        only_line_endings: false,
     }
 }
 

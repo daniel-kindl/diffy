@@ -5,7 +5,7 @@
 //! meanwhile are only counted as waiting. A resume reads the current state at
 //! once.
 
-use crate::ipc::{Base, Open, RepoState, Repository, Scan, scan_files, scan_since};
+use crate::ipc::{Base, Open, RepoState, Repository, scan_files, scan_since};
 use diffy_git::watch::LiveWatcher;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -152,10 +152,7 @@ pub fn refresh_repository(
     let scan = match &base {
         Some(Base::Commit(base)) => scan_since(&root, base)?,
         Some(Base::Folder { before, after }) => crate::copies::scan(before, after)?,
-        None => Scan {
-            files: scan_files(&root)?,
-            ..Scan::default()
-        },
+        None => scan_files(&root)?,
     };
     let branch = crate::revisions::branch_of(&root);
     if cancelled() {
@@ -173,13 +170,10 @@ pub fn refresh_repository(
         if state.review_key != key || cancelled() {
             return Ok(None);
         }
-        let mut changed = state.replace_files(scan.files);
+        let mut changed = state.replace_files(scan);
         // Another branch can be on the same commit, with the same files.
         changed |= state.branch != branch;
         state.branch = branch;
-        if let Some(revisions) = state.revisions.as_mut() {
-            revisions.renamed_from = scan.renamed_from;
-        }
         let path = open
             .0
             .lock()

@@ -159,6 +159,8 @@ interface Comparison {
   images?: [Picture | null, Picture | null] | null;
   /** The person swapped the sides: the new version is on the left. */
   swapped?: boolean;
+  /** The lines differ only in their ends. */
+  only_line_endings?: boolean;
 }
 
 // The frontend never names a file: Rust owns the inputs. Null means that the
@@ -298,7 +300,7 @@ function setStatus(text: string, quiet = false): void {
 function showChanges(at: number | null, total: number): void {
   if (changeCount) {
     changeCount.hidden = false;
-    changeCount.textContent = changeText(at, total);
+    changeCount.textContent = changeText(at, total, last?.only_line_endings);
   }
   for (const button of [previousChange, nextChange]) if (button) button.hidden = total === 0;
   if (changesBox) changesBox.hidden = false;

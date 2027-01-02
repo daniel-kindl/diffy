@@ -771,6 +771,7 @@ pub(crate) fn copy_of(r: &RepoState) -> RepoState {
         files: r.files.clone(),
         db: r.db.clone(),
         revisions: r.revisions.clone(),
+        renamed_from: r.renamed_from.clone(),
         sides: r.sides.clone(),
         told: r.told.clone(),
         counted: r.counted.clone(),
@@ -1019,7 +1020,7 @@ mod tests {
         let locked = d.path().join("locked.txt");
         fs::write(&locked, "secret\n").unwrap();
         let state = RepoState {
-            files: crate::ipc::scan_files(d.path()).unwrap(),
+            files: crate::ipc::scan_files(d.path()).unwrap().files,
             ..state
         };
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
@@ -1387,7 +1388,7 @@ mod tests {
         fs::write(d.path().join("b.txt"), "new\n").unwrap();
         fs::write(d.path().join("c.txt"), "c\n").unwrap();
         let state = RepoState {
-            files: crate::ipc::scan_files(d.path()).unwrap(),
+            files: crate::ipc::scan_files(d.path()).unwrap().files,
             ..state
         };
         mark_reviewed(&state, "a.txt").unwrap();
@@ -1447,7 +1448,6 @@ mod tests {
         state.revisions = Some(crate::ipc::Revisions {
             base: Base::Commit("aaa".into()),
             head: Some("bbb".into()),
-            renamed_from: Default::default(),
         });
         let report = report_of(&state, "T".into()).unwrap();
         assert_eq!(

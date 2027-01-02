@@ -81,6 +81,8 @@ describe("changeText", () => {
     expect(changeText(null, 1)).toBe("1 change");
     expect(changeText(null, 3)).toBe("3 changes");
     expect(changeText(1, 3)).toBe("2 of 3");
+    expect(changeText(0, 1, true)).toBe("Only line endings");
+    expect(changeText(null, 0, true)).toBe("Only line endings");
   });
 });
 

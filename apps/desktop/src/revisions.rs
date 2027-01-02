@@ -177,6 +177,7 @@ fn probe(r: &RepoState, root: &Path) -> RepoState {
         files: Vec::new(),
         db: r.db.clone(),
         revisions: None,
+        renamed_from: Default::default(),
         sides: Sides::default(),
         told: crate::review::Told::default(),
         counted: crate::line_counts::Counted::default(),

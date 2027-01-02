@@ -519,8 +519,21 @@ impl Repo {
                         C::Modification { location, .. } => {
                             (location.to_string(), WorktreeKind::Modified)
                         }
-                        C::Rewrite { location, .. } => {
-                            (location.to_string(), WorktreeKind::Renamed)
+                        // The source of a copy is still there: the copy is a new file.
+                        C::Rewrite {
+                            location,
+                            copy: true,
+                            ..
+                        } => (location.to_string(), WorktreeKind::Added),
+                        C::Rewrite {
+                            location,
+                            source_location,
+                            ..
+                        } => {
+                            let path = location.to_string();
+                            entry(&mut map, path.clone()).renamed_from =
+                                Some(source_location.to_string());
+                            (path, WorktreeKind::Renamed)
                         }
                     };
                     entry(&mut map, path).staged = Some(kind);
@@ -1248,6 +1261,8 @@ pub struct WorktreeEntry {
     pub unstaged: Option<WorktreeKind>,
     /// The path is not tracked.
     pub untracked: bool,
+    /// The path in `HEAD` of a file whose rename is staged.
+    pub renamed_from: Option<String>,
 }
 
 fn entry(map: &mut BTreeMap<String, WorktreeEntry>, path: String) -> &mut WorktreeEntry {
@@ -1256,6 +1271,7 @@ fn entry(map: &mut BTreeMap<String, WorktreeEntry>, path: String) -> &mut Worktr
         staged: None,
         unstaged: None,
         untracked: false,
+        renamed_from: None,
     })
 }
 

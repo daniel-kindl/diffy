@@ -1261,7 +1261,6 @@ mod tests {
         let missing = crate::ipc::Revisions {
             base: crate::ipc::Base::Commit("0".repeat(40)),
             head: Some("1".repeat(40)),
-            renamed_from: std::collections::HashMap::new(),
         };
         let db_dir = tempfile::tempdir().unwrap();
         let db = db_dir.path().join("db");

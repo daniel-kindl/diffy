@@ -61,6 +61,8 @@ pub struct Comparison {
     pub images: Option<[Option<ImageDto>; 2]>,
     /// The person swapped the sides: the new version is the base here.
     pub swapped: bool,
+    /// The lines differ only in their ends: one side has CRLF and the other one LF.
+    pub only_line_endings: bool,
 }
 
 /// One version of an image.
@@ -360,6 +362,7 @@ pub fn compare_view(
         })
         .collect();
     Ok(Comparison {
+        only_line_endings: differ_in_line_endings(&input.base, &input.head),
         base: input.base,
         head: input.head,
         hunks,
@@ -371,6 +374,19 @@ pub fn compare_view(
         images: None,
         swapped: false,
     })
+}
+
+/// Do two texts differ, and only in the CR at the end of their lines?
+fn differ_in_line_endings(base: &str, head: &str) -> bool {
+    let line = |l: &str| l.strip_suffix("\r\n").map(|l| format!("{l}\n"));
+    base != head
+        && (base.contains("\r\n") || head.contains("\r\n"))
+        && base
+            .split_inclusive('\n')
+            .map(|l| line(l).unwrap_or_else(|| l.to_owned()))
+            .eq(head
+                .split_inclusive('\n')
+                .map(|l| line(l).unwrap_or_else(|| l.to_owned())))
 }
 
 /// The two inputs of the open comparison. Rust keeps the raw snapshots, so a
@@ -942,6 +958,8 @@ pub struct RepoState {
     pub db: Option<std::path::PathBuf>,
     /// `Some` when the repository does not show the worktree against `HEAD`.
     pub revisions: Option<Revisions>,
+    /// The old path of each renamed file, by its new path.
+    pub renamed_from: std::collections::HashMap<String, String>,
     /// How the page names and orders the two sides.
     pub sides: crate::revisions::Sides,
     /// What the page shows of the review, for the live refresh.
@@ -981,8 +999,6 @@ pub struct Revisions {
     pub base: Base,
     /// `None` for the worktree.
     pub head: Option<String>,
-    /// The old path of each renamed file, by its new path.
-    pub renamed_from: std::collections::HashMap<String, String>,
 }
 
 /// The changed files of a repository and the old path of each renamed one.
@@ -1183,6 +1199,34 @@ fn status_since(repo: &Repo, base: &str, path: &str, was_there: bool) -> Option<
     }
 }
 
+/// A worktree file with the line endings that Git stores, as `git diff` compares it: with
+/// `core.autocrlf`, each line of a file on Windows ends with a CR that is no change. Only
+/// the line endings are converted, so a file in another encoding stays as it is.
+fn with_stored_line_endings(repo: &Repo, path: &str, bytes: Vec<u8>, limit: u64) -> Vec<u8> {
+    if !bytes.windows(2).any(|w| w == b"\r\n") {
+        return bytes;
+    }
+    let Ok(stored) = repo.stored_form(path, &bytes, limit) else {
+        return bytes;
+    };
+    let mut lines = bytes.split_inclusive(|b| *b == b'\n');
+    let mut rest = stored.as_slice();
+    let is_only_endings = lines.all(|line| {
+        let line = match line.strip_suffix(b"\r\n") {
+            Some(text) => [text, b"\n"].concat(),
+            None => line.to_vec(),
+        };
+        rest.strip_prefix(line.as_slice())
+            .map(|after| rest = after)
+            .is_some()
+    });
+    if is_only_endings && rest.is_empty() {
+        stored
+    } else {
+        bytes
+    }
+}
+
 /// What `git diff` shows for a submodule.
 fn submodule_line(id: &str) -> Vec<u8> {
     format!("Subproject commit {id}\n").into_bytes()
@@ -1209,10 +1253,17 @@ pub(crate) fn is_lfs(repo: &Repo, path: &str) -> bool {
 /// The changed files of the worktree of `root`, with the attribute that marks a
 /// generated file (Q81). A repository whose attributes cannot be read lists its
 /// files by the built-in list only.
-pub(crate) fn scan_files(root: &std::path::Path) -> Result<Vec<ChangedFile>, String> {
+pub(crate) fn scan_files(root: &std::path::Path) -> Result<Scan, String> {
     let repo = Repo::discover(root).map_err(|e| e.to_string())?;
     let entries = repo.worktree_status().map_err(|e| e.to_string())?;
-    Ok(worktree_files(&repo, entries))
+    let renamed_from = entries
+        .iter()
+        .filter_map(|e| Some((e.path.clone(), e.renamed_from.clone()?)))
+        .collect();
+    Ok(Scan {
+        files: worktree_files(&repo, entries),
+        renamed_from,
+    })
 }
 
 fn worktree_files(repo: &Repo, entries: Vec<diffy_git::WorktreeEntry>) -> Vec<ChangedFile> {
@@ -1241,6 +1292,8 @@ fn worktree_files(repo: &Repo, entries: Vec<diffy_git::WorktreeEntry>) -> Vec<Ch
                         Some(WorktreeKind::Deleted) => Status::Deleted,
                         Some(WorktreeKind::Renamed) => Status::Renamed,
                         Some(WorktreeKind::Conflict) => Status::Conflict,
+                        // Also with an edit that is not staged.
+                        _ if e.renamed_from.is_some() => Status::Renamed,
                         _ => Status::Modified,
                     }
                 },
@@ -1321,14 +1374,15 @@ impl RepoState {
         let root = path
             .canonicalize()
             .map_err(|e| format!("cannot resolve repository path {}: {e}", path.display()))?;
-        let files = scan_files(&root)?;
+        let scan = scan_files(&root)?;
         Ok(Self {
             review_key: NEXT_REVIEW_KEY.fetch_add(1, Ordering::Relaxed),
             branch: crate::revisions::branch_of(&root),
             root,
-            files,
+            files: scan.files,
             db: None,
             revisions: None,
+            renamed_from: scan.renamed_from,
             sides: crate::revisions::Sides::default(),
             told: crate::review::Told::default(),
             counted: crate::line_counts::Counted::default(),
@@ -1377,11 +1431,8 @@ impl RepoState {
             branch: self.branch.clone(),
             files: scan.files,
             db: self.db.clone(),
-            revisions: Some(Revisions {
-                base,
-                head,
-                renamed_from: scan.renamed_from,
-            }),
+            revisions: Some(Revisions { base, head }),
+            renamed_from: scan.renamed_from,
             sides: crate::revisions::Sides::default(),
             told: crate::review::Told::default(),
             counted: crate::line_counts::Counted::default(),
@@ -1393,9 +1444,9 @@ impl RepoState {
     /// leaves the list. It returns whether the list changed. Only a comparison of
     /// two revisions has renames to apply.
     pub fn apply_renames(&mut self, renames: &[(String, String)]) -> bool {
-        let Some(revisions) = self.revisions.as_mut() else {
+        if self.revisions.is_none() {
             return false;
-        };
+        }
         let mut changed = false;
         for (from, to) in renames {
             let is =
@@ -1410,7 +1461,7 @@ impl RepoState {
             if let Some(file) = self.files.iter_mut().find(|f| is(f, to, Status::Added)) {
                 file.status = Status::Renamed;
             }
-            revisions.renamed_from.insert(to.clone(), from.clone());
+            self.renamed_from.insert(to.clone(), from.clone());
             changed = true;
         }
         changed
@@ -1473,10 +1524,7 @@ impl RepoState {
 
     /// The path that a file has on the older side.
     pub(crate) fn path_before<'a>(&'a self, path: &'a str) -> &'a str {
-        let revisions = self.revisions.as_ref();
-        revisions
-            .and_then(|r| r.renamed_from.get(path))
-            .map_or(path, String::as_str)
+        self.renamed_from.get(path).map_or(path, String::as_str)
     }
 
     fn is_added(&self, path: &str) -> bool {
@@ -1616,15 +1664,16 @@ impl RepoState {
     /// the review of the person carries on. It returns whether the list changed.
     #[cfg(test)]
     pub fn refresh(&mut self) -> Result<bool, String> {
-        let files = scan_files(&self.root)?;
-        Ok(self.replace_files(files))
+        let scan = scan_files(&self.root)?;
+        Ok(self.replace_files(scan))
     }
 
     /// Replace the changed files with a list that was read before. It returns
     /// whether the list changed.
-    pub fn replace_files(&mut self, files: Vec<ChangedFile>) -> bool {
-        let changed = files != self.files;
-        self.files = files;
+    pub fn replace_files(&mut self, scan: Scan) -> bool {
+        let changed = scan.files != self.files || scan.renamed_from != self.renamed_from;
+        self.files = scan.files;
+        self.renamed_from = scan.renamed_from;
         changed
     }
 
@@ -1658,8 +1707,8 @@ impl RepoState {
         Ok(session)
     }
 
-    /// The file in the two worktrees. Both have it as it is on the disk, so a filter of Git
-    /// hides nothing.
+    /// The file in the two worktrees. Both have it as it is on the disk, but with the line
+    /// endings that Git stores.
     fn read_copies(
         &self,
         before: &Repo,
@@ -1685,9 +1734,13 @@ impl RepoState {
             return Ok(sides(Vec::new(), Vec::new()));
         }
         let old = self.read_before(before, path, limit).map_err(error)?;
+        let old = old.map(|old| with_stored_line_endings(before, from, old, limit));
         let new = match self.current_submodule(after, path) {
             Some(id) => Some(submodule_line(&id)),
-            None => self.read_current(after, path, limit).map_err(error)?,
+            None => self
+                .read_current(after, path, limit)
+                .map_err(error)?
+                .map(|new| with_stored_line_endings(after, path, new, limit)),
         };
         if is_listed {
             return Ok(sides(old.unwrap_or_default(), new.unwrap_or_default()));
@@ -1780,6 +1833,7 @@ impl RepoState {
             .read_current(&repo, path, limit)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
+        let head = with_stored_line_endings(&repo, path, head, limit);
         Ok(Session::new(
             Snapshot::new(base_label, base),
             Snapshot::new(diffy_comparison::Source::File(path.to_owned()), head),
@@ -3008,6 +3062,22 @@ mod tests {
         assert!(ignored.ignore_cr);
         // The page still gets the raw text, with its CR.
         assert_eq!(ignored.head, crlf);
+        // The page says why each line shows as changed, or why none does.
+        for (base, head, only) in [
+            (lf, crlf, true),
+            (crlf, lf, true),
+            (crlf, "a\r\nb\n", true),
+            (lf, lf, false),
+            (crlf, crlf, false),
+            (lf, "a\r\nc\r\n", false),
+            ("a", "a\n", false),
+            ("a\rb\n", "ab\n", false),
+        ] {
+            for ignore_cr in [false, true] {
+                let c = hunks(base, head, ignore_cr);
+                assert_eq!(c.only_line_endings, only, "{base:?} {head:?}");
+            }
+        }
         // A real change, or a CR inside a line, stays.
         assert_eq!(hunks("a\nb\n", "a\r\nc\r\n", true).hunks.len(), 1);
         assert_eq!(hunks("a\rb\n", "ab\n", true).hunks.len(), 1);
