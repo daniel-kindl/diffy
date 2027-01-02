@@ -312,7 +312,10 @@ for (const [width, list] of [
           for (let x = box.left + 4; x < box.right - 4; x += 5)
             for (let y = box.top + 4; y < box.bottom - 4; y += 20)
               if (!panel.contains(document.elementFromPoint(x, y))) covered++;
-          seen.push({ id, left: box.left - stage.left, right: stage.right - box.right, covered });
+          const half = document.querySelector(id === 'before-version' ? '.sides > .side' : '.sides > .side:last-child').getBoundingClientRect();
+          const editor = document.querySelector(id === 'before-version' ? '.app > section' : '.app > section + section').getBoundingClientRect();
+          const level = Math.abs(half.left - editor.left) < 0.6 && Math.abs(half.right - editor.right) < 0.6;
+          seen.push({ id, left: box.left - stage.left, right: stage.right - box.right, covered, level });
           menu.open = false;
         }
         return JSON.stringify(seen);
@@ -322,6 +325,11 @@ for (const [width, list] of [
   check(
     `${width} px, list of ${list} px: an open picker shows in full`,
     seen.every((panel) => panel.left >= 0 && panel.right >= 0 && panel.covered === 0),
+    seen,
+  );
+  check(
+    `${width} px, list of ${list} px: each version is as wide as its side`,
+    seen.every((panel) => panel.level),
     seen,
   );
   picker.close();
