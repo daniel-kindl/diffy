@@ -647,6 +647,81 @@ describe("the review of a repository", () => {
     });
   });
 
+  describe("a close of the window with a finding that is not saved", () => {
+    let now: number;
+    beforeEach(() => {
+      now = 1000;
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+    });
+    afterEach(() => vi.restoreAllMocks());
+    /** Rust asks after a close of the window, and gets this answer. */
+    const close = () => {
+      now += 1000;
+      for (const [event, run] of listen.mock.calls) if (event === "diffy-close-asked") run();
+      return called("answer_close").at(-1)?.[1] as unknown;
+    };
+    const holds = () => called("hold_close").map(([, input]) => input as unknown);
+    const write = (text: string) => {
+      at("f-notes").value = text;
+      at("f-notes").dispatchEvent(new Event("input"));
+    };
+
+    it("tells Rust when there is such a finding, and when not", () => {
+      press("a");
+      expect(holds()).toEqual([]);
+      write("N");
+      write("Not clear.");
+      expect(holds()).toEqual([{ unsaved: true }]);
+      write(" ");
+      expect(holds().slice(1)).toEqual([{ unsaved: false }]);
+      write("Not clear.");
+      at("f-cancel").click();
+      expect(holds().slice(2)).toEqual([{ unsaved: true }, { unsaved: false }]);
+    });
+
+    it("lets the window go with the comparison of the finding", () => {
+      press("a");
+      write("Not clear.");
+      changeInput();
+      expect(holds()).toEqual([{ unsaved: true }, { unsaved: false }]);
+    });
+
+    it("takes a second close", () => {
+      press("a");
+      write("Not clear.");
+      expect(close()).toEqual({ close: false });
+      expect(at("review-status").textContent).toBe(
+        "The finding is not saved. Close again to drop it.",
+      );
+      expect(close()).toEqual({ close: true });
+    });
+
+    it("closes the page that covers the question", () => {
+      const settings = { close: vi.fn() };
+      document.querySelectorAll = vi.fn((selector: string) =>
+        selector === "dialog[open]" ? [settings] : [],
+      ) as never;
+      press("a");
+      write("Not clear.");
+      close();
+      expect(settings.close).toHaveBeenCalledOnce();
+    });
+
+    it("closes also when Rust does not answer an open of a file", async () => {
+      press("a");
+      write("Not clear.");
+      const backend = invoke.getMockImplementation();
+      invoke.mockImplementation(async (command: string, input?: unknown) => {
+        if (command === "open_repository_file") await new Promise(() => undefined);
+        return backend?.(command, input) as unknown;
+      });
+      press("n");
+      await vi.waitFor(() => expect(called("open_repository_file").length).toBeGreaterThan(1));
+      expect(close()).toEqual({ close: false });
+      expect(close()).toEqual({ close: true });
+    });
+  });
+
   it("does the steps of a review with the keyboard", async () => {
     press("r");
     await vi.waitFor(() => expect(reviewed).toEqual(new Set(["src/a.rs"])));
