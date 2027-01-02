@@ -1,21 +1,5 @@
 # AGENTS.md
 
-This project uses the dkstack skills. Install them with `npx skills add daniel-kindl/dkstack`. Then use the `dk-init` skill once.
-
-## Workflow
-
-This is the full order. Each skill also works alone. Use only the steps that the task needs.
-
-1. `dk-grill`: clarify the intent and the terms.
-2. `dk-spec`: write the specification.
-3. `dk-plan`: plan small increments.
-4. `dk-build`: write a failing test first, then the code.
-5. `dk-review`: review the change and give one verdict.
-6. `dk-docs`: update the docs for each affected audience.
-7. `dk-pr`: write the pull request body.
-
-Use `dk-write` for all text. Use `dk-delegate` when you start a subagent.
-
 ## Hard limits
 
 These limits apply to every task. A project rule cannot remove them.
@@ -63,7 +47,7 @@ The commands run from the repository root. The UI commands run in `apps/desktop/
 - The website is in `website/`, with its own `DESIGN.md`. `.github/workflows/website.yml` checks it, and a merge to `main` that changes `website/**` publishes it at https://daniel-kindl.github.io/diffy/. Its pictures show the latest release, so update them after a release that changes the window.
 - `CHANGELOG.md` is for the person who uses Diffy: one short sentence for each change that they see, of at most 120 characters, with no issue number. The app shows it in **What's new**, and a release gets its text from it.
 - The user docs are `README.md`, `docs/guide.md` (each feature) and `docs/release-notes.md`. The user docs name no internal decision number. The developer docs are `AGENTS.md`, `CONTRIBUTING.md`, `CONTEXT.md`, `docs/benchmarks.md`, `docs/release-gate-v0.1.md` and `docs/release-gate-v1.0.md`. The project has no operator docs.
-- `scripts/local/check-pr-body.mjs` checks the body of each pull request. The body links an issue and has an Evidence section with one `Observability:` line. See the `dk-pr` skill. The script reads the pull request from `GITHUB_EVENT_PATH`, not from the environment.
+- `scripts/local/check-pr-body.mjs` checks the body of each pull request. The body links an issue and has an Evidence section with one `Observability:` line. The script reads the pull request from `GITHUB_EVENT_PATH`, not from the environment.
 - Bot rule: the body check skips a pull request from a bot account (a login that ends in `[bot]`), for example Renovate. A dependency update from a bot has no issue to link. A bot pull request still needs the other CI checks and a review. The owner approved this rule on 2026-12-04 (#427).
 - CI scans the full Git history for secrets with gitleaks.
 - CI pins actionlint and gitleaks by version and SHA-256 in `validate.yml`. Renovate does not update these pins. Update them by hand.
