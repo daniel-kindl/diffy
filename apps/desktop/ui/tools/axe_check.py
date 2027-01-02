@@ -120,6 +120,11 @@ for (const size of ['220px', '']) {
   if (edges('export-review-html').bottom > edges('explorer').bottom) throw new Error('the menu is cut');
   if (edges('export-review-html').left < edges('explorer').left) throw new Error('the menu is cut at its side');
 }
+document.getElementById('copy-findings').hidden = true;
+const open = document.querySelector('#export-menu summary').getBoundingClientRect();
+const menu = document.querySelector('#export-menu .menu-panel').getBoundingClientRect();
+if (open.left > menu.left || open.right < menu.right - 1) throw new Error('the menu is not at its button');
+document.getElementById('copy-findings').hidden = false;
 if (document.getElementById('files').checkVisibility()) throw new Error('the files still show');"""
 # A finding is about the line of the caret, also below folded lines: the first change.
 WRITE = REVIEW + CLICK.format("next-change") + PANEL.format("finding-new", "finding-form") + """
