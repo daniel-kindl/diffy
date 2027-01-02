@@ -55,6 +55,7 @@ import {
   lineLabel,
   unifiedLines,
 } from "./unified";
+import { layoutWhenAtRest } from "./slowLayout";
 import { levels, widest, type Space } from "./wrap";
 
 /**
@@ -113,6 +114,10 @@ function selectedRows(editor: monaco.editor.IStandaloneCodeEditor): LineRange {
 /** A column after the end of each marker row. Monaco cuts it to the length of the row. */
 const MARKER_END = 1000;
 
+/** More rows than this, and a new width of wrapped text takes too long for each step of a
+ * drag: about 160 ms with 3,000 lines and 860 ms with 20,000. */
+const SLOW_ROWS = 1000;
+
 const FONT_FAMILY = '"Cascadia Mono", Consolas, monospace';
 
 function create(
@@ -122,6 +127,7 @@ function create(
   path: string,
   wrap: boolean,
 ): monaco.editor.IStandaloneCodeEditor {
+  const slow = wrap && text.split("\n", SLOW_ROWS + 1).length > SLOW_ROWS;
   const editor = monaco.editor.create(el, {
     value: text,
     language: languageOf(path),
@@ -130,7 +136,7 @@ function create(
     fontFamily: FONT_FAMILY,
     lineHeight: 22,
     padding: { top: 4, bottom: 8 },
-    automaticLayout: true,
+    automaticLayout: !slow,
     minimap: { enabled: false },
     // The scroll bar shows a stripe for each change, and nothing of the caret.
     hideCursorInOverviewRuler: true,
@@ -151,6 +157,13 @@ function create(
     contextmenu: true,
     lineDecorationsWidth: 18,
   });
+  if (slow) {
+    editor.onDidDispose(
+      layoutWhenAtRest(el, (size) => {
+        editor.layout(size);
+      }),
+    );
+  }
   // Assistive technology must know that the text is read-only (Q85). Monaco takes the
   // input in a textarea in WebKit, and in an element with the EditContext API in WebView2.
   const node = editor.getDomNode();
