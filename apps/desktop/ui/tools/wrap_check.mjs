@@ -129,14 +129,14 @@ const rows = () =>
 const indented = await rows();
 check(
   "a wrapped line keeps its indent",
-  new Set(indented.indents).size === 1 && indented.indents[0] > 0,
+  indented.indents.length > 1 && new Set(indented.indents).size === 1 && indented.indents[0] > 0,
   indented,
 );
 await code.evaluate("document.getElementById('wrap-indent').click()");
 const flat = await rows();
 check(
   "a wrapped line has no indent when that is off",
-  flat.indents.slice(1).every((n) => n === 0),
+  flat.indents.length > 1 && flat.indents.slice(1).every((n) => n === 0),
   flat,
 );
 for (const [name, seen] of Object.entries({ indented, flat })) {
