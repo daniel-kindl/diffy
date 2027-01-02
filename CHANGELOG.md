@@ -47,7 +47,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - One column fits the window again after you make it narrower.
 - The names of the two versions show in full in a narrow window.
 - One column has no line in front of **After**.
-- **Close comparison** asks for a second press when a finding is not saved.
+- **Close comparison** and the close of the window ask for a second press when a finding is not saved.
 
 ### Removed
 

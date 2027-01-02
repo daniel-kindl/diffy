@@ -43,7 +43,7 @@ When Diffy cannot compare the input of a tab, the tab gives the reason. **Try ag
 
 ## Tabs
 
-The window has one tab for each comparison or review. The tabs show when there is more than one. **New comparison** opens an empty tab. **Close comparison** closes the active one, and the last tab is emptied instead of removed. With a finding that is not saved, the first press shows the finding, and the second one closes the comparison without it.
+The window has one tab for each comparison or review. The tabs show when there is more than one. **New comparison** opens an empty tab. **Close comparison** closes the active one, and the last tab is emptied instead of removed. With a finding that is not saved, the first press shows the finding, and the second one closes the comparison without it. The close of the window does the same.
 
 A second `diffy <left> <right>` or `diffy <repo-path>` opens its input in a new tab. If a tab already shows it, that tab is selected. A project, two files or two folders from the start screen open in the same way.
 

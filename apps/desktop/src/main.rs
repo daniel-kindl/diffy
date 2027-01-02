@@ -1,5 +1,6 @@
 mod about;
 mod cli;
+mod closing;
 mod data;
 mod files;
 mod folders;
@@ -294,10 +295,13 @@ fn run_app(launch: cli::Launch) {
         .manage(tabs::Tabs::default())
         .manage(sessions::Db::default())
         .manage(live::Live::default())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::DragDrop(event) = event {
-                files::dragged(window, event);
+        .manage(closing::Closing::default())
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::DragDrop(event) => files::dragged(window, event),
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                closing::requested(tauri::Manager::app_handle(window), api);
             }
+            _ => {}
         })
         .setup(move |app| {
             use tauri::Manager;
@@ -362,6 +366,8 @@ fn run_app(launch: cli::Launch) {
             about::about,
             about::open_place,
             about::open_link,
+            closing::hold_close,
+            closing::answer_close,
             settings::get_settings,
             settings::change_settings,
             settings::import_browser_settings,
