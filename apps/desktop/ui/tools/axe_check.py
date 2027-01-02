@@ -91,7 +91,9 @@ NO_MATCH = """
 const search = document.getElementById('project-search');
 search.value = 'nothing';
 search.dispatchEvent(new Event('input'));
-await until(() => document.getElementById('project-status').textContent === 'No match', 'no text says it');"""
+await until(() => document.getElementById('project-status').textContent === 'No match', 'no text says it');
+const gap = document.getElementById('project-status').getBoundingClientRect().top - document.querySelector('.projects-head').getBoundingClientRect().bottom;
+if (gap > 20) throw new Error(`the text is ${gap} px below the search`);"""
 # A new input that Rust cannot read: the comparison before must go away.
 FAILS = """window.__fails = 'src/main.rs: Permission denied';
 document.getElementById('tab-new').click();

@@ -977,6 +977,15 @@ fn generated_attributes(
     })
 }
 
+/// The full id of the commit that a person typed a name for.
+fn commit_of(repo: &Repo, name: &str) -> Result<String, String> {
+    let name = name.trim();
+    repo.resolve_commit(name).map_err(|e| {
+        tracing::debug!("a version is not a commit: {e}");
+        format!("No single commit matches {name}")
+    })
+}
+
 /// The changed files between two commits, with exact renames only (Q67). Without `head`,
 /// the branch has no commit yet.
 fn scan_commits(repo: &Repo, base: &str, head: Option<&str>) -> Result<Scan, String> {
@@ -1290,12 +1299,7 @@ impl RepoState {
     /// come from the two trees, with exact renames only (Q67). It reads Git only.
     pub fn compare_revisions(&self, base: &str, head: &str) -> Result<Self, String> {
         let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
-        let base = repo
-            .resolve_commit(base.trim())
-            .map_err(|e| format!("{base}: {e}"))?;
-        let head = repo
-            .resolve_commit(head.trim())
-            .map_err(|e| format!("{head}: {e}"))?;
+        let (base, head) = (commit_of(&repo, base)?, commit_of(&repo, head)?);
         let scan = scan_commits(&repo, &base, Some(&head))?;
         Ok(self.with_revisions(base, Some(head), scan))
     }
@@ -1303,10 +1307,8 @@ impl RepoState {
     /// The comparison of a commit with the worktree: the changes of the commits since
     /// then and the ones that are not committed.
     pub fn compare_since(&self, base: &str) -> Result<Self, String> {
-        let base = Repo::discover(&self.root)
-            .map_err(|e| e.to_string())?
-            .resolve_commit(base.trim())
-            .map_err(|e| format!("{base}: {e}"))?;
+        let repo = Repo::discover(&self.root).map_err(|e| e.to_string())?;
+        let base = commit_of(&repo, base)?;
         let scan = scan_since(&self.root, &base)?;
         Ok(self.with_revisions(base, None, scan))
     }
