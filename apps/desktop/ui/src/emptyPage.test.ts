@@ -75,7 +75,7 @@ const IDS =
   `status left right app unified sides side-before side-after project-name project-branch branch-name file-bar file-note changes file-title change-count
   previous-change next-change start notice notice-text explorer files files-toggle tabs tablist file-folder project-search project-list project-status start-swap
   before-half after-half before-chosen after-chosen before-clear after-clear before-file after-file
-  tab-new open-project failed failed-reason try-again before-version swap counts more-open review sessions settings-reset`.split(
+  tab-new open-project failed failed-reason try-again before-version swap counts more-open review sessions settings-reset list-pane more-menu`.split(
     /\s+/,
   );
 let elements: Map<string, FixtureElement>;
@@ -833,6 +833,29 @@ describe("the file list of a wide window", () => {
     expect(state()).toEqual([true, "false"]);
     at("files-toggle").click();
     expect(state()).toEqual([false, "true"]);
+  });
+
+  it("has the project above it, or before the name of the file when it is closed", async () => {
+    const { resize } = await start({ comparison: COMPARISON, files: FILES });
+    await vi.waitFor(() => expect(at("files").children).toHaveLength(3));
+    const place = () => at("list-pane").dataset["list"];
+    expect(place()).toBe("open");
+    at("files-toggle").click();
+    expect(place()).toBe("closed");
+    at("files-toggle").click();
+    expect(place()).toBe("open");
+    // The list lies over the comparison of a narrow window.
+    resize(true);
+    at("files-toggle").click();
+    expect(place()).toBe("closed");
+  });
+
+  it("keeps the versions in one column of a narrow window, also with no open file", async () => {
+    const { resize } = await start({ comparison: NOTHING_SELECTED, files: ALL_REVIEWED });
+    await vi.waitFor(() => expect(shown("sides")).toBe(true));
+    expect(at("sides").dataset["columns"]).toBe("two");
+    resize(true);
+    expect(at("sides").dataset["columns"]).toBe("one");
   });
 
   it("stays closed when the first file of a new input opens", async () => {

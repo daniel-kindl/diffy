@@ -14,7 +14,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - Choose any branch, commit, tag or worktree for **Before** and **After**.
 - Diffy finds your projects and their worktrees.
 - Drop a file or a folder on **Before** or **After**, and swap the two.
-- Close the file list with the button at the start of the bar, or with Ctrl+B.
+- Close the file list with the button beside the name of the project, or with Ctrl+B.
 - Edit or delete a saved finding.
 - A file with a merge conflict has a red **!** in the list.
 - The main actions have icons.
@@ -25,7 +25,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 
 - Review without a mode: findings show at their lines, and one button marks a file and opens the next.
 - **Findings** is a tab beside the files, with **Copy findings** and **Export** at its end.
-- One bar has the project and its two versions. Another one has the open file and **Mark reviewed**.
+- The project is above the file list, and **Before** and **After** are above their sides, with no top bar.
 - The first file that is not reviewed opens at once.
 - The start screen is in the center, with the name, the folder and the branch of each project.
 - A ring at the end of a row marks a reviewed file.

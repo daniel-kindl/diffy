@@ -46,6 +46,7 @@ function fitPanel(menu: HTMLDetailsElement): void {
   const height = panelHeight(panel.getBoundingClientRect().top, bottom);
   panel.style.maxHeight = `${String(height)}px`;
   panel.style.translate = "";
+  if (stage) panel.style.maxWidth = `${String(Math.floor(stage.width - 2 * PANEL_MARGIN))}px`;
   const box = panel.getBoundingClientRect();
   const start = (stage?.left ?? 0) + PANEL_MARGIN;
   const end = (stage?.right ?? window.innerWidth) - PANEL_MARGIN;

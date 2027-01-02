@@ -63,145 +63,12 @@
       </symbol>
     </svg>
     <header class="bar">
+      <h1 class="sr-only">Diffy</h1>
       <div id="tabs" class="tabs" hidden>
         <div id="tablist" role="tablist" aria-label="Open comparisons"></div>
         <button id="tab-close" type="button" class="quiet" aria-label="Close tab" title="Close tab">
           <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
-      </div>
-      <div class="bar-line">
-        <button
-          id="files-toggle"
-          type="button"
-          class="quiet"
-          aria-label="File list"
-          data-shortcut="file_list"
-          aria-expanded="true"
-          aria-controls="explorer"
-          hidden
-        >
-          <svg class="icon" aria-hidden="true"><use href="#i-list" /></svg>
-        </button>
-        <h1 id="project-name" class="title">Diffy</h1>
-        <p id="project-branch" class="branch" hidden>
-          <svg class="icon" aria-hidden="true"><use href="#i-branch" /></svg>
-          <span id="branch-name"></span>
-        </p>
-        <div id="sides" class="sides" role="group" aria-label="Versions" hidden>
-          <div class="side">
-            <h2 id="before-heading">Before</h2>
-            <details id="before-version" class="menu version" hidden>
-              <summary aria-labelledby="before-heading before-version-text">
-                <span id="before-version-text"
-                  ><span class="version-name"></span> <span class="version-detail"></span
-                ></span>
-                <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-              </summary>
-              <div class="menu-panel">
-                <input
-                  type="text"
-                  role="combobox"
-                  aria-label="Before: branch, tag or commit"
-                  aria-expanded="true"
-                  aria-autocomplete="list"
-                  aria-controls="before-versions"
-                  placeholder="Branch, tag or commit"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <p class="error" role="alert"></p>
-                <div id="before-versions" role="listbox" aria-label="Before: versions"></div>
-              </div>
-            </details>
-            <p id="side-before"></p>
-          </div>
-          <button
-            id="swap"
-            type="button"
-            class="quiet"
-            aria-label="Swap sides"
-            data-shortcut="swap_sides"
-          >
-            <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
-          </button>
-          <div class="side">
-            <h2 id="after-heading">After</h2>
-            <details id="after-version" class="menu version" hidden>
-              <summary aria-labelledby="after-heading after-version-text">
-                <span id="after-version-text"
-                  ><span class="version-name"></span> <span class="version-detail"></span
-                ></span>
-                <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
-              </summary>
-              <div class="menu-panel">
-                <input
-                  type="text"
-                  role="combobox"
-                  aria-label="After: branch, tag or commit"
-                  aria-expanded="true"
-                  aria-autocomplete="list"
-                  aria-controls="after-versions"
-                  placeholder="Branch, tag or commit"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <p class="error" role="alert"></p>
-                <div id="after-versions" role="listbox" aria-label="After: versions"></div>
-              </div>
-            </details>
-            <p id="side-after"></p>
-          </div>
-        </div>
-        <p id="busy" class="change-count" aria-hidden="true" hidden>Comparing…</p>
-        <details id="more-menu" class="menu actions">
-          <summary id="more-open" aria-label="Menu" title="Menu">
-            <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
-          </summary>
-          <div class="menu-panel" role="group" aria-label="Menu">
-            <button id="tab-new" type="button" data-shortcut="new_comparison">
-              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New comparison<span
-                class="menu-keys"
-                aria-hidden="true"
-              ></span>
-            </button>
-            <button
-              id="comparison-close"
-              type="button"
-              data-needs="input"
-              data-shortcut="close_comparison"
-            >
-              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>Close
-              comparison<span class="menu-keys" aria-hidden="true"></span>
-            </button>
-            <button id="finding-new" type="button" data-shortcut="add_finding" hidden disabled>
-              <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>Add finding<span
-                class="menu-keys"
-                aria-hidden="true"
-              ></span>
-            </button>
-            <button id="live-toggle" type="button" hidden>
-              <svg class="icon" aria-hidden="true"><use id="live-icon" href="#i-pause" /></svg
-              ><span id="live-text">Pause live</span>
-            </button>
-            <hr />
-            <button id="sessions-open" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#i-sessions" /></svg>Sessions
-            </button>
-            <hr />
-            <button id="settings-open" type="button" data-shortcut="settings">
-              <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>Settings<span
-                class="menu-keys"
-                aria-hidden="true"
-              ></span>
-            </button>
-            <button id="news-open" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#i-new" /></svg>What's new
-            </button>
-            <button id="about-open" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#i-about" /></svg>About Diffy
-            </button>
-          </div>
-        </details>
       </div>
     </header>
     <dialog id="profile-dialog" aria-labelledby="profile-title">
@@ -710,6 +577,27 @@
       </form>
     </dialog>
     <nav id="list-pane" class="list-pane" aria-label="Changed files">
+      <div class="project">
+        <button
+          id="files-toggle"
+          type="button"
+          class="quiet"
+          aria-label="File list"
+          data-shortcut="file_list"
+          aria-expanded="true"
+          aria-controls="explorer"
+          hidden
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-list" /></svg>
+        </button>
+        <div class="project-head">
+          <h2 id="project-name" class="title">Diffy</h2>
+          <p id="project-branch" class="branch" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-branch" /></svg>
+            <span id="branch-name"></span>
+          </p>
+        </div>
+      </div>
       <div id="explorer" class="explorer" hidden>
         <div id="explorer-tabs" class="explorer-tabs" role="tablist" aria-label="Review" hidden>
           <button
@@ -840,40 +728,92 @@
         aria-valuenow="288"
       ></div>
     </nav>
-    <main class="stage">
-      <div id="file-bar" class="file-bar" hidden>
+    <main class="main">
+      <div class="file-bar">
         <div class="file-line">
-          <h2 id="file-title" class="title"></h2>
-          <p id="file-folder" class="title-folder"></p>
-          <div id="changes" class="changes" role="group" aria-label="Changes">
-            <button
-              id="previous-change"
-              type="button"
-              class="quiet"
-              aria-label="Previous change"
-              data-shortcut="previous_change"
-              hidden
-            >
-              <svg class="icon" aria-hidden="true"><use href="#i-up-change" /></svg>
-            </button>
-            <p id="change-count" class="change-count" hidden></p>
-            <button
-              id="next-change"
-              type="button"
-              class="quiet"
-              aria-label="Next change"
-              data-shortcut="next_change"
-              hidden
-            >
-              <svg class="icon" aria-hidden="true"><use href="#i-down-change" /></svg>
+          <div id="file-bar" class="file-parts" hidden>
+            <h2 id="file-title" class="title"></h2>
+            <p id="file-folder" class="title-folder"></p>
+            <div id="changes" class="changes" role="group" aria-label="Changes">
+              <button
+                id="previous-change"
+                type="button"
+                class="quiet"
+                aria-label="Previous change"
+                data-shortcut="previous_change"
+                hidden
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-up-change" /></svg>
+              </button>
+              <p id="change-count" class="change-count" hidden></p>
+              <button
+                id="next-change"
+                type="button"
+                class="quiet"
+                aria-label="Next change"
+                data-shortcut="next_change"
+                hidden
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-down-change" /></svg>
+              </button>
+            </div>
+            <button id="mark-reviewed" type="button" class="primary" hidden disabled>
+              <svg class="icon" aria-hidden="true">
+                <use id="mark-reviewed-icon" href="#i-check" />
+              </svg>
+              <span id="mark-reviewed-text" class="button-label"></span>
             </button>
           </div>
-          <button id="mark-reviewed" type="button" class="primary" hidden disabled>
-            <svg class="icon" aria-hidden="true">
-              <use id="mark-reviewed-icon" href="#i-check" />
-            </svg>
-            <span id="mark-reviewed-text" class="button-label"></span>
-          </button>
+          <p id="busy" class="change-count" aria-hidden="true" hidden>Comparing…</p>
+          <details id="more-menu" class="menu actions">
+            <summary id="more-open" aria-label="Menu" title="Menu">
+              <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
+            </summary>
+            <div class="menu-panel" role="group" aria-label="Menu">
+              <button id="tab-new" type="button" data-shortcut="new_comparison">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New comparison<span
+                  class="menu-keys"
+                  aria-hidden="true"
+                ></span>
+              </button>
+              <button
+                id="comparison-close"
+                type="button"
+                data-needs="input"
+                data-shortcut="close_comparison"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>Close
+                comparison<span class="menu-keys" aria-hidden="true"></span>
+              </button>
+              <button id="finding-new" type="button" data-shortcut="add_finding" hidden disabled>
+                <svg class="icon" aria-hidden="true"><use href="#i-finding" /></svg>Add finding<span
+                  class="menu-keys"
+                  aria-hidden="true"
+                ></span>
+              </button>
+              <button id="live-toggle" type="button" hidden>
+                <svg class="icon" aria-hidden="true"><use id="live-icon" href="#i-pause" /></svg
+                ><span id="live-text">Pause live</span>
+              </button>
+              <hr />
+              <button id="sessions-open" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-sessions" /></svg>Sessions
+              </button>
+              <hr />
+              <button id="settings-open" type="button" data-shortcut="settings">
+                <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>Settings<span
+                  class="menu-keys"
+                  aria-hidden="true"
+                ></span>
+              </button>
+              <button id="news-open" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-new" /></svg>What's new
+              </button>
+              <button id="about-open" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-about" /></svg>About Diffy
+              </button>
+            </div>
+          </details>
         </div>
         <div class="file-facts">
           <p id="file-note" class="file-note"></p>
@@ -899,142 +839,215 @@
           ></label>
         </div>
       </div>
-      <div id="unified" class="unified" hidden role="region" aria-label="Unified comparison"></div>
-      <div id="app" class="app" role="group" aria-label="Comparison">
-        <section id="left" aria-label="Before"></section>
-        <section id="right" aria-label="After"></section>
-      </div>
-      <div id="notice" class="notice" role="region" aria-label="Comparison" tabindex="-1" hidden>
-        <p id="notice-text" role="status"></p>
-        <div id="images" class="images" hidden>
-          <figure>
-            <figcaption id="image-base-facts"></figcaption>
-            <div id="image-base"></div>
-            <p id="image-base-why" hidden></p>
-          </figure>
-          <figure>
-            <figcaption id="image-head-facts"></figcaption>
-            <div id="image-head"></div>
-            <p id="image-head-why" hidden></p>
-          </figure>
+      <div class="stage">
+        <div id="sides" class="sides" role="group" aria-label="Versions" hidden>
+          <div class="side">
+            <h2 id="before-heading">Before</h2>
+            <details id="before-version" class="menu version" hidden>
+              <summary aria-labelledby="before-heading before-version-text">
+                <span id="before-version-text"
+                  ><span class="version-name"></span> <span class="version-detail"></span
+                ></span>
+                <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+              </summary>
+              <div class="menu-panel">
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-label="Before: branch, tag or commit"
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  aria-controls="before-versions"
+                  placeholder="Branch, tag or commit"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <p class="error" role="alert"></p>
+                <div id="before-versions" role="listbox" aria-label="Before: versions"></div>
+              </div>
+            </details>
+            <p id="side-before"></p>
+          </div>
+          <button
+            id="swap"
+            type="button"
+            class="quiet"
+            aria-label="Swap sides"
+            data-shortcut="swap_sides"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
+          </button>
+          <div class="side">
+            <h2 id="after-heading">After</h2>
+            <details id="after-version" class="menu version" hidden>
+              <summary aria-labelledby="after-heading after-version-text">
+                <span id="after-version-text"
+                  ><span class="version-name"></span> <span class="version-detail"></span
+                ></span>
+                <svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+              </summary>
+              <div class="menu-panel">
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-label="After: branch, tag or commit"
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  aria-controls="after-versions"
+                  placeholder="Branch, tag or commit"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <p class="error" role="alert"></p>
+                <div id="after-versions" role="listbox" aria-label="After: versions"></div>
+              </div>
+            </details>
+            <p id="side-after"></p>
+          </div>
         </div>
-      </div>
-      <div id="start" class="start" hidden>
-        <section class="projects" aria-label="Projects">
-          <div class="projects-head">
-            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
-            <input
-              id="project-search"
-              type="text"
-              role="combobox"
-              aria-label="Search projects"
-              aria-expanded="true"
-              aria-autocomplete="list"
-              aria-controls="project-list"
-              placeholder="Search projects"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <button id="open-project" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Open folder
-            </button>
+        <div
+          id="unified"
+          class="unified"
+          hidden
+          role="region"
+          aria-label="Unified comparison"
+        ></div>
+        <div id="app" class="app" role="group" aria-label="Comparison">
+          <section id="left" aria-label="Before"></section>
+          <section id="right" aria-label="After"></section>
+        </div>
+        <div id="notice" class="notice" role="region" aria-label="Comparison" tabindex="-1" hidden>
+          <p id="notice-text" role="status"></p>
+          <div id="images" class="images" hidden>
+            <figure>
+              <figcaption id="image-base-facts"></figcaption>
+              <div id="image-base"></div>
+              <p id="image-base-why" hidden></p>
+            </figure>
+            <figure>
+              <figcaption id="image-head-facts"></figcaption>
+              <div id="image-head"></div>
+              <p id="image-head-why" hidden></p>
+            </figure>
           </div>
-          <div id="project-list" role="listbox" aria-label="Projects"></div>
-          <p id="project-status" role="status"></p>
+        </div>
+        <div id="start" class="start" hidden>
+          <section class="projects" aria-label="Projects">
+            <div class="projects-head">
+              <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+              <input
+                id="project-search"
+                type="text"
+                role="combobox"
+                aria-label="Search projects"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls="project-list"
+                placeholder="Search projects"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button id="open-project" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Open folder
+              </button>
+            </div>
+            <div id="project-list" role="listbox" aria-label="Projects"></div>
+            <p id="project-status" role="status"></p>
+          </section>
+          <section id="before-half" class="half" aria-labelledby="before-title">
+            <h2 id="before-title">Before</h2>
+            <div class="chosen-line">
+              <p id="before-chosen" class="chosen" role="status"></p>
+              <button
+                id="before-clear"
+                type="button"
+                class="quiet"
+                aria-label="Clear Before"
+                title="Clear Before"
+                hidden
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <div class="start-choices">
+              <button id="before-file" type="button" aria-label="Before: File">
+                <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>File</button
+              ><button id="before-folder" type="button" aria-label="Before: Folder">
+                <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Folder</button
+              ><button id="before-paste" type="button" aria-label="Before: Paste">
+                <svg class="icon" aria-hidden="true"><use href="#i-paste" /></svg>Paste
+              </button>
+            </div>
+          </section>
+          <button
+            id="start-swap"
+            type="button"
+            class="quiet"
+            aria-label="Swap sides"
+            title="Swap sides"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
+          </button>
+          <section id="after-half" class="half" aria-labelledby="after-title">
+            <h2 id="after-title">After</h2>
+            <div class="chosen-line">
+              <p id="after-chosen" class="chosen" role="status"></p>
+              <button
+                id="after-clear"
+                type="button"
+                class="quiet"
+                aria-label="Clear After"
+                title="Clear After"
+                hidden
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <div class="start-choices">
+              <button id="after-file" type="button" aria-label="After: File">
+                <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>File</button
+              ><button id="after-folder" type="button" aria-label="After: Folder">
+                <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Folder</button
+              ><button id="after-paste" type="button" aria-label="After: Paste">
+                <svg class="icon" aria-hidden="true"><use href="#i-paste" /></svg>Paste
+              </button>
+            </div>
+          </section>
+        </div>
+        <section id="review" class="review" aria-label="Findings of this file" hidden>
+          <div id="review-cards"></div>
+          <form id="finding-form" class="finding-card" aria-labelledby="finding-lines" hidden>
+            <div class="finding-head">
+              <strong id="finding-lines"></strong>
+              <button id="f-delete" type="button" class="quiet" hidden>Delete</button>
+            </div>
+            <label>Notes <textarea id="f-notes" rows="3" required></textarea></label>
+            <div class="finding-actions">
+              <select id="f-severity" aria-label="Severity">
+                <option value="blocker">Blocker</option>
+                <option value="major" selected>Major</option>
+                <option value="minor">Minor</option>
+                <option value="nit">Nit</option>
+              </select>
+              <select id="f-category" aria-label="Category">
+                <option value="correctness">Correctness</option>
+                <option value="security">Security</option>
+                <option value="performance">Performance</option>
+                <option value="design">Design</option>
+                <option value="tests">Tests</option>
+                <option value="docs">Docs</option>
+                <option value="style">Style</option>
+              </select>
+              <button id="f-cancel" type="button">Cancel</button>
+              <button id="f-add" type="submit" disabled>Save finding</button>
+            </div>
+          </form>
         </section>
-        <section id="before-half" class="half" aria-labelledby="before-title">
-          <h2 id="before-title">Before</h2>
-          <div class="chosen-line">
-            <p id="before-chosen" class="chosen" role="status"></p>
-            <button
-              id="before-clear"
-              type="button"
-              class="quiet"
-              aria-label="Clear Before"
-              title="Clear Before"
-              hidden
-            >
-              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
-            </button>
-          </div>
-          <div class="start-choices">
-            <button id="before-file" type="button" aria-label="Before: File">
-              <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>File</button
-            ><button id="before-folder" type="button" aria-label="Before: Folder">
-              <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Folder</button
-            ><button id="before-paste" type="button" aria-label="Before: Paste">
-              <svg class="icon" aria-hidden="true"><use href="#i-paste" /></svg>Paste
-            </button>
-          </div>
-        </section>
-        <button
-          id="start-swap"
-          type="button"
-          class="quiet"
-          aria-label="Swap sides"
-          title="Swap sides"
-        >
-          <svg class="icon" aria-hidden="true"><use href="#i-swap" /></svg>
-        </button>
-        <section id="after-half" class="half" aria-labelledby="after-title">
-          <h2 id="after-title">After</h2>
-          <div class="chosen-line">
-            <p id="after-chosen" class="chosen" role="status"></p>
-            <button
-              id="after-clear"
-              type="button"
-              class="quiet"
-              aria-label="Clear After"
-              title="Clear After"
-              hidden
-            >
-              <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
-            </button>
-          </div>
-          <div class="start-choices">
-            <button id="after-file" type="button" aria-label="After: File">
-              <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>File</button
-            ><button id="after-folder" type="button" aria-label="After: Folder">
-              <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Folder</button
-            ><button id="after-paste" type="button" aria-label="After: Paste">
-              <svg class="icon" aria-hidden="true"><use href="#i-paste" /></svg>Paste
-            </button>
-          </div>
-        </section>
-      </div>
-      <section id="review" class="review" aria-label="Findings of this file" hidden>
-        <div id="review-cards"></div>
-        <form id="finding-form" class="finding-card" aria-labelledby="finding-lines" hidden>
-          <div class="finding-head">
-            <strong id="finding-lines"></strong>
-            <button id="f-delete" type="button" class="quiet" hidden>Delete</button>
-          </div>
-          <label>Notes <textarea id="f-notes" rows="3" required></textarea></label>
-          <div class="finding-actions">
-            <select id="f-severity" aria-label="Severity">
-              <option value="blocker">Blocker</option>
-              <option value="major" selected>Major</option>
-              <option value="minor">Minor</option>
-              <option value="nit">Nit</option>
-            </select>
-            <select id="f-category" aria-label="Category">
-              <option value="correctness">Correctness</option>
-              <option value="security">Security</option>
-              <option value="performance">Performance</option>
-              <option value="design">Design</option>
-              <option value="tests">Tests</option>
-              <option value="docs">Docs</option>
-              <option value="style">Style</option>
-            </select>
-            <button id="f-cancel" type="button">Cancel</button>
-            <button id="f-add" type="submit" disabled>Save finding</button>
-          </div>
-        </form>
-      </section>
-      <div id="failed" class="failed" role="region" aria-labelledby="failed-title" hidden>
-        <h2 id="failed-title">Could not read the comparison</h2>
-        <p id="failed-reason" role="alert"></p>
-        <button id="try-again" type="button" class="primary">Try again</button>
+        <div id="failed" class="failed" role="region" aria-labelledby="failed-title" hidden>
+          <h2 id="failed-title">Could not read the comparison</h2>
+          <p id="failed-reason" role="alert"></p>
+          <button id="try-again" type="button" class="primary">Try again</button>
+        </div>
       </div>
     </main>
     <footer class="statusbar">

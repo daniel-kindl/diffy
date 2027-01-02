@@ -51,7 +51,7 @@ const GEOMETRY = String.raw`JSON.stringify((() => {
   const shown = document.getElementById('busy');
   const text = shown.hidden ? s.textContent : shown.textContent;
   return { text, said: s.textContent, role: s.getAttribute('role'), cut: shown.scrollWidth > shown.clientWidth + 1 || shown.getBoundingClientRect().right > innerWidth,
-    app: box('#app'), bar: box('.bar'), page: document.documentElement.scrollWidth };
+    app: box('#app'), bar: box('.file-bar'), page: document.documentElement.scrollWidth };
 })())`;
 
 const AXE = String.raw`axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })
@@ -112,7 +112,7 @@ for (const [theme, forced] of [
     );
     expect(
       same(before.app, during.app) && same(before.bar, during.bar),
-      `${label}: nothing moves (toolbar ${JSON.stringify(before.bar)} -> ${JSON.stringify(during.bar)}, editors ${JSON.stringify(before.app)} -> ${JSON.stringify(during.app)})`,
+      `${label}: nothing moves (bar of the file ${JSON.stringify(before.bar)} -> ${JSON.stringify(during.bar)}, editors ${JSON.stringify(before.app)} -> ${JSON.stringify(during.app)})`,
     );
     expect(
       during.page <= before.page,

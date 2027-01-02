@@ -33,8 +33,9 @@ A simple before and after. The code is the one raised surface. The bar, the file
 
 ## Layout
 
-- The bar is for the project: the button of the file list, its name and its branch, the two versions with **Swap sides** between them, the menu. In a repository each version is a list with a search. They show also with no open file.
-- A bar above the comparison is for the open file: its name with its folder in a muted color, previous and next with the number of changes, and the next step of the review. What is unusual about the file has a second row: its name before, wrong bytes, and an encoding that is not UTF-8.
+- The window has no top bar. The project is above the file list: the button of the list, its name and its branch. With the list closed, and in a narrow window, it stands before the name of the open file, on the same surface. Below 40rem it has a row of its own, and at 320 px the name of the file is above its controls.
+- Each version is above its side, with **Swap sides** on the line between them. In a repository each version is a list with a search. They show also with no open file. In one column they are beside each other.
+- A bar above the comparison is for the open file: its name with its folder in a muted color, previous and next with the number of changes, the next step of the review and the menu. What is unusual about the file has a second row: its name before, wrong bytes, and an encoding that is not UTF-8.
 - Before is on the left, After is on the right. In a narrow window there is one column, and the file list opens over it.
 - The file list shows for a repository and for two folders. Its button closes and opens it. The tabs show only with more than one comparison. The status line shows only when it has something to say.
 - A repository has a heading for each folder with its full path and its count. Below it are the files, with no indent: the status mark and the name. At the end of a row are the open findings, the added and the removed lines, and a ring that fills when the file is reviewed. The reviewed files are at the end under **Reviewed**, closed at first. A file that gets its mark at its ring moves there when the pointer, or with the keyboard the focus, leaves the list. The scroll bar has its own place beside the rows. The progress of the review is a line below the two tabs. The filter is an icon in the search. Two folders have a tree.
@@ -83,5 +84,6 @@ A simple before and after. The code is the one raised surface. The bar, the file
 - 2027-01-02, approved: the start screen is a column in the center, and the first file opens at once.
 - 2027-01-02, approved: wrapped lines keep their indent, with a switch in **Settings**. A screen reader gets the same text, which can break at other places.
 - 2027-01-02, proposed: a pencil on the card of a finding opens it in the form of a new one, which then has **Delete**.
+- 2027-01-02, approved: no top bar, the project above the file list, and each version above its side (#773). It replaces the bar for the project and its versions of the same day. Rejected with it: an almost empty top bar, and one control for both versions in the middle.
 - 2026-12-28, rejected: the denser mockups of the same day, with more hierarchy in the bar.
 - 2026-12-28, superseded: the direction of 2026-12-08, with every action in the toolbar.
