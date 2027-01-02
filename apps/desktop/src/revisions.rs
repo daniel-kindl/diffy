@@ -77,7 +77,7 @@ fn versions_of(r: &RepoState) -> [Version; 2] {
                 name: "HEAD".to_owned(),
                 id: None,
             },
-            Version::Worktree(r.root.clone()),
+            Version::Worktree(open_folder(r)),
         ),
         Some(v) => (
             match &v.base {
@@ -92,7 +92,7 @@ fn versions_of(r: &RepoState) -> [Version; 2] {
                     name: r.sides.head_name.clone(),
                     id: Some(id.clone()),
                 },
-                None => Version::Worktree(r.root.clone()),
+                None => Version::Worktree(open_folder(r)),
             },
         ),
     };
@@ -120,10 +120,11 @@ fn is_flipped(r: &RepoState, sides: &[Version; 2]) -> bool {
     match sides {
         [Version::Worktree(left), Version::Worktree(right)] => {
             if let Some(before) = r.before_folder() {
-                if [before, &r.root] == [left, right] {
+                let open = open_folder(r);
+                if [before, &open] == [left, right] {
                     return false;
                 }
-                if [before, &r.root] == [right, left] {
+                if [before, &open] == [right, left] {
                     return true;
                 }
             }
@@ -146,17 +147,14 @@ pub(crate) fn is_saved_reversed(r: &RepoState, before: &Path, after: &Path) -> b
 fn state_of(r: &RepoState, sides: [Version; 2]) -> Result<RepoState, String> {
     // A repository around the folder of a worktree that is gone is not taken for it.
     if let Some([before, after]) = r.two_folders() {
-        for (side, folder) in [(before, before), (&r.root, after)] {
+        for (side, folder) in [(before, before), (&open_folder(r), after)] {
             if sides.contains(&Version::Worktree(side.to_owned())) {
                 r.check_worktree(folder)?;
             }
         }
     }
     let flipped = is_flipped(r, &sides);
-    let [left, right] = sides.map(|side| match side {
-        Version::Worktree(folder) if folder == r.root => Version::Worktree(open_folder(r)),
-        other => other,
-    });
+    let [left, right] = sides;
     let (base, head) = if flipped {
         (right, left)
     } else {
@@ -291,18 +289,18 @@ fn open_worktree(r: &RepoState) -> PathBuf {
 
 /// The folder of a worktree in a `Version`: Diffy can have a subfolder of one open.
 fn worktree_path(r: &RepoState, folder: &Path) -> PathBuf {
-    if folder == r.root {
+    if folder == open_folder(r) {
         open_worktree(r)
     } else {
         folder.to_owned()
     }
 }
 
-/// The folder that Diffy has open. Another repository can be in it now when it is a subfolder
-/// of one of two worktrees: then it is the worktree.
+/// The folder that Diffy has open. Another repository or worktree can be in it now when it is
+/// a subfolder of one of two worktrees: then it is the worktree.
 fn open_folder(r: &RepoState) -> PathBuf {
     match r.two_folders() {
-        Some([_, after]) if worktree_root(&r.root) != after => after.to_owned(),
+        Some([_, after]) if r.root != after && worktree_root(&r.root) != after => after.to_owned(),
         _ => r.root.clone(),
     }
 }
@@ -321,18 +319,14 @@ fn folder_in_use(r: &RepoState) -> Result<PathBuf, String> {
 
 fn version_of(r: &RepoState, choice: &Choice) -> Result<Version, String> {
     match choice {
-        Choice::WorkingCopy { folder: None } => {
-            let folder = folder_in_use(r)?;
-            let own = folder == open_folder(r);
-            Ok(Version::Worktree(if own { r.root.clone() } else { folder }))
-        }
+        Choice::WorkingCopy { folder: None } => Ok(Version::Worktree(folder_in_use(r)?)),
         Choice::WorkingCopy {
             folder: Some(folder),
         } => {
             let found = worktree_named(&folder_in_use(r)?, folder)?;
             // Diffy can have a subfolder of the worktree open.
             let own = found == open_worktree(r);
-            Ok(Version::Worktree(if own { r.root.clone() } else { found }))
+            Ok(Version::Worktree(if own { open_folder(r) } else { found }))
         }
         Choice::Revision { name } if name.trim().is_empty() => {
             Err("name a branch, a tag or a commit".to_owned())

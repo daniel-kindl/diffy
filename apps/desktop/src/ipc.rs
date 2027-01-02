@@ -1368,7 +1368,7 @@ impl RepoState {
         if before == after {
             return Err("a worktree is not compared with itself".to_owned());
         }
-        let scan = crate::copies::scan(&before, &after)?;
+        let scan = crate::copies::scan(crate::copies::open_pair(&before, &after)?)?;
         let common = crate::copies::common_dir(&own).ok_or("the Git folder cannot be read")?;
         let base = Base::Folder {
             before,
@@ -1474,15 +1474,16 @@ impl RepoState {
 
     /// The repositories to read the two sides from, opened once for many files.
     pub fn repos(&self) -> Result<Repos, String> {
-        Ok(match self.two_folders() {
-            Some([before, after]) => {
-                let [before, after] = crate::copies::open_pair(before, after)?;
-                Repos {
-                    after,
-                    before: Some(before),
-                }
-            }
-            None => Repos {
+        Ok(match self.revisions.as_ref().map(|r| &r.base) {
+            Some(Base::Folder {
+                before,
+                after,
+                common,
+            }) => Repos {
+                after: crate::copies::open_in(after, common)?,
+                before: Some(crate::copies::open_in(before, common)?),
+            },
+            _ => Repos {
                 after: Repo::discover(&self.root).map_err(|e| e.to_string())?,
                 before: None,
             },

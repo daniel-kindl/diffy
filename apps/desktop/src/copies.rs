@@ -106,8 +106,7 @@ impl Copy {
 /// The files that differ between the worktree `before` and the worktree `after`. A path
 /// that is as in `HEAD` on both sides differs when the two commits do. Each other one is
 /// read on both sides. A rename is found only when it is exact and committed.
-pub(crate) fn scan(before: &Path, after: &Path) -> Result<Scan, String> {
-    let [before, after] = open_pair(before, after)?;
+pub(crate) fn scan([before, after]: [Repo; 2]) -> Result<Scan, String> {
     let (before, after) = (Copy::of(before)?, Copy::of(after)?);
     let Scan {
         files: committed,
@@ -266,6 +265,10 @@ fn large_is_same(before: &Repo, after: &Repo, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scan(before: &Path, after: &Path) -> Result<Scan, String> {
+        super::scan(open_pair(before, after)?)
+    }
     use crate::ipc::{Open, RepoState};
     use crate::live::refresh_in;
     use crate::review::{AddFindingInput, add_finding, findings, mark_reviewed, reviewed_paths};
@@ -845,6 +848,43 @@ mod tests {
         git(&sub, &["init", "-q"]);
         crate::revisions::worktree_in(&c.state, &c.open, || {}).unwrap();
         assert_eq!(c.with(|r| r.root.clone()), c.main);
+    }
+
+    #[test]
+    fn a_new_worktree_in_the_subfolder_that_is_open_can_be_chosen() {
+        let c = copies(&["a"]);
+        let sub = c.main.join("sub");
+        fs::create_dir(&sub).unwrap();
+        *c.state.lock().unwrap() = Some(RepoState::open(&sub).unwrap());
+        c.choose(SideName::Before, &c.topic);
+        let at = crate::shown::shown(&sub.display().to_string());
+        git(&c.main, &["worktree", "add", "-q", "--detach", &at]);
+        write(&sub, "a", "sub\n");
+        let sides = c.choose(SideName::After, &sub);
+        assert_eq!(names(&sides), ["shop-topic", "sub"]);
+        assert_eq!(c.texts("a").1, "sub\n");
+    }
+
+    #[test]
+    fn two_worktrees_of_another_repository_in_the_folders_are_not_compared() {
+        let c = copies(&["a"]);
+        let third = c.main.with_file_name("third");
+        let at = [&c.topic, &third].map(|f| crate::shown::shown(&f.display().to_string()));
+        git(&c.main, &["worktree", "add", "-q", "--detach", &at[1]]);
+        write(&third, "a", "third\n");
+        c.choose(SideName::Before, &c.topic);
+        c.choose(SideName::After, &third);
+        let other = c.main.with_file_name("other");
+        fs::create_dir(&other).unwrap();
+        git(&other, &["init", "-q"]);
+        write(&other, "a", "other\n");
+        commit(&other);
+        for folder in &at {
+            git(&c.main, &["worktree", "remove", "--force", folder]);
+            git(&other, &["worktree", "add", "-q", "--detach", folder]);
+        }
+        refresh_in(&c.state, &c.open, &|| false).unwrap_err();
+        assert!(c.with(|r| r.session_for("a").is_err()));
     }
 
     #[test]
