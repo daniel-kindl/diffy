@@ -1103,29 +1103,41 @@ impl Repo {
     /// the line endings are converted, so a file in another encoding stays as it is. A
     /// binary file does too, so that it still opens.
     pub fn stored_line_endings(&self, path: &str, bytes: Vec<u8>, limit: u64) -> Vec<u8> {
-        if bytes.contains(&0) || !bytes.windows(2).any(|w| w == b"\r\n") {
-            return bytes;
-        }
-        let Ok(stored) = self.stored_form(path, &bytes, limit) else {
-            return bytes;
+        // UTF-16 with its mark is a text that the page decodes.
+        let (cr, lf): (&[u8], &[u8]) = match bytes.as_slice() {
+            [0xff, 0xfe, ..] => (b"\r\0", b"\n\0"),
+            [0xfe, 0xff, ..] => (b"\0\r", b"\0\n"),
+            _ => (b"\r", b"\n"),
         };
-        // Nothing but the line endings removes a CR. The `ident` attribute and the encoding
-        // can change the stored form too.
-        let carriage_returns = |text: &[u8]| text.iter().filter(|b| **b == b'\r').count();
-        if carriage_returns(&stored) == carriage_returns(&bytes) {
+        let is_wide = cr.len() > 1;
+        if !is_wide && bytes.contains(&0) {
             return bytes;
         }
         let mut converted = Vec::with_capacity(bytes.len());
-        for line in bytes.split_inclusive(|b| *b == b'\n') {
-            match line.strip_suffix(b"\r\n") {
-                Some(text) => {
-                    converted.extend(text);
-                    converted.push(b'\n');
-                }
-                None => converted.extend(line),
+        let mut units = bytes.chunks(cr.len()).peekable();
+        let mut ends = 0;
+        while let Some(unit) = units.next() {
+            if unit == cr && units.peek() == Some(&lf) {
+                ends += 1;
+            } else {
+                converted.extend(unit);
             }
         }
-        converted
+        if ends == 0 {
+            return bytes;
+        }
+        // Git converts the line endings when it stores fewer of them with a CR. The `ident`
+        // attribute and the encoding can change the stored form too. UTF-16 that Git does
+        // not decode has no lines for it.
+        match self.stored_form(path, &bytes, limit) {
+            Ok(stored)
+                if !(is_wide && stored.starts_with(&bytes[..2]))
+                    && stored.windows(2).filter(|w| w == b"\r\n").count() < ends =>
+            {
+                converted
+            }
+            _ => bytes,
+        }
     }
 
     /// The bytes of a worktree file as Git stores them: with its line endings and its

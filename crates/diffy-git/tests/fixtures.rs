@@ -1326,7 +1326,7 @@ fn only_the_line_endings_of_text_are_converted() {
     git(p, &["init", "-q", "-b", "main"]);
     fs::write(
         p.join(".gitattributes"),
-        "* text\n*.id text ident\n*.old text eol=crlf working-tree-encoding=WINDOWS-1252\n",
+        "* text\n*.id text ident\n*.old text eol=crlf working-tree-encoding=WINDOWS-1252\n*.wide text eol=crlf working-tree-encoding=UTF-16\n*.raw -text ident\n",
     )
     .unwrap();
     let repo = Repo::discover(p).unwrap();
@@ -1335,6 +1335,17 @@ fn only_the_line_endings_of_text_are_converted() {
     assert_eq!(read("a.id", b"$Id: 12 $\r\nb\r\n"), b"$Id: 12 $\nb\n");
     // The page decodes the encoding.
     assert_eq!(read("a.old", b"\xe9\r\nb\r\n"), b"\xe9\nb\n");
+    let wide = |text: &str, to: fn(u16) -> [u8; 2]| {
+        let units = std::iter::once(0xfeff).chain(text.encode_utf16());
+        units.flat_map(to).collect::<Vec<u8>>()
+    };
+    for to in [u16::to_le_bytes, u16::to_be_bytes] {
+        let crlf = wide("\u{e9}\r\nb\r\n", to);
+        assert_eq!(read("a.wide", &crlf), wide("\u{e9}\nb\n", to));
+        // Without the encoding, Git stores it as it is.
+        assert_eq!(read("a.txt", &crlf), crlf);
+    }
+    assert_eq!(read("a.raw", b"$Id: a\rb $\r\n"), b"$Id: a\rb $\r\n");
     let image = b"\x89PNG\r\n\x1a\n\0";
     assert_eq!(read("a.png", image), image);
     #[cfg(unix)]
