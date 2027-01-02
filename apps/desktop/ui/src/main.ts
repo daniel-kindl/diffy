@@ -2369,7 +2369,9 @@ hiddenFiles?.addEventListener("click", () => {
     markCustom();
   }
   // A file under a closed heading would still be hidden, for example a reviewed one.
-  closedFolders.clear();
+  // The tree of two folders has no reviewed files: their heading stays as it is.
+  for (const heading of [...closedFolders])
+    if (!listTree || heading !== REVIEWED) closedFolders.delete(heading);
   filterList();
 });
 // The list follows the box while the user types, after a short pause. The

@@ -84,6 +84,7 @@ const ids = [
   "list-pane",
   "files",
   "counts",
+  "hidden-files",
   "status",
   "left",
   "right",
@@ -927,6 +928,30 @@ describe("a comparison of two folders", () => {
     await opensFrom(() => press("PageDown"), "src/f199");
     expect(current()).toEqual(["src/f199"]);
     expect(scroll).toBeGreaterThan(3000);
+  });
+
+  it("shows its hidden files and leaves the reviewed files of a repository closed", async () => {
+    await start();
+    await vi.waitFor(() => expect(element("files").children.length).toBeGreaterThan(0));
+    const folderRow = () =>
+      element("files")
+        .children.flatMap((li) => li.children)
+        .find((b) => b.dataset["folder"] === "src");
+    const open = element("files").children.length;
+    folderRow()?.click();
+    expect(element("files").children.length).toBeLessThan(open);
+    element("hidden-files").click();
+    await vi.waitFor(() => expect(element("files").children).toHaveLength(open));
+    const answer = invoke.getMockImplementation() as (c: string, a?: unknown) => unknown;
+    const file = { path: "done.rs", status: "modified", generated: false, reviewed: true };
+    const listing = { files: [file], total: 1, hidden: 0, generated: 0, reviewed: ["done.rs"] };
+    invoke.mockImplementation(async (command: string, args?: unknown) =>
+      command === "repository_files" ? listing : answer(command, args),
+    );
+    listeners.get("diffy-changed")?.();
+    // Only the heading of the reviewed files, and not the file below it.
+    await vi.waitFor(() => expect(element("files").children).toHaveLength(1));
+    expect(rows()[0]).toContain("Reviewed");
   });
 
   it("goes on from the file that is still opening", async () => {
