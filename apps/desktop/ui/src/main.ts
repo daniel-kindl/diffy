@@ -834,7 +834,14 @@ function switchTab(id: number): void {
   changeComparison(() => invoke<TabsReply>("select_tab", { id }), tabChanged);
 }
 function closeTab(id: number): void {
-  changeComparison(() => invoke<TabsReply>("close_tab", { id }), tabChanged);
+  changeComparison(
+    () => invoke<TabsReply>("close_tab", { id }),
+    (reply) => {
+      // The text of a finding belongs to the comparison that went away.
+      if (findingNotes) findingNotes.value = "";
+      tabChanged(reply);
+    },
+  );
 }
 function newTab(): void {
   changeComparison(
@@ -850,10 +857,49 @@ tabNew?.addEventListener("click", () => {
   if (startBox && !startBox.hidden) focusContent();
   else newTab();
 });
+// Closing drops a finding that is not saved, so it takes a second press.
+const dropFindingConfirm = new Confirm();
+const DROP_FINDING = "The finding is not saved. Close again to drop it.";
+
+/** The question of the first close is over: the next close asks again. */
+function keepFinding(): void {
+  dropFindingConfirm.disarm();
+  if (reviewStatus?.textContent === DROP_FINDING) say("");
+}
+
+/** Nothing would be lost, or the person presses close again. The first press shows the
+ * finding, which can be on another file. */
+function mayDropFinding(): boolean {
+  // A finding that is on its way to Rust is not lost, and it needs its comparison.
+  if (savingFinding) return false;
+  if (!composing || !findingNotes?.value.trim()) return true;
+  // The file of the finding can still be on its way, and then nothing closes.
+  if (comparisonChangePending) return false;
+  // Only a person who still sees the question can answer it.
+  if (reviewStatus?.textContent !== DROP_FINDING) dropFindingConfirm.disarm();
+  const press = dropFindingConfirm.press(0, performance.now());
+  if (press === "confirm") return true;
+  if (press === "arm") {
+    if (writes()) goToForm();
+    else {
+      openFile(composing.path, undefined, goToForm);
+      revealFile(composing.path);
+    }
+    say(DROP_FINDING, true);
+  }
+  return false;
+}
+
+/** Scroll to the form of the finding, which is below its last line. */
+function goToForm(): void {
+  if (!composing || !writes()) return;
+  view?.goToLine(reviewSide() === "base" ? "left" : "right", composing.lines.end);
+}
+
 // Closes the tab that is active; the last tab is emptied, not removed.
 for (const button of [tabClose, document.getElementById("comparison-close")]) {
   button?.addEventListener("click", () => {
-    if (activeTab !== undefined) closeTab(activeTab);
+    if (activeTab !== undefined && mayDropFinding()) closeTab(activeTab);
   });
 }
 
@@ -2326,6 +2372,7 @@ let keptFocus: HTMLElement | string | undefined;
 function writeFinding(lines: LineRange): void {
   if (selectedPath === undefined) return;
   composing = { path: selectedPath, lines, text: reviewText() };
+  keepFinding();
   showReview();
   // The card brings itself into view when it gets the focus.
   findingNotes?.focus({ preventScroll: true });
@@ -2334,6 +2381,7 @@ function writeFinding(lines: LineRange): void {
 
 function closeFinding(keepText = false): void {
   composing = undefined;
+  keepFinding();
   if (findingNotes && !keepText) findingNotes.value = "";
   showReview();
   updateReviewControls();
@@ -2359,6 +2407,8 @@ newFinding?.addEventListener("click", () => {
   else writeFinding(view?.selectedLines(reviewSide()) ?? { start: 1, end: 1 });
 });
 document.getElementById("f-cancel")?.addEventListener("click", () => closeFinding());
+// A person who writes on did not want to drop the finding.
+findingNotes?.addEventListener("input", keepFinding);
 findingForm?.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented) return;
   e.stopPropagation();
@@ -3995,11 +4045,7 @@ const shortcutActions: Partial<Record<ShortcutId, () => boolean>> = {
   },
   file_list: () => press("files-toggle"),
   new_comparison: () => press("tab-new"),
-  close_comparison: () => {
-    if (!writes()) return press("comparison-close");
-    say("Save or cancel the finding first.", true);
-    return true;
-  },
+  close_comparison: () => press("comparison-close"),
   settings: () => (openSettings(), true),
 };
 
