@@ -879,6 +879,7 @@ function closeTab(id: number): void {
     () => invoke<TabsReply>("close_tab", { id }),
     (reply) => {
       // The text of a finding belongs to the comparison that went away.
+      endEdit(true);
       if (findingNotes) findingNotes.value = "";
       tabChanged(reply);
     },
@@ -923,14 +924,20 @@ function mayDropFinding(ofWindow = false): boolean {
   const press = dropFindingConfirm.press(0, performance.now());
   if (press === "confirm") return true;
   if (press === "arm") {
-    if (writes()) goToForm();
-    else if (!comparisonChangePending) {
-      openFile(composing.path, undefined, goToForm);
-      revealFile(composing.path);
-    }
+    showForm(goToForm);
     say(DROP_FINDING, true);
   }
   return false;
+}
+
+/** Open the file of the form when another one is open, and then do `shown`. */
+function showForm(shown: () => void): void {
+  if (!composing) return;
+  if (writes()) shown();
+  else if (!comparisonChangePending) {
+    openFile(composing.path, undefined, shown);
+    revealFile(composing.path);
+  }
 }
 
 /** Scroll to the form of the finding, which is below its last line. */
@@ -1571,10 +1578,18 @@ function openRenamedFile(): void {
   // This file is on its way already, perhaps from before the search ended.
   if (fileOpen !== 0 && fileOpenPath === renamedFile) return;
   const path = renamedFile;
+  const moves = composing !== undefined && writes() && composing.path !== path;
+  // A saved finding stays at the old path. Its form closes first, and so does one that is
+  // on its way to Rust.
+  if (moves && (savingFinding || (editing && unsavedFinding()))) return;
   renamedFile = undefined;
   renamedShown = path;
-  // The text of a finding moves to the new path.
-  if (composing && writes()) {
+  if (moves && editing) {
+    if (typeof reviewFocus() === "object") focusNext = true;
+    leaveForm();
+  }
+  // The text of a new finding moves to the new path.
+  if (moves && composing) {
     composing = { ...composing, path };
     selectFile(path);
   }
@@ -2458,8 +2473,8 @@ const findingFields = [
 const deleteFindingButton = document.getElementById("f-delete") as HTMLButtonElement | null;
 const deleteFindingConfirm = new Confirm();
 let deleteFindingTimer: number | undefined;
-// The saved finding that the form changes, and what the form had before it.
-let editing: { finding: Finding; before: string[] } | undefined;
+// The saved finding that the form changes, its review, and what the form had before it.
+let editing: { finding: Finding; key: number; before: string[] } | undefined;
 
 const formValues = (): string[] => findingFields.map((field) => field?.value ?? "");
 function fillForm(values: readonly string[]): void {
@@ -2491,19 +2506,19 @@ function endEdit(drop = false): void {
 function mayLeaveForm(): boolean {
   if (savingFinding) return false;
   if (!unsavedFinding()) return true;
-  if (writes()) {
+  showForm(() => {
     goToForm();
     findingNotes?.focus({ preventScroll: true });
-  }
+  });
   say("Save or cancel the finding first.", true);
   return false;
 }
 
 /** Open the form with a saved finding, in the place of its card. */
 function editFinding(finding: Finding): void {
-  if (comparisonChangePending || !mayLeaveForm()) return;
+  if (comparisonChangePending || reviewKey === null || !mayLeaveForm()) return;
   endEdit();
-  editing = { finding, before: formValues() };
+  editing = { finding, key: reviewKey, before: formValues() };
   fillForm([finding.notes, finding.severity, finding.category]);
   const lines = { start: finding.start_line, end: finding.end_line };
   composing = { path: finding.path, lines, text: reviewText() };
@@ -2519,7 +2534,7 @@ function disarmDeleteFinding(): void {
 // A delete needs a second press.
 deleteFindingButton?.addEventListener("click", () => {
   if (!editing || !composing || savingFinding || comparisonChangePending) return;
-  const { finding } = editing;
+  const { finding, key } = editing;
   const press = deleteFindingConfirm.press(finding.id, performance.now());
   if (press === "ignore") return;
   disarmDeleteFinding();
@@ -2531,7 +2546,7 @@ deleteFindingButton?.addEventListener("click", () => {
     return;
   }
   sendFinding("Finding deleted.", () =>
-    invoke("delete_review_finding", { reviewKey, id: finding.id }),
+    invoke("delete_review_finding", { reviewKey: key, id: finding.id }),
   );
 });
 const newFinding = document.getElementById("finding-new") as HTMLButtonElement | null;
@@ -2623,18 +2638,27 @@ function openForm(): void {
 }
 
 function closeFinding(keepText = false): void {
-  const edited = editing !== undefined;
+  if (findingNotes && !keepText && !editing) findingNotes.value = "";
+  leaveForm();
+  if (view) view.focus();
+  else focusContent();
+  openRenamedFile();
+}
+
+/** Close the form. A change of a saved finding is dropped. */
+function leaveForm(): void {
   endEdit(true);
   composing = undefined;
   keepFinding();
-  if (findingNotes && !keepText && !edited) findingNotes.value = "";
   showReview();
   updateReviewControls();
-  if (view) view.focus();
-  else focusContent();
 }
 
 function resolveFinding(f: Finding): void {
+  if (editing?.finding.id === f.id) {
+    if (!mayLeaveForm()) return;
+    leaveForm();
+  }
   const path = selectedPath;
   invoke("resolve_finding", { id: f.id, resolved: !f.resolved })
     .then(() => {
@@ -2648,7 +2672,7 @@ function resolveFinding(f: Finding): void {
 }
 
 newFinding?.addEventListener("click", () => {
-  if (writes() && !composing?.lost) findingNotes?.focus();
+  if (writes() && !composing?.lost && !editing) findingNotes?.focus();
   else writeFinding(view?.selectedLines(reviewSide()) ?? { start: 1, end: 1 });
 });
 document.getElementById("f-cancel")?.addEventListener("click", () => closeFinding());
@@ -2769,6 +2793,9 @@ let findingButtons: HTMLButtonElement[][] = [];
 
 function renderFindings(findings: Finding[]): void {
   shownFindings = findings;
+  // The finding of the form can be resolved or gone by now. A change that is not saved stays.
+  const edited = editing && findings.find(({ id }) => id === editing?.finding.id);
+  if (editing && edited?.resolved !== false && !savingFinding && !unsavedFinding()) leaveForm();
   updateRowFacts();
   showReview();
   updateExport();
@@ -2967,6 +2994,7 @@ function sendFinding(done: string, send: () => Promise<unknown>): void {
     .catch((e: unknown) => sayFailure(path, e))
     .finally(() => {
       savingFinding = false;
+      openRenamedFile();
     });
 }
 
@@ -2977,9 +3005,9 @@ findingForm?.addEventListener("submit", (event) => {
   const [notes, severity, category] = formValues();
   const text = { severity, category, notes };
   if (editing) {
-    const { id } = editing.finding;
+    const { finding, key } = editing;
     sendFinding("Finding saved.", () =>
-      invoke("edit_review_finding", { input: { review_key: reviewKey, id, ...text } }),
+      invoke("edit_review_finding", { input: { review_key: key, id: finding.id, ...text } }),
     );
     return;
   }
@@ -4484,7 +4512,7 @@ function applyReset(section: Section): void {
     setGeneratedSettings(generated?.checked ?? false, currentSettings.generated_globs);
     return;
   }
-  setWrap(currentSettings.wrap);
+  setWrap(currentSettings.wrap, currentSettings.wrap_indent);
   // A narrow window goes back to one column.
   setViewMode(currentSettings.view === "unified", true, false);
   applyProfile(null);
