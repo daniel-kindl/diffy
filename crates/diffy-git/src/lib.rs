@@ -1103,6 +1103,9 @@ impl Repo {
     /// the line endings are converted, so a file in another encoding stays as it is. A
     /// binary file does too, so that it still opens.
     pub fn stored_line_endings(&self, path: &str, bytes: Vec<u8>, limit: u64) -> Vec<u8> {
+        if !bytes.contains(&b'\r') {
+            return bytes;
+        }
         // UTF-16 with its mark is a text that the page decodes.
         let (cr, lf): (&[u8], &[u8]) = match bytes.as_slice() {
             [0xff, 0xfe, ..] => (b"\r\0", b"\n\0"),
