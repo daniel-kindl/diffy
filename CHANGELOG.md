@@ -16,6 +16,7 @@ Review uncommitted work in one click, compare any two versions, and find your pr
 - Drop a file or a folder on **Before** or **After**, and swap the two.
 - Close the file list with the button at the start of the bar, or with Ctrl+B.
 - Edit or delete a saved finding.
+- A file with a merge conflict has a red **!** in the list.
 - The main actions have icons.
 - **What's new** shows the changes of each version.
 - Shortcuts for more actions. The menu shows them, and you can change them in **Settings**.

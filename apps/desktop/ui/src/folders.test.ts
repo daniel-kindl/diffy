@@ -5,6 +5,7 @@ import {
   progressText,
   resultText,
   fileRowName,
+  statusMark,
   statusName,
   type FolderInfo,
 } from "./folders";
@@ -74,6 +75,12 @@ describe("fileRowName", () => {
     expect(fileRowName({ status: "added", reviewed: true }, "new.py")).toBe(
       "Added, new.py, reviewed",
     );
+  });
+  it("says and marks a merge conflict", () => {
+    expect(fileRowName({ status: "conflict", reviewed: false }, "calc.py")).toBe(
+      "Conflict, calc.py",
+    );
+    expect(statusMark("conflict")).toBe("!");
   });
   it("says the lines and the findings after the review", () => {
     const facts = { added: 12, removed: 1, findings: 2 };

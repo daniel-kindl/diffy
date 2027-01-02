@@ -42,6 +42,7 @@ const MARKS: Record<string, string> = {
   deleted: "-",
   modified: "~",
   renamed: "\u203a",
+  conflict: "!",
   identical: "=",
   equivalent: "\u2248",
   unreadable: "!",

@@ -1077,6 +1077,10 @@ pub(crate) fn scan_since(root: &std::path::Path, base: &str) -> Result<Scan, Str
             continue;
         }
         twice.remove(&file.path);
+        // It stays one until the person resolves it, whatever the commits did.
+        if all[&file.path].status == Status::Conflict {
+            continue;
+        }
         let was_there = file.status != Status::Added;
         let status = if gone.contains(&file.path) {
             was_there.then_some(Status::Deleted)
@@ -1094,6 +1098,9 @@ pub(crate) fn scan_since(root: &std::path::Path, base: &str) -> Result<Scan, Str
     }
     // No commit since `base` changed these, so `base` has what `HEAD` has.
     for (path, was_there) in twice {
+        if all.get(&path).is_some_and(|f| f.status == Status::Conflict) {
+            continue;
+        }
         match status_since(&repo, base, &path, was_there) {
             Some(status) => {
                 if let Some(file) = all.get_mut(&path) {
@@ -1210,6 +1217,7 @@ fn worktree_files(repo: &Repo, entries: Vec<diffy_git::WorktreeEntry>) -> Vec<Ch
                         Some(WorktreeKind::Added) => Status::Added,
                         Some(WorktreeKind::Deleted) => Status::Deleted,
                         Some(WorktreeKind::Renamed) => Status::Renamed,
+                        Some(WorktreeKind::Conflict) => Status::Conflict,
                         _ => Status::Modified,
                     }
                 },
@@ -1799,6 +1807,42 @@ mod repo_path_tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_file_with_a_merge_conflict_says_so_until_it_is_resolved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::testutil::init_with_a_txt(root, "one\n", "first");
+        git(root, &["checkout", "-q", "-b", "other"]);
+        std::fs::write(root.join("a.txt"), "theirs\n").unwrap();
+        git(root, &["commit", "-q", "-am", "theirs"]);
+        git(root, &["checkout", "-q", "main"]);
+        std::fs::write(root.join("a.txt"), "ours\n").unwrap();
+        git(root, &["commit", "-q", "-am", "ours"]);
+        // The merge fails, as it must.
+        let merge = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["merge", "-q", "other"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(!merge.status.success());
+
+        let open = || RepoState::open(root).unwrap();
+        let since = || open().compare_since("HEAD~1").unwrap();
+        for state in [open(), since()] {
+            let files: Vec<_> = state.files.iter().map(|f| (&*f.path, f.status)).collect();
+            assert_eq!(files, [("a.txt", super::Status::Conflict)]);
+            let c = state.session_for("a.txt").unwrap().comparison().unwrap();
+            assert!(c.head.contains("<<<<<<<"), "{}", c.head);
+        }
+
+        std::fs::write(root.join("a.txt"), "both\n").unwrap();
+        git(root, &["add", "a.txt"]);
+        for state in [open(), since()] {
+            assert_eq!(state.files[0].status, super::Status::Modified);
+        }
+    }
+
+    #[test]
     fn a_change_of_the_mode_alone_is_a_change_since_a_commit() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
@@ -2364,8 +2408,8 @@ pub struct ListInput {
     /// The user's glob patterns that mark a file as generated (Q81).
     #[serde(default)]
     pub generated_globs: Vec<String>,
-    /// Only the files with this status: added, modified, deleted or renamed. Two
-    /// folders also have identical, equivalent and unreadable files.
+    /// Only the files with this status: added, modified, deleted, renamed or conflict.
+    /// Two folders also have identical, equivalent and unreadable files.
     #[serde(default)]
     pub status: Option<String>,
     /// Only the reviewed files (true) or only the files that are not (false).
@@ -2379,6 +2423,7 @@ pub(crate) fn parse_status(s: &str) -> Result<Status, String> {
         "modified" => Ok(Status::Modified),
         "deleted" => Ok(Status::Deleted),
         "renamed" => Ok(Status::Renamed),
+        "conflict" => Ok(Status::Conflict),
         "identical" => Ok(Status::Identical),
         "equivalent" => Ok(Status::Equivalent),
         "unreadable" => Ok(Status::Unreadable),
