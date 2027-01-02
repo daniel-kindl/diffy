@@ -863,25 +863,27 @@ const DROP_FINDING = "The finding is not saved. Close again to drop it.";
 
 /** The question of the first close is over: the next close asks again. */
 function keepFinding(): void {
+  holdClose();
   dropFindingConfirm.disarm();
   if (reviewStatus?.textContent === DROP_FINDING) say("");
 }
 
 /** Nothing would be lost, or the person presses close again. The first press shows the
  * finding, which can be on another file. */
-function mayDropFinding(): boolean {
-  // A finding that is on its way to Rust is not lost, and it needs its comparison.
-  if (savingFinding) return false;
+function mayDropFinding(ofWindow = false): boolean {
+  // A finding that is on its way to Rust is not lost, and it needs its comparison. A window
+  // must close also when Rust does not answer.
+  if (savingFinding && !ofWindow) return false;
   if (!composing || !findingNotes?.value.trim()) return true;
-  // The file of the finding can still be on its way, and then nothing closes.
-  if (comparisonChangePending) return false;
+  // The file of the finding can still be on its way, and then no comparison closes.
+  if (comparisonChangePending && !ofWindow) return false;
   // Only a person who still sees the question can answer it.
   if (reviewStatus?.textContent !== DROP_FINDING) dropFindingConfirm.disarm();
   const press = dropFindingConfirm.press(0, performance.now());
   if (press === "confirm") return true;
   if (press === "arm") {
     if (writes()) goToForm();
-    else {
+    else if (!comparisonChangePending) {
       openFile(composing.path, undefined, goToForm);
       revealFile(composing.path);
     }
@@ -902,6 +904,22 @@ for (const button of [tabClose, document.getElementById("comparison-close")]) {
     if (activeTab !== undefined && mayDropFinding()) closeTab(activeTab);
   });
 }
+
+// The close of the window drops it too. Rust asks here while there is such a finding.
+let closeHeld = false;
+function holdClose(): void {
+  const unsaved = composing !== undefined && Boolean(findingNotes?.value.trim());
+  if (unsaved === closeHeld) return;
+  closeHeld = unsaved;
+  invoke("hold_close", { unsaved }).catch(fail);
+}
+listen("diffy-close-asked", () => {
+  const close = mayDropFinding(true);
+  // A page such as Settings would cover the question.
+  if (!close)
+    for (const d of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) d.close();
+  invoke("answer_close", { close }).catch(fail);
+}).catch(fail);
 
 // A forwarded input opens in a tab of its own: the strip is listed again.
 listen("diffy-tabs-changed", refreshTabs).catch(fail);
@@ -2239,6 +2257,7 @@ function inputChanged(): void {
   reviewContext++;
   reviewKey = null;
   composing = undefined;
+  holdClose();
   renderFindings([]);
   updateExport();
   if (retryFindingsButton) retryFindingsButton.hidden = true;
@@ -2283,6 +2302,7 @@ function offerReview(offer: boolean): void {
   reviewable = offer;
   if (!offer) {
     composing = undefined;
+    holdClose();
     showFindingsTab(false);
   }
   if (explorerTabs) explorerTabs.hidden = !offer;

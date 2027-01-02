@@ -496,7 +496,21 @@ def jobs():
         need("Modified, changed.txt, reviewed")
         need("Finding, lines 30–31")
 
-    stop(app)
+    @check("the close of the window asks before a finding is lost")
+    def _():
+        key("alt+a")
+        need("Notes")
+        type_text("lost")
+        time.sleep(0.5)
+        key("alt+F4")
+        expect(wait(lambda: says("The finding is not saved.")), "nothing asks")
+        time.sleep(0.5)
+        expect(app.poll() is None, "the app is gone")
+        key("alt+F4")
+        app.wait(LIMIT)
+
+    if app.poll() is None:
+        stop(app)
 
     @check("the log has two starts and no error")
     def _():
